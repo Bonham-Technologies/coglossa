@@ -2,10 +2,17 @@
 
 from jinja2 import TemplateError
 
-from coglossa.config import CoglossaConfig, ConfigError
+from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
+from coglossa.stages.plain import plain_vars
 
 _LANGS = {"source_lang": "xx", "target_lang": "yy"}
+
+
+def _translator_vars(t: TranslatorConfig) -> dict[str, object]:
+    if t.plain:
+        return plain_vars("xx", "yy", "A test sentence.")
+    return {**_LANGS, "genre": "other", "register": "neutral"}
 
 
 def validate_prompts(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
@@ -14,7 +21,7 @@ def validate_prompts(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         ("profile", {"target_lang": "yy"}),
         *(("guide", {**_LANGS, "depth": depth}) for depth in ("light", "full", "partial")),
         ("guide_merge", dict(_LANGS)),
-        *((t.prompt, {**_LANGS, "genre": "other", "register": "neutral"}) for t in translators),
+        *((t.prompt, _translator_vars(t)) for t in translators),
         ("reconcile", {**_LANGS, "translators": [t.name for t in translators]}),
         ("sweep", dict(_LANGS)),
     ]

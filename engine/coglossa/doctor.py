@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from jinja2 import TemplateError
 from sqlalchemy import select
 
 from coglossa.config import (
@@ -16,12 +17,13 @@ from coglossa.config import (
     ConfigError,
     ModelConfig,
     StructuredOutput,
+    TranslatorConfig,
     is_loopback,
     load_config,
     proxy_bypass_warning,
     published_address,
 )
-from coglossa.llm.agent import extract_json
+from coglossa.llm.agent import extract_json, plain_request
 from coglossa.llm.payload import render_input
 from coglossa.llm.registry import build_backends
 from coglossa.llm.types import (
@@ -34,10 +36,11 @@ from coglossa.llm.types import (
 )
 from coglossa.people import NOBODY, PeopleFileError, load_people
 from coglossa.prompts.check import validate_prompts
-from coglossa.prompts.library import PromptLibrary
+from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
 from coglossa.schema import CheckStatus, DoctorCheck, DoctorReport
 from coglossa.scoring.client import build_scorer, probe_scorer
 from coglossa.scoring.tiers import LanguageTiers
+from coglossa.stages.plain import check_plain_answer, plain_vars
 from coglossa.storage import StorageError, build_storage, describe_storage
 from coglossa.store.db import Database, error_reason, redact
 from coglossa.store.migrate import connect_error, migration_state
@@ -233,11 +236,31 @@ async def _backend(
         ]
     shown = ", ".join(served[:5]) + (", …" if len(served) > 5 else "")
     checks = [_check(label, CheckStatus.PASS, f"reachable at {base_url}; serves {shown}")]
+    plain = [t for t in cfg.roles.translators() if t.plain]
+    json_models = {
+        role.model
+        for _, role in cfg.roles.configured()
+        if not (isinstance(role, TranslatorConfig) and role.plain)
+    }
+    working: set[str] = set()
     for key, model in cfg.models.items():
         if model.backend == name:
+            check = await _aguard(
+                f"model {key}",
+                lambda k=key, m=model: _model(
+                    k, m, backend, served, probe, plain_only=k not in json_models
+                ),
+            )
+            checks.append(check)
+            if check.status is not CheckStatus.FAIL:
+                working.add(key)
+    prompts = PromptLibrary(cfg.prompts_dir)
+    for t in plain:
+        if t.model in working:  # a model that failed its own check says why already
             checks.append(
                 await _aguard(
-                    f"model {key}", lambda k=key, m=model: _model(k, m, backend, served, probe)
+                    f"translator {t.name}",
+                    lambda t=t: _plain_translator(cfg, t, backend, prompts),
                 )
             )
     return checks
@@ -262,8 +285,16 @@ def _ping(
 
 
 async def _model(
-    key: str, model: ModelConfig, backend: Backend, served: list[str], probe: bool
+    key: str,
+    model: ModelConfig,
+    backend: Backend,
+    served: list[str],
+    probe: bool,
+    *,
+    plain_only: bool = False,
 ) -> DoctorCheck:
+    """`plain_only`: only translators with `output: plain` use the model, so its JSON output is
+    not checked (CGL-91); each such translator gets its own check."""
     label = f"model {key}"
     model_id = model.name or key
     if model_id not in served:
@@ -288,7 +319,13 @@ async def _model(
                 "check the model id and server logs",
             )
         )
-    if model.structured_output is not StructuredOutput.NONE and parts[0].status is CheckStatus.PASS:
+    if plain_only:
+        parts.append(
+            _check(label, CheckStatus.PASS, "JSON output not checked: only plain-text translators")
+        )
+    elif (
+        model.structured_output is not StructuredOutput.NONE and parts[0].status is CheckStatus.PASS
+    ):
         parts.append(await _structured(label, key, model, model_id, backend))
     if probe:
         parts.append(await _context(label, key, model, model_id, backend))
@@ -318,6 +355,58 @@ async def _structured(
             fix,
         )
     return _check(label, CheckStatus.PASS, f"{model.structured_output.value} output works")
+
+
+# CGL-91: the sentence a plain translator is asked to translate, and into which language
+PLAIN_TEST = ("en", "fr", "The library opens at nine o'clock every morning.")
+
+
+async def _plain_translator(
+    cfg: CoglossaConfig, t: TranslatorConfig, backend: Backend, prompts: PromptLibrary
+) -> DoctorCheck:
+    """A translator with `output: plain` translates one sentence and must answer with the
+    translation alone, in plain text."""
+    label = f"translator {t.name}"
+    source, target, sentence = PLAIN_TEST
+    model = cfg.models[t.model]
+    try:
+        prompt = prompts.render(t.prompt, **plain_vars(source, target, sentence))
+    except (PromptNotFoundError, TemplateError, OSError, UnicodeDecodeError):
+        return _check(
+            label,
+            CheckStatus.FAIL,
+            f"its prompt '{t.prompt}' cannot be used (see the prompts check)",
+            "fix the prompt template",
+        )
+    request = plain_request(model.name or t.model, model, prompt.text, 200)
+    try:
+        reply = await backend.chat(request)
+    except BackendError as e:
+        return _check(
+            label,
+            CheckStatus.FAIL,
+            f"asked to translate one sentence, it failed: {e}",
+            "check the model id and server logs",
+        )
+    answer = " ".join(reply.content.split())
+    quoted = answer if len(answer) <= 120 else answer[:117] + "..."
+    problems = check_plain_answer([sentence], reply.content)
+    if problems:
+        return _check(
+            label,
+            CheckStatus.FAIL,
+            f"asked to translate one sentence into French in plain text, {problems[0]}: '{quoted}'",
+            f"make prompt '{t.prompt}' ask for the translation alone; if model '{t.model}' is "
+            "a general chat model, remove output: plain from this translator",
+        )
+    if answer == sentence:
+        return _check(
+            label,
+            CheckStatus.WARN,
+            "asked to translate one sentence into French, it gave the sentence back unchanged",
+            f"check that prompt '{t.prompt}' passes the target language to the model",
+        )
+    return _check(label, CheckStatus.PASS, f"translates one sentence in plain text: '{quoted}'")
 
 
 async def _context(

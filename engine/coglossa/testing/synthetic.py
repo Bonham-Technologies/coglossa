@@ -1,5 +1,6 @@
 """Deterministic stand-in for a model: valid output for every agent task, no intelligence.
-Translations are "[<target_lang>] <source>" so tests can see exactly what flowed where.
+Translations are "[<target_lang>] <source>" so tests can see exactly what flowed where; a
+plain-text prompt with no INPUT_JSON (CGL-91) gets "[plain] <source>".
 A translation containing MISTRANSLATED gets a critical judge error, so demos and browser tests
 have a flag to resolve."""
 
@@ -142,6 +143,16 @@ def synthetic_response(payload: Payload) -> Payload:
     if handler is None:
         raise ValueError(f"unknown task '{payload.get('task')}'")
     return handler(payload)
+
+
+PLAIN_TAG = "[plain]"
+
+
+def synthetic_plain(prompt: str) -> str:
+    """A dedicated translation model's answer to a plain-text prompt (CGL-91): the text after
+    the prompt's last blank line, as the built-in `plain` prompt puts it, each line tagged."""
+    text = prompt.rsplit("\n\n", 1)[-1]
+    return "\n".join(f"{PLAIN_TAG} {line.strip()}" for line in text.splitlines() if line.strip())
 
 
 def chat_completion(content: str, *, finish_reason: str = "stop") -> dict[str, Any]:

@@ -19,6 +19,13 @@ systems:
     kind: baseline                    # one model, one pass: no guide, no reviewer, no scoring
     config: /etc/coglossa/coglossa.yaml
     model: SET-ME                     # a model key from the config's `models`
+  # A dedicated translation model that answers in plain text, alone (operator guide, section 5,
+  # "Dedicated translation models"):
+  # - name: mt-alone
+  #   kind: plain
+  #   config: /etc/coglossa/coglossa.yaml
+  #   model: SET-ME
+  #   prompt: plain                   # a template in prompts_dir, or the built-in plain one
 scorer_url: http://scorer:8080        # MetricX-24 in reference mode; without it, chrF only
 
 # For `coglossa bench flags`: a model that writes negation and register errors into references.
