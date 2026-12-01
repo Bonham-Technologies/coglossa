@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from coglossa.config import CoglossaConfig, StructuredOutput
+from coglossa.config import CoglossaConfig, ModelConfig, StructuredOutput
 from coglossa.llm.payload import render_input
 from coglossa.llm.retry import RetryPolicy, call_with_retry
 from coglossa.llm.types import OVERSIZE_ERRORS, Backend, BackendError, ChatMessage, ChatRequest
@@ -61,6 +61,23 @@ def extract_json(content: str) -> str:
 def _repair_message(errors: list[str]) -> str:
     bullets = "\n".join(f"- {e}" for e in errors[:20])
     return f"Your previous response was invalid:\n{bullets}\nReturn the corrected JSON object only."
+
+
+def plain_request(
+    model_id: str, model: ModelConfig, prompt: str, max_tokens: int | None
+) -> ChatRequest:
+    """A request to a translator that answers in plain text (CGL-91): the rendered prompt as
+    the only message, as dedicated translation models expect, and no JSON asked for."""
+    return ChatRequest(
+        model=model_id,
+        messages=[ChatMessage(role="user", content=prompt)],
+        schema_name="PlainText",
+        json_schema={},
+        structured_output=StructuredOutput.NONE,
+        temperature=model.temperature,
+        max_tokens=max_tokens or model.max_output_tokens,
+        extra_body=model.extra_body,
+    )
 
 
 @dataclass
@@ -171,6 +188,32 @@ class AgentRunner:
         raise StructuredOutputError(
             f"{role}: invalid output after repair: {'; '.join(errors[:5])}", raw=content
         )
+
+    async def run_plain(
+        self,
+        *,
+        role: str,
+        model_key: str,
+        prompt_id: str,
+        prompt_vars: dict[str, Any],
+        validate: Callable[[str], list[str]],
+        max_output_tokens: int | None = None,
+    ) -> str:
+        """One call to a translator that answers in plain text (CGL-91); the answer, stripped.
+        There is no repair turn: a dedicated translation model would translate the request
+        for a repair. An answer `validate` refuses raises StructuredOutputError, and the
+        caller asks for less."""
+        model = self.cfg.models[model_key]
+        prompt = self.prompts.render(prompt_id, **prompt_vars)
+        request = plain_request(model.name or model_key, model, prompt.text, max_output_tokens)
+        backend = self._backends[model.backend]
+        content, record = await self._call(role, backend, request, prompt, itertools.count(1))
+        errors = validate(content)
+        if errors:
+            record.ok = False
+            record.error = f"invalid output: {'; '.join(errors[:3])}"
+            raise StructuredOutputError(f"{role}: {'; '.join(errors[:5])}", raw=content)
+        return content.strip()
 
     async def _call(
         self,

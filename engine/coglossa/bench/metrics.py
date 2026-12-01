@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from coglossa.bench.chrf import corpus_chrf, sentence_chrf
-from coglossa.bench.config import Pair
+from coglossa.bench.config import Pair, SystemKind
 from coglossa.bench.units import Unit, joiner
 from coglossa.schema import QEItem
 from coglossa.scoring.client import Scorer, ScorerUnavailableError
@@ -84,7 +84,7 @@ class SystemPairResult(BaseModel):
 
 class SummaryRow(BaseModel):
     system: str
-    kind: Literal["pipeline", "baseline"] = "pipeline"  # default: older summaries
+    kind: SystemKind = "pipeline"  # default: older summaries
     pair: str
     status: Literal["complete", "failed"]
     units: int
@@ -154,9 +154,7 @@ async def score_units(
     return results, []
 
 
-def summarise(
-    result: SystemPairResult, kind: Literal["pipeline", "baseline"] = "pipeline"
-) -> SummaryRow:
+def summarise(result: SystemPairResult, kind: SystemKind = "pipeline") -> SummaryRow:
     scores = [u.metricx for u in result.units if u.metricx is not None]
     failed = result.status == "failed"
     units = result.units

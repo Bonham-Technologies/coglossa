@@ -361,7 +361,8 @@
         "unread_content",
         "formatting_lost",
         "literal_mismatch",
-        "empty_cues"
+        "empty_cues",
+        "inconsistent_repeat"
       ],
       "title": "FlagCode",
       "type": "string"

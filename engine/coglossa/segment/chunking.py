@@ -21,7 +21,11 @@ class ChunkBudget:
 
 def compute_budget(cfg: CoglossaConfig) -> ChunkBudget:
     translators = cfg.roles.translators()
-    roster = [t.model for t in translators]
+    # A translator with `output: plain` gets a segment or a few per call, sized for its own
+    # model (stages.plain), so its context window and output limit leave the chunk alone
+    # (CGL-91); its candidates still reach the reviewer, so it counts below.
+    whole = [t for t in translators if not t.plain]
+    roster = [t.model for t in whole]
     roster += [cfg.roles.reviewer.model, cfg.roles.profiler_guide.model]
     models = {key: cfg.models[key] for key in roster}
     smallest = min(models, key=lambda key: models[key].context_window)
@@ -46,7 +50,7 @@ def compute_budget(cfg: CoglossaConfig) -> ChunkBudget:
     # the reconciled one and the back-translation. The judge (batches of spans), the sweep (one
     # span) and the profile and guide (a sample, a term list) do not grow with it.
     writers: list[tuple[str, RoleConfig | TranslatorConfig]] = [
-        *((f"translator:{t.name}", t) for t in translators),
+        *((f"translator:{t.name}", t) for t in whole),
         ("reviewer", cfg.roles.reviewer),
     ]
     if cfg.roles.roundtrip is not None:

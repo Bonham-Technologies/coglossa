@@ -258,9 +258,16 @@ SCRIPT_NAMES: dict[str, str] = {
 
 def label(tag: str) -> str:
     """'Hausa (ha)', 'Chinese, in Simplified Chinese characters (zh-Hans)', or the tag itself."""
+    name = language_name(tag)
+    return tag if name == tag else f"{name} ({tag})"
+
+
+def language_name(tag: str) -> str:
+    """'Hausa', 'Chinese, in Simplified Chinese characters', or the tag itself: the label
+    without its tag, for the one-line prompt of a dedicated translation model (CGL-91)."""
     parts = tag.split("-")
     name = LANGUAGE_NAMES.get(parts[0].lower())
     if name is None:
         return tag
     script = next((SCRIPT_NAMES.get(p.title()) for p in parts[1:] if len(p) == 4), None)
-    return f"{name}, in {script} ({tag})" if script else f"{name} ({tag})"
+    return f"{name}, in {script}" if script else name

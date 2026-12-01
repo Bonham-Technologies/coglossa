@@ -47,7 +47,10 @@ async def test_bad_requests_get_400_and_unknown_paths_404():
     with FakeOpenAIServer() as server:
         backend = OpenAICompatBackend("fake", server.base_url)
         with pytest.raises(PermanentBackendError, match="HTTP 400"):
-            await backend.chat(_req("no marker here"))
+            await backend.chat(_req(render_input({"task": "no such task"})))
+        # CGL-91: a request without INPUT_JSON is a plain-text prompt, answered line by line
+        plain = await backend.chat(_req("Translate this.\n\nEins.\nZwei."))
+        assert plain.content == "[plain] Eins.\n[plain] Zwei."
         await backend.aclose()
         async with httpx.AsyncClient() as client:
             assert (await client.get(server.base_url + "/nope")).status_code == 404
