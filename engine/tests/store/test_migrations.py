@@ -681,18 +681,22 @@ def test_0013_closes_public_to_the_data_api_roles(pg_admin, data_api_roles):
 
 
 def test_0013_the_owner_still_reads_and_writes_with_row_security_on(pg_admin, data_api_roles):
+    owner = f"coglossa_test_owner_{uuid.uuid4().hex[:12]}"  # roles are server-wide
     url = create_test_database(pg_admin)
     try:
         upgrade(url)
         with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
-            conn.execute("CREATE ROLE coglossa_cgl139_owner NOLOGIN")
+            assert conn.execute(
+                "SELECT relrowsecurity FROM pg_class WHERE oid = 'public.project'::regclass"
+            ).fetchone() == (True,)
+            conn.execute(f"CREATE ROLE {owner} NOLOGIN")
             try:
                 for (table,) in conn.execute(
                     "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
                 ).fetchall():
-                    conn.execute(f'ALTER TABLE public."{table}" OWNER TO coglossa_cgl139_owner')
+                    conn.execute(f'ALTER TABLE public."{table}" OWNER TO {owner}')
                 # not a superuser, so only ownership lets it past row security
-                conn.execute("SET ROLE coglossa_cgl139_owner")
+                conn.execute(f"SET ROLE {owner}")
                 conn.execute(
                     "INSERT INTO project (id, name, target_lang, created_at)"
                     " VALUES (gen_random_uuid(), 'Owner set', 'fr', now())"
@@ -700,9 +704,9 @@ def test_0013_the_owner_still_reads_and_writes_with_row_security_on(pg_admin, da
                 assert conn.execute("SELECT name FROM project").fetchall() == [("Owner set",)]
             finally:
                 conn.execute("RESET ROLE")
-                conn.execute("REASSIGN OWNED BY coglossa_cgl139_owner TO CURRENT_USER")
-                conn.execute("DROP OWNED BY coglossa_cgl139_owner")
-                conn.execute("DROP ROLE coglossa_cgl139_owner")
+                conn.execute(f"REASSIGN OWNED BY {owner} TO CURRENT_USER")
+                conn.execute(f"DROP OWNED BY {owner}")
+                conn.execute(f"DROP ROLE {owner}")
     finally:
         drop_test_database(pg_admin, url)
 
