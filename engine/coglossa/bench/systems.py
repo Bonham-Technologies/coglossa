@@ -1,5 +1,6 @@
-"""The two kinds of system a bench run translates with: the full pipeline, and a single-model
-one-pass baseline (one model, one call per chunk, no guide, no reconciliation, no scoring).
+"""The kinds of system a bench run translates with: the full pipeline, and a single-model
+one-pass baseline (one model, one call per chunk, no guide, no reconciliation, no scoring), or
+a plain one (CGL-91: a model that answers in plain text, a segment or a few per call).
 The bench document carries inline formatting, and each system counts the passages whose
 formatting markers came back whole (CGL-108)."""
 
@@ -95,7 +96,10 @@ async def run_baseline_system(
     *,
     backends: dict[str, Backend],
     prompts: PromptLibrary | None = None,
+    translator: TranslatorConfig | None = None,
 ) -> SystemOutput:
+    """`translator`: how the model translates; unset, with the contextual prompt in one call
+    per chunk. A plain one (CGL-91) gets a segment or a few per call."""
     if model_key not in cfg.models:
         raise ConfigError(f"model '{model_key}' is not defined in this config")
     path = write_source_document(sentences, workdir, formatting=True)
@@ -115,7 +119,9 @@ async def run_baseline_system(
     log = CallLog(store_io=cfg.audit.store_llm_io)
     runner = AgentRunner(cfg, backends, prompts or PromptLibrary(cfg.prompts_dir), log)
     ctx = StageContext(cfg=cfg, runner=runner, target_lang=pair.tgt)
-    translator = TranslatorConfig(name="baseline", prompt="contextual", model=model_key)
+    translator = translator or TranslatorConfig(
+        name="baseline", prompt="contextual", model=model_key
+    )
     inputs = build_chunk_inputs(chunks, segments, doc.blocks)
     # chunks in parallel, as the pipeline translates them, so wall times compare
     results = await asyncio.gather(

@@ -40,7 +40,7 @@ def prompt_hashes(cfg: CoglossaConfig, ids: list[str] | None = None) -> dict:
 
 def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
     """16 hex characters over what shapes the translated text, and the tokens and time spent."""
-    if spec.kind == "baseline":
+    if spec.kind != "pipeline":
         model = cfg.models.get(spec.model or "")
         if model is None:
             raise ConfigError(f"model '{spec.model}' is not defined for system '{spec.name}'")
@@ -51,8 +51,10 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
             "chunking": cfg.chunking.model_dump(mode="json"),
             # the chunk size also depends on every model of the roster (smallest window)
             "budget": dataclasses.asdict(compute_budget(cfg)),
-            "prompts": prompt_hashes(cfg, ["contextual"]),
+            "prompts": prompt_hashes(cfg, [spec.translator().prompt]),
         }
+        if spec.kind == "plain":  # CGL-91; a baseline's hash stays what it was
+            shaping["translator"] = spec.translator().model_dump(mode="json")
     else:
         shaping = {
             "backends": {k: _backend(cfg, k) for k in cfg.backends},

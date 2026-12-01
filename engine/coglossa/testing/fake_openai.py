@@ -5,7 +5,9 @@ which keeps no request log.
 It streams an answer when asked to (`stream: true`), like vLLM or Ollama. `streaming="ignore"`
 answers every request whole, and `streaming="reject"` refuses streamed requests with HTTP 400:
 the two ways a server that cannot stream behaves. `loop="phrase"` plays a model stuck in a
-repetition loop: every answer is that phrase, one event per token, until the output limit."""
+repetition loop: every answer is that phrase, one event per token, until the output limit.
+A request without INPUT_JSON is a plain-text prompt (CGL-91), answered as a dedicated translation
+model would (synthetic.synthetic_plain)."""
 
 import json
 import threading
@@ -14,8 +16,8 @@ from collections.abc import Iterable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal
 
-from coglossa.llm.payload import parse_input
-from coglossa.testing.synthetic import chat_completion, synthetic_response
+from coglossa.llm.payload import has_input, parse_input
+from coglossa.testing.synthetic import chat_completion, synthetic_plain, synthetic_response
 
 Streaming = Literal["sse", "ignore", "reject"]
 _DEFAULT_LIMIT = 16_384  # tokens a looping answer runs to when the request sets no max_tokens
@@ -92,8 +94,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, chat_completion(self.server.loop * limit, finish_reason="length"))
             return
         try:
-            payload = parse_input(body["messages"])
-            content = json.dumps(synthetic_response(payload), ensure_ascii=False)
+            content = _answer(body["messages"])
         except (ValueError, KeyError) as e:
             self._send(400, {"error": {"message": str(e)}})
             return
@@ -140,6 +141,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+
+def _answer(messages: list[dict[str, Any]]) -> str:
+    if not has_input(messages):  # a plain-text prompt, as a dedicated translation model gets
+        return synthetic_plain(messages[-1]["content"])
+    return json.dumps(synthetic_response(parse_input(messages)), ensure_ascii=False)
 
 
 def _delta(delta: dict[str, Any]) -> dict[str, Any]:

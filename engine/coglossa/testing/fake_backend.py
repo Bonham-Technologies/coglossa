@@ -3,9 +3,9 @@
 import json
 from collections import defaultdict, deque
 
-from coglossa.llm.payload import parse_input
+from coglossa.llm.payload import has_input, parse_input
 from coglossa.llm.types import ChatRequest, ChatResponse
-from coglossa.testing.synthetic import synthetic_response
+from coglossa.testing.synthetic import synthetic_plain, synthetic_response
 
 Scripted = str | BaseException
 
@@ -24,14 +24,19 @@ class FakeBackend:
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         self.requests.append(request)
-        payload = parse_input([m.model_dump() for m in request.messages])
+        messages = [m.model_dump() for m in request.messages]
+        # a plain-text prompt (CGL-91) is scripted as the task "plain"
+        payload = parse_input(messages) if has_input(messages) else {"task": "plain"}
         queue = self._scripts.get(payload["task"])
         if queue:
             item = queue.popleft()
             if isinstance(item, BaseException):
                 raise item
             return ChatResponse(content=item, tokens_in=1, tokens_out=1)
-        content = json.dumps(synthetic_response(payload), ensure_ascii=False)
+        if payload["task"] == "plain":
+            content = synthetic_plain(request.messages[-1].content)
+        else:
+            content = json.dumps(synthetic_response(payload), ensure_ascii=False)
         return ChatResponse(content=content, tokens_in=10, tokens_out=10)
 
     async def list_models(self) -> list[str]:
