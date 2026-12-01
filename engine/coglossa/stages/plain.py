@@ -57,13 +57,14 @@ def check_plain_answer(sources: Sequence[str], answer: str) -> list[str]:
         return ["the answer is empty"]
     if _is_json(answer) and not any(_is_json(s) for s in sources):
         return ["it answered in JSON instead of plain text"]
-    expected = len(_lines("\n".join(sources)))
+    # a group maps back line by line, so it needs exactly one line per segment
+    expected = len(sources) if len(sources) > 1 else len(_lines(sources[0]))
     got = len(_lines(answer))
     if got != expected and (len(sources) > 1 or got > expected):
         what = "sentence" if len(sources) == 1 else "segments, one per line"
         return [
-            f"it answered with {got} lines for {expected} {what}, so it probably added "
-            "an explanation or notes, or joined or split lines"
+            f"it answered with {got} {'line' if got == 1 else 'lines'} for {expected} {what}, "
+            "so it probably added an explanation or notes, or joined or split lines"
         ]
     return []
 
@@ -81,13 +82,13 @@ def plain_groups(
     segments: Sequence[Segment], *, size: int, room: int, bytes_per_token: float
 ) -> list[list[Segment]]:
     """Consecutive segments, at most `size` and `room` tokens per group. A segment with a line
-    break of its own (or none at all) always goes alone, since a group is split back by
-    lines."""
+    break of its own (any that `str.splitlines` splits at, such as U+2028), or no text at all,
+    always goes alone, since a group is split back by lines."""
     groups: list[list[Segment]] = []
     current: list[Segment] = []
     tokens = 0
     for s in segments:
-        alone = "\n" in s.text.strip() or not s.text.strip()
+        alone = len(_lines(s.text)) != 1
         t = estimate_tokens(s.text, bytes_per_token)
         if current and (alone or len(current) >= size or tokens + t > room):
             groups.append(current)
@@ -167,6 +168,8 @@ async def _one(
     segment: Segment,
     limit: int | None,
 ) -> str:
+    if not segment.text.strip():
+        return ""  # nothing to translate: no call, which no answer could pass
     try:
         return await _ask(ctx, profile, t, [segment.text.strip()], limit)
     except OVERSIZE_ERRORS as e:

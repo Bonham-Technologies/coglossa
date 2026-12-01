@@ -66,7 +66,7 @@ def _plain_requests(fake_backend):
         (["Guten Tag."], '```json\n{"spans": []}\n```', "answered in JSON"),
         (["[1]"], "[1]", None),  # the source is JSON too
         (["Guten Tag."], "Translation:\n你好。", "2 lines for 1 sentence"),
-        (["A.", "B."], "甲乙。", "1 lines for 2 segments, one per line"),
+        (["A.", "B."], "甲乙。", "1 line for 2 segments, one per line"),
         (["A.", "B."], "甲。\n乙。\n丙。", "3 lines for 2 segments"),
     ],
 )
@@ -135,6 +135,43 @@ async def test_a_group_is_split_back_by_lines(make_config, make_runner, fake_bac
         "[plain] Eins.",
         "[plain] Zwei.",
         "[plain] Drei.",
+    ]
+    assert len(_plain_requests(fake_backend)) == 1
+
+
+async def test_a_segment_with_any_line_break_goes_alone(make_config, make_runner, fake_backend):
+    """A line separator other than "\n" (U+2028, a vertical tab) still splits a group's answer
+    into lines: such a segment goes alone, so no line lands on its neighbour's segment."""
+    runner = make_runner(make_config(roles=_roles(segments_per_call=5)))
+    ci = _ci("Eins.", "Zwei\u2028Drei.", "Vier\vFünf.", "Sechs.")
+    candidates, errors = await translate_chunk(_ctx(runner), PROFILE, GUIDE, ci)
+    assert errors == []
+    mt = [(c.start, c.text) for c in candidates if c.translator == "mt"]
+    assert mt == [
+        ("s1", "[plain] Eins."),
+        ("s2", "[plain] Zwei\n[plain] Drei."),
+        ("s3", "[plain] Vier\n[plain] Fünf."),
+        ("s4", "[plain] Sechs."),
+    ]
+    assert len(_plain_requests(fake_backend)) == 4
+
+
+def test_a_group_needs_exactly_one_line_per_segment():
+    # even if a segment of the group spans two lines, the answer maps back one line each
+    assert check_plain_answer(["A.", "B\u2028C."], "甲。\n乙。\n丙。") != []
+    assert check_plain_answer(["A.", "B\u2028C."], "甲。\n乙丙。") == []
+
+
+async def test_a_segment_without_text_gets_no_call(make_config, make_runner, fake_backend):
+    runner = make_runner(make_config(roles=_roles(segments_per_call=5)))
+    segs = make_segments("Eins.", "Zwei.")
+    blank = segs[1].model_copy(update={"text": " \n "})
+    ci = build_chunk_inputs([Chunk(id="c1", segment_ids=["s1", "s2"])], [segs[0], blank])[0]
+    candidates, errors = await translate_chunk(_ctx(runner), PROFILE, GUIDE, ci)
+    assert [e for e in errors if e.role == "translator:mt"] == []
+    assert [(c.start, c.text) for c in candidates if c.translator == "mt"] == [
+        ("s1", "[plain] Eins."),
+        ("s2", ""),
     ]
     assert len(_plain_requests(fake_backend)) == 1
 

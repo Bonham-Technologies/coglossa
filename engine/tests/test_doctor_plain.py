@@ -69,6 +69,22 @@ async def test_a_plain_translator_that_answers_with_a_translation_passes(tmp_pat
     assert "json_schema output works" in checks["model fake-model"].message
 
 
+async def test_a_model_no_role_uses_still_gets_its_json_check(tmp_path):
+    """Only a model that plain translators alone use skips the JSON check; one no role uses
+    (a bench baseline's, say) is checked as before."""
+    backend = FakeBackend(name="local", models=("fake-model", "mt", "spare"))
+    path = _config(tmp_path, "http://unused/v1")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["models"]["spare"] = {"backend": "local", "context_window": 4096}
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    report = await run_doctor(
+        path, probe_context=False, backends_factory=lambda cfg: {"local": backend}
+    )
+    checks = _by_name(report)
+    assert "json_schema output works" in checks["model spare"].message
+    assert "JSON output not checked" in checks["model mt"].message
+
+
 async def test_an_explanation_with_the_translation_is_the_wrong_shape(tmp_path):
     backend = FakeBackend(name="local", models=("fake-model", "mt"))
     backend.script(

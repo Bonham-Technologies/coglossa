@@ -242,13 +242,14 @@ async def _backend(
         for _, role in cfg.roles.configured()
         if not (isinstance(role, TranslatorConfig) and role.plain)
     }
+    plain_models = {t.model for t in plain}
     working: set[str] = set()
     for key, model in cfg.models.items():
         if model.backend == name:
             check = await _aguard(
                 f"model {key}",
                 lambda k=key, m=model: _model(
-                    k, m, backend, served, probe, plain_only=k not in json_models
+                    k, m, backend, served, probe, plain_only=k in plain_models - json_models
                 ),
             )
             checks.append(check)
