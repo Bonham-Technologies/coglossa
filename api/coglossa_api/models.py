@@ -181,6 +181,12 @@ class UseCandidate(BaseModel):
     base: BaseText = None
 
 
+class UseEverywhere(BaseModel):
+    """CGL-113: `base` is the passage text the reviewer chose, as for an edit."""
+
+    base: BaseText = None
+
+
 class FlagUpdate(BaseModel):
     status: Literal["accepted", "dismissed", "open"]  # "resolved" is set only by the sweep
     reason: Reason = None  # required to dismiss

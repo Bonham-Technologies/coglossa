@@ -6,7 +6,7 @@ from typing import Annotated
 
 from coglossa import review
 from coglossa.schema import FlagCode, FlagStatus
-from coglossa.schema.views import GuideView, SpanDetail, SpanPage
+from coglossa.schema.views import GuideView, SpanDetail, SpanPage, UsedEverywhere
 from coglossa.store.review import SpanFilter
 from fastapi import APIRouter, Query
 
@@ -19,6 +19,7 @@ from coglossa_api.models import (
     FlagUpdate,
     GuideAddition,
     UseCandidate,
+    UseEverywhere,
 )
 
 router = APIRouter(tags=["review"])
@@ -82,6 +83,16 @@ async def use_candidate(
     return await review.use_candidate(
         ctx.db, run_id, span_id, body.translator, base=body.base, user=user
     )
+
+
+@router.post("/runs/{run_id}/spans/{span_id}/use-everywhere", responses=_STALE)
+async def use_everywhere(
+    run_id: uuid.UUID, span_id: uuid.UUID, body: UseEverywhere, ctx: Ctx, user: User
+) -> UsedEverywhere:
+    """CGL-113 "Use this version everywhere": every passage of the set with the same original and
+    a different translation takes this passage's translation, as a reviewer's edit, and the
+    flags saying the original is translated differently elsewhere clear."""
+    return await review.use_everywhere(ctx.db, run_id, span_id, base=body.base, user=user)
 
 
 @router.post("/runs/{run_id}/spans/{span_id}/accept")

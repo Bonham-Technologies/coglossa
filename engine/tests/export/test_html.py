@@ -1,6 +1,7 @@
 import re
 
 from coglossa.export.html import render_html
+from coglossa.export.rows import FLAG_TITLES
 from coglossa.schema import Flag, FlagCode, KeepReason
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
@@ -28,7 +29,7 @@ def test_html_escapes_text_and_marks_direction(report):
 
 def test_html_lists_open_flags_scores_and_notices(report):
     page = render_html(report)
-    assert "<b>low_meaning</b>: Meaning score 55 is below 70." in page
+    assert "<b>The meaning may have shifted</b>: Meaning score 55 is below 70." in page
     assert "style_drift" not in page  # dismissed
     rows = re.findall(r'<tr id="p(\d)"( class="flagged")?>', page)
     assert rows == [("1", ""), ("2", ' class="flagged"'), ("3", "")]
@@ -64,8 +65,8 @@ def test_html_lists_a_passage_left_untranslated():
     )
     page = render_html(report)
     assert (
-        "<b>untranslated</b>: This passage may not have been translated: the translation is the "
-        "same as the original." in page
+        "<b>This passage may not have been translated</b>: This passage may not have been "
+        "translated: the translation is the same as the original." in page
     )
     assert '<tr id="p2" class="flagged">' in page
 
@@ -86,8 +87,8 @@ def test_html_lists_a_placeholder_that_was_dropped():
     )
     page = render_html(report)
     assert (
-        "<b>literal_mismatch</b>: A placeholder is missing: the original has {name}; the "
-        "translation doesn&#x27;t." in page
+        "<b>A link, email or placeholder was changed</b>: A placeholder is missing: the original "
+        "has {name}; the translation doesn&#x27;t." in page
     )
     assert '<tr id="p2" class="flagged">' in page
 
@@ -108,3 +109,22 @@ def test_html_keeps_the_indentation_of_text_left_as_written():
     assert "td.kept { white-space: pre-wrap; }" in page
     assert '<td dir="auto" lang="en" class="kept">for x in y:<br>    print(x)</td>' in page
     assert '<td dir="auto" lang="en">The end.</td>' in page
+
+
+def test_html_names_every_flag_in_plain_words_never_by_its_code():
+    """CGL-113: the download shows a flag's plain title, as the passage panel does."""
+    assert set(FLAG_TITLES) == set(FlagCode)
+    flag = Flag(
+        code=FlagCode.INCONSISTENT_REPEAT,
+        explanation="The same original is translated differently elsewhere: “End” (passage 3).",
+    )
+    report = make_report(
+        spans=[
+            make_span("p1", "s1", "s1", "Chapter One"),
+            make_span("p2", "s2", "s3", "The cat sleeps.", flags=[flag]),
+            make_span("p3", "s4", "s4", "The end."),
+        ]
+    )
+    page = render_html(report)
+    assert "<b>Translated differently elsewhere</b>: The same original" in page
+    assert "inconsistent_repeat" not in page

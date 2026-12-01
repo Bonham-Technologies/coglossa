@@ -73,6 +73,7 @@ class FlagCode(StrEnum):
     FORMATTING_LOST = "formatting_lost"  # inline formatting did not come back (CGL-108)
     LITERAL_MISMATCH = "literal_mismatch"  # an address or placeholder changed (CGL-111)
     EMPTY_CUES = "empty_cues"  # a document notice: subtitle cues left empty (CGL-136)
+    INCONSISTENT_REPEAT = "inconsistent_repeat"  # one original, two translations (CGL-113)
 
 
 class FlagStatus(StrEnum):

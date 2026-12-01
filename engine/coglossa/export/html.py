@@ -5,7 +5,7 @@ has dir="auto" so right-to-left scripts display correctly (spec §8)."""
 
 from html import escape
 
-from coglossa.export.rows import export_rows, source_name
+from coglossa.export.rows import FLAG_TITLES, export_rows, source_name
 from coglossa.schema import Report
 
 _STYLE = """
@@ -68,7 +68,7 @@ def render_html(report: Report) -> str:
     for row in rows:
         flagged = ' class="flagged"' if row.open_flags else ""
         items = "".join(
-            f"<li><b>{escape(f.code.value)}</b>: {escape(f.explanation)}</li>"
+            f"<li><b>{escape(FLAG_TITLES[f.code])}</b>: {escape(f.explanation)}</li>"
             for f in row.open_flags
         )
         flags = f"<ul>{items}</ul>" if items else ""

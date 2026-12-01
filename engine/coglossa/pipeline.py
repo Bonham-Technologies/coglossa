@@ -45,6 +45,7 @@ from coglossa.stages.chunk import ChunkOutcome, process_chunk
 from coglossa.stages.context import StageContext
 from coglossa.stages.guide import guide_was_built, run_guide
 from coglossa.stages.profile import run_profile
+from coglossa.stages.repeats import flag_repeats
 from coglossa.stages.sweep import resolve_proposals, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs
 
@@ -168,6 +169,8 @@ async def run_document(
         say(f"sweep: {len(swept.changes)} passage(s) revised")
     else:
         say(f"sweep: off for the {profile.pipeline_profile.value} profile")
+    # CGL-113: after the sweep, and whether or not it ran
+    spans = flag_repeats(spans, segments)
     report = _assemble(
         doc,
         segments,

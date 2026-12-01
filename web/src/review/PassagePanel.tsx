@@ -10,6 +10,7 @@ import { byTranslator } from "./byTranslator";
 import { keptLabel } from "./labels";
 import { useRunLanguages } from "./languages";
 import { MoreDetails } from "./MoreDetails";
+import { UseEverywhere } from "./UseEverywhere";
 
 export const CHANGED = "Changed and marked as checked.";
 export const CHANGED_STILL_OPEN = "Changed. The passage is still marked to check.";
@@ -353,6 +354,9 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
                   <p className="muted" dir="auto">
                     {note}
                   </p>
+                ) : null}
+                {flag.code === "inconsistent_repeat" ? (
+                  <UseEverywhere runId={runId} detail={d} busy={busy} onUsed={setStatus} />
                 ) : null}
               </div>
             );

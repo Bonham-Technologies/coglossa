@@ -919,3 +919,94 @@ it("closes", async () => {
   await user.click(await screen.findByRole("button", { name: "Close the passage" }));
   expect(onClose).toHaveBeenCalled();
 });
+
+describe("a passage translated differently elsewhere (CGL-113)", () => {
+  const repeated: SpanDetail = {
+    ...spanDetail,
+    flags: [
+      {
+        id: 31,
+        code: "inconsistent_repeat",
+        status: "open",
+        explanation:
+          "The same original is translated differently elsewhere: “The cat is asleep. It rains.” " +
+          "(passage 9 of notes.docx).",
+        evidence: {
+          source: "Le chat dort. Il pleut.",
+          others: [
+            {
+              text: "The cat is asleep. It rains.",
+              count: 1,
+              places: [{ number: 9, span_id: "s-9", run_id: "r-2", file: "notes.docx" }],
+            },
+          ],
+        },
+        dismiss_reason: null,
+      },
+    ],
+  };
+  const used: SpanDetail = { ...repeated, flags: [] };
+
+  it("names the flag in plain words, with the other version and where it is", async () => {
+    server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(repeated)));
+    renderPanel();
+    const why = await screen.findByRole("region", { name: "Why it's flagged" });
+    expect(why).toHaveTextContent("Translated differently elsewhere");
+    expect(why).toHaveTextContent("“The cat is asleep. It rains.” (passage 9 of notes.docx)");
+    expect(why).not.toHaveTextContent("inconsistent_repeat");
+    expect(within(why).getByRole("button", { name: "Use this version everywhere" })).toBeEnabled();
+  });
+
+  it("uses this version everywhere, says how many passages changed and clears the flag", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(repeated)),
+      http.post("*/api/runs/r-1/spans/s-2/use-everywhere", async ({ request }) => {
+        sent.push(await request.json());
+        server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(used)));
+        return HttpResponse.json({ span: used, changed: 3, files: 2 });
+      }),
+    );
+    const { user, queryClient } = renderPanel();
+    const other = ["runs", "r-2", "spans", "s-9"];
+    queryClient.setQueryData(other, { ...spanDetail, id: "s-9" });
+    await user.click(await screen.findByRole("button", { name: "Use this version everywhere" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Used this version in 3 other passages in 2 files.",
+    );
+    expect(sent).toEqual([{ base: spanDetail.text }]);
+    expect(screen.queryByRole("region", { name: "Why it's flagged" })).not.toBeInTheDocument();
+    expect(screen.getByText("Nothing to check here.")).toBeInTheDocument();
+    // the other file's passage is fetched again when next shown
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(true);
+    expect(accepted).toEqual([]); // the passage's other flags are left to the reviewer
+  });
+
+  it("says so when every passage already reads this way, and shows a refusal", async () => {
+    let answer = HttpResponse.json({ span: repeated, changed: 0, files: 0 });
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(repeated)),
+      http.post("*/api/runs/r-1/spans/s-2/use-everywhere", () => answer),
+    );
+    const { user } = renderPanel();
+    const button = await screen.findByRole("button", { name: "Use this version everywhere" });
+    await user.click(button);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Every passage with the same original already reads this way.",
+    );
+    answer = HttpResponse.json(
+      { detail: "run r-1 is running its consistency sweep; try again when it finishes" },
+      { status: 409 },
+    );
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("try again when it finishes");
+  });
+
+  it("offers the button only on this flag", async () => {
+    renderPanel();
+    await screen.findByRole("region", { name: "Why it's flagged" });
+    expect(
+      screen.queryByRole("button", { name: "Use this version everywhere" }),
+    ).not.toBeInTheDocument();
+  });
+});
