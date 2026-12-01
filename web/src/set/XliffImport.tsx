@@ -13,7 +13,9 @@ export function xliffSummary(result: XliffImport): string {
   const saved =
     result.changed > 0
       ? `Saved your changes to ${plural(result.changed, "passage")}.`
-      : "Nothing to save: the file has no changes.";
+      : result.refused.length > 0
+        ? "None of your changes were saved."
+        : "Nothing to save: the file has no changes.";
   const same =
     result.unchanged > 0 && result.changed > 0
       ? ` ${plural(result.unchanged, "passage")} stayed as they were.`

@@ -52,9 +52,21 @@ def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+_NAME_CHARS = 20  # a unit id from an uploaded file is echoed in a message: cut a long one short
+
+
+def _name(span_id: str) -> str:
+    if span_id.startswith("p") and span_id[1:].isdigit():
+        span_id = span_id[1:]
+    if not span_id.strip():
+        return "(unnamed)"
+    return span_id if len(span_id) <= _NAME_CHARS else span_id[: _NAME_CHARS - 1] + "…"
+
+
 def passages(ids: list[str]) -> str:
-    """ "passage 2", "passages 2 and 3", "passages 1, 2, 3, 4, 5 and 7 more" """
-    names = [i[1:] if i.startswith("p") and i[1:].isdigit() else i for i in ids]
+    """ "passage 2", "passages 2 and 3", "passages 1, 2, 3, 4, 5 and 7 more". The ids come from
+    an uploaded file: each is named once, and a long one is cut short."""
+    names = [_name(i) for i in dict.fromkeys(ids)]
     if len(names) == 1:
         return f"passage {names[0]}"
     shown = names[:5]

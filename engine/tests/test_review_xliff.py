@@ -109,6 +109,19 @@ async def test_a_passage_changed_since_the_download_is_refused_not_overwritten(d
     assert [p["user"] for _, _, p in await _events(db, seeded.run_id)] == ["li", "ana"]
 
 
+async def test_a_passage_the_file_left_alone_keeps_a_change_made_since_the_download(db):
+    # someone edits p1 in Coglossa after the download; the translator only touches p2
+    seeded = await seed_run(db)
+    p1, p2, _ = seeded.span_ids
+    data = await _download(db, seeded.run_id)
+    await review.edit_span(db, seeded.run_id, p1, "Chapter 1", user="li")
+    edited = _edit(data, p2="The cat naps. It rains.")
+    result = await review.import_xliff(db, seeded.run_id, read_xliff(edited), user="ana")
+    assert (result.changed, result.unchanged, result.refused) == (1, 2, [])
+    assert (await review.span_detail(db, seeded.run_id, p1)).text == "Chapter 1"
+    assert (await review.span_detail(db, seeded.run_id, p2)).text == "The cat naps. It rains."
+
+
 async def test_a_file_from_another_run_is_refused_in_plain_words(db):
     seeded = await seed_run(db)
     other = await seed_run(db, project="other")

@@ -607,8 +607,10 @@ async def import_xliff(
             number, span_id = rows[unit.span_id]
             current = current_texts[span_id]
             text = clean_text(unit.text) if unit.text is not None else ""
-            if not text.strip() or text == clean_text(current):
-                unchanged += 1  # as exported (less what XML can't hold), or not translated
+            if not text.strip() or text == clean_text(current) or text_digest(text) == unit.base:
+                # as it is now or as exported (less what XML can't hold), or not translated: a
+                # unit the file left alone keeps an edit made in Coglossa since the download
+                unchanged += 1
                 continue
             try:
                 _refuse_if_changed(text_digest(current) != unit.base, current, text)

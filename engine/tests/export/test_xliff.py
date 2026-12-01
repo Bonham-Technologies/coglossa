@@ -250,3 +250,9 @@ def test_passages_are_named_as_people_number_them():
     assert passages(["p2"]) == "passage 2"
     assert passages(["p2", "x"]) == "passages 2 and x"
     assert passages([f"p{n}" for n in range(1, 9)]) == "passages 1, 2, 3, 4, 5 and 3 more"
+
+
+def test_passages_from_an_uploaded_file_are_named_once_and_cut_short():
+    assert passages(["p2", "p2", "p2"]) == "passage 2"
+    assert passages(["q" * 5000]) == "passage " + "q" * 19 + "…"
+    assert passages([""]) == "passage (unnamed)"

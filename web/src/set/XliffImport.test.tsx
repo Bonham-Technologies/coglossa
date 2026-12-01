@@ -96,4 +96,14 @@ it("summarises a file with no changes", () => {
   expect(xliffSummary({ changed: 1, unchanged: 0, refused: [] })).toBe(
     "Saved your changes to 1 passage.",
   );
+  const refused = {
+    span_id: "s-1",
+    number: 1,
+    code: "passage_changed" as const,
+    text: "Chapter I",
+    current_text: "Chapter 1",
+  };
+  expect(xliffSummary({ changed: 0, unchanged: 2, refused: [refused] })).toBe(
+    "None of your changes were saved.",
+  );
 });
