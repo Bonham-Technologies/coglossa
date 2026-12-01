@@ -72,6 +72,7 @@ class FlagCode(StrEnum):
     UNREAD_CONTENT = "unread_content"  # a document notice: parts of the file left out (CGL-87)
     FORMATTING_LOST = "formatting_lost"  # inline formatting did not come back (CGL-108)
     LITERAL_MISMATCH = "literal_mismatch"  # an address or placeholder changed (CGL-111)
+    EMPTY_CUES = "empty_cues"  # a document notice: subtitle cues left empty (CGL-136)
 
 
 class FlagStatus(StrEnum):

@@ -240,6 +240,7 @@ The panel opens on the right, about 380 px wide. Between 1024 and 1280 px it ove
    | `unscored` | Couldn't be checked |
    | `engine_error` | Some checking didn't finish |
    | `formatting_lost` | Formatting couldn't be kept |
+   | `empty_cues` | Some subtitles came back empty |
 
    A code missing from this table shows its explanation with the title "Worth a look". That way a new engine code never breaks the panel.
 

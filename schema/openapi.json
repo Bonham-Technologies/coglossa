@@ -1082,7 +1082,8 @@
           "untranslated",
           "unread_content",
           "formatting_lost",
-          "literal_mismatch"
+          "literal_mismatch",
+          "empty_cues"
         ],
         "title": "FlagCode",
         "type": "string"
