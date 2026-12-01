@@ -224,6 +224,15 @@ class SpanDetail(ReviewSpan):
     revisions: list[RevisionEntry]  # oldest first; the first is the reconciled text
 
 
+class UsedEverywhere(BaseModel):
+    """CGL-113 "Use this version everywhere": the passage, and how many passages of its set that
+    had the same original took its translation."""
+
+    span: SpanDetail
+    changed: int  # passages given this passage's translation
+    files: int  # the files they are in
+
+
 class ReviewAction(StrEnum):
     """`review_event.action` values (spec §6.5)."""
 

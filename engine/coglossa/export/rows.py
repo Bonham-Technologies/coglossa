@@ -9,6 +9,7 @@ from coglossa.schema import (
     Block,
     BlockKind,
     Flag,
+    FlagCode,
     FlagStatus,
     InlineMark,
     Report,
@@ -23,6 +24,28 @@ _RTL_LANGUAGES = frozenset(
     {"ar", "arc", "ckb", "dv", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi"}
 )
 _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"})
+
+
+# The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
+# downloads never show an engine code to the people who read them.
+FLAG_TITLES: dict[FlagCode, str] = {
+    FlagCode.POSSIBLE_OMISSION: "Something may be missing",
+    FlagCode.LOW_MEANING: "The meaning may have shifted",
+    FlagCode.STYLE_DRIFT: "The style doesn't match the rest",
+    FlagCode.TERMINOLOGY_VIOLATION: "Doesn't follow your translation guide",
+    FlagCode.NUMBER_MISMATCH: "A number doesn't match the original",
+    FlagCode.UNTRANSLATED: "This passage may not have been translated",
+    FlagCode.LITERAL_MISMATCH: "A link, email or placeholder was changed",
+    FlagCode.INCONSISTENT_REPEAT: "Translated differently elsewhere",
+    FlagCode.AGENT_DISAGREEMENT: "The translators disagreed",
+    FlagCode.CULTURAL_OR_WORDPLAY: "Wordplay or a cultural reference",
+    FlagCode.LOW_RELIABILITY_LANGUAGE: "Less-practised language: check carefully",
+    FlagCode.UNSCORED: "Couldn't be checked",
+    FlagCode.ENGINE_ERROR: "Some checking didn't finish",
+    FlagCode.UNREAD_CONTENT: "Not everything was translated",
+    FlagCode.FORMATTING_LOST: "Formatting couldn't be kept",
+    FlagCode.EMPTY_CUES: "Some subtitles came back empty",
+}
 
 
 @dataclass(frozen=True)

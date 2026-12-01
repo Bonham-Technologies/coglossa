@@ -10,7 +10,14 @@ import { client, passageChangedTo, unwrap } from "./client";
 import { guideChanged, guideSaved } from "./guide";
 import { isDocumentsKey, projectKeys } from "./projects";
 import { runKeys } from "./runs";
-import type { Entity, GlossaryEntry, ReviewSpan, SpanDetail, SpanPage } from "./types";
+import type {
+  Entity,
+  GlossaryEntry,
+  ReviewSpan,
+  SpanDetail,
+  SpanPage,
+  UsedEverywhere,
+} from "./types";
 
 export function useSpanDetail(runId: string, spanId: string) {
   return useQuery({
@@ -105,6 +112,31 @@ export function useChooseCandidate(runId: string) {
         }),
       ),
     onSuccess,
+    onError,
+  });
+}
+
+/** CGL-113 "Use this version everywhere": passages of other files in the set may change too, so
+ * every loaded passage is fetched again, not only this run's. */
+export function useUseEverywhere(runId: string) {
+  const queryClient = useQueryClient();
+  const onSuccess = useSpanChanged(runId);
+  const onError = useSpanStale(runId);
+  return useMutation({
+    mutationFn: ({ spanId, base }: { spanId: string; base: string }) =>
+      unwrap(
+        client.POST("/api/runs/{run_id}/spans/{span_id}/use-everywhere", {
+          ...spanPath(runId, spanId),
+          body: { base },
+        }),
+      ),
+    onSuccess: (result: UsedEverywhere) => {
+      onSuccess(result.span);
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === "runs" && queryKey[1] !== runId && queryKey[2] === "spans",
+      });
+    },
     onError,
   });
 }

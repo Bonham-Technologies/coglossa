@@ -234,6 +234,7 @@ The panel opens on the right, about 380 px wide. Between 1024 and 1280 px it ove
    | `number_mismatch` | A number doesn't match the original |
    | `untranslated` | This passage may not have been translated |
    | `literal_mismatch` | A link, email or placeholder was changed |
+   | `inconsistent_repeat` | Translated differently elsewhere (with **Use this version everywhere**, CGL-113) |
    | `agent_disagreement` | The translators disagreed |
    | `cultural_or_wordplay` | Wordplay or a cultural reference |
    | `low_reliability_language` | Less-practised language: check carefully |
