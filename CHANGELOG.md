@@ -5,6 +5,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## Unreleased
 
+- Scorer image: the build tool that turns the scorer's own source into a package (hatchling and what it needs) is now installed from `scorer/uv.lock` too and checked against the hashes recorded there, so every Python package that goes into or builds the CPU and CUDA images and the hosted scorer is checked; nothing in the image is built from source with an unchecked tool, the hosted preview's uv and the hosted API image's dependencies are hash-checked as well (that image still builds the engine and API projects themselves with an unchecked build tool), and `deploy/tests/check_scorer_lock.py` now also rejects other uv commands (`uv add`, `uv run --with`, `uv tool install`, `uvx`), a command hidden in `sh -c "..."`, a requirements file installed beside the project, pip installing anything but the hashed uv pin, and any other install step or unreadable setting on the hosted scorer image (CGL-130).
+
 ## 0.1.0 — 2026-11-27
 
 - Reviewer notes in the side-by-side Word file now carry only the plain explanation of each flag, without an engine code in front such as "number_mismatch:"; the JSON download keeps the codes (CGL-120).
