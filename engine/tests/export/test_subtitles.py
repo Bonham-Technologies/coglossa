@@ -319,6 +319,26 @@ def test_split_marked_cuts_at_spaces_or_anywhere_without_them():
     assert split_marked("Oui", [], [1, 1, 1]) == [("Oui", []), ("", []), ("", [])]
 
 
+def test_formatting_in_a_later_cue_of_a_shared_sentence_stays_on_its_words():
+    """CGL-136: a passage shared over two cues keeps the italics of its second share on the
+    same words, not moved back by where that share starts."""
+    translation = "I went to the market last night."
+    italic = make_span("p1", "s1", "s2", translation).model_copy(
+        update={
+            "formatting": SpanFormatting(
+                text=translation, marks=[InlineMark(start=26, end=31, kind=MarkKind.ITALIC)]
+            )
+        }
+    )
+    assert split_marked(translation, italic.formatting.marks, [12, 20])[1] == (
+        "market last night.",
+        [InlineMark(start=12, end=17, kind=MarkKind.ITALIC)],
+    )
+    report = _cues_report("srt", TWO_CUES, [italic])
+    got = translated_subtitles(report, TWO_CUES.encode(), "srt").decode()
+    assert got.endswith("\nmarket last <i>night</i>.\n")
+
+
 def test_cue_texts_leave_out_blocks_nothing_was_translated_into():
     report = _cues_report("srt", TWO_CUES, [make_span("p1", "s1", "s2", "")])
     assert cue_texts(report) == {}

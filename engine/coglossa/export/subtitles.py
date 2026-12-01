@@ -98,7 +98,9 @@ def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int])
         cuts.append((start, at))
         start = min(at + 1, len(text))
     cuts.append((start, len(text)))
-    return [strip_marked(text[a:b], shift_marks(clip_marks(marks, a, b), -a)) for a, b in cuts]
+    # clip_marks already counts each part's marks from its start (CGL-136: they were shifted
+    # twice, so the formatting of every part after the first slipped or was lost)
+    return [strip_marked(text[a:b], clip_marks(marks, a, b)) for a, b in cuts]
 
 
 def cue_texts(report: Report) -> dict[str, Marked]:
