@@ -15,6 +15,7 @@ export const FLAG_CODES: FlagCode[] = [
   "unscored",
   "unread_content",
   "formatting_lost",
+  "empty_cues",
 ];
 
 export function score(text: string | null): number | null {
