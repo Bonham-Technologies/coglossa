@@ -22,8 +22,18 @@ from collections.abc import Sequence
 
 from coglossa.export.office import ExportError, blocks_in_order, mismatch
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.subtitles import A_FILE, VTT, Cue, read_cues
-from coglossa.schema import Block, InlineMark, MarkKind, Report, Segment, kept_formatting
+from coglossa.ingest.subtitles import A_FILE, SRT, VTT, Cue, read_cues
+from coglossa.schema import (
+    Block,
+    Flag,
+    FlagCode,
+    InlineMark,
+    MarkKind,
+    Report,
+    Segment,
+    Span,
+    kept_formatting,
+)
 from coglossa.segment.markup import (
     MarkKey,
     char_keys,
@@ -88,34 +98,50 @@ def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int])
         cuts.append((start, at))
         start = min(at + 1, len(text))
     cuts.append((start, len(text)))
-    return [strip_marked(text[a:b], shift_marks(clip_marks(marks, a, b), -a)) for a, b in cuts]
+    # clip_marks already counts each part's marks from its start (CGL-136: they were shifted
+    # twice, so the formatting of every part after the first slipped or was lost)
+    return [strip_marked(text[a:b], clip_marks(marks, a, b)) for a, b in cuts]
 
 
 def cue_texts(report: Report) -> dict[str, Marked]:
     """The translation of each block with a translated passage over any of its text."""
-    by_block = {b.id: b for b in report.blocks}
-    position = {s.id: k for k, s in enumerate(report.segments)}
-    # each block's parts: (its first and last segment the part translates, text, marks)
-    parts: dict[str, list[tuple[Segment, Segment, str, list[InlineMark]]]] = {}
-    for span in report.spans:
-        if not span.text.strip():
-            continue
-        formatting = kept_formatting(span)
-        marks = formatting.marks if formatting is not None else []
-        covered = report.segments[position[span.start] : position[span.end] + 1]
+    return _cue_texts(report.blocks, report.segments, report.spans)
+
+
+def _cue_texts(
+    blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
+) -> dict[str, Marked]:
+    by_block = {b.id: b for b in blocks}
+    position = {s.id: k for k, s in enumerate(segments)}
+    # each block's parts: (its first and last segment the part translates, text, marks, and
+    # whether the text is a translation rather than the source text kept in its place)
+    parts: dict[str, list[tuple[Segment, Segment, str, list[InlineMark], bool]]] = {}
+    for span in spans:
+        covered = segments[position[span.start] : position[span.end] + 1]
         groups = [list(g) for _, g in itertools.groupby(covered, key=lambda s: s.block_id)]
-        if len(groups) == 1:
-            shares = [strip_marked(span.text, marks)]
+        translated = bool(clean_text(span.text).strip())
+        if not translated:
+            # CGL-136: a passage translated to nothing keeps its source text, formatting and all
+            shares = [_source(by_block[g[0].block_id], g[0].start, g[-1].end) for g in groups]
         else:
-            shares = split_marked(span.text, marks, [sum(len(s.text) for s in g) for g in groups])
+            formatting = kept_formatting(span)
+            marks = formatting.marks if formatting is not None else []
+            if len(groups) == 1:
+                shares = [strip_marked(span.text, marks)]
+            else:
+                weights = [sum(len(s.text) for s in g) for g in groups]
+                shares = split_marked(span.text, marks, weights)
         for group, (text, own) in zip(groups, shares, strict=True):
-            parts.setdefault(group[0].block_id, []).append((group[0], group[-1], text, own))
+            part = (group[0], group[-1], text, own, translated)
+            parts.setdefault(group[0].block_id, []).append(part)
     out: dict[str, Marked] = {}
     for block_id, own_parts in parts.items():
+        if not any(p[4] for p in own_parts):
+            continue  # nothing of it was translated: it keeps its text as written
         source = by_block[block_id].text
         text, marks = "", []
         after = 0  # where the source text the last part translates ends
-        for first, last, part, part_marks in own_parts:
+        for first, last, part, part_marks, _ in own_parts:
             if part:
                 if text:
                     text += "\n" if "\n" in source[after : first.start] else " "
@@ -126,15 +152,23 @@ def cue_texts(report: Report) -> dict[str, Marked]:
     return out
 
 
+def _source(block: Block, start: int, end: int) -> Marked:
+    """The block's own text from `start` to `end`, trimmed, with its formatting."""
+    return strip_marked(block.text[start:end], clip_marks(block.provenance.marks, start, end))
+
+
 def _tidy(text: str, marks: list[InlineMark]) -> Marked:
     """One cue's text as a subtitle file can hold it: no blank lines, which would end the cue,
     no "-->", which would start one ("->" in its place), and no spaces at the ends of its
-    lines. A carriage return is a line break: a file reader takes it for one."""
+    lines. A carriage return is a line break: a file reader takes it for one. Characters no
+    file can hold are removed with their place in the formatting, so it stays on its words
+    (CGL-136); a vertical tab or form feed is a line break."""
     keys = char_keys(len(text), marks)
+    cleaned = [(d, k) for c, k in zip(text, keys, strict=True) for d in clean_text(c)]
     chars: list[tuple[str, frozenset[MarkKey]]] = []
-    for i, (c, k) in enumerate(zip(text, keys, strict=True)):
+    for i, (c, k) in enumerate(cleaned):
         if c == "\r":
-            if text.startswith("\n", i + 1):
+            if i + 1 < len(cleaned) and cleaned[i + 1][0] == "\n":
                 continue
             c = "\n"
         if c == ">":
@@ -209,6 +243,36 @@ def render(text: str, marks: list[InlineMark], cue: Cue, fmt: str) -> str:
     return "".join(out).replace("\n", cue.newline)
 
 
+def empty_cue_notices(
+    fmt: str, blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
+) -> list[Flag]:
+    """A document notice naming the cues with text that the subtitle download leaves empty
+    (CGL-136): a sentence shared by several cues whose translation was too short for all of
+    them. None for a run of another format, or when every cue has text."""
+    if fmt not in (SRT, VTT):
+        return []
+    texts = _cue_texts(blocks, segments, spans)
+    empty = [
+        str(b.provenance.locator)
+        for b in sorted(blocks, key=lambda b: b.provenance.index)
+        if b.id in texts and not _tidy(*texts[b.id])[0]
+    ]
+    if not empty:
+        return []
+    named = empty[0] if len(empty) == 1 else ", ".join(empty[:-1]) + " and " + empty[-1]
+    has, which = ("has", "it shares") if len(empty) == 1 else ("have", "each shares")
+    return [
+        Flag(
+            code=FlagCode.EMPTY_CUES,
+            explanation=(
+                f"In the downloaded subtitle file, {named} {has} no text: {which} a sentence "
+                "with the cues next to it, and the translation was too short to share out "
+                "between them."
+            ),
+        )
+    ]
+
+
 def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
     """The SRT (`fmt` "srt") or WebVTT ("vtt") file the run translated, with the translation
     of each cue in place of its text."""
@@ -233,7 +297,7 @@ def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
         got = texts.get(block.id)
         if got is None:
             continue  # nothing of it was translated: it keeps its text
-        text, marks = _tidy(clean_text(got[0]), got[1])
+        text, marks = _tidy(*got)
         # tidied again: a break at one of two spaces in a row would leave a space at a line's
         # end, and breaks at both a blank line, which would end the cue
         text, marks = _tidy(_rebreak(text, block.text, cue.literals), marks)

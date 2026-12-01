@@ -4,12 +4,13 @@ import json
 
 import docx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import OperationalError
 
 from coglossa import catalog, review, service
 from coglossa.config import config_hash
 from coglossa.export.docx import clean_docx
+from coglossa.export.subtitles import translated_subtitles
 from coglossa.ingest.base import UNREAD_PREFIX
 from coglossa.llm.types import OutputTruncatedError
 from coglossa.problems import GUIDE_CHANGED_AGAIN
@@ -1628,6 +1629,46 @@ async def test_what_a_file_could_not_hold_is_said_on_every_run_of_it(services, t
         assert detail.problems == []
         unread = [n for n in detail.notices if n.code is FlagCode.UNREAD_CONTENT]
         assert [n.explanation for n in unread] == [notice]
+
+
+async def test_a_subtitle_cue_the_download_leaves_empty_is_named_on_the_run(services, tmp_path):
+    """CGL-136: a sentence shared by two cues whose translation is too short for both leaves the
+    second cue empty in the download; the run and its report say which cue, as document
+    notices, and a translation that fills every cue says nothing."""
+    from coglossa.store.models import SpanRow
+
+    text = (
+        "1\n00:00:01,000 --> 00:00:02,000\nJe suis allé\n\n"
+        "2\n00:00:02,000 --> 00:00:04,000\nau marché hier soir.\n"
+    )
+    run_id = await submit(services, tmp_path, text, name="film.srt")
+    await drain(services)
+    assert await _state(services, run_id) is RunState.COMPLETE
+    detail = await catalog.run_detail(services.db, run_id)
+    assert all(n.code is not FlagCode.EMPTY_CUES for n in detail.notices)
+    # one passage over both cues, as a model that joins the sentence writes it
+    async with services.db.session() as s, s.begin():
+        rows = list(
+            await s.scalars(
+                select(SpanRow).where(SpanRow.run_id == run_id).order_by(SpanRow.ordinal)
+            )
+        )
+        assert [(r.seg_start, r.seg_end) for r in rows] == [("s1", "s1"), ("s2", "s2")]
+        await s.execute(delete(SpanRow).where(SpanRow.id == rows[1].id))
+        await s.execute(update(SpanRow).where(SpanRow.id == rows[0].id).values(seg_end="s2"))
+    await review.edit_span(services.db, run_id, rows[0].id, "Oui")
+    notice = (
+        "In the downloaded subtitle file, cue 2 at 00:00:02,000 has no text: it shares a "
+        "sentence with the cues next to it, and the translation was too short to share out "
+        "between them."
+    )
+    report = await service.build_report(services.db, run_id)
+    assert translated_subtitles(report, text.encode(), "srt").decode().endswith("00:00:04,000\n\n")
+    empty = [n for n in report.notices if n.code is FlagCode.EMPTY_CUES]
+    assert [n.explanation for n in empty] == [notice]
+    detail = await catalog.run_detail(services.db, run_id)
+    empty = [n for n in detail.notices if n.code is FlagCode.EMPTY_CUES]
+    assert [n.explanation for n in empty] == [notice]
 
 
 async def test_a_recheck_clears_a_terminology_flag_an_accepted_form_now_upholds(services, tmp_path):
