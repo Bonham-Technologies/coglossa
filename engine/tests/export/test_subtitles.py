@@ -7,12 +7,25 @@ from datetime import UTC, datetime
 import pytest
 
 from coglossa.export.office import ExportError
-from coglossa.export.subtitles import cue_texts, split_marked, translated_subtitles
+from coglossa.export.subtitles import (
+    cue_texts,
+    empty_cue_notices,
+    split_marked,
+    translated_subtitles,
+)
 from coglossa.ingest import registry
 from coglossa.ingest.base import make_blocks
 from coglossa.ingest.subtitles import read_cues
 from coglossa.pipeline import RunOptions, run_document
-from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
+from coglossa.schema import (
+    BlockKind,
+    FlagCode,
+    InlineMark,
+    MarkKind,
+    Report,
+    Segment,
+    SpanFormatting,
+)
 from tests.export.conftest import make_span, translated_report
 from tests.ingest.test_subtitles import SRT, VTT
 
@@ -155,6 +168,112 @@ def test_a_short_translation_over_two_cues_leaves_the_second_empty():
     report = _cues_report("srt", TWO_CUES, [make_span("p1", "s1", "s2", "Oui")])
     got = translated_subtitles(report, TWO_CUES.encode(), "srt").decode()
     assert got == ("1\n00:00:01,000 --> 00:00:02,000\nOui\n\n2\n00:00:02,000 --> 00:00:04,000\n\n")
+    # CGL-136: the person is told, in plain words, which cue has no text
+    [notice] = empty_cue_notices(
+        report.document.format, report.blocks, report.segments, report.spans
+    )
+    assert notice.code is FlagCode.EMPTY_CUES
+    assert notice.explanation == (
+        "In the downloaded subtitle file, cue 2 at 00:00:02,000 has no text: it shares a "
+        "sentence with the cues next to it, and the translation was too short to share out "
+        "between them."
+    )
+
+
+def test_every_empty_cue_is_named_and_a_full_download_has_no_notice():
+    three = TWO_CUES + "\n3\n00:00:05,000 --> 00:00:06,000\nIl pleut. Il fait\n\n"
+    three += "4\n00:00:06,000 --> 00:00:07,000\nfroid.\n"
+    report = _cues_report(
+        "srt",
+        three,
+        [make_span("p1", "s1", "s2", "Oui"), make_span("p2", "s3", "s4", "Brr")],
+    )
+    [notice] = empty_cue_notices("srt", report.blocks, report.segments, report.spans)
+    assert notice.explanation.startswith(
+        "In the downloaded subtitle file, cue 2 at 00:00:02,000 and cue 4 at 00:00:06,000 have "
+        "no text: each shares a sentence with the cues next to it,"
+    )
+    full = _cues_report(
+        "srt", TWO_CUES, [make_span("p1", "s1", "s2", "I went to the market last night.")]
+    )
+    assert empty_cue_notices("srt", full.blocks, full.segments, full.spans) == []
+    # nothing translated: the cue keeps its own text, so it is not empty
+    none = _cues_report("srt", TWO_CUES, [make_span("p1", "s1", "s2", "")])
+    assert empty_cue_notices("srt", none.blocks, none.segments, none.spans) == []
+    # only a subtitle download has cues
+    assert empty_cue_notices("txt", report.blocks, report.segments, report.spans) == []
+
+
+def _by_sentence(report: Report) -> Report:
+    """`report` with each block cut into sentences, one segment each, after ". " and "? " or at
+    a line break."""
+    segments: list[Segment] = []
+    for block in report.blocks:
+        start = 0
+        for m in re.finditer(r"(?<=[.?]) |\n|$", block.text):
+            if m.start() > start:
+                n = len(segments) + 1
+                text = block.text[start : m.start()]
+                segments.append(
+                    Segment(id=f"s{n}", block_id=block.id, start=start, end=m.start(), text=text)
+                )
+            start = m.end()
+    return report.model_copy(update={"segments": segments})
+
+
+TWO_SENTENCES = (
+    "1\n00:00:01,000 --> 00:00:03,000\n<i>Bonjour.</i> Ça va ?\n\n"
+    "2\n00:00:03,000 --> 00:00:04,000\nOui.\nMerci.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "cue"),
+    [
+        ("", "How are you?", "<i>Bonjour.</i> How are you?"),
+        ("Hello.", "", "Hello. Ça va ?"),
+        ("", "\x00\x01", "<i>Bonjour.</i> Ça va ?"),  # nothing writable: the cue keeps its text
+    ],
+)
+@pytest.mark.parametrize("fmt", ["srt", "vtt"])
+def test_a_sentence_translated_to_nothing_keeps_its_source_text(first, second, cue, fmt):
+    """CGL-136: a cue of two sentences, one of them translated to nothing, keeps that sentence's
+    original text in its place, with its formatting, and is unchanged outside its text."""
+    text = TWO_SENTENCES if fmt == "srt" else "WEBVTT\n\n" + TWO_SENTENCES.replace(",", ".")
+    spans = [
+        make_span("p1", "s1", "s1", first),
+        make_span("p2", "s2", "s2", second),
+        make_span("p3", "s3", "s3", ""),
+        make_span("p4", "s4", "s4", "Thanks."),
+    ]
+    report = _by_sentence(_cues_report(fmt, text, spans))
+    assert [s.text for s in report.segments] == ["Bonjour.", "Ça va ?", "Oui.", "Merci."]
+    got = translated_subtitles(report, text.encode(), fmt).decode()
+    _outside(text, got, report)
+    cues = got.split("\n\n")[-2:]
+    assert cues[0].split("\n")[2:] == [cue]
+    assert cues[1].split("\n")[2:] == ["Oui.", "Thanks.", ""]  # the line break kept between them
+    assert empty_cue_notices(fmt, report.blocks, report.segments, report.spans) == []
+
+
+@pytest.mark.parametrize("fmt", ["srt", "vtt"])
+def test_formatting_stays_on_its_words_when_control_characters_are_removed(fmt):
+    """CGL-136: a control character the file cannot hold is removed with its place in the
+    formatting, so the italics after it stay on the same word."""
+    text = "1\n00:00:01,000 --> 00:00:04,000\nLe <i>chat</i> dort.\n"
+    if fmt == "vtt":
+        text = "WEBVTT\n\n" + text.replace(",", ".")
+    translation = "\x07The \x01cat sleeps\x0b now."
+    italic = make_span("p1", "s1", "s1", translation).model_copy(
+        update={
+            "formatting": SpanFormatting(
+                text=translation, marks=[InlineMark(start=6, end=9, kind=MarkKind.ITALIC)]
+            )
+        }
+    )
+    report = _cues_report(fmt, text, [italic])
+    got = translated_subtitles(report, text.encode(), fmt).decode()
+    assert got.endswith("\nThe <i>cat</i> sleeps\nnow.\n")  # a vertical tab is a line break
 
 
 def test_a_two_line_cue_written_on_one_line_is_broken_again():

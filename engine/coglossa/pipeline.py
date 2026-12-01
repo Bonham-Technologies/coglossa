@@ -10,6 +10,7 @@ from pathlib import Path
 
 import coglossa
 from coglossa.config import CoglossaConfig, ConfigError, config_hash
+from coglossa.export.subtitles import empty_cue_notices
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
@@ -251,11 +252,14 @@ def _assemble(
         ),
         llm_calls=log.records,
         language_tier=tier,
-        notices=document_notices(
-            tier,
-            profile.source_lang,
-            profile.target_lang,
-            scored=any_scored(spans),
-            unread=doc.notices,
-        ),
+        notices=[
+            *document_notices(
+                tier,
+                profile.source_lang,
+                profile.target_lang,
+                scored=any_scored(spans),
+                unread=doc.notices,
+            ),
+            *empty_cue_notices(doc.format, doc.blocks, segments, spans),
+        ],
     )
