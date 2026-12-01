@@ -691,6 +691,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/spans/{span_id}/use-everywhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Use Everywhere
+         * @description CGL-113 "Use this version everywhere": every passage of the set with the same original and
+         *     a different translation takes this passage's translation, as a reviewer's edit, and the
+         *     flags saying the original is translated differently elsewhere clear.
+         */
+        post: operations["use_everywhere_api_runs__run_id__spans__span_id__use_everywhere_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/sweep": {
         parameters: {
             query?: never;
@@ -1210,7 +1232,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -2311,6 +2333,29 @@ export interface components {
             base?: string | null;
             /** Translator */
             translator: string;
+        };
+        /**
+         * UseEverywhere
+         * @description CGL-113: `base` is the passage text the reviewer chose, as for an edit.
+         */
+        UseEverywhere: {
+            /**
+             * Base
+             * @description The passage text the change started from; if it is no longer current, the change is refused with 409 `passage_changed`.
+             */
+            base?: string | null;
+        };
+        /**
+         * UsedEverywhere
+         * @description CGL-113 "Use this version everywhere": the passage, and how many passages of its set that
+         *     had the same original took its translation.
+         */
+        UsedEverywhere: {
+            /** Changed */
+            changed: number;
+            /** Files */
+            files: number;
+            span: components["schemas"]["SpanDetail"];
         };
         /** ValidationError */
         ValidationError: {
@@ -3663,6 +3708,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpanDetail"];
+                };
+            };
+            /** @description Someone else changed the passage since `base` (code `passage_changed`, with `current_text`), or the run is not open for review. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    use_everywhere_api_runs__run_id__spans__span_id__use_everywhere_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                span_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UseEverywhere"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsedEverywhere"];
                 };
             };
             /** @description Someone else changed the passage since `base` (code `passage_changed`, with `current_text`), or the run is not open for review. */

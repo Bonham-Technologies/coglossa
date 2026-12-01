@@ -101,9 +101,37 @@ def _role_output_limit() -> Any:
     return Field(None, ge=1, exclude_if=lambda v: v is None)
 
 
+class TranslatorOutput(StrEnum):
+    """How a translator answers (CGL-91)."""
+
+    JSON = "json"  # spans keyed by segment id, the guide in the prompt
+    # plain text, one segment (or a few, one per line) per call with a one-line prompt; for
+    # dedicated translation models, which do not see the guide (the reviewer and sweep apply it)
+    PLAIN = "plain"
+
+
+PLAIN_PROMPT = "plain"  # the built-in prompt of a plain translator that names none
+MAX_SEGMENTS_PER_CALL = 50
+
+
+def _translator_output() -> Any:
+    # Left out of dumps at its default, so a config without it keeps its hash and snapshot.
+    return Field(TranslatorOutput.JSON, exclude_if=lambda v: v == TranslatorOutput.JSON)
+
+
+def _segments_per_call() -> Any:
+    # unset: one segment per call
+    return Field(None, ge=1, le=MAX_SEGMENTS_PER_CALL, exclude_if=lambda v: v is None)
+
+
 class RoleConfig(_Strict):
     model: str
     max_output_tokens: int | None = _role_output_limit()  # unset: the model's (judge: lower)
+    # CGL-91: literal_translator and contextual_translator only (validate_config refuses them on
+    # other roles); `prompt` and `segments_per_call` only with `output: plain`
+    output: TranslatorOutput = _translator_output()
+    prompt: str | None = Field(None, exclude_if=lambda v: v is None)  # unset: PLAIN_PROMPT
+    segments_per_call: int | None = _segments_per_call()
 
 
 class TranslatorConfig(_Strict):
@@ -111,6 +139,16 @@ class TranslatorConfig(_Strict):
     prompt: str  # prompt template id, e.g. "literal", "contextual", or a custom one
     model: str
     max_output_tokens: int | None = _role_output_limit()
+    output: TranslatorOutput = _translator_output()
+    segments_per_call: int | None = _segments_per_call()  # output: plain only
+
+    @property
+    def plain(self) -> bool:
+        return self.output == TranslatorOutput.PLAIN
+
+
+# The roles that are not translators: they always answer in JSON.
+_JSON_ROLES = ("reviewer", "profiler_guide", "judge", "roundtrip")
 
 
 class RolesConfig(_Strict):
@@ -123,13 +161,22 @@ class RolesConfig(_Strict):
     roundtrip: RoleConfig | None = None  # used from M2
 
     def translators(self) -> list[TranslatorConfig]:
-        return [
-            TranslatorConfig(name=name, prompt=name, **role.model_dump())
+        seats = [
+            TranslatorConfig(
+                name=name,
+                prompt=role.prompt
+                or (PLAIN_PROMPT if role.output == TranslatorOutput.PLAIN else name),
+                model=role.model,
+                max_output_tokens=role.max_output_tokens,
+                output=role.output,
+                segments_per_call=role.segments_per_call,
+            )
             for name, role in (
                 ("literal", self.literal_translator),
                 ("contextual", self.contextual_translator),
             )
-        ] + self.extra_translators
+        ]
+        return seats + self.extra_translators
 
     def configured(self) -> list[tuple[str, RoleConfig | TranslatorConfig]]:
         """Each role in use, by its label (e.g. "translator:literal", "judge")."""
@@ -548,6 +595,10 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
     def add(level: Literal["error", "warning"], message: str) -> None:
         issues.append(ConfigIssue(level=level, message=message))
 
+    def add_all(level: Literal["error", "warning"], messages: list[str]) -> None:
+        for message in messages:
+            add(level, message)
+
     for name, model in cfg.models.items():
         if model.backend not in cfg.backends:
             add("error", f"model '{name}' references unknown backend '{model.backend}'")
@@ -568,6 +619,7 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
         if t.name in seen:
             add("error", f"duplicate translator name '{t.name}'")
         seen.add(t.name)
+    add_all("error", _plain_issues(cfg.roles))
 
     diversity_level: Literal["error", "warning"] = "warning" if len(cfg.models) == 1 else "error"
     if cfg.roles.judge is not None and cfg.roles.judge.model == cfg.roles.reviewer.model:
@@ -656,6 +708,39 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
     if scoring.language_tiers_file is not None and not scoring.language_tiers_file.is_file():
         add("error", f"language tiers file not found: {scoring.language_tiers_file}")
     return issues
+
+
+def _plain_issues(roles: RolesConfig) -> list[str]:
+    """CGL-91: only translators may answer in plain text, and the plain-text settings apply only
+    to a translator that does."""
+    problems = []
+    for name in _JSON_ROLES:
+        role = getattr(roles, name)
+        if role is None:
+            continue
+        if role.output == TranslatorOutput.PLAIN:
+            problems.append(
+                f"roles.{name}: output: plain is for translators only; the {name} must answer "
+                "in JSON, so give it a model that can"
+            )
+        elif role.prompt is not None or role.segments_per_call is not None:
+            problems.append(
+                f"roles.{name}: prompt and segments_per_call are settings of a translator with "
+                "output: plain; remove them"
+            )
+    for name in ("literal_translator", "contextual_translator"):
+        role = getattr(roles, name)
+        if role.output == TranslatorOutput.JSON and role.prompt is not None:
+            problems.append(
+                f"roles.{name}: prompt applies only with output: plain; a translator with a "
+                "JSON prompt of your own goes under extra_translators"
+            )
+    for t in roles.translators():
+        if not t.plain and t.segments_per_call is not None:
+            problems.append(
+                f"translator '{t.name}': segments_per_call applies only with output: plain"
+            )
+    return problems
 
 
 def _first_error(e: ValidationError) -> str:

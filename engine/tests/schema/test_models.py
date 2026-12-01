@@ -67,6 +67,7 @@ def test_flag_codes_match_spec():
         "formatting_lost",
         "literal_mismatch",
         "empty_cues",
+        "inconsistent_repeat",
     }
 
 

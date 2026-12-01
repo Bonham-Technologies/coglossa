@@ -177,6 +177,16 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
   of an address, the words around an address may be translated, and an item the translation adds
   is not flagged. It never changes the scores. Text left as written is not checked. The full
   rules are in `engine/coglossa/scoring/literals.py`
+- `inconsistent_repeat`: "Translated differently elsewhere". After the sweep, passages with the
+  same original (a heading, table label, warning or form field that comes back) are compared,
+  ignoring spacing and final punctuation; where their translations differ each is flagged with
+  the other versions and where they are. Within a file, and across the finished files of a set in
+  the same language: when a file finishes, the set's earlier finished files are flagged too. It
+  runs whether or not the sweep does, calls no model and never changes the scores; text left as
+  written and originals without a letter (numbers, list markers) are skipped. **Use this version
+  everywhere** in the passage panel gives every such passage this translation, as a reviewer's
+  edit (each keeps its own final punctuation), and the flags clear. The rules are in
+  `engine/coglossa/stages/repeats.py`
 - `agent_disagreement`: the reviewer rated the translators' disagreement `major`
 - `cultural_or_wordplay`: cultural reference, idiom or wordplay that may not carry over
 - `engine_error`: an engine step failed; the text is an unreviewed draft (or empty)

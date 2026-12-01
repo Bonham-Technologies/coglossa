@@ -10,6 +10,7 @@ import { byTranslator } from "./byTranslator";
 import { keptLabel } from "./labels";
 import { useRunLanguages } from "./languages";
 import { MoreDetails } from "./MoreDetails";
+import { UseEverywhere } from "./UseEverywhere";
 
 export const CHANGED = "Changed and marked as checked.";
 export const CHANGED_STILL_OPEN = "Changed. The passage is still marked to check.";
@@ -283,6 +284,12 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
   const detail = useSpanDetail(runId, spanId);
   const accept = useAcceptSpan(runId);
   const [status, setStatus] = useState<string | null>(null);
+  // "Use this version everywhere" goes with the flag it answers, so focus moves to Next
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const [usedEverywhere, setUsedEverywhere] = useState(0);
+  useEffect(() => {
+    if (usedEverywhere) nextButton.current?.focus();
+  }, [usedEverywhere]);
   const [working, setWorking] = useState(false);
   const [success, setSuccess] = useState<Success>(null);
   const succeeded = (from: Action) => setSuccess((s) => ({ from, n: (s?.n ?? 0) + 1 }));
@@ -354,6 +361,17 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
                     {note}
                   </p>
                 ) : null}
+                {flag.code === "inconsistent_repeat" ? (
+                  <UseEverywhere
+                    runId={runId}
+                    detail={d}
+                    busy={busy}
+                    onUsed={(text) => {
+                      setStatus(text);
+                      setUsedEverywhere((n) => n + 1);
+                    }}
+                  />
+                ) : null}
               </div>
             );
           })}
@@ -398,7 +416,7 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
       {status ? (
         <p role="status">
           {status}{" "}
-          <button type="button" className="link" onClick={onNext}>
+          <button type="button" className="link" ref={nextButton} onClick={onNext}>
             Next to check →
           </button>
         </p>
