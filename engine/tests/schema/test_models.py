@@ -66,6 +66,7 @@ def test_flag_codes_match_spec():
         "unread_content",
         "formatting_lost",
         "literal_mismatch",
+        "empty_cues",
     }
 
 
