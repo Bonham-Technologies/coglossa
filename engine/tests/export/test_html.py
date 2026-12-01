@@ -30,7 +30,7 @@ def test_html_escapes_text_and_marks_direction(report):
 def test_html_lists_open_flags_scores_and_notices(report):
     page = render_html(report)
     assert "<b>The meaning may have shifted</b>: Meaning score 55 is below 70." in page
-    assert "style_drift" not in page  # dismissed
+    assert "Style drifts." not in page and "The style doesn" not in page  # dismissed
     rows = re.findall(r'<tr id="p(\d)"( class="flagged")?>', page)
     assert rows == [("1", ""), ("2", ' class="flagged"'), ("3", "")]
     assert "<td>92</td><td>88</td>" in page

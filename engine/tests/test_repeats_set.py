@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from coglossa import review, service
-from coglossa.schema import FlagCode, FlagStatus, RevisionSource, RunState
+from coglossa.schema import Flag, FlagCode, FlagStatus, RevisionSource, RunState
 from coglossa.store import repeats, runs
 from coglossa.store.models import FlagRow, ReviewEvent, RevisionRow, SpanScoreRow
 from coglossa.testing.seed import seed_run
@@ -203,3 +203,26 @@ async def test_a_passage_left_as_written_changes_nothing(db):
     assert (used.changed, used.files) == (0, 0)
     # the refresh that follows no longer compares it, so the other file's flag clears
     assert await _repeats(db, b.run_id, b.span_ids[0]) == []
+
+
+async def test_a_flag_decided_while_another_file_finishes_is_left_as_decided(db):
+    # a file finishing locks only its own run, so a person can dismiss a flag of another file
+    # between the check reading the flags and writing them: the decision stands
+    a, b = await _two_files(db)
+    [flag] = await _repeats(db, a.run_id, a.span_ids[0])
+    await review.edit_span(db, a.run_id, a.span_ids[0], "Chapter 1")  # the conflict is gone
+    async with db.session() as s, s.begin():
+        stale = await repeats.load(s, await repeats.members(s, await runs.get_run(s, b.run_id)))
+        await review.set_flag_status(db, a.run_id, flag.id, FlagStatus.DISMISSED, reason="fine")
+        await repeats._update(s, a.span_ids[0], None, stale.flags[a.span_ids[0]])
+    [kept] = await _repeats(db, a.run_id, a.span_ids[0])
+    assert (kept.id, kept.status) == (flag.id, FlagStatus.DISMISSED)
+    # and an open flag's evidence is not rewritten onto a decided one either
+    wanted = Flag(code=REPEAT, explanation="changed", evidence={"source": "x", "others": []})
+    async with db.session() as s, s.begin():
+        stale = await repeats.load(s, await repeats.members(s, await runs.get_run(s, b.run_id)))
+        [row] = stale.flags[b.span_ids[0]]
+        await review.set_flag_status(db, b.run_id, row.id, FlagStatus.ACCEPTED)
+        await repeats._update(s, b.span_ids[0], wanted, [row])
+    [accepted] = await _repeats(db, b.run_id, b.span_ids[0])
+    assert accepted.status is FlagStatus.ACCEPTED and accepted.explanation != "changed"

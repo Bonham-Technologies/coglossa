@@ -9,7 +9,7 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.schema import Flag, FlagCode, FlagStatus
@@ -146,9 +146,14 @@ async def _update(
 ) -> None:
     if any(row.status != FlagStatus.OPEN.value for row in rows):
         return  # a person decided about this passage's flag
+    # A file finishing locks only its own run, so a person may decide about another file's flag
+    # after `rows` were read: every write is limited to a flag that is still open.
+    still_open = FlagRow.status == FlagStatus.OPEN.value
     if wanted is None:
         if rows:
-            await s.execute(delete(FlagRow).where(FlagRow.id.in_([row.id for row in rows])))
+            await s.execute(
+                delete(FlagRow).where(FlagRow.id.in_([row.id for row in rows]), still_open)
+            )
         return
     evidence = wanted.model_dump(mode="json")["evidence"]
     if not rows:
@@ -164,4 +169,8 @@ async def _update(
         return
     row = rows[0]  # one at most: the project lock keeps two refreshes apart
     if (row.explanation, row.evidence) != (wanted.explanation, evidence):
-        row.explanation, row.evidence = wanted.explanation, evidence
+        await s.execute(
+            update(FlagRow)
+            .where(FlagRow.id == row.id, still_open)
+            .values(explanation=wanted.explanation, evidence=evidence)
+        )

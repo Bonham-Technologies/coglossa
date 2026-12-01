@@ -977,6 +977,8 @@ describe("a passage translated differently elsewhere (CGL-113)", () => {
     expect(sent).toEqual([{ base: spanDetail.text }]);
     expect(screen.queryByRole("region", { name: "Why it's flagged" })).not.toBeInTheDocument();
     expect(screen.getByText("Nothing to check here.")).toBeInTheDocument();
+    // the button went with the flag: keyboard focus moves on rather than being lost
+    expect(screen.getByRole("button", { name: "Next to check →" })).toHaveFocus();
     // the other file's passage is fetched again when next shown
     expect(queryClient.getQueryState(other)?.isInvalidated).toBe(true);
     expect(accepted).toEqual([]); // the passage's other flags are left to the reviewer
