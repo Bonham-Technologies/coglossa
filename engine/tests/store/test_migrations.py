@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import unicodedata
 import uuid
@@ -630,13 +631,17 @@ def data_api_roles(pg_admin):
     created = []
     with psycopg.connect(to_libpq_url(pg_admin), autocommit=True) as conn:
         for role in _DATA_API_ROLES:
-            if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role]).fetchone():
+            try:
                 conn.execute(f"CREATE ROLE {role} NOLOGIN")
                 created.append(role)
+            except psycopg.errors.DuplicateObject:
+                pass  # the server has it, or another test run on this server made it
     yield
     with psycopg.connect(to_libpq_url(pg_admin), autocommit=True) as conn:
         for role in created:
-            conn.execute(f"DROP ROLE {role}")
+            # another test run on this server may still grant it something
+            with contextlib.suppress(psycopg.errors.DependentObjectsStillExist):
+                conn.execute(f"DROP ROLE IF EXISTS {role}")
 
 
 def test_0013_closes_public_to_the_data_api_roles(pg_admin, data_api_roles):
@@ -702,13 +707,22 @@ def test_0013_the_owner_still_reads_and_writes_with_row_security_on(pg_admin, da
         drop_test_database(pg_admin, url)
 
 
-def test_0013_changes_nothing_without_the_data_api_roles(pg_url):
-    with psycopg.connect(to_libpq_url(pg_url)) as conn:
-        if _data_api_roles_exist(conn):
-            pytest.skip("this server has Supabase's roles")
-        tables = conn.execute(_PUBLIC_TABLES).fetchall()
-        assert tables and [name for name, secured in tables if secured] == []
-        cancel = "procrastinate_cancel_job_v1(bigint,boolean,boolean)"
-        assert conn.execute(
-            "SELECT has_function_privilege('public', %s, 'EXECUTE')", [cancel]
-        ).fetchone() == (True,)
+def test_0013_changes_nothing_without_the_data_api_roles(pg_admin):
+    # its own database, so the roles are checked around the upgrade that would see them
+    url = create_test_database(pg_admin)
+    try:
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            if _data_api_roles_exist(conn):
+                pytest.skip("this server has Supabase's roles")
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            if _data_api_roles_exist(conn):
+                pytest.skip("Supabase's roles appeared during the upgrade")
+            tables = conn.execute(_PUBLIC_TABLES).fetchall()
+            assert tables and [name for name, secured in tables if secured] == []
+            cancel = "procrastinate_cancel_job_v1(bigint,boolean,boolean)"
+            assert conn.execute(
+                "SELECT has_function_privilege('public', %s, 'EXECUTE')", [cancel]
+            ).fetchone() == (True,)
+    finally:
+        drop_test_database(pg_admin, url)
