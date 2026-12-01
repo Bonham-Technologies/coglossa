@@ -193,7 +193,7 @@ roles:
     - name: mt
       model: mt-7b
       output: plain
-      prompt: my_mt                     # optional: your own template (below); default: plain
+      prompt: my_mt                     # required here: your own template (below), or plain
       segments_per_call: 4              # optional: sentences per request; default 1
   reviewer:              { model: main-model }
   profiler_guide:        { model: main-model }
@@ -207,7 +207,7 @@ Translate the following segment into {{ target_language }}, without additional e
 {{ text }}
 ```
 
-A plain translator sees only that one message: no system message, no guide, no surrounding text and no formatting marks. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. Without `prompt`, the built-in `plain` template above is used. A template can use `{{ text }}` (the sentences to translate), `{{ source_language }}` and `{{ target_language }}` (names such as `Hausa`), and `{{ source_lang }}` and `{{ target_lang }}` (with the code: `Hausa (ha)`). `literal_translator` and `contextual_translator` can take `output: plain` (and `prompt`, `segments_per_call`) too.
+A plain translator sees only that one message: no system message, no guide, no surrounding text and no formatting marks. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. An entry under `extra_translators` names its template with `prompt` (`prompt: plain` for the built-in one, which asks for a translation into the target language with no explanation); on `literal_translator` and `contextual_translator`, `prompt` is optional and defaults to `plain`. A template can use `{{ text }}` (the sentences to translate), `{{ source_language }}` and `{{ target_language }}` (names such as `Hausa`), and `{{ source_lang }}` and `{{ target_lang }}` (with the code: `Hausa (ha)`). `literal_translator` and `contextual_translator` can take `output: plain` (and `prompt`, `segments_per_call`) too.
 
 Coglossa sends one sentence per request. With `segments_per_call`, it sends up to that many sentences in one request, one per line, and expects as many lines back. If the answer has another number of lines, Coglossa does not guess which part belongs to which sentence: it asks again one sentence at a time. A sentence that runs over several lines always goes alone. The number of lines is the only check: a model that moved words from one line to the next while keeping the count would go unnoticed, so keep one sentence per request unless `coglossa bench` shows that grouping does not lower the model's scores. A sentence whose answer is still not a plain translation (empty, JSON, or with an explanation added), or that is too long for the model, leaves that translator out of that passage, and the run's problems list it; the other translators and the reviewer carry on. A group is never larger than the model can read: the sentences, the prompt and an answer one and a half times as long fit its `context_window` (and the translator's output limit). Since each request holds only a few sentences, a small window does not make the passages shorter for the other translators and the reviewer.
 
