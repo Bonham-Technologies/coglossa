@@ -174,6 +174,47 @@ roles:
     max_output_tokens: 16384   # the default is 8192; no higher than the model's max_output_tokens
 ```
 
+### Dedicated translation models
+
+Every translator normally answers in JSON: a list of passages keyed by sentence, with the translation guide in its prompt. A model built only for translation cannot do that. It takes a fixed one-line instruction and answers with the translation alone, and some read only about 2,000 tokens. Give such a model a translator seat with `output: plain`:
+
+```yaml
+models:
+  mt-7b:
+    backend: gpu-b
+    name: your-org/your-mt-model        # the id your server serves
+    context_window: 2048                # what the model reads; 2048 is the lowest allowed
+    structured_output: none             # it never answers in JSON
+    temperature: 0
+roles:
+  literal_translator:    { model: main-model }
+  contextual_translator: { model: main-model }
+  extra_translators:
+    - name: mt
+      model: mt-7b
+      output: plain
+      prompt: my_mt                     # required here: your own template (below), or plain
+      segments_per_call: 4              # optional: sentences per request; default 1
+  reviewer:              { model: main-model }
+  profiler_guide:        { model: main-model }
+```
+
+and, with `prompts_dir: prompts` in `config/coglossa.yaml`, the template `config/prompts/my_mt/v1.j2`, written the way the model's own documentation says to ask it:
+
+```
+Translate the following segment into {{ target_language }}, without additional explanation.
+
+{{ text }}
+```
+
+A plain translator sees only that one message: no system message, no guide, no surrounding text and no formatting marks. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. An entry under `extra_translators` names its template with `prompt` (`prompt: plain` for the built-in one, which asks for a translation into the target language with no explanation); on `literal_translator` and `contextual_translator`, `prompt` is optional and defaults to `plain`. A template can use `{{ text }}` (the sentences to translate), `{{ source_language }}` and `{{ target_language }}` (names such as `Hausa`), and `{{ source_lang }}` and `{{ target_lang }}` (with the code: `Hausa (ha)`). `literal_translator` and `contextual_translator` can take `output: plain` (and `prompt`, `segments_per_call`) too.
+
+Coglossa sends one sentence per request. With `segments_per_call`, it sends up to that many sentences in one request, one per line, and expects as many lines back. If the answer has another number of lines, Coglossa does not guess which part belongs to which sentence: it asks again one sentence at a time. A sentence that runs over several lines always goes alone. The number of lines is the only check: a model that moved words from one line to the next while keeping the count would go unnoticed, so keep one sentence per request unless `coglossa bench` shows that grouping does not lower the model's scores. A sentence whose answer is still not a plain translation (empty, JSON, or with an explanation added), or that is too long for the model, leaves that translator out of that passage, and the run's problems list it; the other translators and the reviewer carry on. A group is never larger than the model can read: the sentences, the prompt and an answer one and a half times as long fit its `context_window` (and the translator's output limit). Since each request holds only a few sentences, a small window does not make the passages shorter for the other translators and the reviewer.
+
+`output: plain` is for translators only: the `reviewer`, `profiler_guide`, `judge` and `roundtrip` must answer in JSON, so `doctor` and the services refuse `output: plain`, `prompt` and `segments_per_call` on them. `doctor` asks each plain translator to translate one English sentence into French and says what is wrong if the answer is not a translation alone: an explanation or notes added, JSON instead of plain text, an empty answer, or the sentence given back unchanged. It does not check the JSON output of a model that only plain translators use.
+
+Coglossa ships no translation model. Before you install one, read its licence yourself: some limit who may use the model, where, or for what. Measure it on your languages with `coglossa bench` before you rely on it (section 12, "Benchmark your models").
+
 ### API keys
 
 If a model server needs a key, add it to `.env`:
@@ -608,7 +649,16 @@ It measures, per system and language pair:
 - **Tokens and time**: what the translations cost.
 - **Flag recall and false positives** (`bench flags`): known errors are written into the reference translations, and Coglossa's own scoring decides which to flag. Recall is the share of errors caught, per kind of error and per language tier. The clean false-positive rate is the share of correct (clean) reference translations flagged anyway: it is the number that carries over to real use. Precision, caught errors over caught errors plus flagged clean sentences, is shown too, but it reflects this bench's mix of damaged and clean sentences (several damaged per clean one); real translations have far fewer errors, so real precision is lower.
 
-A system is either your full Coglossa configuration (`pipeline`) or a single model translating in one pass (`baseline`), which shows what the agents add.
+A system is either your full Coglossa configuration (`pipeline`) or a single model translating in one pass (`baseline`), which shows what the agents add. A dedicated translation model that answers in plain text (section 5, "Dedicated translation models") is benched alone as a `plain` system: it translates one sentence per request with its `prompt` (default: the built-in `plain` template), or `segments_per_call` sentences. To bench it as one of the translators, give it a seat in a configuration and bench that as a `pipeline` system:
+
+```yaml
+systems:
+  - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml }
+  - { name: with-mt, kind: pipeline, config: /etc/coglossa/coglossa.mt.yaml }   # mt as a translator
+  - { name: mt-alone, kind: plain, config: /etc/coglossa/coglossa.mt.yaml, model: mt-7b, prompt: my_mt }
+```
+
+A plain model gets no formatting marks, so its "markers kept" is 0.
 
 ### Run it
 
