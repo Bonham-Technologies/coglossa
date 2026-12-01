@@ -180,6 +180,20 @@
         "title": "Body_import_glossary_api_projects__project_id__guide_import_post",
         "type": "object"
       },
+      "Body_import_xliff_api_runs__run_id__imports_xliff_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_xliff_api_runs__run_id__imports_xliff_post",
+        "type": "object"
+      },
       "Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post": {
         "properties": {
           "file": {
@@ -1010,7 +1024,8 @@
           "pptx",
           "xlsx",
           "srt",
-          "vtt"
+          "vtt",
+          "xliff"
         ],
         "title": "ExportKind",
         "type": "string"
@@ -2272,6 +2287,41 @@
           "index"
         ],
         "title": "Provenance",
+        "type": "object"
+      },
+      "RefusedPassage": {
+        "description": "CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in\nCoglossa after the file was downloaded (CGL-36's `passage_changed`).",
+        "properties": {
+          "code": {
+            "const": "passage_changed",
+            "default": "passage_changed",
+            "title": "Code",
+            "type": "string"
+          },
+          "current_text": {
+            "title": "Current Text",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "span_id": {
+            "title": "Span Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "span_id",
+          "number",
+          "text",
+          "current_text"
+        ],
+        "title": "RefusedPassage",
         "type": "object"
       },
       "Region": {
@@ -3852,6 +3902,33 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "XliffImport": {
+        "description": "CGL-90: what taking back an edited XLIFF file did.",
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedPassage"
+            },
+            "title": "Refused",
+            "type": "array"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed",
+          "unchanged",
+          "refused"
+        ],
+        "title": "XliffImport",
+        "type": "object"
       }
     }
   },
@@ -5098,7 +5175,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text\ntranslated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times\nunchanged.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text\ntranslated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times\nunchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags\nas notes, to upload again with `POST /runs/{run_id}/imports/xliff`.",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {
@@ -5149,6 +5226,7 @@
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
               "application/x-subrip": {},
               "application/x-tmx+xml": {},
+              "application/xliff+xml": {},
               "text/html": {},
               "text/vtt": {}
             },
@@ -5397,6 +5475,80 @@
         "summary": "Approve",
         "tags": [
           "guide"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/imports/xliff": {
+      "post": {
+        "description": "CGL-90: an XLIFF file downloaded from this run and edited in a CAT tool. Each passage the\nfile changed becomes a user revision by the signed-in user; passages it left as they are\nwrite nothing. A passage someone changed in Coglossa since the download is not overwritten:\nit is listed under `refused` with its current text (CGL-36's `passage_changed`), and the\nother passages are still saved.",
+        "operationId": "import_xliff_api_runs__run_id__imports_xliff_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_xliff_api_runs__run_id__imports_xliff_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XliffImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The run is not open for review."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file is larger than the upload limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not an XLIFF 2 file downloaded from this run, a passage the run doesn't have, or a passage that lost its change marker; nothing is saved."
+          }
+        },
+        "summary": "Import Xliff",
+        "tags": [
+          "exports"
         ]
       }
     },

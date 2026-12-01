@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa import service
 from coglossa.catalog import guide_view
+from coglossa.export.xliff import XliffFile, text_digest
+from coglossa.export.xliff import passages as xliff_passages
 from coglossa.schema import (
     Agreement,
     Candidate,
@@ -28,12 +30,14 @@ from coglossa.schema import (
 from coglossa.schema.guide import tidy_forms
 from coglossa.schema.views import (
     GuideView,
+    RefusedPassage,
     ReviewAction,
     ReviewFlag,
     ReviewSpan,
     RevisionEntry,
     SpanDetail,
     SpanPage,
+    XliffImport,
 )
 from coglossa.scoring.aggregate import terminology_explanation
 from coglossa.scoring.rules import guide_check, term_in
@@ -197,12 +201,38 @@ async def _current_text(s: AsyncSession, span_id: uuid.UUID) -> str:
     return (await review_store.latest_texts(s, [span_id]))[span_id]
 
 
-def _check_base(base: str | None, current: str, text: str) -> None:
-    """`base`, when given, is the text the reviewer started from, exactly as the API sent it. A
-    different current text means someone else changed the passage meanwhile: the change is
-    refused rather than silently replacing theirs (CGL-36), unless it would change nothing."""
-    if base is not None and base != current and text != current:
+def _refuse_if_changed(changed: bool, current: str, text: str) -> None:
+    """`changed`: someone else changed the passage since the person started from it. Then the
+    change is refused rather than silently replacing theirs (CGL-36), unless it would change
+    nothing."""
+    if changed and text != current:
         raise service.PassageChangedError(current)
+
+
+def _check_base(base: str | None, current: str, text: str) -> None:
+    """`base`, when given, is the text the reviewer started from, exactly as the API sent it."""
+    _refuse_if_changed(base is not None and base != current, current, text)
+
+
+async def _record_edit(
+    s: AsyncSession,
+    run_id: uuid.UUID,
+    span_id: uuid.UUID,
+    *,
+    before: str,
+    after: str,
+    reason: str,
+    user: str | None,
+) -> None:
+    """A person's new text for a passage: a user revision and an edit in the feedback log."""
+    await review_store.add_revision(s, span_id, before=before, after=after, reason=reason)
+    await review_store.add_event(
+        s,
+        run_id,
+        span_id,
+        ReviewAction.EDIT,
+        _payload(user, before=before, after=after, reason=reason),
+    )
 
 
 async def edit_span(
@@ -225,13 +255,8 @@ async def edit_span(
         _check_base(base, current, text)
         if text != current:
             note = clean_text(reason or "").strip() or "edited by a reviewer"
-            await review_store.add_revision(s, span_id, before=current, after=text, reason=note)
-            await review_store.add_event(
-                s,
-                run_id,
-                span_id,
-                ReviewAction.EDIT,
-                _payload(user, before=current, after=text, reason=note),
+            await _record_edit(
+                s, run_id, span_id, before=current, after=text, reason=note, user=user
             )
         return await _detail(s, run_id, span_id)
 
@@ -544,3 +569,61 @@ async def approved_texts(db: Database, run_id: uuid.UUID) -> dict[str, str]:
         order = await review_store.reading_order(s, run_id)
         approved = await review_store.approved_texts(s, run_id)
     return {f"p{n}": approved[row] for n, row in enumerate(order, start=1) if row in approved}
+
+
+XLIFF_REASON = "edited in a translation tool (XLIFF file)"
+
+
+async def import_xliff(
+    db: Database, run_id: uuid.UUID, file: XliffFile, *, user: str | None = None
+) -> XliffImport:
+    """CGL-90: take back an XLIFF file made by `coglossa.export.xliff` and edited in a CAT tool.
+    Each unit whose text differs from the passage's becomes a user revision and an edit by
+    `user`, as an edit in the review view does; a unit left as it is, or left untranslated,
+    writes nothing. A unit whose passage someone changed in Coglossa since the download (its
+    marker no longer matches the text) is refused as CGL-36 refuses a stale edit, and listed
+    with the text it has now; the others are still saved. A file for another run, or with
+    passages this run doesn't have, is refused whole before anything is written."""
+    if file.run_id != str(run_id):
+        raise service.InvalidRequestError(
+            "This file was downloaded from a different translation. Upload it on the "
+            "translation it came from."
+        )
+    async with db.session() as s, s.begin():
+        await _writable(s, run_id)
+        order = await review_store.reading_order(s, run_id)
+        rows = {f"p{n}": (n, row) for n, row in enumerate(order, start=1)}
+        unknown = [u.span_id for u in file.units if u.span_id not in rows]
+        if unknown:
+            raise service.InvalidRequestError(
+                f"This file has {xliff_passages(unknown)}, which this translation doesn't have. "
+                "Upload the file you downloaded for this translation, without adding or "
+                "renaming passages."
+            )
+        current_texts = await review_store.latest_texts(s, [rows[u.span_id][1] for u in file.units])
+        changed = unchanged = 0
+        refused: list[RefusedPassage] = []
+        for unit in file.units:
+            number, span_id = rows[unit.span_id]
+            current = current_texts[span_id]
+            text = clean_text(unit.text) if unit.text is not None else ""
+            if not text.strip() or text == clean_text(current):
+                unchanged += 1  # as exported (less what XML can't hold), or not translated
+                continue
+            try:
+                _refuse_if_changed(text_digest(current) != unit.base, current, text)
+            except service.PassageChangedError as e:
+                refused.append(
+                    RefusedPassage(
+                        span_id=str(span_id),
+                        number=number,
+                        text=text,
+                        current_text=e.current_text,
+                    )
+                )
+                continue
+            await _record_edit(
+                s, run_id, span_id, before=current, after=text, reason=XLIFF_REASON, user=user
+            )
+            changed += 1
+    return XliffImport(changed=changed, unchanged=unchanged, refused=refused)

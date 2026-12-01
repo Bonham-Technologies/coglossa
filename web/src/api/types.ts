@@ -22,6 +22,7 @@ export type GuideVersionInfo = S["GuideVersionInfo"];
 export type GlossaryEntry = S["GlossaryEntry"];
 export type GlossaryImportPreview = S["GlossaryImportPreview"];
 export type GlossaryImportResult = S["GlossaryImportResult"];
+export type XliffImport = S["XliffImport"];
 export type GlossaryImportTerm = S["GlossaryImportTerm"];
 export type Entity = S["Entity"];
 export type SpanPage = S["SpanPage"];

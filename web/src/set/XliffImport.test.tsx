@@ -1,0 +1,99 @@
+import { screen, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { RunDetail, XliffImport } from "../api/types";
+import { runDetail } from "../test/fixtures";
+import { nodeFormData } from "../test/node-web";
+import { renderAt } from "../test/render";
+import { server } from "../test/server";
+import { DownloadMenu } from "./SetHeader";
+import { xliffSummary } from "./XliffImport";
+
+const complete: RunDetail = {
+  ...runDetail,
+  run: { ...runDetail.run, id: "r-1", state: "complete", finished_at: "2026-10-01T09:05:00Z" },
+  progress: { ...runDetail.progress, run_id: "r-1", state: "complete" },
+  report_available: true,
+};
+
+const xlf = () => new File(["<xliff/>"], "story.en.xlf", { type: "application/xliff+xml" });
+
+let uploaded: File[];
+
+beforeEach(async () => {
+  uploaded = [];
+  vi.stubGlobal("FormData", await nodeFormData());
+  server.use(http.get("*/api/runs/r-1", () => HttpResponse.json(complete)));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function answer(response: () => Response) {
+  server.use(
+    http.post("*/api/runs/r-1/imports/xliff", async ({ request }) => {
+      uploaded.push((await request.formData()).get("file") as File);
+      return response();
+    }),
+  );
+}
+
+async function openDialog() {
+  const view = renderAt(<DownloadMenu runId="r-1" />);
+  await view.user.click(await screen.findByRole("button", { name: "Download" }));
+  await view.user.click(
+    screen.getByRole("menuitem", { name: "Bring back edits from a translation tool…" }),
+  );
+  return { ...view, dialog: screen.getByRole("dialog", { name: /Bring back edits/ }) };
+}
+
+it("uploads an edited file and says what was saved and what was not", async () => {
+  const result: XliffImport = {
+    changed: 2,
+    unchanged: 5,
+    refused: [
+      {
+        span_id: "s-4",
+        number: 4,
+        code: "passage_changed",
+        text: "Chapter I",
+        current_text: "Chapter 1",
+      },
+    ],
+  };
+  answer(() => HttpResponse.json(result));
+  const { user, dialog } = await openDialog();
+  await user.upload(within(dialog).getByLabelText("Choose an XLIFF file"), xlf());
+  expect(await within(dialog).findByText(/Saved your changes to 2 passages/)).toHaveTextContent(
+    "Saved your changes to 2 passages. 5 passages stayed as they were.",
+  );
+  expect(uploaded.map((f) => f.name)).toEqual(["story.en.xlf"]);
+  expect(within(dialog).getByText(/someone changed this passage here/)).toBeInTheDocument();
+  expect(within(dialog).getByRole("list")).toHaveTextContent(
+    "Passage 4: yours “Chapter I”, now “Chapter 1”",
+  );
+  expect(dialog).not.toHaveTextContent("passage_changed");
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByText(/Saved your changes/)).not.toBeInTheDocument();
+});
+
+it("shows why a file was refused in plain words", async () => {
+  answer(() =>
+    HttpResponse.json(
+      { detail: "This file was downloaded from a different translation." },
+      { status: 422 },
+    ),
+  );
+  const { user, dialog } = await openDialog();
+  await user.upload(within(dialog).getByLabelText("Choose an XLIFF file"), xlf());
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "This file can't be used: This file was downloaded from a different translation.",
+  );
+  expect(within(dialog).getByRole("button", { name: "Choose another file…" })).toBeEnabled();
+});
+
+it("summarises a file with no changes", () => {
+  expect(xliffSummary({ changed: 0, unchanged: 3, refused: [] })).toBe(
+    "Nothing to save: the file has no changes.",
+  );
+  expect(xliffSummary({ changed: 1, unchanged: 0, refused: [] })).toBe(
+    "Saved your changes to 1 passage.",
+  );
+});

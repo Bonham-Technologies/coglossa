@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from coglossa.config import ConfigError
 from coglossa.export.office import ExportError
+from coglossa.export.xliff import XliffError
 from coglossa.ingest.base import IngestError
 from coglossa.service import ConflictError, InvalidRequestError
 from coglossa.storage import StorageError
@@ -35,6 +36,7 @@ _STATUS: tuple[tuple[type[Exception], int], ...] = (
     (InvalidRequestError, 422),
     (IngestError, 422),
     (ExportError, 422),  # CGL-110, CGL-131: a file that can't be written back in its own format
+    (XliffError, 422),  # CGL-90: an uploaded XLIFF file that can't be taken back
 )
 
 

@@ -224,6 +224,25 @@ class SpanDetail(ReviewSpan):
     revisions: list[RevisionEntry]  # oldest first; the first is the reconciled text
 
 
+class RefusedPassage(BaseModel):
+    """CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in
+    Coglossa after the file was downloaded (CGL-36's `passage_changed`)."""
+
+    span_id: str
+    number: int  # 1-based reading-order position (p<number>)
+    code: Literal["passage_changed"] = "passage_changed"
+    text: str  # the file's text, which was not saved
+    current_text: str  # what the passage says now
+
+
+class XliffImport(BaseModel):
+    """CGL-90: what taking back an edited XLIFF file did."""
+
+    changed: int  # passages the file changed: each now has a user revision
+    unchanged: int  # passages the file left as they are (or left untranslated)
+    refused: list[RefusedPassage]  # changed in Coglossa since the download: not overwritten
+
+
 class ReviewAction(StrEnum):
     """`review_event.action` values (spec §6.5)."""
 
