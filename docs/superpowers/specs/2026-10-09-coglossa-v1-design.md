@@ -262,6 +262,7 @@ Flag codes:
 - `cultural_or_wordplay`
 - `engine_error`
 - `low_reliability_language`
+- `empty_cues` (CGL-136): a document notice for an SRT or WebVTT run, naming the cues the subtitle download leaves empty because a translation shared over several cues was too short for all of them
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
 
 ### 6.3 Aggregation (v1)

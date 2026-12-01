@@ -16,6 +16,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   engine_error: "Some checking didn't finish",
   unread_content: "Not everything was translated",
   formatting_lost: "Formatting couldn't be kept",
+  empty_cues: "Some subtitles came back empty",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */
