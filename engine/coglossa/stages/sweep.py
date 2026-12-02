@@ -26,6 +26,7 @@ from coglossa.schema import (
 from coglossa.schema.guide import prompt_entry
 from coglossa.scoring.rules import GuideViolation, guide_check
 from coglossa.segment.markup import formatting_flag
+from coglossa.segment.sentences import join_sentences
 from coglossa.stages.context import StageContext
 from coglossa.stages.guide import guide_slice
 from coglossa.stages.translate import CUT_OFF, looks_cut_off
@@ -71,10 +72,14 @@ class SweepResult:
         ]
 
 
-def span_sources(spans: list[Span], segments: list[Segment]) -> list[str]:
+def span_sources(spans: list[Span], segments: list[Segment], lang: str = "") -> list[str]:
+    """The source text of each span: its segments joined as sentences of `lang`, the source
+    language (CGL-118), or with a space when it isn't given."""
     positions = {s.id: i for i, s in enumerate(segments)}
     return [
-        " ".join(seg.text for seg in segments[positions[sp.start] : positions[sp.end] + 1])
+        join_sentences(
+            (seg.text for seg in segments[positions[sp.start] : positions[sp.end] + 1]), lang
+        )
         for sp in spans
     ]
 

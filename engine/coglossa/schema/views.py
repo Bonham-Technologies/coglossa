@@ -94,6 +94,9 @@ class ReviewStats(BaseModel):
     open_flags: int
     flags_by_code: dict[str, int]  # open flags only
     edited_spans: int  # spans with at least one user revision
+    # CGL-121: spans a person accepted, edited or chose a text for, as the "only passages a person
+    # checked" translation memory counts them (coglossa.review.approved_texts)
+    approved_spans: int = 0
 
 
 class RunProblem(BaseModel):
@@ -241,6 +244,15 @@ class XliffImport(BaseModel):
     changed: int  # passages the file changed: each now has a user revision
     unchanged: int  # passages the file left as they are (or left untranslated)
     refused: list[RefusedPassage]  # changed in Coglossa since the download: not overwritten
+
+
+class UsedEverywhere(BaseModel):
+    """CGL-113 "Use this version everywhere": the passage, and how many passages of its set that
+    had the same original took its translation."""
+
+    span: SpanDetail
+    changed: int  # passages given this passage's translation
+    files: int  # the files they are in
 
 
 class ReviewAction(StrEnum):

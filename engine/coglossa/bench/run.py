@@ -26,6 +26,7 @@ from coglossa.bench.units import Unit
 from coglossa.config import CoglossaConfig, ConfigError, load_config
 from coglossa.llm.registry import build_backends
 from coglossa.llm.types import Backend
+from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
 from coglossa.scoring.client import Scorer, ScorerUnavailableError, build_scorer
 
 MD_HEADER = (
@@ -82,10 +83,16 @@ def load_systems(cfg: BenchConfig) -> dict[str, CoglossaConfig]:
             configs[spec.name] = load_config(spec.config)[0]
         except ConfigError as e:
             raise ConfigError(f"system '{spec.name}': {e}") from e
-        if spec.kind == "baseline" and spec.model not in configs[spec.name].models:
+        if spec.kind != "pipeline" and spec.model not in configs[spec.name].models:
             raise ConfigError(
                 f"system '{spec.name}': model '{spec.model}' is not defined in {spec.config}"
             )
+        if spec.kind == "plain":
+            prompt = spec.translator().prompt
+            try:
+                PromptLibrary(configs[spec.name].prompts_dir).resolve(prompt)
+            except PromptNotFoundError as e:
+                raise ConfigError(f"system '{spec.name}': {e}") from e
     return configs
 
 
@@ -108,7 +115,13 @@ class _System:
             )
         assert self.spec.model is not None
         return await run_baseline_system(
-            self.cfg, self.spec.model, pair, sentences, workdir, backends=self.backends
+            self.cfg,
+            self.spec.model,
+            pair,
+            sentences,
+            workdir,
+            backends=self.backends,
+            translator=self.spec.translator(),
         )
 
     async def aclose(self) -> None:
@@ -182,7 +195,7 @@ def _fingerprint(
         seed=ds.seed,
         sample=sample.digest,
         output=output_hash(cfg, spec),
-        model=spec.model if spec.kind == "baseline" else None,
+        model=spec.model if spec.kind != "pipeline" else None,
     )
 
 

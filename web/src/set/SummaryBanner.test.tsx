@@ -21,7 +21,14 @@ function detail(
     ...patch,
     run: { ...runDetail.run, state, error: state === "failed" ? "translator: timeout" : null },
     progress: { ...runDetail.progress, ...patch.progress, state, retryable },
-    stats: { spans: 6, open_flags: 2, flags_by_code: {}, edited_spans: 0, ...patch.stats },
+    stats: {
+      spans: 6,
+      open_flags: 2,
+      flags_by_code: {},
+      edited_spans: 0,
+      approved_spans: 0,
+      ...patch.stats,
+    },
   };
 }
 
@@ -63,7 +70,7 @@ it("says what was left out of a finished file without offering to translate it a
   renderAt(
     <SummaryBanner
       detail={detail("complete", {
-        stats: { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0 },
+        stats: { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0, approved_spans: 0 },
         notices: [{ code: "unread_content", explanation: leftOut, evidence: {}, status: "open" }],
       })}
     />,
@@ -87,7 +94,13 @@ it("tries unfinished checking again", async () => {
       detail={detail(
         "complete_with_errors",
         {
-          stats: { spans: 6, open_flags: 1, flags_by_code: { engine_error: 1 }, edited_spans: 0 },
+          stats: {
+            spans: 6,
+            open_flags: 1,
+            flags_by_code: { engine_error: 1 },
+            edited_spans: 0,
+            approved_spans: 0,
+          },
           progress: { ...runDetail.progress, chunks_with_errors: 1 },
         },
         true,
@@ -102,7 +115,13 @@ it("tries unfinished checking again", async () => {
 });
 
 describe("retrying when passages have been edited", () => {
-  const edited = { spans: 6, open_flags: 1, flags_by_code: { engine_error: 1 }, edited_spans: 2 };
+  const edited = {
+    spans: 6,
+    open_flags: 1,
+    flags_by_code: { engine_error: 1 },
+    edited_spans: 2,
+    approved_spans: 2,
+  };
   const failedSections = { ...runDetail.progress, chunks_with_errors: 1 };
   let posts = 0;
   beforeEach(() => {
@@ -163,7 +182,7 @@ describe("retrying when passages have been edited", () => {
       <SummaryBanner
         detail={detail(
           "complete_with_errors",
-          { stats: { ...edited, edited_spans: 0 }, progress: failedSections },
+          { stats: { ...edited, edited_spans: 0, approved_spans: 0 }, progress: failedSections },
           true,
         )}
       />,
@@ -211,7 +230,7 @@ describe("retrying when passages have been edited", () => {
 it("says when some passages weren't fully checked, and offers to try them again", () => {
   const text = "Some passages weren't fully checked, so mistakes in them may not be marked.";
   const problems = [{ stage: "score", text }];
-  const stats = { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0 };
+  const stats = { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0, approved_spans: 0 };
   // a check that failed on a passage is an error of its section, so the section counts as failed
   const failed = { ...runDetail.progress, chunks_with_errors: 1 };
   renderAt(
@@ -230,7 +249,7 @@ describe("the guide check", () => {
   const text =
     "The translation guide changed again while this file was being checked, so its latest change " +
     "isn't applied yet. Recheck the file to apply it.";
-  const stats = { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0 };
+  const stats = { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0, approved_spans: 0 };
 
   it("offers Recheck, not Try those again, when only the sweep needs rerunning", async () => {
     let retried = false;
@@ -280,7 +299,7 @@ it("says when the translation guide couldn't be built, and offers to translate a
   const text =
     "The translation guide for this file couldn't be built, so names and terms may vary.";
   const problems = [{ stage: "guide", text }];
-  const stats = { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0 };
+  const stats = { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0, approved_spans: 0 };
   const { unmount } = renderAt(
     <SummaryBanner detail={detail("complete_with_errors", { problems, stats })} />,
   );

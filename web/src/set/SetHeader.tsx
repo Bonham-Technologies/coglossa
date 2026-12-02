@@ -33,9 +33,13 @@ function ownFormat(
 export function DownloadMenu({ runId }: { runId: string }) {
   const run = useRun(runId);
   const formatsId = useId();
+  const uncheckedId = useId();
   const [importing, setImporting] = useState(false);
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
   const own = ownFormat(run.data.run.filename);
+  // CGL-121: with nothing checked the memory would have no passages. A run detail without the
+  // count (an older server) offers it as before.
+  const unchecked = run.data.stats.approved_spans === 0;
   return (
     <>
       <Menu
@@ -73,14 +77,32 @@ export function DownloadMenu({ runId }: { runId: string }) {
               <a role="menuitem" href={exportUrl(runId, "tmx")} download onClick={close}>
                 Translation memory (TMX)
               </a>
-              <a
-                role="menuitem"
-                href={exportUrl(runId, "tmx", { reviewedOnly: true })}
-                download
-                onClick={close}
-              >
-                Translation memory, only passages a person checked (TMX)
-              </a>
+              {unchecked ? (
+                <>
+                  {/* A button, dimmed like the other unavailable items; aria-disabled, not
+                      disabled, so it stays focusable and its reason is read */}
+                  <button
+                    role="menuitem"
+                    type="button"
+                    aria-disabled="true"
+                    aria-describedby={uncheckedId}
+                  >
+                    Translation memory, only passages a person checked (TMX)
+                  </button>
+                  <p id={uncheckedId} role="none" className="menu-note">
+                    No passages checked yet
+                  </p>
+                </>
+              ) : (
+                <a
+                  role="menuitem"
+                  href={exportUrl(runId, "tmx", { reviewedOnly: true })}
+                  download
+                  onClick={close}
+                >
+                  Translation memory, only passages a person checked (TMX)
+                </a>
+              )}
               <a role="menuitem" href={exportUrl(runId, "xliff")} download onClick={close}>
                 File for a translation tool (XLIFF)
               </a>

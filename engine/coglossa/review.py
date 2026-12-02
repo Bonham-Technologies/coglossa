@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa import service
@@ -37,12 +38,14 @@ from coglossa.schema.views import (
     RevisionEntry,
     SpanDetail,
     SpanPage,
+    UsedEverywhere,
     XliffImport,
 )
 from coglossa.scoring.aggregate import terminology_explanation
 from coglossa.scoring.rules import guide_check, term_in
+from coglossa.stages.repeats import compared, normalise, same_ending_as
+from coglossa.store import repeats, runs
 from coglossa.store import review as review_store
-from coglossa.store import runs
 from coglossa.store.db import Database
 from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, Run, SpanRow
 from coglossa.store.review import SpanFilter, SpanRecord, segment_number, segment_range
@@ -329,6 +332,71 @@ async def accept_span(
             s, run_id, span_id, ReviewAction.ACCEPT, _payload(user, flags=accepted, text=text)
         )
         return await _detail(s, run_id, span_id)
+
+
+async def use_everywhere(
+    db: Database,
+    run_id: uuid.UUID,
+    span_id: uuid.UUID,
+    *,
+    base: str | None = None,
+    user: str | None = None,
+) -> UsedEverywhere:
+    """CGL-113 "Use this version everywhere": every passage of the run's set whose original is the
+    same as this passage's but whose translation differs gets this passage's translation, each
+    keeping its own spacing and final punctuation, as a reviewer's edit (a revision and an edit
+    event on its own run); then the set's repeat flags are brought up to date, which clears them.
+    The set is the run's file and the other files' newest finished runs in its language."""
+    async with db.session() as s, s.begin():
+        run = await runs.get_run(s, run_id)
+        # lock order: the set's runs, then the project (runs.delete_project)
+        wanted = [m.run_id for m in await repeats.members(s, run)]
+        locked = set(
+            await s.scalars(
+                select(Run.id).where(Run.id.in_(wanted)).order_by(Run.id).with_for_update()
+            )
+        )
+        run = await _writable(s, run_id)
+        record = await review_store.span_record(s, run_id, span_id)
+        current = await _current_text(s, span_id)
+        if base is not None and base != current:
+            raise service.PassageChangedError(current)
+        doc = await runs.get_document(s, run.document_id)
+        await runs.lock_project(s, doc.project_id)
+        # a file that began a recheck before its lock was taken is left out
+        found = [m for m in await repeats.members(s, run) if m.run_id in locked]
+        loaded = await repeats.load(s, found)
+        mine = next((p for p in loaded.passages if p.key == span_id), None)  # None: left as written
+        same = [
+            p
+            for p in loaded.passages
+            if mine is not None
+            and compared(mine)
+            and p.key != span_id
+            and compared(p)
+            and normalise(p.source) == normalise(mine.source)
+            and normalise(p.text) != normalise(current)
+        ]
+        where = f"passage {record.number}"
+        for p in same:
+            after = same_ending_as(current, p.text)
+            note = "used the translation of " + (
+                where if p.origin == run_id else f"{where} of {doc.filename}"
+            )
+            await review_store.add_revision(s, p.key, before=p.text, after=after, reason=note)
+            await review_store.add_event(
+                s,
+                p.origin,
+                p.key,
+                ReviewAction.EDIT,
+                _payload(user, before=p.text, after=after, reason=note),
+            )
+        await repeats.refresh(s, run)
+        return UsedEverywhere(
+            span=await _detail(s, run_id, span_id),
+            changed=len(same),
+            files=len({p.origin for p in same}),
+        )
 
 
 _FLAG_ACTIONS = {

@@ -1,8 +1,8 @@
 import pytest
 
 from coglossa.export.rows import export_basename, export_rows, is_rtl, translated_blocks
-from coglossa.schema import BlockKind, FlagCode
-from tests.export.conftest import make_report, make_span
+from coglossa.schema import BlockKind, FlagCode, InlineMark, MarkKind, SpanFormatting
+from tests.export.conftest import make_cjk_report, make_report, make_span
 
 
 def test_rows_pair_each_span_with_its_source(report):
@@ -71,3 +71,88 @@ def test_export_basename(path, expected):
 )
 def test_is_rtl(lang, rtl):
     assert is_rtl(lang) is rtl
+
+
+# CGL-118: languages written without spaces join their sentences with nothing
+
+
+def test_chinese_and_japanese_translations_join_sentences_with_nothing():
+    for target in ("zh", "zh-Hant", "ja", "ja_JP"):
+        report = make_cjk_report(target_lang=target)
+        assert [b.text for b in translated_blocks(report)][1] == "猫在睡觉。下雨了。"
+
+
+def test_a_spaced_language_still_joins_sentences_with_a_space():
+    for target in ("en", "fr", "ko", "th", "lo", "km", "my"):
+        # the same CJK passages: only the target language decides
+        report = make_cjk_report(target_lang=target)
+        assert [b.text for b in translated_blocks(report)][1] == "猫在睡觉。 下雨了。"
+
+
+def test_chinese_dialogue_is_joined_without_a_space_on_both_sides():
+    report = make_cjk_report(
+        source_lang="zh",
+        target_lang="zh",
+        spans=[
+            make_span("p1", "s1", "s1", "第一章"),
+            make_span("p2", "s2", "s2", "他说：“你好。”"),
+            make_span("p3", "s3", "s3", "她笑了。"),
+            make_span("p4", "s4", "s4", "完。"),
+        ],
+    )
+    segments = [
+        report.segments[0],
+        report.segments[1].model_copy(update={"text": "他说：“下雨了。”"}),
+        report.segments[2].model_copy(update={"text": "她笑了。"}),
+        report.segments[3],
+    ]
+    merged = report.model_copy(
+        update={
+            "segments": segments,
+            "spans": [
+                report.spans[0],
+                make_span("p2", "s2", "s3", "他说：“你好。”她笑了。"),
+                report.spans[3],
+            ],
+        }
+    )
+    assert [b.text for b in translated_blocks(report)][1] == "他说：“你好。”她笑了。"
+    assert [r.source for r in export_rows(merged)][1] == "他说：“下雨了。”她笑了。"
+
+
+def test_inline_formatting_keeps_its_place_across_an_unspaced_join():
+    report = make_cjk_report(target_lang="ja")
+    bold = InlineMark(kind=MarkKind.BOLD, start=0, end=2)
+    p3 = report.spans[2].model_copy(
+        update={"formatting": SpanFormatting(text="下雨了。", marks=[bold])}
+    )
+    report = report.model_copy(update={"spans": [*report.spans[:2], p3, *report.spans[3:]]})
+    block = translated_blocks(report)[1]
+    assert block.text == "猫在睡觉。下雨了。"
+    [mark] = block.marks
+    assert block.text[mark.start : mark.end] == "下雨"
+
+
+def test_a_sentence_in_latin_letters_keeps_its_space_in_a_japanese_translation():
+    report = make_cjk_report(
+        target_lang="ja",
+        spans=[
+            make_span("p1", "s1", "s1", "第一章"),
+            make_span("p2", "s2", "s2", "Version 2.0 is out."),
+            make_span("p3", "s3", "s3", "See the notes."),
+            make_span("p4", "s4", "s4", "おわり。"),
+        ],
+    )
+    assert [b.text for b in translated_blocks(report)][1] == "Version 2.0 is out. See the notes."
+
+
+def test_the_source_language_decides_how_the_source_sentences_join():
+    spans = [
+        make_span("p1", "s1", "s1", "Chapter One"),
+        make_span("p2", "s2", "s3", "The cat sleeps. It rains."),
+        make_span("p3", "s4", "s4", "The end of the world."),
+    ]
+    report = make_cjk_report(source_lang="ja", target_lang="en", spans=spans)
+    assert [r.source for r in export_rows(report)][1] == "猫が寝ている。雨が降っている。"
+    # the English translation is joined as before
+    assert [b.text for b in translated_blocks(report)][1] == "The cat sleeps. It rains."

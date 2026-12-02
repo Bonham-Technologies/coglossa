@@ -55,6 +55,7 @@ async def review_stats(s: AsyncSession, run_id: uuid.UUID) -> ReviewStats:
         open_flags=sum(open_by_code.values()),
         flags_by_code=dict(sorted(open_by_code.items())),
         edited_spans=edited or 0,
+        approved_spans=len(await approved_texts(s, run_id)),
     )
 
 

@@ -10,6 +10,11 @@ def render_input(payload: dict[str, Any]) -> str:
     return f"{INPUT_MARKER}\n{json.dumps(payload, ensure_ascii=False, indent=2)}"
 
 
+def has_input(messages: list[dict[str, Any]]) -> bool:
+    """Whether a request carries structured input; a plain translator's does not (CGL-91)."""
+    return any(INPUT_MARKER in (m.get("content") or "") for m in messages)
+
+
 def parse_input(messages: list[dict[str, Any]]) -> dict[str, Any]:
     for message in messages:
         content = message.get("content") or ""

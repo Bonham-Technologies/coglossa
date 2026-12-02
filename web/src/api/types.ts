@@ -29,6 +29,7 @@ export type SpanPage = S["SpanPage"];
 export type ReviewSpan = S["ReviewSpan"];
 export type ReviewFlag = S["ReviewFlag"];
 export type SpanDetail = S["SpanDetail"];
+export type UsedEverywhere = S["UsedEverywhere"];
 export type SpanScore = S["SpanScore"];
 export type Candidate = S["Candidate"];
 export type JudgeError = S["JudgeError"];

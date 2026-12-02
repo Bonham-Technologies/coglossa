@@ -9,7 +9,14 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from coglossa.config import ConfigError, _first_error
+from coglossa.config import (
+    MAX_SEGMENTS_PER_CALL,
+    PLAIN_PROMPT,
+    ConfigError,
+    TranslatorConfig,
+    TranslatorOutput,
+    _first_error,
+)
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -64,11 +71,20 @@ class DatasetConfig(_Strict):
         return [parse_pair(text) for text in self.pairs]
 
 
+SystemKind = Literal["pipeline", "baseline", "plain"]
+
+
 class SystemConfig(_Strict):
+    """`pipeline`: a whole Coglossa config. `baseline`: one model translating each chunk in one
+    pass, with the built-in contextual prompt. `plain` (CGL-91): one model that answers in
+    plain text, translating one segment per call (or `segments_per_call`) with `prompt`."""
+
     name: str
-    kind: Literal["pipeline", "baseline"]
+    kind: SystemKind
     config: Path
     model: str | None = None  # the model key a baseline translates with
+    prompt: str | None = None  # plain only; unset: the built-in plain prompt
+    segments_per_call: int | None = Field(None, ge=1, le=MAX_SEGMENTS_PER_CALL)  # plain only
 
     @model_validator(mode="after")
     def _check(self) -> "SystemConfig":
@@ -76,9 +92,25 @@ class SystemConfig(_Strict):
             raise ValueError(
                 f"system name '{self.name}' must use only letters, digits, '.', '_' and '-'"
             )
-        if self.kind == "baseline" and not self.model:
-            raise ValueError("a baseline needs model: the model key it translates with")
+        if self.kind != "pipeline" and not self.model:
+            what = "a baseline" if self.kind == "baseline" else "a plain system"
+            raise ValueError(f"{what} needs model: the model key it translates with")
+        if self.kind != "plain" and (self.prompt is not None or self.segments_per_call):
+            raise ValueError("prompt and segments_per_call are for a plain system only")
         return self
+
+    def translator(self) -> TranslatorConfig:
+        """The one translator of a baseline or plain system."""
+        assert self.model is not None
+        if self.kind == "plain":
+            return TranslatorConfig(
+                name="baseline",
+                prompt=self.prompt or PLAIN_PROMPT,
+                model=self.model,
+                output=TranslatorOutput.PLAIN,
+                segments_per_call=self.segments_per_call,
+            )
+        return TranslatorConfig(name="baseline", prompt="contextual", model=self.model)
 
 
 class InjectorConfig(_Strict):

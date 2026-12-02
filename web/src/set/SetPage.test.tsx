@@ -32,7 +32,7 @@ const complete = (id: string): RunDetail => ({
   run: { ...runDetail.run, id, state: "complete", finished_at: "2026-10-01T09:05:00Z" },
   progress: { ...runDetail.progress, run_id: id, state: "complete" },
   report_available: true,
-  stats: { spans: 3, open_flags: 0, flags_by_code: {}, edited_spans: 0 },
+  stats: { spans: 3, open_flags: 0, flags_by_code: {}, edited_spans: 0, approved_spans: 1 },
 });
 
 function serve(docs: DocumentSummary[]) {
@@ -114,6 +114,38 @@ it.each([
     ["Word document", "/api/runs/r-9/exports/docx"],
   ]);
   expect(items[0]).toHaveAttribute("download");
+});
+
+it("won't offer the checked-passages memory before a passage is checked (CGL-121)", async () => {
+  let approved = 0;
+  server.use(
+    http.get("*/api/runs/r-9", () => {
+      const run = complete("r-9");
+      return HttpResponse.json({ ...run, stats: { ...run.stats, approved_spans: approved } });
+    }),
+  );
+  const name = "Translation memory, only passages a person checked (TMX)";
+  const view = renderAt(<DownloadMenu runId="r-9" />);
+  await view.user.click(await screen.findByRole("button", { name: "Download" }));
+  let menu = screen.getByRole("menu", { name: "Download" });
+  const item = within(menu).getByRole("menuitem", { name });
+  expect(item).toHaveAttribute("aria-disabled", "true");
+  expect(item).not.toHaveAttribute("href");
+  expect(item).toHaveAccessibleDescription("No passages checked yet");
+  expect(within(menu).getByText("No passages checked yet")).toBeVisible();
+  await view.user.click(item);
+  expect(screen.getByRole("menu", { name: "Download" })).toBeInTheDocument(); // stays open
+  expectAllowedMenuChildren(menu);
+  view.unmount();
+
+  approved = 2;
+  const again = renderAt(<DownloadMenu runId="r-9" />);
+  await again.user.click(await screen.findByRole("button", { name: "Download" }));
+  menu = screen.getByRole("menu", { name: "Download" });
+  const enabled = within(menu).getByRole("menuitem", { name });
+  expect(enabled).not.toHaveAttribute("aria-disabled");
+  expect(enabled).toHaveAttribute("href", "/api/runs/r-9/exports/tmx?reviewed_only=true");
+  expect(within(menu).queryByText("No passages checked yet")).toBeNull();
 });
 
 const ITEM_ROLES = ["menuitem", "menuitemcheckbox", "menuitemradio"];

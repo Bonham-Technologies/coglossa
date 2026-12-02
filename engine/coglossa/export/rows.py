@@ -9,6 +9,7 @@ from coglossa.schema import (
     Block,
     BlockKind,
     Flag,
+    FlagCode,
     FlagStatus,
     InlineMark,
     Report,
@@ -16,6 +17,7 @@ from coglossa.schema import (
     kept_formatting,
 )
 from coglossa.segment.markup import join_marked
+from coglossa.segment.sentences import sentence_gap
 from coglossa.stages.sweep import span_sources
 
 BREAK_MARKER = "* * *"
@@ -23,6 +25,28 @@ _RTL_LANGUAGES = frozenset(
     {"ar", "arc", "ckb", "dv", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi"}
 )
 _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"})
+
+
+# The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
+# downloads never show an engine code to the people who read them.
+FLAG_TITLES: dict[FlagCode, str] = {
+    FlagCode.POSSIBLE_OMISSION: "Something may be missing",
+    FlagCode.LOW_MEANING: "The meaning may have shifted",
+    FlagCode.STYLE_DRIFT: "The style doesn't match the rest",
+    FlagCode.TERMINOLOGY_VIOLATION: "Doesn't follow your translation guide",
+    FlagCode.NUMBER_MISMATCH: "A number doesn't match the original",
+    FlagCode.UNTRANSLATED: "This passage may not have been translated",
+    FlagCode.LITERAL_MISMATCH: "A link, email or placeholder was changed",
+    FlagCode.INCONSISTENT_REPEAT: "Translated differently elsewhere",
+    FlagCode.AGENT_DISAGREEMENT: "The translators disagreed",
+    FlagCode.CULTURAL_OR_WORDPLAY: "Wordplay or a cultural reference",
+    FlagCode.LOW_RELIABILITY_LANGUAGE: "Less-practised language: check carefully",
+    FlagCode.UNSCORED: "Couldn't be checked",
+    FlagCode.ENGINE_ERROR: "Some checking didn't finish",
+    FlagCode.UNREAD_CONTENT: "Not everything was translated",
+    FlagCode.FORMATTING_LOST: "Formatting couldn't be kept",
+    FlagCode.EMPTY_CUES: "Some subtitles came back empty",
+}
 
 
 @dataclass(frozen=True)
@@ -37,7 +61,7 @@ class ExportRow:
 
 
 def export_rows(report: Report) -> list[ExportRow]:
-    sources = span_sources(report.spans, report.segments)
+    sources = span_sources(report.spans, report.segments, report.profile.source_lang)
     return [
         ExportRow(number=n, source=source, span=span)
         for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1)
@@ -54,9 +78,11 @@ class TranslatedBlock:
 def translated_blocks(report: Report) -> list[TranslatedBlock]:
     """Each source block with the translation of the spans that start in it (a span merged
     across blocks belongs to the block it starts in), and the inline formatting the spans
-    kept. Breaks keep a marker; blocks left without text (their sentences went to an earlier
+    kept, joined as sentences of the target language (no space in Chinese or Japanese,
+    CGL-118). Breaks keep a marker; blocks left without text (their sentences went to an earlier
     block's span) are left out."""
     block_of = {seg.id: seg.block_id for seg in report.segments}
+    lang = report.profile.target_lang
     texts: dict[str, list[tuple[str, list[InlineMark]]]] = {}
     for span in report.spans:
         if span.text.strip():
@@ -68,7 +94,7 @@ def translated_blocks(report: Report) -> list[TranslatedBlock]:
         if block.kind is BlockKind.BREAK:
             out.append(TranslatedBlock(block=block, text=BREAK_MARKER))
         elif block.id in texts:
-            text, marks = join_marked(texts[block.id], " ")
+            text, marks = join_marked(texts[block.id], lambda before: sentence_gap(before, lang))
             out.append(TranslatedBlock(block=block, text=text, marks=marks))
     return out
 

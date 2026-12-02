@@ -23,6 +23,7 @@ from coglossa.segment.keep import ChunkKeep, chunk_keep, kept_segment_ids
 from coglossa.segment.markup import ChunkMarkup, chunk_markup
 from coglossa.stages.context import StageContext
 from coglossa.stages.guide import guide_slice
+from coglossa.stages.plain import translate_plain
 
 CONTEXT_CHARS = 800
 
@@ -155,7 +156,10 @@ async def translate_with(
     t: TranslatorConfig,
 ) -> list[Candidate]:
     """One translator renders one chunk (spec §4.3). The candidates' text keeps the markers
-    the model wrote (CGL-108): the reviewer reads them, and `unmark_spans` takes them out."""
+    the model wrote (CGL-108): the reviewer reads them, and `unmark_spans` takes them out.
+    A translator with `output: plain` gets the text alone, without markers (CGL-91)."""
+    if t.plain:
+        return await translate_plain(ctx, profile, ci.chunk.id, ci.segments, t)
     segment_ids = [s.id for s in ci.segments]
     sliced = guide_slice(guide, "\n".join(s.text for s in ci.segments))
     literal = t.prompt == "literal"

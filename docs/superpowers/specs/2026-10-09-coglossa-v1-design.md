@@ -259,6 +259,7 @@ Flag codes:
 - `untranslated` (CGL-107)
 - `literal_mismatch` (CGL-111): a web address, email address, placeholder, or code inside a sentence is not in the translation exactly as written
 - `formatting_lost` (CGL-108): the source's bold, italic, underline, superscript, subscript or link markers did not come back whole, so the passage is plain in the clean Word download
+- `inconsistent_repeat` (CGL-113): passages with the same original (spacing and final punctuation aside) translated differently, in one file or across a set's finished files in one language; an exact check after the sweep that runs with the sweep off too and never changes the scores (`coglossa/stages/repeats.py`, `coglossa/store/repeats.py`)
 - `cultural_or_wordplay`
 - `engine_error`
 - `low_reliability_language`

@@ -183,3 +183,23 @@ async def test_the_signed_in_user_is_logged(make_api, db):
     async with db.session() as s:
         [event] = list(await s.scalars(select(ReviewEvent)))
     assert (event.action, event.payload["user"]) == ("accept", "ana")
+
+
+async def test_use_everywhere_gives_the_set_one_translation_and_answers_409_on_a_stale_base(
+    api, db
+):
+    # CGL-113: two files of a set translate their first heading differently
+    a = await seed_run(db, filename="a.txt")
+    b = await seed_run(db, filename="b.txt")
+    await api.client.post(
+        f"/api/runs/{b.run_id}/spans/{b.span_ids[0]}/edit", json={"text": "Chapter 1"}
+    )
+    url = f"/api/runs/{a.run_id}/spans/{a.span_ids[0]}/use-everywhere"
+    stale = await api.client.post(url, json={"base": "Chapter Two"})
+    assert stale.status_code == 409 and stale.json()["current_text"] == "Chapter One"
+    used = await api.client.post(url, json={"base": "Chapter One"})
+    assert used.status_code == 200
+    assert (used.json()["changed"], used.json()["files"]) == (1, 1)
+    assert used.json()["span"]["text"] == "Chapter One"
+    other = await api.client.get(f"/api/runs/{b.run_id}/spans/{b.span_ids[0]}")
+    assert other.json()["text"] == "Chapter One" and other.json()["edited"]

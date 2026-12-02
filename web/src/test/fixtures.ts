@@ -111,7 +111,7 @@ export const runDetail: RunDetail = {
   },
   summary: null,
   notices: [],
-  stats: { spans: 0, open_flags: 0, flags_by_code: {}, edited_spans: 0 },
+  stats: { spans: 0, open_flags: 0, flags_by_code: {}, edited_spans: 0, approved_spans: 0 },
 };
 
 export const guide: Guide = {

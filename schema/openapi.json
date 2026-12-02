@@ -1083,7 +1083,8 @@
           "unread_content",
           "formatting_lost",
           "literal_mismatch",
-          "empty_cues"
+          "empty_cues",
+          "inconsistent_repeat"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -2603,6 +2604,11 @@
       },
       "ReviewStats": {
         "properties": {
+          "approved_spans": {
+            "default": 0,
+            "title": "Approved Spans",
+            "type": "integer"
+          },
           "edited_spans": {
             "title": "Edited Spans",
             "type": "integer"
@@ -3862,6 +3868,48 @@
           "translator"
         ],
         "title": "UseCandidate",
+        "type": "object"
+      },
+      "UseEverywhere": {
+        "description": "CGL-113: `base` is the passage text the reviewer chose, as for an edit.",
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The passage text the change started from; if it is no longer current, the change is refused with 409 `passage_changed`.",
+            "title": "Base"
+          }
+        },
+        "title": "UseEverywhere",
+        "type": "object"
+      },
+      "UsedEverywhere": {
+        "description": "CGL-113 \"Use this version everywhere\": the passage, and how many passages of its set that\nhad the same original took its translation.",
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "span": {
+            "$ref": "#/components/schemas/SpanDetail"
+          }
+        },
+        "required": [
+          "span",
+          "changed",
+          "files"
+        ],
+        "title": "UsedEverywhere",
         "type": "object"
       },
       "ValidationError": {
@@ -6249,6 +6297,80 @@
           }
         },
         "summary": "Use Candidate",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/spans/{span_id}/use-everywhere": {
+      "post": {
+        "description": "CGL-113 \"Use this version everywhere\": every passage of the set with the same original and\na different translation takes this passage's translation, as a reviewer's edit, and the\nflags saying the original is translated differently elsewhere clear.",
+        "operationId": "use_everywhere_api_runs__run_id__spans__span_id__use_everywhere_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "span_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Span Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseEverywhere"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsedEverywhere"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Someone else changed the passage since `base` (code `passage_changed`, with `current_text`), or the run is not open for review."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Use Everywhere",
         "tags": [
           "review"
         ]
