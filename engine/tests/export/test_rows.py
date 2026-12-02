@@ -2,7 +2,7 @@ import pytest
 
 from coglossa.export.rows import export_basename, export_rows, is_rtl, translated_blocks
 from coglossa.schema import BlockKind, FlagCode
-from tests.export.conftest import make_report, make_span
+from tests.export.conftest import make_cjk_report, make_report, make_span
 
 
 def test_rows_pair_each_span_with_its_source(report):
@@ -71,3 +71,51 @@ def test_export_basename(path, expected):
 )
 def test_is_rtl(lang, rtl):
     assert is_rtl(lang) is rtl
+
+
+# CGL-118: languages written without spaces join their sentences with nothing
+
+
+def test_chinese_and_japanese_translations_join_sentences_with_nothing():
+    for target in ("zh", "zh-Hant", "ja", "ja_JP"):
+        report = make_cjk_report(target_lang=target)
+        assert [b.text for b in translated_blocks(report)][1] == "猫在睡觉。下雨了。"
+
+
+def test_a_spaced_language_still_joins_sentences_with_a_space():
+    for target in ("en", "fr", "ko", "th", "lo", "km", "my"):
+        report = make_cjk_report(
+            target_lang=target,
+            spans=[
+                make_span("p1", "s1", "s1", "One"),
+                make_span("p2", "s2", "s2", "Two."),
+                make_span("p3", "s3", "s3", "Three."),
+                make_span("p4", "s4", "s4", "Four."),
+            ],
+        )
+        assert [b.text for b in translated_blocks(report)][1] == "Two. Three."
+
+
+def test_a_sentence_in_latin_letters_keeps_its_space_in_a_japanese_translation():
+    report = make_cjk_report(
+        target_lang="ja",
+        spans=[
+            make_span("p1", "s1", "s1", "第一章"),
+            make_span("p2", "s2", "s2", "Version 2.0 is out."),
+            make_span("p3", "s3", "s3", "See the notes."),
+            make_span("p4", "s4", "s4", "おわり。"),
+        ],
+    )
+    assert [b.text for b in translated_blocks(report)][1] == "Version 2.0 is out. See the notes."
+
+
+def test_the_source_language_decides_how_the_source_sentences_join():
+    spans = [
+        make_span("p1", "s1", "s1", "Chapter One"),
+        make_span("p2", "s2", "s3", "The cat sleeps. It rains."),
+        make_span("p3", "s4", "s4", "The end of the world."),
+    ]
+    report = make_cjk_report(source_lang="ja", target_lang="en", spans=spans)
+    assert [r.source for r in export_rows(report)][1] == "猫が寝ている。雨が降っている。"
+    # the English translation is joined as before
+    assert [b.text for b in translated_blocks(report)][1] == "The cat sleeps. It rains."
