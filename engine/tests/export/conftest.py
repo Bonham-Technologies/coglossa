@@ -159,3 +159,26 @@ def translated_report(
             "chunks": [Chunk(id="c1", segment_ids=[s.id for s in segments])],
         }
     )
+
+
+def make_cjk_report(
+    source_lang: str = "ja", target_lang: str = "zh", spans: list[Span] | None = None
+) -> Report:
+    """Japanese sentences, two of them in one block, in a language written without spaces
+    (CGL-118). By default each sentence is a passage of its own."""
+    if spans is None:
+        spans = [
+            make_span("p1", "s1", "s1", "第一章"),
+            make_span("p2", "s2", "s2", "猫在睡觉。"),
+            make_span("p3", "s3", "s3", "下雨了。"),
+            make_span("p4", "s4", "s4", "世界的尽头。"),
+        ]
+    report = make_report(target_lang=target_lang, spans=spans)
+    segments = [
+        _seg(1, "b1", "第一章"),
+        _seg(2, "b2", "猫が寝ている。"),
+        _seg(3, "b2", "雨が降っている。"),
+        _seg(4, "b4", "世界の終わり。"),
+    ]
+    profile = report.profile.model_copy(update={"source_lang": source_lang})
+    return report.model_copy(update={"segments": segments, "profile": profile})

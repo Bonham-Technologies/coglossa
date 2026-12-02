@@ -5,7 +5,7 @@ from lxml import etree
 
 import coglossa
 from coglossa.export.tmx import tmx_bytes, tmx_lang
-from tests.export.conftest import make_report, make_span
+from tests.export.conftest import make_cjk_report, make_report, make_span
 
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 
@@ -121,3 +121,18 @@ def test_the_creation_date_is_in_utc(report):
 )
 def test_language_codes_become_bcp47_tags(stored, tag):
     assert tmx_lang(stored) == tag
+
+
+def test_a_japanese_source_and_chinese_translation_have_no_space_between_sentences():
+    # CGL-118: one passage over two Japanese sentences, and two Chinese passages in one block
+    spans = [
+        make_span("p1", "s1", "s1", "第一章"),
+        make_span("p2", "s2", "s3", "猫在睡觉。下雨了。"),
+        make_span("p3", "s4", "s4", "世界的尽头。"),
+    ]
+    root = _parse(tmx_bytes(make_cjk_report(source_lang="ja", target_lang="zh", spans=spans)))
+    assert _units(root)[1] == (
+        "p2",
+        "block",
+        [("ja", "猫が寝ている。雨が降っている。"), ("zh", "猫在睡觉。下雨了。")],
+    )
