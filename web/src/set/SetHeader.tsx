@@ -76,15 +76,16 @@ export function DownloadMenu({ runId }: { runId: string }) {
             </a>
             {unchecked ? (
               <>
-                <a
+                {/* A button, dimmed like the other unavailable items; aria-disabled, not
+                    disabled, so it stays focusable and its reason is read */}
+                <button
                   role="menuitem"
-                  tabIndex={-1}
+                  type="button"
                   aria-disabled="true"
                   aria-describedby={uncheckedId}
-                  onClick={(e) => e.preventDefault()} // stays focusable so its reason is read
                 >
                   Translation memory, only passages a person checked (TMX)
-                </a>
+                </button>
                 <p id={uncheckedId} role="none" className="menu-note">
                   No passages checked yet
                 </p>
