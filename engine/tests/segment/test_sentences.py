@@ -138,5 +138,13 @@ def test_sentence_gap_by_language_and_by_how_the_sentence_ends():
     assert sentence_gap("", "ja") == " "
     assert sentence_gap("猫が寝ている。", "en") == " "
     assert sentence_gap("ฝนตก", "th") == " "  # Thai ends a sentence with a space
+    # the language decides, not the script: CJK text in a spaced language keeps the space
+    for lang in ("ko", "th", "lo", "km", "my", "en"):
+        assert sentence_gap("猫が寝ている。", lang) == " "
+    # dialogue: closing quotes, an ellipsis or a dash after the CJK text
+    for ending in ("他说：“你好。”", "‘好。’", "「行こう」", "好吧……", "等等——"):
+        assert sentence_gap(ending, "zh") == ""
+    assert sentence_gap("He said “hi.”", "zh") == " "
+    assert sentence_gap("猫。\n", "ja") == " "  # a trailing line break is not a CJK ending
     assert join_sentences(["猫。", "犬。", "OK.", "Next."], "ja") == "猫。犬。OK. Next."
     assert join_sentences([], "ja") == ""

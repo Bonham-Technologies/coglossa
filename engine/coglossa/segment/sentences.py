@@ -168,11 +168,13 @@ def _trim(text: str, s: int, e: int) -> tuple[int, int]:
 # and Japanese. Thai, Lao, Khmer and Burmese write words without spaces but end a sentence or
 # phrase with one, so they keep it.
 _UNSPACED_SENTENCE_LANGUAGES = frozenset({"zh", "cmn", "yue", "wuu", "lzh", "ja"})
-# Kana, CJK ideographs and CJK or full-width punctuation: a sentence ending in one of these is
+# Kana, CJK ideographs and CJK or full-width punctuation: a sentence ending in one of these, or
+# in one of them followed by closing quotes, an ellipsis or a dash ("“你好。”", "好吧……"), is
 # followed directly by the next. One ending in Latin letters or ASCII punctuation keeps its space.
 _CJK_END = re.compile(
-    "[\u3000-\u303f\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
-    "\uf900-\ufaff\uff00-\uffef\U00020000-\U0003134f]$"
+    "[\\u3000-\\u303f\\u3040-\\u30ff\\u31f0-\\u31ff\\u3400-\\u4dbf\\u4e00-\\u9fff"
+    "\\uf900-\\ufaff\\uff00-\\uffef\\U00020000-\\U000323af]"
+    "[\\u2014\\u2015\\u2018\\u2019\\u201c\\u201d\\u2026\"')\\]]*\\Z"
 )
 
 
