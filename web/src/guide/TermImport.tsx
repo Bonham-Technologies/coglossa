@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, isGuideChanged } from "../api/client";
 import { useImportGlossary, usePreviewGlossaryImport } from "../api/guide";
 import type { GlossaryImportPreview, GlossaryImportResult } from "../api/types";
@@ -94,11 +94,32 @@ export function TermImport({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const inputId = useId();
+  // CGL-119: choosing a file and Cancel each remove the focused control, so move focus on: to the
+  // chosen file, or back to "Import terms…" (to the reason it can't be pressed, if disabled).
+  const chosenRef = useRef<HTMLParagraphElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const hintRef = useRef<HTMLParagraphElement>(null);
+  const focusNext = useRef<"chosen" | "open" | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [lockAll, setLockAll] = useState(false);
   const [overwrite, setOverwrite] = useState(false);
   const preview = usePreviewGlossaryImport(projectId, targetLang);
   const apply = useImportGlossary(projectId, targetLang);
+
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    if (next === "chosen") {
+      // After the file picker closes the browser puts focus back on the file input: move it
+      // once that has happened.
+      const timer = window.setTimeout(() => chosenRef.current?.focus());
+      return () => window.clearTimeout(timer);
+    }
+    if (next === "open") {
+      if (openRef.current?.disabled) hintRef.current?.focus();
+      else openRef.current?.focus();
+    }
+  }, [file]);
 
   function reset() {
     setFile(null);
@@ -112,7 +133,13 @@ export function TermImport({
     if (!chosen) return;
     reset();
     setFile(chosen);
+    focusNext.current = "chosen";
     preview.mutate(chosen);
+  }
+
+  function cancel() {
+    reset();
+    focusNext.current = "open";
   }
 
   async function submit(file: File, found: GlossaryImportPreview) {
@@ -150,11 +177,16 @@ export function TermImport({
       {file === null ? (
         <>
           <div className="row">
-            <button type="button" disabled={blocked} onClick={() => input.current?.click()}>
+            <button
+              ref={openRef}
+              type="button"
+              disabled={blocked}
+              onClick={() => input.current?.click()}
+            >
               Import terms…
             </button>
           </div>
-          <p className="muted">
+          <p ref={hintRef} tabIndex={-1} className="muted">
             {blocked
               ? "Save your changes before importing terms."
               : "From a spreadsheet saved as CSV or tab-separated text (the term in the first column, its translation in the second), or a TBX termbase."}
@@ -162,7 +194,7 @@ export function TermImport({
         </>
       ) : (
         <div className="notice">
-          <p>
+          <p ref={chosenRef} tabIndex={-1}>
             <strong dir="auto">{file.name}</strong>
           </p>
           {preview.isPending ? <p role="status">Reading the file…</p> : null}
@@ -204,7 +236,7 @@ export function TermImport({
             <p className="muted">Save your changes before importing terms.</p>
           ) : null}
           <div className="row end">
-            <button type="button" onClick={reset}>
+            <button type="button" onClick={cancel}>
               Cancel
             </button>
             {found ? (

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { GlossaryImportPreview, GlossaryImportResult } from "../api/types";
 import { guide, guideView } from "../test/fixtures";
@@ -369,4 +369,36 @@ it("imports into a set with no guide, and the new guide saves without a summary"
   await user.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(saved?.guide.glossary).toHaveLength(2));
   expect(saved?.guide.summary).toBe("");
+});
+
+// CGL-119: keyboard and screen-reader users keep their place through an import
+it("moves focus to the chosen file, back to the button on Cancel, and to the result", async () => {
+  const { user } = await openTerms();
+  const area = screen.getByRole("region", { name: "Import terms" });
+  await user.click(within(area).getByRole("button", { name: "Import terms…" }));
+  await user.upload(screen.getByLabelText("Choose a glossary file"), csv());
+  await waitFor(() => expect(within(area).getByText("terms.csv").closest("p")).toHaveFocus());
+  await within(area).findByRole("list", { name: "What the file adds" });
+
+  await user.click(within(area).getByRole("button", { name: "Cancel" }));
+  expect(within(area).getByRole("button", { name: "Import terms…" })).toHaveFocus();
+
+  await user.upload(screen.getByLabelText("Choose a glossary file"), csv());
+  await user.click(await within(area).findByRole("button", { name: "Add the terms" }));
+  const result = await screen.findByText(/^Added 2 terms and replaced 1 translation/);
+  expect(result).toHaveFocus();
+  // Focus reads it out; a live region as well would read it a second time
+  expect(result).not.toHaveAttribute("role");
+  expect(result).not.toHaveAttribute("aria-live");
+});
+
+it("focuses the reason when Cancel leaves the import button disabled", async () => {
+  const { user } = await openTerms();
+  const area = screen.getByRole("region", { name: "Import terms" });
+  await user.upload(screen.getByLabelText("Choose a glossary file"), csv());
+  await within(area).findByRole("button", { name: "Add the terms" });
+  await user.click(screen.getByRole("button", { name: "Remove chat" }));
+  await user.click(within(area).getByRole("button", { name: "Cancel" }));
+  expect(within(area).getByRole("button", { name: "Import terms…" })).toBeDisabled();
+  expect(within(area).getByText("Save your changes before importing terms.")).toHaveFocus();
 });
