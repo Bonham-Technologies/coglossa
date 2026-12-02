@@ -3,7 +3,8 @@
 Guarantee: spans are ordered, non-overlapping, non-empty, trimmed of whitespace, at most
 max_chars long, and together cover every non-whitespace character of the input."""
 
-from collections.abc import Iterator
+import re
+from collections.abc import Iterable, Iterator
 
 MAX_SEGMENT_CHARS = 600
 
@@ -161,3 +162,34 @@ def _trim(text: str, s: int, e: int) -> tuple[int, int]:
     while e > s and text[e - 1].isspace():
         e -= 1
     return s, e
+
+
+# Languages whose sentences follow one another with no space between them (CGL-118): Chinese
+# and Japanese. Thai, Lao, Khmer and Burmese write words without spaces but end a sentence or
+# phrase with one, so they keep it.
+_UNSPACED_SENTENCE_LANGUAGES = frozenset({"zh", "cmn", "yue", "wuu", "lzh", "ja"})
+# Kana, CJK ideographs and CJK or full-width punctuation: a sentence ending in one of these, or
+# in one of them followed by closing quotes, an ellipsis or a dash ("“你好。”", "好吧……"), is
+# followed directly by the next. One ending in Latin letters or ASCII punctuation keeps its space.
+_CJK_END = re.compile(
+    "[\\u3000-\\u303f\\u3040-\\u30ff\\u31f0-\\u31ff\\u3400-\\u4dbf\\u4e00-\\u9fff"
+    "\\uf900-\\ufaff\\uff00-\\uffef\\U00020000-\\U000323af]"
+    "[\\u2014\\u2015\\u2018\\u2019\\u201c\\u201d\\u2026\"')\\]]*\\Z"
+)
+
+
+def sentence_gap(before: str, lang: str) -> str:
+    """What goes between `before` and the next sentence in `lang` (a BCP-47 tag)."""
+    primary = lang.replace("_", "-").lower().split("-")[0]
+    if primary in _UNSPACED_SENTENCE_LANGUAGES and _CJK_END.search(before):
+        return ""
+    return " "
+
+
+def join_sentences(texts: Iterable[str], lang: str) -> str:
+    out: list[str] = []
+    for text in texts:
+        if out:
+            out.append(sentence_gap(out[-1], lang))
+        out.append(text)
+    return "".join(out)
