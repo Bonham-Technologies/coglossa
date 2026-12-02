@@ -16,7 +16,7 @@ const complete: RunDetail = {
   run: { ...runDetail.run, state: "complete", finished_at: "2026-10-01T09:05:00Z" },
   progress: { ...runDetail.progress, state: "complete" },
   report_available: true,
-  stats: { spans: 3, open_flags: 2, flags_by_code: {}, edited_spans: 1 },
+  stats: { spans: 3, open_flags: 2, flags_by_code: {}, edited_spans: 1, approved_spans: 1 },
 };
 
 const plain = (n: number): ReviewSpan => ({

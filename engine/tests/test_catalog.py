@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import event, update
 
-from coglossa import catalog, service
+from coglossa import catalog, review, service
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import FlagCode, PipelineProfile, Reliability, RunState
 from coglossa.storage import LocalStorage
@@ -135,8 +135,20 @@ async def test_run_detail_of_a_finished_run(db):
         "open_flags": 3,
         "flags_by_code": {"agent_disagreement": 1, "low_meaning": 1, "terminology_violation": 1},
         "edited_spans": 0,
+        "approved_spans": 0,
     }
     assert detail.report_available is True
+
+
+async def test_run_detail_counts_the_passages_a_person_checked(db):
+    # CGL-121: the "only passages a person checked" memory is empty until one is
+    seeded = await seed_run(db)
+    p1, p2, _ = seeded.span_ids
+    assert (await catalog.run_detail(db, seeded.run_id)).stats.approved_spans == 0
+    await review.accept_span(db, seeded.run_id, p1)
+    await review.edit_span(db, seeded.run_id, p2, "The cat is asleep.")
+    stats = (await catalog.run_detail(db, seeded.run_id)).stats
+    assert (stats.approved_spans, stats.edited_spans) == (2, 1)
 
 
 async def test_run_detail_notices(db):

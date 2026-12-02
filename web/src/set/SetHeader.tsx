@@ -32,8 +32,12 @@ function ownFormat(
 export function DownloadMenu({ runId }: { runId: string }) {
   const run = useRun(runId);
   const formatsId = useId();
+  const uncheckedId = useId();
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
   const own = ownFormat(run.data.run.filename);
+  // CGL-121: with nothing checked the memory would have no passages. A run detail without the
+  // count (an older server) offers it as before.
+  const unchecked = run.data.stats.approved_spans === 0;
   return (
     <Menu
       label="Download"
@@ -70,14 +74,31 @@ export function DownloadMenu({ runId }: { runId: string }) {
             <a role="menuitem" href={exportUrl(runId, "tmx")} download onClick={close}>
               Translation memory (TMX)
             </a>
-            <a
-              role="menuitem"
-              href={exportUrl(runId, "tmx", { reviewedOnly: true })}
-              download
-              onClick={close}
-            >
-              Translation memory, only passages a person checked (TMX)
-            </a>
+            {unchecked ? (
+              <>
+                <a
+                  role="menuitem"
+                  tabIndex={-1}
+                  aria-disabled="true"
+                  aria-describedby={uncheckedId}
+                  onClick={(e) => e.preventDefault()} // stays focusable so its reason is read
+                >
+                  Translation memory, only passages a person checked (TMX)
+                </a>
+                <p id={uncheckedId} role="none" className="menu-note">
+                  No passages checked yet
+                </p>
+              </>
+            ) : (
+              <a
+                role="menuitem"
+                href={exportUrl(runId, "tmx", { reviewedOnly: true })}
+                download
+                onClick={close}
+              >
+                Translation memory, only passages a person checked (TMX)
+              </a>
+            )}
             <a role="menuitem" href={reportUrl(runId)} download onClick={close}>
               Quality report
             </a>
