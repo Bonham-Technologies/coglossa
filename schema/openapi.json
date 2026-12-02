@@ -2554,6 +2554,11 @@
       },
       "ReviewStats": {
         "properties": {
+          "approved_spans": {
+            "default": 0,
+            "title": "Approved Spans",
+            "type": "integer"
+          },
           "edited_spans": {
             "title": "Edited Spans",
             "type": "integer"
