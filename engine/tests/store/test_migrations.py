@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import unicodedata
 import uuid
@@ -156,7 +157,7 @@ def test_upgrade_creates_our_tables_and_the_job_queue(pg_url):
 
 def test_migration_state_is_current(pg_url):
     state = migration_state(pg_url)
-    assert state.current == state.head == "0012"
+    assert state.current == state.head == "0013"
     assert state.up_to_date
 
 
@@ -581,4 +582,151 @@ def test_0006_repairs_names_misread_as_latin1(pg_admin, caplog):
         assert _owners(engine) == expected
     finally:
         engine.dispose()
+        drop_test_database(pg_admin, url)
+
+
+# CGL-139: what Supabase's Data API (PostgREST) runs as, and what Supabase grants them on public.
+_DATA_API_ROLES = ("anon", "authenticated")
+_SUPABASE_GRANTS = """
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;
+"""
+_PUBLIC_TABLES = """
+    SELECT c.relname, c.relrowsecurity FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+"""
+# Everything in public a role can still touch: tables, sequences and functions.
+_OPEN_TO = """
+    SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v')
+      AND has_table_privilege(%(role)s, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+    UNION ALL
+    SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND CASE WHEN c.relkind = 'S'
+          THEN has_sequence_privilege(%(role)s, c.oid, 'USAGE,SELECT,UPDATE') END
+    UNION ALL
+    SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND has_function_privilege(%(role)s, p.oid, 'EXECUTE')
+"""
+
+
+def _data_api_roles_exist(conn) -> bool:
+    found = conn.execute(
+        "SELECT count(*) FROM pg_roles WHERE rolname = ANY(%s)", [list(_DATA_API_ROLES)]
+    ).fetchone()
+    return found[0] == len(_DATA_API_ROLES)
+
+
+@pytest.fixture
+def data_api_roles(pg_admin):
+    """Supabase's anon and authenticated roles, made for the test if the server lacks them.
+    Roles belong to the whole server, so the ones made here go again afterwards; every grant
+    to them lives in the test's own database, which is dropped first."""
+    created = []
+    with psycopg.connect(to_libpq_url(pg_admin), autocommit=True) as conn:
+        for role in _DATA_API_ROLES:
+            try:
+                conn.execute(f"CREATE ROLE {role} NOLOGIN")
+                created.append(role)
+            except psycopg.errors.DuplicateObject:
+                pass  # the server has it, or another test run on this server made it
+    yield
+    with psycopg.connect(to_libpq_url(pg_admin), autocommit=True) as conn:
+        for role in created:
+            # another test run on this server may still grant it something
+            with contextlib.suppress(psycopg.errors.DependentObjectsStillExist):
+                conn.execute(f"DROP ROLE IF EXISTS {role}")
+
+
+def test_0013_closes_public_to_the_data_api_roles(pg_admin, data_api_roles):
+    url = create_test_database(pg_admin)
+    try:
+        upgrade(url, "0012")
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            conn.execute(_SUPABASE_GRANTS)
+            assert conn.execute(_OPEN_TO, {"role": "anon"}).fetchall()  # open, as on Supabase
+        upgrade(url, "0013")
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            tables = conn.execute(_PUBLIC_TABLES).fetchall()
+            assert {name for name, _ in tables} >= OUR_TABLES | {"procrastinate_jobs"}
+            assert [name for name, secured in tables if not secured] == []
+            for role in _DATA_API_ROLES:
+                assert conn.execute(_OPEN_TO, {"role": role}).fetchall() == []
+            # what this role makes later starts closed too
+            conn.execute("CREATE TABLE public.later (id serial PRIMARY KEY)")
+            conn.execute("CREATE FUNCTION public.later_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'")
+            for role in _DATA_API_ROLES:
+                assert conn.execute(_OPEN_TO, {"role": role}).fetchall() == []
+            # as the Data API would run it
+            conn.execute("SET ROLE anon")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT * FROM document")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT procrastinate_cancel_job_v1(1, false, false)")
+            conn.execute("RESET ROLE")
+            conn.execute("DROP TABLE public.later")
+            conn.execute("DROP FUNCTION public.later_fn()")
+        # the hosted preview had this applied by hand first: running it again is harmless
+        downgrade(url, "0012")
+        upgrade(url, "0013")
+        assert migration_state(url).up_to_date
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0013_the_owner_still_reads_and_writes_with_row_security_on(pg_admin, data_api_roles):
+    owner = f"coglossa_test_owner_{uuid.uuid4().hex[:12]}"  # roles are server-wide
+    url = create_test_database(pg_admin)
+    try:
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            assert conn.execute(
+                "SELECT relrowsecurity FROM pg_class WHERE oid = 'public.project'::regclass"
+            ).fetchone() == (True,)
+            conn.execute(f"CREATE ROLE {owner} NOLOGIN")
+            try:
+                for (table,) in conn.execute(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+                ).fetchall():
+                    conn.execute(f'ALTER TABLE public."{table}" OWNER TO {owner}')
+                # not a superuser, so only ownership lets it past row security
+                conn.execute(f"SET ROLE {owner}")
+                conn.execute(
+                    "INSERT INTO project (id, name, target_lang, created_at)"
+                    " VALUES (gen_random_uuid(), 'Owner set', 'fr', now())"
+                )
+                assert conn.execute("SELECT name FROM project").fetchall() == [("Owner set",)]
+            finally:
+                conn.execute("RESET ROLE")
+                conn.execute(f"REASSIGN OWNED BY {owner} TO CURRENT_USER")
+                conn.execute(f"DROP OWNED BY {owner}")
+                conn.execute(f"DROP ROLE {owner}")
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0013_changes_nothing_without_the_data_api_roles(pg_admin):
+    # its own database, so the roles are checked around the upgrade that would see them
+    url = create_test_database(pg_admin)
+    try:
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            if _data_api_roles_exist(conn):
+                pytest.skip("this server has Supabase's roles")
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            if _data_api_roles_exist(conn):
+                pytest.skip("Supabase's roles appeared during the upgrade")
+            tables = conn.execute(_PUBLIC_TABLES).fetchall()
+            assert tables and [name for name, secured in tables if secured] == []
+            cancel = "procrastinate_cancel_job_v1(bigint,boolean,boolean)"
+            assert conn.execute(
+                "SELECT has_function_privilege('public', %s, 'EXECUTE')", [cancel]
+            ).fetchone() == (True,)
+    finally:
         drop_test_database(pg_admin, url)
