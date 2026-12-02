@@ -3,7 +3,12 @@ import time
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from coglossa.segment.sentences import MAX_SEGMENT_CHARS, split_sentences
+from coglossa.segment.sentences import (
+    MAX_SEGMENT_CHARS,
+    join_sentences,
+    sentence_gap,
+    split_sentences,
+)
 
 
 def _split(text: str, **kw) -> list[str]:
@@ -121,3 +126,25 @@ def test_spans_cover_every_non_space_character_exactly_once(text, max_chars):
 def test_sentence_like_inputs_never_crash(pieces):
     text = " ".join(pieces)
     assert all(e - s <= MAX_SEGMENT_CHARS for s, e in split_sentences(text))
+
+
+def test_sentence_gap_by_language_and_by_how_the_sentence_ends():
+    # CGL-118
+    assert sentence_gap("猫が寝ている。", "ja") == ""
+    assert sentence_gap("「行こう」", "ja-JP") == ""
+    assert sentence_gap("下雨了", "zh-Hant") == ""
+    assert sentence_gap("Ｈｉ！", "zh") == ""  # full-width punctuation
+    assert sentence_gap("Version 2.0.", "ja") == " "
+    assert sentence_gap("", "ja") == " "
+    assert sentence_gap("猫が寝ている。", "en") == " "
+    assert sentence_gap("ฝนตก", "th") == " "  # Thai ends a sentence with a space
+    # the language decides, not the script: CJK text in a spaced language keeps the space
+    for lang in ("ko", "th", "lo", "km", "my", "en"):
+        assert sentence_gap("猫が寝ている。", lang) == " "
+    # dialogue: closing quotes, an ellipsis or a dash after the CJK text
+    for ending in ("他说：“你好。”", "‘好。’", "「行こう」", "好吧……", "等等——"):
+        assert sentence_gap(ending, "zh") == ""
+    assert sentence_gap("He said “hi.”", "zh") == " "
+    assert sentence_gap("猫。\n", "ja") == " "  # a trailing line break is not a CJK ending
+    assert join_sentences(["猫。", "犬。", "OK.", "Next."], "ja") == "猫。犬。OK. Next."
+    assert join_sentences([], "ja") == ""
