@@ -35,7 +35,7 @@ const finished = (state: RunDetail["run"]["state"]): RunDetail => ({
   run: { ...runDetail.run, state, finished_at: "2026-10-01T09:05:00Z", error: null },
   progress: { ...runDetail.progress, state },
   report_available: state === "complete" || state === "complete_with_errors",
-  stats: { spans: 3, open_flags: 2, flags_by_code: {}, edited_spans: 0 },
+  stats: { spans: 3, open_flags: 2, flags_by_code: {}, edited_spans: 0, approved_spans: 0 },
 });
 
 it("shows plain steps and the percentage while translating", async () => {

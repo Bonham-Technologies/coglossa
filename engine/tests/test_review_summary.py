@@ -3,10 +3,13 @@
 import codecs
 import csv
 import io
+import random
 import uuid
 from datetime import timedelta
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from sqlalchemy import select
 
 from coglossa import catalog, review, review_summary
@@ -43,6 +46,59 @@ def test_a_long_passage_is_estimated_not_compared():
     # a shared beginning and end cost nothing, so a small change in a long passage stays exact
     long = "word " * 2000
     assert edit_distance(long + "cat" + long, long + "cart" + long, max_cells=100) == (1, True)
+
+
+def _reference(a: str, b: str) -> int:
+    """Textbook Levenshtein, for comparison."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, start=1):
+        diag, row[0] = row[0], i
+        for j, y in enumerate(b, start=1):
+            diag, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, diag + (x != y))
+    return row[-1]
+
+
+@pytest.mark.parametrize("length", [1_100, 10_000])
+def test_a_small_change_to_a_long_passage_is_exact(length):
+    # CGL-135: one character changed near each end; the trimmed middles are about `length` long
+    rng = random.Random(length)
+    a = "".join(rng.choice("abcdefghij ") for _ in range(length))
+    b = a[:5] + ("Z" if a[5] != "Z" else "Y") + a[6:-5] + ("Q" if a[-5] != "Q" else "R") + a[-4:]
+    assert edit_distance(a, b) == (2, True)
+    # an insertion and a deletion far apart, so the strings also differ in alignment
+    c = a[:3] + "+" + a[3:-3] + a[-2:]
+    assert edit_distance(a, c) == (2, True)
+
+
+def test_a_large_distance_between_long_passages_is_still_estimated():
+    rng = random.Random(7)
+    a = "".join(rng.choice("ab") for _ in range(5_000))
+    b = "".join(rng.choice("cd") for _ in range(5_000))
+    assert edit_distance(a, b) == (5_000, False)
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.text(alphabet="abc", max_size=40),
+    st.text(alphabet="abc", max_size=40),
+    st.integers(min_value=0, max_value=400),
+)
+def test_edit_distance_matches_the_reference_or_bounds_it(a, b, max_cells):
+    distance, exact = edit_distance(a, b, max_cells=max_cells)
+    expected = _reference(a, b)
+    if exact:
+        assert distance == expected
+    else:
+        assert distance >= expected
+    assert edit_distance(a, b, max_cells=10_000) == (expected, True)
+
+
+def test_the_work_a_distance_took_counts_against_the_budget():
+    long = "".join(random.Random(3).choice("abcdefghij") for _ in range(2_000))
+    other = long[:10] + "#" + long[11:-10] + "#" + long[-9:]
+    distance, exact, cells = review_summary.measure_distance(long, other, max_cells=100_000)
+    assert (distance, exact) == (2, True)
+    assert 0 < cells <= 100_000 and cells < len(long) * 20  # banded, not the whole table
 
 
 async def test_a_run_nobody_reviewed_has_zeros_not_gaps(db):
