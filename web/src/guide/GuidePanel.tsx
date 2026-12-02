@@ -133,6 +133,12 @@ function GuideForm({
   const [draft, setDraft] = useState(initial);
   const [baseline, setBaseline] = useState(initial);
   const { selected: tab, tabProps, panelProps } = useTabs(TABS, imported ? "terms" : undefined);
+  // CGL-119: an import remounts this form and removes the button that was pressed: focus the
+  // result, which reads it out once (it is no live region, which would read it a second time).
+  const importedRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    importedRef.current?.focus();
+  }, []);
   // How many saves have gone through: the recheck prompt belongs to the latest one (0 = none, or
   // dismissed). An import that added a version counts as one.
   const [saves, setSaves] = useState(imported?.created_version ? 1 : 0);
@@ -188,7 +194,7 @@ function GuideForm({
         {tab === "terms" ? (
           <>
             {imported ? (
-              <p role="status" className="notice">
+              <p ref={importedRef} tabIndex={-1} className="notice">
                 {importSummary(imported)}
               </p>
             ) : null}
