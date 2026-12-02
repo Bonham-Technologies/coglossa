@@ -39,9 +39,11 @@ from coglossa.store.db import Database
 from coglossa.store.models import Document, FlagRow, ReviewEvent, RevisionRow, Run, SpanRow
 
 # Levenshtein is O(n*m): about 0.15 s per million cells in pure Python. After the shared
-# beginning and end are trimmed, a passage whose differing middles need more cells than
-# MAX_CELLS, or that would take the request past BUDGET_CELLS, gets an upper bound instead (the
-# longer middle's length) and is counted in `estimated_distances`.
+# beginning and end are trimmed, the differing middles are compared in full when that takes at
+# most MAX_CELLS cells, else within a band around the diagonal that doubles until it holds the
+# distance (CGL-135: a small change to a long passage costs length x distance). A passage whose
+# distance would need more than MAX_CELLS, or would take the request past BUDGET_CELLS, gets an
+# upper bound instead (the longer middle's length) and is counted in `estimated_distances`.
 MAX_CELLS = 1_000_000
 BUDGET_CELLS = 20_000_000
 MAX_REASONS = 20
@@ -61,16 +63,37 @@ def _trim(a: str, b: str) -> tuple[str, str]:
 
 def edit_distance(a: str, b: str, *, max_cells: int = MAX_CELLS) -> tuple[int, bool]:
     """The Levenshtein distance between `a` and `b` over Unicode code points (not grapheme
-    clusters), and whether it is exact. One row of the table at a time, over the shorter
-    string: O(len(a) * len(b)) time, O(min) memory. When the differing middles need more than
-    `max_cells` cells, the result is the longer middle's length, an upper bound, and not exact."""
+    clusters), and whether it is exact. When finding it would take more than `max_cells`
+    cells, the result is the longer differing middle's length, an upper bound, and not exact."""
+    distance, exact, _ = measure_distance(a, b, max_cells=max_cells)
+    return distance, exact
+
+
+def measure_distance(a: str, b: str, *, max_cells: int = MAX_CELLS) -> tuple[int, bool, int]:
+    """`edit_distance`, and the cells the work took (what it counts against a budget)."""
     a, b = _trim(a, b)
     if len(a) < len(b):
         a, b = b, a
     if not b:
-        return len(a), True
-    if len(a) * len(b) > max_cells:
-        return len(a), False
+        return len(a), True, 0
+    if len(a) * len(b) <= max_cells:
+        return _full(a, b), True, len(a) * len(b)
+    used = 0
+    band = max(1, len(a) - len(b))
+    while band < len(a):
+        cells = len(a) * (2 * band + 1)
+        if used + cells > max_cells:
+            break
+        used += cells
+        distance = _banded(a, b, band)
+        if distance is not None:
+            return distance, True, used
+        band *= 2
+    return len(a), False, used
+
+
+def _full(a: str, b: str) -> int:
+    """The whole table, one row at a time over the shorter string `b`."""
     previous = list(range(len(b) + 1))
     for i, char in enumerate(a, start=1):
         current = [i]
@@ -79,7 +102,34 @@ def edit_distance(a: str, b: str, *, max_cells: int = MAX_CELLS) -> tuple[int, b
             left = min(previous[j] + (char != other), previous[j + 1] + 1, left + 1)
             current.append(left)
         previous = current
-    return previous[-1], True
+    return previous[-1]
+
+
+def _banded(a: str, b: str, band: int) -> int | None:
+    """The distance if it is at most `band`, else None (Ukkonen): only the cells within `band`
+    of the diagonal are computed, since a path that leaves the band costs more than `band`.
+    `a` is the longer string."""
+    n, m = len(a), len(b)
+    if n - m > band:
+        return None
+    over = band + 1  # stands for any cost above the band
+    previous = [j if j <= band else over for j in range(m + 1)]
+    current = [over] * (m + 1)
+    for i in range(1, n + 1):
+        lo, hi = max(1, i - band), min(m, i + band)
+        current[lo - 1] = i if lo == 1 else over
+        char = a[i - 1]
+        for j in range(lo, hi + 1):
+            cost = previous[j - 1] + (char != b[j - 1])
+            if previous[j] + 1 < cost:
+                cost = previous[j] + 1
+            if current[j - 1] + 1 < cost:
+                cost = current[j - 1] + 1
+            current[j] = cost if cost < over else over
+        if hi < m:
+            current[hi + 1] = over  # the next row's band reaches one cell further
+        previous, current = current, previous
+    return previous[m] if previous[m] <= band else None
 
 
 @dataclass
@@ -192,10 +242,10 @@ def _measure(passages: list[_Passage]) -> None:
     for p in passages:
         if not p.edited:
             continue
-        a, b = _trim(p.engine_text, p.reviewed_text)
-        p.distance, p.exact = edit_distance(a, b, max_cells=max(0, min(MAX_CELLS, budget)))
-        if p.exact:
-            budget -= len(a) * len(b)
+        p.distance, p.exact, cells = measure_distance(
+            p.engine_text, p.reviewed_text, max_cells=max(0, min(MAX_CELLS, budget))
+        )
+        budget -= cells
         longest = max(len(p.engine_text), len(p.reviewed_text))
         p.ratio = p.distance / longest if longest else 0.0
 
