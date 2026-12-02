@@ -25,7 +25,7 @@ from coglossa.schema import (
 )
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
-from tests.export.conftest import make_report, make_span
+from tests.export.conftest import make_cjk_report, make_report, make_span
 from tests.ingest.docx_parts import full_document
 
 
@@ -534,3 +534,16 @@ def test_an_older_runs_header_table_cell_still_goes_to_the_page_header():
     (table,) = document.sections[0].header.tables
     assert table.rows[0].cells[0].text == "[en] Cell"
     assert _texts(document) == ["[en] Body."]
+
+
+def test_word_downloads_join_chinese_and_japanese_sentences_with_nothing():
+    # CGL-118: the clean document joins the Chinese passages of a block; the bilingual table
+    # shows a passage over two Japanese sentences as they were written
+    assert _open(clean_docx(make_cjk_report())).paragraphs[1].text == "猫在睡觉。下雨了。"
+    spans = [
+        make_span("p1", "s1", "s1", "第一章"),
+        make_span("p2", "s2", "s3", "猫在睡觉。下雨了。"),
+        make_span("p3", "s4", "s4", "世界的尽头。"),
+    ]
+    table = _open(bilingual_docx(make_cjk_report(spans=spans), comments=False)).tables[0]
+    assert "猫が寝ている。雨が降っている。" in [row.cells[1].text for row in table.rows]

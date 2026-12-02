@@ -5,7 +5,7 @@ from coglossa.export.rows import FLAG_TITLES
 from coglossa.schema import Flag, FlagCode, KeepReason
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
-from tests.export.conftest import make_report, make_span
+from tests.export.conftest import make_cjk_report, make_report, make_span
 
 
 def test_html_is_self_contained(report):
@@ -128,3 +128,14 @@ def test_html_names_every_flag_in_plain_words_never_by_its_code():
     page = render_html(report)
     assert "<b>Translated differently elsewhere</b>: The same original" in page
     assert "inconsistent_repeat" not in page
+
+
+def test_html_shows_japanese_source_sentences_without_a_space_between_them():
+    # CGL-118
+    spans = [
+        make_span("p1", "s1", "s1", "第一章"),
+        make_span("p2", "s2", "s3", "猫在睡觉。下雨了。"),
+        make_span("p3", "s4", "s4", "世界的尽头。"),
+    ]
+    page = render_html(make_cjk_report(spans=spans))
+    assert '<td dir="auto" lang="ja">猫が寝ている。雨が降っている。</td>' in page

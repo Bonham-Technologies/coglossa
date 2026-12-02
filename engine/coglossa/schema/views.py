@@ -94,6 +94,9 @@ class ReviewStats(BaseModel):
     open_flags: int
     flags_by_code: dict[str, int]  # open flags only
     edited_spans: int  # spans with at least one user revision
+    # CGL-121: spans a person accepted, edited or chose a text for, as the "only passages a person
+    # checked" translation memory counts them (coglossa.review.approved_texts)
+    approved_spans: int = 0
 
 
 class RunProblem(BaseModel):
