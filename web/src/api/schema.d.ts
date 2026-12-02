@@ -1867,6 +1867,11 @@ export interface components {
         };
         /** ReviewStats */
         ReviewStats: {
+            /**
+             * Approved Spans
+             * @default 0
+             */
+            approved_spans: number;
             /** Edited Spans */
             edited_spans: number;
             /** Flags By Code */

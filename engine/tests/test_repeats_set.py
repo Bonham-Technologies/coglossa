@@ -77,10 +77,14 @@ async def test_a_file_that_finishes_flags_its_passages_and_those_of_finished_fil
         for span_id in seeded.span_ids[1:]:
             assert await _repeats(db, seeded.run_id, span_id) == []
     async with db.session() as s:
-        scores = await s.scalars(
-            select(SpanScoreRow.meaning).where(SpanScoreRow.span_id.in_(a.span_ids))
+        rows = await s.execute(
+            select(SpanScoreRow.span_id, SpanScoreRow.meaning).where(
+                SpanScoreRow.span_id.in_(a.span_ids)
+            )
         )
-        assert list(scores) == [92.0, 55.0, None]
+        # a mapping, not a list: without ORDER BY the rows come back in any order (CGL-154)
+        scores = dict(rows.all())
+        assert [scores[span_id] for span_id in a.span_ids] == [92.0, 55.0, None]
 
 
 async def test_only_finished_files_in_the_same_language_are_compared(db):

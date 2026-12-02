@@ -98,7 +98,14 @@ const finished = (
   ...runDetail,
   ...extra,
   run: { ...runDetail.run, state: "complete", ...patch },
-  stats: { spans: 6, open_flags: 0, flags_by_code: {}, edited_spans: 0, ...stats },
+  stats: {
+    spans: 6,
+    open_flags: 0,
+    flags_by_code: {},
+    edited_spans: 0,
+    approved_spans: 0,
+    ...stats,
+  },
   progress: { ...runDetail.progress, retryable: false, ...(extra.progress ?? {}) },
 });
 
