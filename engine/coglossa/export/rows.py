@@ -17,6 +17,7 @@ from coglossa.schema import (
     kept_formatting,
 )
 from coglossa.segment.markup import join_marked
+from coglossa.segment.sentences import sentence_gap
 from coglossa.stages.sweep import span_sources
 
 BREAK_MARKER = "* * *"
@@ -60,7 +61,7 @@ class ExportRow:
 
 
 def export_rows(report: Report) -> list[ExportRow]:
-    sources = span_sources(report.spans, report.segments)
+    sources = span_sources(report.spans, report.segments, report.profile.source_lang)
     return [
         ExportRow(number=n, source=source, span=span)
         for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1)
@@ -77,9 +78,11 @@ class TranslatedBlock:
 def translated_blocks(report: Report) -> list[TranslatedBlock]:
     """Each source block with the translation of the spans that start in it (a span merged
     across blocks belongs to the block it starts in), and the inline formatting the spans
-    kept. Breaks keep a marker; blocks left without text (their sentences went to an earlier
+    kept, joined as sentences of the target language (no space in Chinese or Japanese,
+    CGL-118). Breaks keep a marker; blocks left without text (their sentences went to an earlier
     block's span) are left out."""
     block_of = {seg.id: seg.block_id for seg in report.segments}
+    lang = report.profile.target_lang
     texts: dict[str, list[tuple[str, list[InlineMark]]]] = {}
     for span in report.spans:
         if span.text.strip():
@@ -91,7 +94,7 @@ def translated_blocks(report: Report) -> list[TranslatedBlock]:
         if block.kind is BlockKind.BREAK:
             out.append(TranslatedBlock(block=block, text=BREAK_MARKER))
         elif block.id in texts:
-            text, marks = join_marked(texts[block.id], " ")
+            text, marks = join_marked(texts[block.id], lambda before: sentence_gap(before, lang))
             out.append(TranslatedBlock(block=block, text=text, marks=marks))
     return out
 
