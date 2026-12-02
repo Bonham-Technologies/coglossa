@@ -1,7 +1,8 @@
 """The canonical report and its exports (spec §7.5): HTML, a clean DOCX, a bilingual DOCX
 with flags as comments, the report as a JSON download, (CGL-89) a TMX translation memory and
 (CGL-110) a PowerPoint or Excel file translated in place, for a run of one, and (CGL-131) an SRT
-or WebVTT subtitle file with its cues translated and their times unchanged. All of them show the
+or WebVTT subtitle file with its cues translated and their times unchanged, and (CGL-90) an XLIFF 2
+file for a translator's CAT tool, whose edits come back as user revisions. All of them show the
 current revisions, except a TMX limited to the passages a person checked, which holds the text
 the person approved."""
 
@@ -18,13 +19,17 @@ from coglossa.export.pptx import translated_pptx
 from coglossa.export.rows import export_basename
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.export.tmx import tmx_bytes
+from coglossa.export.xliff import MAX_XLIFF_MB, read_xliff, xliff_bytes
 from coglossa.export.xlsx import translated_xlsx
 from coglossa.schema import Report
-from fastapi import APIRouter, Response
+from coglossa.schema.views import XliffImport
+from fastapi import APIRouter, Response, UploadFile
 
+from coglossa_api.auth import User
 from coglossa_api.context import Ctx
 from coglossa_api.headers import EXPORT_CSP
 from coglossa_api.models import ErrorBody
+from coglossa_api.routes.projects import read_upload
 
 router = APIRouter(tags=["exports"])
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -33,6 +38,7 @@ PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentatio
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SRT = "application/x-subrip"
 VTT = "text/vtt"
+XLIFF = "application/xliff+xml"
 _UNSAFE = re.compile(r"[^A-Za-z0-9._ -]")
 
 
@@ -46,6 +52,7 @@ class ExportKind(StrEnum):
     XLSX = "xlsx"  # an Excel file's own format, translated in place
     SRT = "srt"  # an SRT subtitle file, its cues translated (CGL-131)
     VTT = "vtt"  # a WebVTT subtitle file, its cues translated (CGL-131)
+    XLIFF = "xliff"  # XLIFF 2 for a CAT tool, one unit per passage (CGL-90)
 
 
 def content_disposition(filename: str) -> str:
@@ -73,6 +80,7 @@ async def get_report(run_id: uuid.UUID, ctx: Ctx) -> Report:
                 XLSX: {},
                 SRT: {},
                 VTT: {},
+                XLIFF: {},
             }
         },
         422: {
@@ -93,7 +101,8 @@ async def export(
     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
     xlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text
     translated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times
-    unchanged."""
+    unchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags
+    as notes, to upload again with `POST /runs/{run_id}/imports/xliff`."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
@@ -125,6 +134,10 @@ async def export(
         body = await asyncio.to_thread(translated_subtitles, report, original, kind.value)
         filename = f"{base}.{kind.value}"
         media_type = SRT if kind is ExportKind.SRT else VTT
+    elif kind is ExportKind.XLIFF:
+        checked = await review.approved_texts(ctx.db, run_id)
+        body = await asyncio.to_thread(xliff_bytes, report, run_id=str(run_id), checked=checked)
+        filename, media_type = f"{base}.xlf", XLIFF
     else:
         body = report.model_dump_json(indent=2).encode("utf-8")
         filename, media_type = f"{base}.report.json", "application/json"
@@ -133,3 +146,29 @@ async def export(
         media_type=media_type,
         headers={**headers, "Content-Disposition": content_disposition(filename)},
     )
+
+
+@router.post(
+    "/runs/{run_id}/imports/xliff",
+    responses={
+        409: {"model": ErrorBody, "description": "The run is not open for review."},
+        413: {"model": ErrorBody, "description": "The file is larger than the upload limit."},
+        422: {
+            "model": ErrorBody,
+            "description": "Not an XLIFF 2 file downloaded from this run, a passage the run "
+            "doesn't have, or a passage that lost its change marker; nothing is saved.",
+        },
+    },
+)
+async def import_xliff(run_id: uuid.UUID, file: UploadFile, ctx: Ctx, user: User) -> XliffImport:
+    """CGL-90: an XLIFF file downloaded from this run and edited in a CAT tool. Each passage the
+    file changed becomes a user revision by the signed-in user; passages it left as they are
+    write nothing. A passage someone changed in Coglossa since the download is not overwritten:
+    it is listed under `refused` with its current text (CGL-36's `passage_changed`), and the
+    other passages are still saved."""
+    if ctx.cfg.api.max_upload_mb <= MAX_XLIFF_MB:
+        data = await read_upload(file, ctx.cfg.api.max_upload_mb)
+    else:
+        data = await read_upload(file, MAX_XLIFF_MB, "the limit for XLIFF files")
+    parsed = await asyncio.to_thread(read_xliff, data)
+    return await review.import_xliff(ctx.db, run_id, parsed, user=user)

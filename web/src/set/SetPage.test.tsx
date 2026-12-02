@@ -86,9 +86,11 @@ it("opens a single file straight into its document", async () => {
       "Translation memory, only passages a person checked (TMX)",
       "/api/runs/r-1/exports/tmx?reviewed_only=true",
     ],
+    ["File for a translation tool (XLIFF)", "/api/runs/r-1/exports/xliff"],
+    ["Bring back edits from a translation tool…", null],
     ["Quality report", "/api/runs/r-1/report"],
   ]);
-  items.forEach((a) => expect(a).toHaveAttribute("download"));
+  items.filter((a) => a.tagName === "A").forEach((a) => expect(a).toHaveAttribute("download"));
   expect(within(menu).getByText("Other formats")).toBeInTheDocument();
 });
 
@@ -176,7 +178,7 @@ it("keeps every direct child of the Download menu to roles ARIA allows", async (
   const menu = screen.getByRole("menu", { name: "Download" });
   expectAllowedMenuChildren(menu);
   const group = within(menu).getByRole("group", { name: "Other formats" });
-  expect(within(group).getAllByRole("menuitem")).toHaveLength(4);
+  expect(within(group).getAllByRole("menuitem")).toHaveLength(6);
 });
 
 it("keeps every direct child of the More actions menu to roles ARIA allows", async () => {

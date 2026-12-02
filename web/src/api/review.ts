@@ -6,7 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { type ScoreFilter } from "../review/filters";
-import { client, passageChangedTo, unwrap } from "./client";
+import { client, formData, passageChangedTo, unwrap } from "./client";
 import { guideChanged, guideSaved } from "./guide";
 import { isDocumentsKey, projectKeys } from "./projects";
 import { runKeys } from "./runs";
@@ -17,6 +17,7 @@ import type {
   SpanDetail,
   SpanPage,
   UsedEverywhere,
+  XliffImport,
 } from "./types";
 
 export function useSpanDetail(runId: string, spanId: string) {
@@ -284,4 +285,28 @@ export async function findFlagged(
       return forward ? null : previous;
     }
   }
+}
+
+/** CGL-90: take back an XLIFF file edited in a translation tool. Passages it changed get new
+ * text, so every view of the run's passages is fetched again. */
+export function useImportXliff(runId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File): Promise<XliffImport> =>
+      unwrap(
+        client.POST("/api/runs/{run_id}/imports/xliff", {
+          params: { path: { run_id: runId } },
+          // The generated type calls the file a string (binary form field); FormData carries it.
+          body: { file: file as unknown as string },
+          bodySerializer: formData,
+        }),
+      ),
+    onSuccess: (result) => {
+      if (result.changed === 0) return;
+      void queryClient.invalidateQueries({ queryKey: runKeys.spans(runId) });
+      void queryClient.invalidateQueries({ queryKey: runKeys.one(runId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
+      void queryClient.invalidateQueries({ predicate: ({ queryKey }) => isDocumentsKey(queryKey) });
+    },
+  });
 }

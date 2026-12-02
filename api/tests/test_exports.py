@@ -4,9 +4,12 @@ from urllib.parse import quote
 
 import coglossa
 import docx
+from coglossa import catalog
 from coglossa.schema import RunState
+from coglossa.store.models import ReviewEvent
 from coglossa.testing.seed import seed_run
 from lxml import etree
+from sqlalchemy import select
 
 from coglossa_api.routes.exports import content_disposition
 
@@ -158,3 +161,134 @@ async def test_tmx_export_needs_a_complete_run(api, db):
     for params in ({}, {"reviewed_only": "true"}):
         refused = await api.client.get(f"/api/runs/{unfinished.run_id}/exports/tmx", params=params)
         assert refused.status_code == 409 and "once it is complete" in refused.json()["detail"]
+
+
+# CGL-90: the XLIFF 2.1 core schema and the xml.xsd it imports, vendored in the engine's test
+# tree as OASIS publishes them, so validating needs no network.
+XLIFF_XSD = (
+    Path(__file__).parents[2] / "engine" / "tests" / "fixtures" / "xliff-2.1" / "xliff_core_2.0.xsd"
+)
+XLF = "{urn:oasis:names:tc:xliff:document:2.0}"
+
+
+def _valid_xliff(data: bytes) -> etree._Element:
+    parser = etree.XMLParser(load_dtd=False, no_network=True, resolve_entities=False)
+    root = etree.fromstring(data, parser)
+    schema = etree.XMLSchema(etree.parse(str(XLIFF_XSD), parser))
+    assert schema.validate(root), schema.error_log.filter_from_errors()
+    return root
+
+
+def _retarget(data: bytes, **texts: str) -> bytes:
+    root = etree.fromstring(data)
+    for span_id, text in texts.items():
+        root.find(f".//{XLF}unit[@id='{span_id}']/{XLF}segment/{XLF}target").text = text
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
+async def test_xliff_export_has_a_unit_per_passage_with_its_open_flags(api, db):
+    seeded = await seed_run(db, filename="رواية.txt")
+    await api.client.post(f"/api/runs/{seeded.run_id}/spans/{seeded.span_ids[0]}/accept")
+    flag = seeded.flag_ids["p3:terminology_violation"]
+    await api.client.post(
+        f"/api/runs/{seeded.run_id}/flags/{flag}", json={"status": "dismissed", "reason": "fine"}
+    )
+    response = await api.client.get(f"/api/runs/{seeded.run_id}/exports/xliff")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xliff+xml"
+    assert response.headers["content-disposition"] == content_disposition("رواية.en.xlf")
+    root = _valid_xliff(response.content)
+    assert root.find(f"{XLF}file").get("id") == str(seeded.run_id)
+    units = [
+        (
+            unit.get("id"),
+            unit.find(f"{XLF}segment").get("state"),
+            unit.findtext(f"{XLF}segment/{XLF}target"),
+            [n.get("category") for n in unit.iter(f"{XLF}note")],
+        )
+        for unit in root.iter(f"{XLF}unit")
+    ]
+    assert units == [
+        ("p1", "reviewed", "Chapter One", []),  # accepted: its flags are no longer open
+        ("p2", "translated", "The cat sleeps. It rains.", ["low_meaning", "agent_disagreement"]),
+        ("p3", "translated", "End.", []),
+    ]
+
+
+async def test_xliff_import_saves_the_edits_as_the_signed_in_user(make_api, db):
+    seeded = await seed_run(db)
+    await catalog.set_team(db, seeded.project_id, "desk")
+    auth = {"mode": "trusted_header", "groups_header": "X-Remote-Groups"}
+    ana = {"X-Remote-User": "ana", "X-Remote-Groups": "desk"}
+    url = f"/api/runs/{seeded.run_id}/imports/xliff"
+    async with make_api(auth=auth) as api:
+        exported = await api.client.get(f"/api/runs/{seeded.run_id}/exports/xliff", headers=ana)
+        # someone edits p1 in Coglossa after the download
+        p1 = f"/api/runs/{seeded.run_id}/spans/{seeded.span_ids[0]}"
+        await api.client.post(f"{p1}/edit", json={"text": "Chapter 1"}, headers=ana)
+        edited = _retarget(exported.content, p1="Chapter I", p3="The End.")
+        upload = {"file": ("story.en.xlf", edited, "application/xliff+xml")}
+        assert (await api.client.post(url, files=upload)).status_code == 401
+        response = await api.client.post(url, files=upload, headers=ana)
+        assert response.status_code == 200
+        assert response.json() == {
+            "changed": 1,
+            "unchanged": 1,
+            "refused": [
+                {
+                    "span_id": str(seeded.span_ids[0]),
+                    "number": 1,
+                    "code": "passage_changed",
+                    "text": "Chapter I",
+                    "current_text": "Chapter 1",
+                }
+            ],
+        }
+        report = (await api.client.get(f"/api/runs/{seeded.run_id}/report", headers=ana)).json()
+    assert [s["text"] for s in report["spans"]] == [
+        "Chapter 1",
+        "The cat sleeps. It rains.",
+        "The End.",
+    ]
+    async with db.session() as s:
+        events = list(await s.scalars(select(ReviewEvent).order_by(ReviewEvent.id)))
+    assert [(e.action, e.payload["user"], e.payload["after"]) for e in events] == [
+        ("edit", "ana", "Chapter 1"),
+        ("edit", "ana", "The End."),
+    ]
+
+
+async def test_xliff_import_refuses_files_it_cannot_take_back(api, db, monkeypatch):
+    seeded = await seed_run(db)
+    other = await seed_run(db, project="other")
+    url = f"/api/runs/{seeded.run_id}/imports/xliff"
+    foreign = (await api.client.get(f"/api/runs/{other.run_id}/exports/xliff")).content
+    cases = [
+        (
+            _retarget(foreign, p1="Chapter I"),
+            "This file was downloaded from a different translation",
+        ),
+        (b"<html/>", "This isn't an XLIFF file Coglossa can read"),
+        (
+            b'<xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" version="1.2"/>',
+            "This is an XLIFF 1.2 file",
+        ),
+    ]
+    for data, message in cases:
+        response = await api.client.post(url, files={"file": ("x.xlf", data, "application/xml")})
+        assert response.status_code == 422 and response.json()["detail"].startswith(message)
+    unfinished = await seed_run(db, project="third", state=RunState.TRANSLATING)
+    root = etree.fromstring(foreign)
+    root.find(f"{XLF}file").set("id", str(unfinished.run_id))
+    refused = await api.client.post(
+        f"/api/runs/{unfinished.run_id}/imports/xliff",
+        files={"file": ("x.xlf", etree.tostring(root), "application/xml")},
+    )
+    assert refused.status_code == 409
+    assert "once the run is complete" in refused.json()["detail"]
+    monkeypatch.setattr("coglossa_api.routes.exports.MAX_XLIFF_MB", 0)
+    big = await api.client.post(url, files={"file": ("big.xlf", b"x", "application/xml")})
+    assert big.status_code == 413
+    assert big.json()["detail"] == (
+        "big.xlf is larger than the 0 MB upload limit (the limit for XLIFF files)"
+    )

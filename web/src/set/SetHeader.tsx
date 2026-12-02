@@ -14,6 +14,7 @@ import { languageName } from "../lib/languages";
 import { teamKey } from "../lib/teams";
 import { runsIn } from "./languages";
 import type { Picked } from "./SetPage";
+import { XliffImportDialog } from "./XliffImport";
 
 /** CGL-110, CGL-131: a PowerPoint, Excel or subtitle file also downloads in its own format,
  * translated in place. */
@@ -33,80 +34,97 @@ export function DownloadMenu({ runId }: { runId: string }) {
   const run = useRun(runId);
   const formatsId = useId();
   const uncheckedId = useId();
+  const [importing, setImporting] = useState(false);
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
   const own = ownFormat(run.data.run.filename);
   // CGL-121: with nothing checked the memory would have no passages. A run detail without the
   // count (an older server) offers it as before.
   const unchecked = run.data.stats.approved_spans === 0;
   return (
-    <Menu
-      label="Download"
-      button={
-        <>
-          Download <span aria-hidden="true">▾</span>
-        </>
-      }
-      className="download"
-    >
-      {(close) => (
-        <>
-          {own ? (
-            <a role="menuitem" href={exportUrl(runId, own.kind)} download onClick={close}>
-              {own.label}
+    <>
+      <Menu
+        label="Download"
+        button={
+          <>
+            Download <span aria-hidden="true">▾</span>
+          </>
+        }
+        className="download"
+      >
+        {(close) => (
+          <>
+            {own ? (
+              <a role="menuitem" href={exportUrl(runId, own.kind)} download onClick={close}>
+                {own.label}
+              </a>
+            ) : null}
+            <a role="menuitem" href={exportUrl(runId, "docx")} download onClick={close}>
+              Word document
             </a>
-          ) : null}
-          <a role="menuitem" href={exportUrl(runId, "docx")} download onClick={close}>
-            Word document
-          </a>
-          <a role="menuitem" href={exportUrl(runId, "bilingual-docx")} download onClick={close}>
-            Side-by-side Word file with reviewer notes
-          </a>
-          <a role="menuitem" href={exportUrl(runId, "html")} download onClick={close}>
-            Web page
-          </a>
-          <div role="group" aria-labelledby={formatsId} className="menu-group">
-            <p id={formatsId} role="none" className="menu-heading">
-              Other formats
-            </p>
-            <a role="menuitem" href={exportUrl(runId, "json")} download onClick={close}>
-              Data file (JSON)
+            <a role="menuitem" href={exportUrl(runId, "bilingual-docx")} download onClick={close}>
+              Side-by-side Word file with reviewer notes
             </a>
-            <a role="menuitem" href={exportUrl(runId, "tmx")} download onClick={close}>
-              Translation memory (TMX)
+            <a role="menuitem" href={exportUrl(runId, "html")} download onClick={close}>
+              Web page
             </a>
-            {unchecked ? (
-              <>
-                {/* A button, dimmed like the other unavailable items; aria-disabled, not
-                    disabled, so it stays focusable and its reason is read */}
-                <button
+            <div role="group" aria-labelledby={formatsId} className="menu-group">
+              <p id={formatsId} role="none" className="menu-heading">
+                Other formats
+              </p>
+              <a role="menuitem" href={exportUrl(runId, "json")} download onClick={close}>
+                Data file (JSON)
+              </a>
+              <a role="menuitem" href={exportUrl(runId, "tmx")} download onClick={close}>
+                Translation memory (TMX)
+              </a>
+              {unchecked ? (
+                <>
+                  {/* A button, dimmed like the other unavailable items; aria-disabled, not
+                      disabled, so it stays focusable and its reason is read */}
+                  <button
+                    role="menuitem"
+                    type="button"
+                    aria-disabled="true"
+                    aria-describedby={uncheckedId}
+                  >
+                    Translation memory, only passages a person checked (TMX)
+                  </button>
+                  <p id={uncheckedId} role="none" className="menu-note">
+                    No passages checked yet
+                  </p>
+                </>
+              ) : (
+                <a
                   role="menuitem"
-                  type="button"
-                  aria-disabled="true"
-                  aria-describedby={uncheckedId}
+                  href={exportUrl(runId, "tmx", { reviewedOnly: true })}
+                  download
+                  onClick={close}
                 >
                   Translation memory, only passages a person checked (TMX)
-                </button>
-                <p id={uncheckedId} role="none" className="menu-note">
-                  No passages checked yet
-                </p>
-              </>
-            ) : (
-              <a
-                role="menuitem"
-                href={exportUrl(runId, "tmx", { reviewedOnly: true })}
-                download
-                onClick={close}
-              >
-                Translation memory, only passages a person checked (TMX)
+                </a>
+              )}
+              <a role="menuitem" href={exportUrl(runId, "xliff")} download onClick={close}>
+                File for a translation tool (XLIFF)
               </a>
-            )}
-            <a role="menuitem" href={reportUrl(runId)} download onClick={close}>
-              Quality report
-            </a>
-          </div>
-        </>
-      )}
-    </Menu>
+              <button
+                role="menuitem"
+                type="button"
+                onClick={() => {
+                  close();
+                  setImporting(true);
+                }}
+              >
+                Bring back edits from a translation tool…
+              </button>
+              <a role="menuitem" href={reportUrl(runId)} download onClick={close}>
+                Quality report
+              </a>
+            </div>
+          </>
+        )}
+      </Menu>
+      <XliffImportDialog runId={runId} open={importing} onClose={() => setImporting(false)} />
+    </>
   );
 }
 

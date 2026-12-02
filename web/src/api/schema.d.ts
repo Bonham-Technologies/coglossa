@@ -395,7 +395,8 @@ export interface paths {
          *     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
          *     xlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text
          *     translated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times
-         *     unchanged.
+         *     unchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags
+         *     as notes, to upload again with `POST /runs/{run_id}/imports/xliff`.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -481,6 +482,30 @@ export interface paths {
          *     guide's version.
          */
         post: operations["approve_api_runs__run_id__guide_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/imports/xliff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Xliff
+         * @description CGL-90: an XLIFF file downloaded from this run and edited in a CAT tool. Each passage the
+         *     file changed becomes a user revision by the signed-in user; passages it left as they are
+         *     write nothing. A passage someone changed in Coglossa since the download is not overwritten:
+         *     it is listed under `refused` with its current text (CGL-36's `passage_changed`), and the
+         *     other passages are still saved.
+         */
+        post: operations["import_xliff_api_runs__run_id__imports_xliff_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -881,6 +906,11 @@ export interface components {
             /** Source Lang */
             source_lang?: string | null;
         };
+        /** Body_import_xliff_api_runs__run_id__imports_xliff_post */
+        Body_import_xliff_api_runs__run_id__imports_xliff_post: {
+            /** File */
+            file: string;
+        };
         /** Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post */
         Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post: {
             /** File */
@@ -1213,7 +1243,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -1768,6 +1798,27 @@ export interface components {
             region?: components["schemas"]["Region"] | null;
             /** Source Path */
             source_path: string;
+        };
+        /**
+         * RefusedPassage
+         * @description CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in
+         *     Coglossa after the file was downloaded (CGL-36's `passage_changed`).
+         */
+        RefusedPassage: {
+            /**
+             * Code
+             * @default passage_changed
+             * @constant
+             */
+            code: "passage_changed";
+            /** Current Text */
+            current_text: string;
+            /** Number */
+            number: number;
+            /** Span Id */
+            span_id: string;
+            /** Text */
+            text: string;
         };
         /**
          * Region
@@ -2374,6 +2425,18 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * XliffImport
+         * @description CGL-90: what taking back an edited XLIFF file did.
+         */
+        XliffImport: {
+            /** Changed */
+            changed: number;
+            /** Refused */
+            refused: components["schemas"]["RefusedPassage"][];
+            /** Unchanged */
+            unchanged: number;
         };
     };
     responses: never;
@@ -3197,6 +3260,7 @@ export interface operations {
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                     "application/x-subrip": unknown;
                     "application/x-tmx+xml": unknown;
+                    "application/xliff+xml": unknown;
                     "text/html": unknown;
                     "text/vtt": unknown;
                 };
@@ -3346,6 +3410,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_xliff_api_runs__run_id__imports_xliff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_xliff_api_runs__run_id__imports_xliff_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XliffImport"];
+                };
+            };
+            /** @description The run is not open for review. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file is larger than the upload limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not an XLIFF 2 file downloaded from this run, a passage the run doesn't have, or a passage that lost its change marker; nothing is saved. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

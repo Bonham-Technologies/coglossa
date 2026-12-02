@@ -524,6 +524,25 @@ byte order mark, so Excel opens accents correctly, and a cell that would start a
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
 
+### Translators working in a CAT tool (XLIFF)
+
+A translator who finishes the work in a CAT tool (Trados, memoQ, OmegaT) downloads **File for a
+translation tool (XLIFF)** from the Download menu (`GET /api/runs/{id}/exports/xliff`). It is an
+XLIFF 2.1 file (core only, the namespace of XLIFF 2.0, so tools that read 2.0 open it): one
+unit per passage, with the source, the current translation, a state (`reviewed` when a person
+checked exactly that text, `translated` otherwise) and the passage's open flags as notes. The
+file names the translation it came from, and each unit carries a marker of the text it was
+downloaded with, in the `urn:coglossa:xliff:1` namespace; the CAT tool must keep both.
+
+**Bring back edits from a translation tool…** in the same menu
+(`POST /api/runs/{id}/imports/xliff`) takes the edited file back. Each passage the file changed
+is saved as an edit by the signed-in user, as if made in the review, and passages left as they
+were save nothing. A passage someone changed in Coglossa after the download is not overwritten:
+it is listed with both texts, and the other passages are still saved. A file from another
+translation, an XLIFF 1.2 file, a file with passages the translation doesn't have or whose
+markers the tool removed, and a file over 20 MB (or `api.max_upload_mb`, if lower) are refused
+with a message saying why, and nothing is saved.
+
 ## 8. Backups
 
 ```sh
