@@ -7,8 +7,10 @@ run by hand its `if:` must require `refs/heads/main` (CGL-77, checklist GA-7 and
 Every `runs-on:` is a GitHub-hosted label or the one expression that reads `vars.RUNS_ON` (the
 self-hosted runner) only for a push or a pull request whose head is this repo, so a fork PR and
 any other event fall back to `ubuntu-24.04`; and every `actions/checkout` step sets
-`persist-credentials: false` under its `with:` (CGL-102). A self-test feeds both checks bad and
-good fixtures first, so a check that stops catching anything fails too.
+`persist-credentials: false` under its `with:` (CGL-102). In a workflow with a `ci-status`
+job, every other job is in its `needs:`, so no failing check leaves `ci-status` green (CGL-123).
+A self-test feeds the checks bad and good fixtures first, so a check that stops catching anything
+fails too.
 Usage: python3 deploy/tests/check_workflows.py [workflow ...]"""
 
 import re
@@ -149,6 +151,25 @@ def checkout_problems(name: str, lines: list[str]) -> list[str]:
     return found
 
 
+GATE = "ci-status"
+NEEDS = re.compile(r"^\s*needs:\s*\[([^\]]*)\]\s*$")
+
+
+def gate_problems(name: str, jobs: dict[str, list[str]]) -> list[str]:
+    """Every job is in the `ci-status` job's one-line `needs: [...]`, when there is one."""
+    if GATE not in jobs:
+        return []
+    needs = [m for line in jobs[GATE] if (m := NEEDS.match(line))]
+    if len(needs) != 1:
+        return [f"{name}: job {GATE} must list its needs on one line, as needs: [a, b]"]
+    listed = {job.strip().strip("'\"") for job in needs[0][1].split(",")}
+    return [
+        f"{name}: job {job} is not in {GATE}'s needs, so its failure would not fail {GATE}"
+        for job in jobs
+        if job != GATE and job not in listed
+    ]
+
+
 def problems(path: Path, text: str | None = None) -> list[str]:
     lines = (path.read_text() if text is None else text).splitlines()
     found = runner_problems(path.name, lines) + checkout_problems(path.name, lines)
@@ -168,6 +189,7 @@ def problems(path: Path, text: str | None = None) -> list[str]:
         if not PINNED.match(action) or not VERSION.match(rest):
             found.append(f"{path.name}:{number}: not pinned as owner/repo@<sha> # vX.Y.Z: {action}")
     triggers, jobs = sections(lines)
+    found += gate_problems(path.name, jobs)
     dispatch = any(DISPATCH.search(line) for line in triggers)
     for name, code in jobs.items():
         if not any("secrets." in line for line in code):
@@ -214,6 +236,14 @@ GOOD_CHECKOUTS = [
 ]
 
 
+GATE_JOBS = (
+    "permissions:\n  contents: read\njobs:\n"
+    "  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: ubuntu-latest\n"
+)
+GATE_MISSING = GATE_JOBS + "  ci-status:\n    runs-on: ubuntu-latest\n    needs: [a]\n"
+GATE_ALL = GATE_JOBS + "  ci-status:\n    runs-on: ubuntu-latest\n    needs: [a, b]\n"
+
+
 def fixture(runners: list[str], steps: list[str]) -> str:
     jobs = "".join(f"  j{n}:\n    runs-on: {r}\n    steps: []\n" for n, r in enumerate(runners))
     body = "".join("\n".join("      " + s for s in step.split("\n")) + "\n" for step in steps)
@@ -231,6 +261,9 @@ def self_test() -> list[str]:
         if not problems(Path("fixture.yml"), make(case))
     ]
     good = problems(Path("fixture.yml"), fixture(GOOD_RUNNERS, GOOD_CHECKOUTS))
+    for case, want in ((GATE_MISSING, True), (GATE_ALL, False)):
+        if bool(problems(Path("fixture.yml"), case)) != want:
+            found.append(f"self-test: ci-status needs {'not ' if want else ''}reported: {case!r}")
     return found + [f"self-test: good fixture reported: {problem}" for problem in good]
 
 
