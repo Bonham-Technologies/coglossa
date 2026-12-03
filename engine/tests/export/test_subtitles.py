@@ -319,6 +319,38 @@ def test_split_marked_cuts_at_spaces_or_anywhere_without_them():
     assert split_marked("Oui", [], [1, 1, 1]) == [("Oui", []), ("", []), ("", [])]
 
 
+def test_a_chinese_translation_with_a_latin_word_is_shared_evenly():
+    """CGL-137: a few spaces around a Latin name or a number don't make a Chinese or Japanese
+    translation a spaced one: it is still cut near the middle, not only at those spaces."""
+    for text in (
+        "我们 iPhone 15 的发布会上介绍了很多新的功能和服务，还有新的价格",
+        "新しい iPhone の発表会では多くの新機能とサービスが紹介されました",
+    ):
+        first, second = (p for p, _ in split_marked(text, [], [1, 1]))
+        assert first and second
+        assert abs(len(first) - len(second)) <= 3, (first, second)
+        assert "".join((first + second).split()) == "".join(text.split())
+
+
+def test_a_mostly_chinese_text_is_never_cut_inside_a_latin_word():
+    text = "我们今天在发布会上介绍了 Coglossa 这个翻译工具"
+    for weights in ([1, 1], [2, 3], [3, 2], [1, 1, 1]):
+        parts = [p for p, _ in split_marked(text, [], weights)]
+        assert "Coglossa" in "".join(parts)
+        assert not any("Coglossa" not in p and ("Cog" in p or "ossa" in p) for p in parts)
+
+
+def test_a_spaced_language_with_a_chinese_name_is_still_cut_at_spaces():
+    parts = [p for p, _ in split_marked("We met 王小明 at the station yesterday", [], [1, 1])]
+    assert parts == ["We met 王小明 at the", "station yesterday"]
+
+
+def test_a_text_without_spaces_is_still_cut_beside_its_latin_word():
+    """A text with no spaces in a script without them is cut as before, even when its Latin
+    words outnumber its other characters, but never inside a Latin word."""
+    assert split_marked("ABCとXYZ", [], [1, 1]) == [("ABCと", []), ("XYZ", [])]
+
+
 def test_formatting_in_a_later_cue_of_a_shared_sentence_stays_on_its_words():
     """CGL-136: a passage shared over two cues keeps the italics of its second share on the
     same words, not moved back by where that share starts."""
