@@ -86,7 +86,7 @@ async function journey(page, shot, slow) {
   await shot("03-why-flagged");
 
   await panel.getByText("More details").click();
-  await panel.getByRole("table", { name: "Signals" }).waitFor();
+  await panel.getByRole("table", { name: "Score details" }).waitFor();
   await panel.getByText("More details").scrollIntoViewIfNeeded();
   await pause(page, slow);
   await shot("04-details", panel.locator("details.more-details"));
