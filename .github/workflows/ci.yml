@@ -114,8 +114,10 @@ jobs:
       - run: pnpm build
   site:
     # coglossa.com: links, metadata, headers and CSP, size budget, and axe in Chromium at two
-    # widths and both themes (site/check.mjs, CGL-123).
-    runs-on: ${{ (vars.RUNS_ON && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
+    # widths and both themes (site/check.mjs, CGL-123). A hosted runner, as for e2e: installing
+    # Chromium's system packages needs sudo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: site
