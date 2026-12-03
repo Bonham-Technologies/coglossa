@@ -37,9 +37,28 @@ async def test_a_finished_run_sends_one_event(api, db):
     assert [(e, d["state"]) for e, d in _events(response.text)] == [("progress", "complete")]
 
 
-async def test_changes_are_streamed_until_the_run_ends(api, db):
+async def test_changes_are_streamed_until_the_run_ends(api, db, monkeypatch):
+    # The run finishes only after the stream has sent its first event, so a slow runner can't
+    # read the run for the first time after it has already finished (CGL-156).
+    real_stream = progress_module._stream
+    first_sent = asyncio.Event()
+
+    async def watched_stream(*args):
+        async for chunk in real_stream(*args):
+            yield chunk
+            if chunk.startswith("event: progress"):
+                first_sent.set()
+
+    monkeypatch.setattr(progress_module, "_stream", watched_stream)
     seeded = await seed_run(db, state=RunState.SWEEPING)
-    finisher = asyncio.create_task(_finish_later(db, seeded.run_id))
+
+    async def finish_after_first_event():
+        # A stream that never sends one still ends, so the test fails instead of hanging.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(first_sent.wait(), timeout=30)
+        await _finish_later(db, seeded.run_id, delay=0)
+
+    finisher = asyncio.create_task(finish_after_first_event())
     response = await api.client.get(f"/api/runs/{seeded.run_id}/events")
     await finisher
     states = [d["state"] for e, d in _events(response.text)]
