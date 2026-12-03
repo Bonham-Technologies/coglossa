@@ -41,6 +41,21 @@ updates:
           - "minor"
           - "patch"
 
+  # the product site's check tools (axe-core, playwright-core)
+  - package-ecosystem: "npm"
+    directory: "/site"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    rebase-strategy: "auto"
+    labels: ["dependencies", "javascript"]
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
   # uv projects: the uv ecosystem keeps uv.lock in step with pyproject.toml
   - package-ecosystem: "uv"
     directory: "/engine"
