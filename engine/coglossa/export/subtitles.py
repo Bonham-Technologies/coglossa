@@ -5,8 +5,9 @@ breaks and a byte order mark.
 
 A cue's text is the translation of its passages. A passage over sentences of several cues (a
 sentence that runs on from one subtitle to the next) is shared out between them by the length
-of their original text, at spaces where it has them (a translation with too few spaces
-for every cue leaves the last of them empty; no text is lost or repeated). Line breaks: the
+of their original text, at spaces where it has them, or anywhere but inside a letter or a Latin
+word in one written mostly without spaces, such as Chinese (a translation with too few places to
+cut for every cue leaves the last of them empty; no text is lost or repeated). Line breaks: the
 passages of a cue are joined with a line break where its original lines broke between them;
 where a cue of several lines comes back as one line, it is broken again at the spaces closest
 to where its original lines broke. Bold, italic and underlined words come back as `<b>`, `<i>`
@@ -73,23 +74,49 @@ def _may_cut(text: str, at: int) -> bool:
     )
 
 
+def _in_word(c: str) -> bool:
+    """A letter, digit or mark of a script written with spaces (a Latin name, a number)."""
+    return (c.isalnum() or unicodedata.category(c).startswith("M")) and not _spaceless(c)
+
+
+def _in_word_at(text: str, at: int) -> bool:
+    """Whether cutting `text` before its character `at` would part a word of another script."""
+    return _in_word(text[at - 1]) and _in_word(text[at])
+
+
+def _mostly_spaceless(text: str) -> bool:
+    """Whether `text` is written mostly in a script without spaces: more of its characters are
+    in one than it has words in other scripts, so "我们 iPhone 15 的发布会" (six against two)
+    is, and an English sentence holding a Chinese name is not (CGL-137)."""
+    spaceless = sum(_spaceless(c) for c in text)
+    words = sum(1 for i, c in enumerate(text) if _in_word(c) and not (i and _in_word(text[i - 1])))
+    return spaceless > words
+
+
 def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int]) -> list[Marked]:
     """`text` cut into len(weights) parts about as long, in proportion, as `weights`: at the
-    space closest to each cut, or at any character in a text with no spaces written in a
-    script without them (Chinese, Japanese, Thai). The parts are trimmed, with their marks; a
-    part is empty when the text has nowhere left to cut."""
+    space closest to each cut, or, in a text written mostly in a script without spaces
+    (Chinese, Japanese, Thai), at any character but inside a word of another script, such as
+    a Latin name or a number (CGL-137). The parts are trimmed, with their marks; a part is
+    empty when the text has nowhere left to cut."""
     total = sum(weights) or 1
     spaces = [i for i, c in enumerate(text) if c.isspace()]
-    anywhere = not spaces and any(_spaceless(c) for c in text)
+    # where a text written mostly without spaces may be cut: not inside a letter, nor inside
+    # a word of another script; its ends always may
+    cuttable = (
+        [0, *(i for i in range(1, len(text)) if _may_cut(text, i) and not _in_word_at(text, i))]
+        + [len(text)]
+        if _mostly_spaceless(text) or (not spaces and any(_spaceless(c) for c in text))
+        else None
+    )
     cuts: list[tuple[int, int]] = []  # each part's (start, end)
     start, done = 0, 0
     for weight in weights[:-1]:
         done += weight
         ideal = round(len(text) * done / total)
-        if anywhere:
-            at = max(start, min(ideal, len(text)))
-            while 0 < at < len(text) and not _may_cut(text, at):
-                at += 1
+        if cuttable is not None:
+            # the closest place to the ideal cut, the later one on a tie
+            at = min((i for i in cuttable if i >= start), key=lambda i: (abs(i - ideal), -i))
             cuts.append((start, at))
             start = at
             continue
