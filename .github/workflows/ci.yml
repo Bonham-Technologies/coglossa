@@ -112,6 +112,30 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+  site:
+    # coglossa.com: links, metadata, headers and CSP, size budget, and axe in Chromium at two
+    # widths and both themes (site/check.mjs, CGL-123). A hosted runner, as for e2e: installing
+    # Chromium's system packages needs sudo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: site/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - run: node check.mjs
   hosted-web:
     runs-on: ${{ (vars.RUNS_ON && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
     defaults:
@@ -224,7 +248,7 @@ jobs:
   ci-status:
     runs-on: ${{ (vars.RUNS_ON && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 10
-    needs: [engine, scorer, api, web, hosted-web, hosted-modal, e2e, deploy, airgap]
+    needs: [engine, scorer, api, web, site, hosted-web, hosted-modal, e2e, deploy, airgap]
     if: always()
     concurrency:
       group: ci-status-${{ github.event.pull_request.number || github.ref }}
