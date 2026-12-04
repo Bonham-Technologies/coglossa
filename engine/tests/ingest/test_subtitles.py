@@ -271,3 +271,20 @@ def test_a_one_line_cue_keeps_the_files_line_breaks():
 def test_a_webvtt_cue_named_by_a_line_of_spaces_is_read(tmp_path):
     doc = _ingest(tmp_path, "a.vtt", "WEBVTT\n\n \n00:01.000 --> 00:02.000\nUn.\n\nNOTE\nfin\n")
     assert [b.text for b in doc.blocks] == ["Un."]
+
+
+@pytest.mark.parametrize("name", ["NOTE 1", "NOTE", "STYLE intro", "REGION\tleft"])
+def test_a_webvtt_cue_named_like_a_note_style_or_region_is_read(tmp_path, name):
+    """CGL-144: a block whose next line is a timing line is a cue, whatever its identifier;
+    real NOTE, STYLE and REGION blocks are still left out."""
+    text = (
+        "WEBVTT\n\n"
+        "NOTE a real note\nover two lines\n\n"
+        "STYLE\n::cue { color: lime }\n\n"
+        f"{name}\n00:01.000 --> 00:04.000\nHi\n\n"
+        "NOTE\n00:05.000 is mentioned here but this is a note\n\n"
+        "2\n00:06.000 --> 00:07.000\nBye\n"
+    )
+    doc = _ingest(tmp_path, "a.vtt", text)
+    assert [b.text for b in doc.blocks] == ["Hi", "Bye"]
+    assert doc.blocks[0].provenance.locator == "cue 1 at 00:01.000"

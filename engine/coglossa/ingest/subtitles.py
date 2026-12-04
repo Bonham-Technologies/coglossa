@@ -135,10 +135,17 @@ class _Reader:
             groups = self._vtt_heading(groups)
             groups = [g for g in groups if any(line.text.strip() for _, line in g)]
         for group in groups:
-            if self.fmt == VTT and _VTT_BLOCK.match(group[0][1].text):
+            if self.fmt == VTT and self._vtt_block(group):
                 continue  # a NOTE, STYLE or REGION block: nothing to translate
             self._group(group)
         return self.cues
+
+    def _vtt_block(self, group: list[tuple[int, _Line]]) -> bool:
+        """A NOTE, STYLE or REGION block, not a cue whose identifier only starts like one: a
+        cue's identifier is followed by its timing line (CGL-144)."""
+        if not _VTT_BLOCK.match(group[0][1].text):
+            return False
+        return len(group) < 2 or not self.timing.match(group[1][1].text)
 
     def _vtt_heading(self, groups: list[list[tuple[int, _Line]]]) -> list[list[tuple[int, _Line]]]:
         first = self.text.split("\n", 1)[0].split("\r", 1)[0]

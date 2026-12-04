@@ -462,3 +462,13 @@ def test_a_line_break_in_a_one_line_cue_is_the_files_own():
     report = _cues_report("srt", text, [make_span("p1", "s1", "s1", "Hello\nworld.")])
     got = translated_subtitles(report, text.encode(), "srt").decode()
     assert got == "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\nworld.\r\n"
+
+
+def test_a_webvtt_cue_named_note_is_translated_in_the_download():
+    """CGL-144: a cue whose identifier starts with NOTE gets its translation; a real note
+    stays as written."""
+    text = "WEBVTT\n\nNOTE keep me\n\nNOTE 1\n00:01.000 --> 00:04.000\nSalut\n"
+    report = _cues_report("vtt", text, [make_span("p1", "s1", "s1", "Hi")])
+    got = translated_subtitles(report, text.encode(), "vtt").decode()
+    assert got == "WEBVTT\n\nNOTE keep me\n\nNOTE 1\n00:01.000 --> 00:04.000\nHi\n"
+    _outside(text, got, report)
