@@ -12,18 +12,34 @@ passages of a cue are joined with a line break where its original lines broke be
 where a cue of several lines comes back as one line, it is broken again at the spaces closest
 to where its original lines broke. Bold, italic and underlined words come back as `<b>`, `<i>`
 and `<u>` where the passage kept them (CGL-108), and tags kept as written stay as they are. A
-cue none of whose text was translated keeps its original text."""
+cue none of whose text was translated keeps its original text.
+
+The file is written as the original was (CGL-138): UTF-8, or an SRT file's UTF-16 with its byte
+order mark or Windows-1252. A translation with letters Windows-1252 has no place for (Russian,
+Greek, Chinese) is written as UTF-8 instead, with its byte order mark so players know it, and
+the run says so in a document notice (`subtitle_notices`)."""
 
 import codecs
 import hashlib
 import itertools
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Sequence
 
 from coglossa.export.office import ExportError, blocks_in_order, mismatch
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.subtitles import A_FILE, SRT, VTT, Cue, read_cues
+from coglossa.ingest.subtitles import (
+    A_FILE,
+    SRT,
+    UTF8,
+    VTT,
+    WINDOWS_1252,
+    Cue,
+    Encoding,
+    decode,
+    read_cues,
+)
 from coglossa.schema import (
     Block,
     Flag,
@@ -93,6 +109,20 @@ def _mostly_spaceless(text: str) -> bool:
     return spaceless > words
 
 
+def _closest(places: Sequence[int], lo: int, ideal: int, *, later: bool) -> int:
+    """The place in the sorted `places[lo:]` closest to `ideal`; on a tie the later one when
+    `later`, else the earlier. `places[lo:]` is not empty."""
+    p = bisect_left(places, ideal, lo)
+    if p == len(places):
+        return places[p - 1]
+    if p == lo:
+        return places[p]
+    left, right = places[p - 1], places[p]
+    if ideal - left < right - ideal or (ideal - left == right - ideal and not later):
+        return left
+    return right
+
+
 def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int]) -> list[Marked]:
     """`text` cut into len(weights) parts about as long, in proportion, as `weights`: at the
     space closest to each cut, or, in a text written mostly in a script without spaces
@@ -111,17 +141,19 @@ def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int])
     )
     cuts: list[tuple[int, int]] = []  # each part's (start, end)
     start, done = 0, 0
+    # both lists are sorted, so each cut looks only at the two places either side of its
+    # ideal, found by bisection: no scan of the whole text per cut (CGL-143)
     for weight in weights[:-1]:
         done += weight
         ideal = round(len(text) * done / total)
         if cuttable is not None:
             # the closest place to the ideal cut, the later one on a tie
-            at = min((i for i in cuttable if i >= start), key=lambda i: (abs(i - ideal), -i))
+            at = _closest(cuttable, bisect_left(cuttable, start), ideal, later=True)
             cuts.append((start, at))
             start = at
             continue
-        later = [i for i in spaces if i >= start]
-        at = min(later, key=lambda i: abs(i - ideal)) if later else len(text)
+        lo = bisect_left(spaces, start)
+        at = _closest(spaces, lo, ideal, later=False) if lo < len(spaces) else len(text)
         cuts.append((start, at))
         start = min(at + 1, len(text))
     cuts.append((start, len(text)))
@@ -234,10 +266,34 @@ def _rebreak(text: str, source: str, literals: Sequence[str]) -> str:
     if len(spaces) < len(breaks):
         return text
     chars = list(text)
+    # each break takes the free space closest to its ideal place, the earlier one on a tie;
+    # a used space is skipped by two path-halving pointer tables, the next free space at or
+    # after an index and the one at or before it, so no break scans the whole text (CGL-143)
+    after = list(range(len(spaces) + 1))  # after[k]: a free index >= k, or len(spaces)
+    before = list(range(len(spaces) + 1))  # before[k + 1]: a free index <= k, or -1 (as 0)
+
+    def _next(k: int) -> int:
+        while after[k] != k:
+            after[k] = after[after[k]]
+            k = after[k]
+        return k
+
+    def _prev(k: int) -> int:  # in before's shifted indices
+        while before[k] != k:
+            before[k] = before[before[k]]
+            k = before[k]
+        return k
+
     for b in breaks:
         ideal = round(len(text) * b / len(source))
-        free = [i for i in spaces if chars[i] == " "]
-        chars[min(free, key=lambda i: abs(i - ideal))] = "\n"
+        p = bisect_left(spaces, ideal)
+        right, left = _next(p), _prev(p) - 1
+        if right == len(spaces) or (left >= 0 and ideal - spaces[left] <= spaces[right] - ideal):
+            k = left
+        else:
+            k = right
+        chars[spaces[k]] = "\n"
+        after[k], before[k + 1] = k + 1, k
     return "".join(chars)
 
 
@@ -268,6 +324,51 @@ def render(text: str, marks: list[InlineMark], cue: Cue, fmt: str) -> str:
         out += [f"<{t}>" for t in tags] + [body] + [f"</{t}>" for t in reversed(tags)]
         i = j
     return "".join(out).replace("\n", cue.newline)
+
+
+def subtitle_notices(
+    fmt: str, blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
+) -> list[Flag]:
+    """The document notices of a subtitle run about its download: the cues it leaves empty
+    (CGL-136), and a download written as UTF-8 because the original's Windows-1252 can't hold
+    the translation (CGL-138). None for a run of another format."""
+    if fmt not in (SRT, VTT):
+        return []
+    return [
+        *empty_cue_notices(fmt, blocks, segments, spans),
+        *_utf8_notices(blocks, segments, spans),
+    ]
+
+
+def _utf8_notices(
+    blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
+) -> list[Flag]:
+    if not any(b.provenance.encoding == WINDOWS_1252 for b in blocks):
+        return []
+    texts = _cue_texts(blocks, segments, spans)
+    for b in sorted(blocks, key=lambda b: b.provenance.index):
+        if b.id in texts and not _holds(_tidy(*texts[b.id])[0], WINDOWS_1252):
+            return [
+                Flag(
+                    code=FlagCode.SUBTITLES_AS_UTF8,
+                    explanation=(
+                        f"Some letters of the translation, first in {b.provenance.locator}, "
+                        "can't be written in Windows-1252, the older text format the original "
+                        "subtitle file was saved in, so the downloaded subtitle file is saved as "
+                        "UTF-8, which holds every language. Most video players read it; if yours "
+                        "shows odd characters, choose UTF-8 in its subtitle settings."
+                    ),
+                )
+            ]
+    return []
+
+
+def _holds(text: str, codec: str) -> bool:
+    try:
+        text.encode(codec)
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def empty_cue_notices(
@@ -308,11 +409,10 @@ def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
         raise ExportError(f"only a translation of {A_FILE[fmt]} can be downloaded as one")
     if hashlib.sha256(original).hexdigest() != report.document.sha256:
         raise ExportError(f"the stored copy of {name} is not the file that was translated")
-    bom = original.startswith(codecs.BOM_UTF8)
     try:
-        decoded = original.decode("utf-8-sig")
+        decoded, encoding = decode(original, name, fmt)
         cues = read_cues(decoded, name, fmt)
-    except (UnicodeDecodeError, IngestError) as e:  # pragma: no cover - the file the run read
+    except IngestError as e:  # pragma: no cover - the file the run read
         raise ExportError(f"{name} could not be read again ({e})") from e
     blocks: list[Block] = blocks_in_order(report)
     if [c.locator for c in cues] != [b.provenance.locator for b in blocks]:
@@ -331,4 +431,7 @@ def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
         out += [decoded[pos : cue.start], render(text, marks, cue, fmt)]
         pos = cue.end
     out.append(decoded[pos:])
-    return (codecs.BOM_UTF8 if bom else b"") + "".join(out).encode("utf-8")
+    text = "".join(out)
+    if encoding.codec == WINDOWS_1252 and not _holds(text, WINDOWS_1252):
+        encoding = Encoding(UTF8, codecs.BOM_UTF8)  # CGL-138: the run's notice says so
+    return encoding.encode(text)

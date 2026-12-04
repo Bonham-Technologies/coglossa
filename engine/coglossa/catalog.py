@@ -14,7 +14,7 @@ from sqlalchemy.orm import defer
 
 from coglossa import access, service
 from coglossa.access import EVERYONE, Viewer
-from coglossa.export.subtitles import empty_cue_notices
+from coglossa.export.subtitles import subtitle_notices
 from coglossa.glossary_import import (
     ImportStatus,
     ParsedGlossary,
@@ -458,12 +458,13 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         rows = await runs.stage_rows(s, run_id)
         problems = run_problems(service.stage_errors(rows))
         unread = service.ingest_notices(rows)
-        empty_cues = []
+        subtitles = []
         if doc.format in (SRT, VTT) and RunState(run.state) in _REPORTABLE:
-            # CGL-136: the cues the subtitle download leaves empty, from the current passages
+            # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download
+            # saved as UTF-8, from the current passages
             blocks, segments = await runs.load_source(s, doc.id)
             spans = (await outputs.load_spans(s, run_id)).spans
-            empty_cues = empty_cue_notices(doc.format, blocks, segments, spans)
+            subtitles = subtitle_notices(doc.format, blocks, segments, spans)
     progress = await service.run_progress(db, run_id)
     profile = DocumentProfile.model_validate(run.profile) if run.profile else None
     tier = Reliability(run.language_tier) if run.language_tier else None
@@ -473,7 +474,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         )
         if profile is not None and tier is not None and stats.spans
         else unread_notices(unread)
-    ) + empty_cues
+    ) + subtitles
     return RunDetail(
         run=run_summary(run, doc),
         progress=progress,

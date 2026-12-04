@@ -1,6 +1,7 @@
 """The subtitle download (CGL-131): the same file, byte for byte outside each cue's text, with
 the translation in place of the text."""
 
+import codecs
 import re
 from datetime import UTC, datetime
 
@@ -11,6 +12,7 @@ from coglossa.export.subtitles import (
     cue_texts,
     empty_cue_notices,
     split_marked,
+    subtitle_notices,
     translated_subtitles,
 )
 from coglossa.ingest import registry
@@ -27,7 +29,7 @@ from coglossa.schema import (
     SpanFormatting,
 )
 from tests.export.conftest import make_span, translated_report
-from tests.ingest.test_subtitles import SRT, VTT
+from tests.ingest.test_subtitles import LEGACY, SRT, VTT
 
 _SRT_TIMING = re.compile(r"^\d+:\d\d:\d\d,\d{3} --> .*$")
 _VTT_TIMING = re.compile(r"^(?:\d\d:)?\d\d:\d\d\.\d{3} --> .*$")
@@ -462,3 +464,91 @@ def test_a_line_break_in_a_one_line_cue_is_the_files_own():
     report = _cues_report("srt", text, [make_span("p1", "s1", "s1", "Hello\nworld.")])
     got = translated_subtitles(report, text.encode(), "srt").decode()
     assert got == "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\nworld.\r\n"
+
+
+def _legacy_report(tmp_path, data: bytes, translations: list[str]) -> Report:
+    """A report of the SRT file `data`, read as the ingestor reads it (its blocks note its
+    encoding), with one passage per cue translated as `translations`."""
+    path = tmp_path / "f.srt"
+    path.write_bytes(data)
+    report = translated_report(registry.ingest_file(path).blocks, data, fmt="srt", name="f")
+    spans = [
+        make_span(f"p{n}", seg.id, seg.id, text)
+        for n, (seg, text) in enumerate(zip(report.segments, translations, strict=True), 1)
+    ]
+    return report.model_copy(update={"spans": spans})
+
+
+_CUE_1, _CUE_2 = "Ça coûte 5 € à Noël…", "<i>Déjà</i> vu."
+
+
+def _replaced(original: bytes, codec: str, first: str, second: str) -> bytes:
+    """`original` with the text of its two cues replaced, every other byte as it was."""
+    return original.replace(_CUE_1.encode(codec), first.encode(codec)).replace(
+        _CUE_2.encode(codec), second.encode(codec)
+    )
+
+
+@pytest.mark.parametrize(("bom", "codec"), [(b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")])
+def test_a_utf16_file_comes_back_as_utf16_with_its_byte_order_mark(tmp_path, bom, codec):
+    """CGL-138: the download of a UTF-16 file is UTF-16 with the same byte order mark, and
+    byte for byte the same outside the cues' text (numbers, times, blank lines, CRLF)."""
+    original = bom + LEGACY.encode(codec)
+    report = _legacy_report(tmp_path, original, ["It costs €5 at Christmas…", "Уже видел."])
+    got = translated_subtitles(report, original, "srt")
+    assert got.startswith(bom)
+    assert got == _replaced(original, codec, "It costs €5 at Christmas…", "Уже видел.")
+    _outside(LEGACY, got[2:].decode(codec), report)
+    assert subtitle_notices("srt", report.blocks, report.segments, report.spans) == []
+
+
+def test_a_windows_1252_file_comes_back_as_windows_1252(tmp_path):
+    """CGL-138: the download of a Windows-1252 file is Windows-1252, byte for byte the same
+    outside the cues' text."""
+    original = LEGACY.encode("cp1252")
+    report = _legacy_report(tmp_path, original, ["It costs €5 at Christmas…", "Same old."])
+    got = translated_subtitles(report, original, "srt")
+    assert got == _replaced(original, "cp1252", "It costs €5 at Christmas…", "Same old.")
+    _outside(LEGACY, got.decode("cp1252"), report)
+    assert subtitle_notices("srt", report.blocks, report.segments, report.spans) == []
+
+
+def test_a_translation_windows_1252_cannot_hold_is_downloaded_as_utf8_with_a_notice(tmp_path):
+    """CGL-138: a translation with letters Windows-1252 has no place for (Russian here) is
+    written as UTF-8, with its byte order mark so players know it, and the run says so in
+    plain words, naming the first cue that needs it."""
+    original = LEGACY.encode("cp1252")
+    report = _legacy_report(tmp_path, original, ["Same price.", "Уже видел."])
+    got = translated_subtitles(report, original, "srt")
+    assert got.startswith(codecs.BOM_UTF8)
+    text = LEGACY.replace(_CUE_1, "Same price.").replace(_CUE_2, "Уже видел.")
+    assert got == codecs.BOM_UTF8 + text.encode("utf-8")
+    _outside(LEGACY, got.decode("utf-8-sig"), report)
+    [notice] = subtitle_notices("srt", report.blocks, report.segments, report.spans)
+    assert notice.code is FlagCode.SUBTITLES_AS_UTF8
+    assert notice.explanation == (
+        "Some letters of the translation, first in cue 2 at 00:00:03,000, can't be written in "
+        "Windows-1252, the older text format the original subtitle file was saved in, so the "
+        "downloaded subtitle file is saved as UTF-8, which holds every language. Most video "
+        "players read it; if yours shows odd characters, choose UTF-8 in its subtitle settings."
+    )
+
+
+def test_subtitle_notices_name_empty_cues_too_and_only_for_subtitle_runs(tmp_path):
+    report = _cues_report("srt", TWO_CUES, [make_span("p1", "s1", "s2", "Oui")])
+    args = (report.blocks, report.segments, report.spans)
+    assert subtitle_notices("srt", *args) == empty_cue_notices("srt", *args) != []
+    assert subtitle_notices("txt", *args) == []
+    # a UTF-8 file holds every language: no notice
+    utf8 = _legacy_report(tmp_path, LEGACY.encode("utf-8"), ["Цена.", "Уже видел."])
+    assert subtitle_notices("srt", utf8.blocks, utf8.segments, utf8.spans) == []
+
+
+def test_a_webvtt_cue_named_note_is_translated_in_the_download():
+    """CGL-144: a cue whose identifier starts with NOTE gets its translation; a real note
+    stays as written."""
+    text = "WEBVTT\n\nNOTE keep me\n\nNOTE 1\n00:01.000 --> 00:04.000\nSalut\n"
+    report = _cues_report("vtt", text, [make_span("p1", "s1", "s1", "Hi")])
+    got = translated_subtitles(report, text.encode(), "vtt").decode()
+    assert got == "WEBVTT\n\nNOTE keep me\n\nNOTE 1\n00:01.000 --> 00:04.000\nHi\n"
+    _outside(text, got, report)
