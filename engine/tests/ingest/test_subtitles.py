@@ -288,3 +288,11 @@ def test_a_webvtt_cue_named_like_a_note_style_or_region_is_read(tmp_path, name):
     doc = _ingest(tmp_path, "a.vtt", text)
     assert [b.text for b in doc.blocks] == ["Hi", "Bye"]
     assert doc.blocks[0].provenance.locator == "cue 1 at 00:01.000"
+
+
+def test_a_webvtt_cue_named_like_a_note_with_broken_times_fails(tmp_path):
+    """CGL-144: a block whose next line has --> is a cue, so its broken times make the file
+    unreadable, as for any other cue, instead of its text being left out as a note's."""
+    text = "WEBVTT\n\nNOTE 1\n00:01 --> 00:04\nHi\n"
+    with pytest.raises(IngestError, match="line 4 should give the cue's start and end times"):
+        _ingest(tmp_path, "a.vtt", text)

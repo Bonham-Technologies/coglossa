@@ -141,11 +141,12 @@ class _Reader:
         return self.cues
 
     def _vtt_block(self, group: list[tuple[int, _Line]]) -> bool:
-        """A NOTE, STYLE or REGION block, not a cue whose identifier only starts like one: a
-        cue's identifier is followed by its timing line (CGL-144)."""
+        """A NOTE, STYLE or REGION block, not a cue whose identifier only starts like one: as
+        WebVTT parsers do, a block whose second line has --> is a cue, so broken times there
+        fail as any cue's do instead of hiding its text (CGL-144)."""
         if not _VTT_BLOCK.match(group[0][1].text):
             return False
-        return len(group) < 2 or not self.timing.match(group[1][1].text)
+        return len(group) < 2 or "-->" not in group[1][1].text
 
     def _vtt_heading(self, groups: list[list[tuple[int, _Line]]]) -> list[list[tuple[int, _Line]]]:
         first = self.text.split("\n", 1)[0].split("\r", 1)[0]
