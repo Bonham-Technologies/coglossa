@@ -1,4 +1,5 @@
 import asyncio
+import codecs
 import io
 import json
 
@@ -1690,13 +1691,16 @@ async def test_a_windows_1252_subtitle_downloaded_as_utf8_is_named_on_the_run(se
     report = await service.build_report(services.db, run_id)
     assert {b.provenance.encoding for b in report.blocks} == {"cp1252"}
     assert all(n.code is not FlagCode.SUBTITLES_AS_UTF8 for n in report.notices)
-    translated_subtitles(report, original, "srt").decode("cp1252")  # still Windows-1252
+    # still Windows-1252, byte for byte outside the cue's text
+    assert translated_subtitles(report, original, "srt") == text.replace(
+        "Ça coûte", "[en] Ça coûte"
+    ).encode("cp1252")
     async with services.db.session() as s:
         row = await s.scalar(select(SpanRow).where(SpanRow.run_id == run_id))
     await review.edit_span(services.db, run_id, row.id, "Это стоит 5 €.")
     report = await service.build_report(services.db, run_id)
     got = translated_subtitles(report, original, "srt")
-    assert got.decode("utf-8-sig").endswith("\r\nЭто стоит 5 €.\r\n")
+    assert got == codecs.BOM_UTF8 + text.replace("Ça coûte", "Это стоит").encode("utf-8")
     [notice] = [n for n in report.notices if n.code is FlagCode.SUBTITLES_AS_UTF8]
     assert "first in cue 1 at 00:00:01,000" in notice.explanation
     detail = await catalog.run_detail(services.db, run_id)
