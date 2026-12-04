@@ -4,7 +4,8 @@ reference functions below are the earlier, slower code: the new code must give e
 they gave."""
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from unittest import mock
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -84,35 +85,63 @@ def test_rebreak_gives_what_it_gave_before(words, seps, source, literals):
     assert _rebreak(text, source, literals) == _reference_rebreak(text, source, literals)
 
 
+# texts in a script with spaces too, so that the space branch of split_marked is reached, ties
+# between two spaces as far from the ideal cut included
+_spaced_words = st.lists(st.text(alphabet="ab1<>", min_size=0, max_size=6), max_size=30)
+
+
+def _cuts(text: str, weights: Sequence[int]) -> list[tuple[int, int]]:
+    """Where split_marked cut `text`: each part's (start, end), as it clipped the marks."""
+    cuts: list[tuple[int, int]] = []
+
+    def clip(marks, a, b):
+        cuts.append((a, b))
+        return []
+
+    with mock.patch.object(subtitles, "clip_marks", clip):
+        split_marked(text, [], weights)
+    return cuts
+
+
 @settings(max_examples=300, deadline=None)
 @given(
-    words=_words,
+    words=st.one_of(_words, _spaced_words),
     sep=st.sampled_from([" ", "  ", "", "\t"]),
     weights=st.lists(st.integers(min_value=0, max_value=9), min_size=1, max_size=12),
 )
 def test_split_marked_cuts_where_it_cut_before(words, sep, weights):
     text = sep.join(words)
+    # the places it cut, not only the trimmed parts: a cut at either of two spaces in a row
+    # gives the same parts but starts the next part elsewhere
+    assert _cuts(text, weights) == _reference_cuts(text, weights)
     got = [part for part, _ in split_marked(text, [], weights)]
     assert got == _reference_split(text, weights)
+
+
+def _quickest(run: Callable[[], object], times: int = 3) -> float:
+    """The shortest of `times` runs, in seconds: a busy machine slows some runs, not all."""
+    took = []
+    for _ in range(times):
+        started = time.perf_counter()
+        run()
+        took.append(time.perf_counter() - started)
+    return min(took)
 
 
 def test_twenty_thousand_words_over_three_thousand_breaks_is_quick():
     text = " ".join(f"w{i % 97}" for i in range(20_000))
     source = "\n".join(["mot " * 6] * 3_001)  # 3,000 line breaks
-    started = time.perf_counter()
-    got = _rebreak(text, source, [])
-    assert time.perf_counter() - started < 0.5
-    assert got.count("\n") == 3_000
+    assert _quickest(lambda: _rebreak(text, source, [])) < 0.5
+    assert _rebreak(text, source, []).count("\n") == 3_000
 
 
-def test_two_thousand_parts_are_cut_quickly():
-    text = " ".join(f"w{i % 97}" for i in range(20_000))
-    started = time.perf_counter()
-    parts = split_marked(text, [], [1] * 2_000)
-    assert time.perf_counter() - started < 0.5
-    assert len(parts) == 2_000 and all(parts)
-    spaceless = "我们去了市场" * 2_000
-    started = time.perf_counter()
-    parts = split_marked(spaceless, [], [1] * 2_000)
-    assert time.perf_counter() - started < 0.5
-    assert len(parts) == 2_000 and all(p for p, _ in parts)
+def test_two_thousand_parts_take_about_as_long_as_two():
+    # compared with two parts of the same text, not timed against a fixed limit: reading the
+    # text is linear and, under coverage, slow enough on its own to near any fixed limit;
+    # the earlier code took about a second more for the 2,000 parts of the first text
+    for text in (" ".join(f"w{i % 97}" for i in range(5_000)), "我们去了市场" * 1_000):
+        two = _quickest(lambda text=text: split_marked(text, [], [1, 1]))
+        many = _quickest(lambda text=text: split_marked(text, [], [1] * 2_000))
+        assert many < 2 * two + 0.1
+        parts = split_marked(text, [], [1] * 2_000)
+        assert len(parts) == 2_000 and all(p for p, _ in parts)
