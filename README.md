@@ -62,7 +62,8 @@ a fixed text or looks it up (`IF`, `VLOOKUP` keys), or a validation list that li
 certain words, may give a different result or reject the translated text, so check those
 workbooks after downloading.
 
-Subtitles (SRT and WebVTT, UTF-8): a cue's lines are read together, so a sentence written over
+Subtitles (SRT and WebVTT, UTF-8; an SRT file also UTF-16 with its byte order mark, or
+Windows-1252, CGL-138): a cue's lines are read together, so a sentence written over
 two lines of a cue is translated as one sentence, and the file downloads in its own format
 (`exports/srt`, `exports/vtt`) with the same cues, numbers, times and cue settings, and every
 character outside the cues' text unchanged (a WebVTT file's heading and its NOTE, STYLE and
@@ -74,7 +75,10 @@ whole cue stays outside the text, and tags inside it (`<c.loud>`, a karaoke time
 are kept as written and checked like code (`literal_mismatch`). A sentence the models
 translate together over several cues is shared out between them by the length of their
 original text, at spaces. A file whose times cannot be read (a missing or broken timing line)
-is refused with the line named. Subtitle files are read as text: audio and video are not.
+is refused with the line named. A subtitle download is written in the original's encoding;
+when a Windows-1252 file's translation has letters Windows-1252 can't hold, the download is
+UTF-8 with a byte order mark instead, and the run says so (`subtitles_as_utf8`). Subtitle files
+are read as text: audio and video are not.
 
 Code and text marked not to translate are left as written (CGL-111): a Markdown fenced code
 block (```, or ~~~ with a language; indented under a list item or inside a `>` blockquote too),

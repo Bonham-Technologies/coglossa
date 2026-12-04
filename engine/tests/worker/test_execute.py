@@ -1671,6 +1671,38 @@ async def test_a_subtitle_cue_the_download_leaves_empty_is_named_on_the_run(serv
     assert [n.explanation for n in empty] == [notice]
 
 
+async def test_a_windows_1252_subtitle_downloaded_as_utf8_is_named_on_the_run(services, tmp_path):
+    """CGL-138: a Windows-1252 SRT file is translated and downloaded as Windows-1252; once a
+    cue holds letters Windows-1252 can't, the download is UTF-8 and the run and its report
+    say so, from the encoding its stored blocks note."""
+    from coglossa.store.models import SpanRow
+
+    text = "1\r\n00:00:01,000 --> 00:00:02,000\r\nÇa coûte 5 €.\r\n"
+    path = tmp_path / "film.srt"
+    path.write_bytes(text.encode("cp1252"))
+    options = service.SubmitOptions(project="novel", target_lang="en", source_lang="fr")
+    run_id = await service.submit_run(
+        services.db, services.storage, services.queue, services.cfg, services.prompts, path, options
+    )
+    await drain(services)
+    assert await _state(services, run_id) is RunState.COMPLETE
+    original = await service.original_file(services.db, services.storage, run_id)
+    report = await service.build_report(services.db, run_id)
+    assert {b.provenance.encoding for b in report.blocks} == {"cp1252"}
+    assert all(n.code is not FlagCode.SUBTITLES_AS_UTF8 for n in report.notices)
+    translated_subtitles(report, original, "srt").decode("cp1252")  # still Windows-1252
+    async with services.db.session() as s:
+        row = await s.scalar(select(SpanRow).where(SpanRow.run_id == run_id))
+    await review.edit_span(services.db, run_id, row.id, "Это стоит 5 €.")
+    report = await service.build_report(services.db, run_id)
+    got = translated_subtitles(report, original, "srt")
+    assert got.decode("utf-8-sig").endswith("\r\nЭто стоит 5 €.\r\n")
+    [notice] = [n for n in report.notices if n.code is FlagCode.SUBTITLES_AS_UTF8]
+    assert "first in cue 1 at 00:00:01,000" in notice.explanation
+    detail = await catalog.run_detail(services.db, run_id)
+    assert [n for n in detail.notices if n.code is FlagCode.SUBTITLES_AS_UTF8] == [notice]
+
+
 async def test_a_recheck_clears_a_terminology_flag_an_accepted_form_now_upholds(services, tmp_path):
     """CGL-109: a form accepted on one passage clears the same flag on the others when the set is
     rechecked, without rewriting their text."""

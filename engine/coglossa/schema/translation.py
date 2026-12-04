@@ -74,6 +74,8 @@ class FlagCode(StrEnum):
     LITERAL_MISMATCH = "literal_mismatch"  # an address or placeholder changed (CGL-111)
     EMPTY_CUES = "empty_cues"  # a document notice: subtitle cues left empty (CGL-136)
     INCONSISTENT_REPEAT = "inconsistent_repeat"  # one original, two translations (CGL-113)
+    # a document notice: a Windows-1252 subtitle file downloaded as UTF-8 (CGL-138)
+    SUBTITLES_AS_UTF8 = "subtitles_as_utf8"
 
 
 class FlagStatus(StrEnum):

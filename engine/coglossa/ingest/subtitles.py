@@ -16,14 +16,19 @@ references in a cue are read as the characters they stand for.
 
 A cue whose times cannot be read (a timing line such as `00:00:01,000 --> 00:00:04,000` that is
 missing or broken) makes the whole file unreadable, with the line named: a guess could move
-text into the wrong cue."""
+text into the wrong cue.
 
+A file is read as UTF-8. An SRT file may also be UTF-16 with its byte order mark, or, when it is
+not valid UTF-8, Windows-1252, as older tools save them (CGL-138); each of its blocks notes that
+encoding, and its download is written in it. WebVTT is UTF-8 by its standard."""
+
+import codecs
 import html
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from coglossa.ingest.base import IngestError, file_sha256, make_blocks, read_utf8
+from coglossa.ingest.base import IngestError, file_sha256, make_blocks
 from coglossa.schema import BlockKind, InlineMark, MarkKind, SourceDocument
 from coglossa.segment.markup import MarkKey, marks_from_keys
 
@@ -50,6 +55,49 @@ _TAG = {
 _FORMATTING = {"b": MarkKind.BOLD, "i": MarkKind.ITALIC, "u": MarkKind.UNDERLINE}
 _VTT_BLOCK = re.compile(r"(?:NOTE|STYLE|REGION)(?:[ \t]|$)")  # WebVTT blocks with no cue text
 _SHOWN = 60  # characters of a broken line an error message shows
+
+UTF8, WINDOWS_1252 = "utf-8", "cp1252"
+_BOMS = (  # a file that starts with one of these is written in its codec; WebVTT only UTF-8
+    (codecs.BOM_UTF8, UTF8, "UTF-8"),
+    (codecs.BOM_UTF16_LE, "utf-16-le", "UTF-16"),
+    (codecs.BOM_UTF16_BE, "utf-16-be", "UTF-16"),
+)
+
+
+@dataclass(frozen=True)
+class Encoding:
+    """How a subtitle file's text is written: its codec and the byte order mark it starts
+    with, if any (CGL-138)."""
+
+    codec: str = UTF8
+    bom: bytes = b""
+
+    def encode(self, text: str) -> bytes:
+        return self.bom + text.encode(self.codec)
+
+
+def decode(data: bytes, name: str, fmt: str) -> tuple[str, Encoding]:
+    """A subtitle file's text and how it is written: UTF-8, or for an SRT file UTF-16 with its
+    byte order mark or Windows-1252 (CGL-138). Anything else is refused in plain words."""
+    for bom, codec, label in _BOMS if fmt == SRT else _BOMS[:1]:
+        if data.startswith(bom):
+            try:
+                return data[len(bom) :].decode(codec), Encoding(codec, bom)
+            except UnicodeDecodeError as e:
+                raise _not_valid(name, label, len(bom) + e.start) from e
+    try:
+        return data.decode(UTF8), Encoding()
+    except UnicodeDecodeError as e:
+        if fmt == SRT:
+            try:  # Windows-1252 leaves five bytes undefined, so not every file is valid in it
+                return data.decode(WINDOWS_1252), Encoding(WINDOWS_1252)
+            except UnicodeDecodeError:
+                pass
+        raise _not_valid(name, "UTF-8", e.start) from e
+
+
+def _not_valid(name: str, label: str, at: int) -> IngestError:
+    return IngestError(f"{name} is not valid {label} (byte {at}); re-save it as UTF-8 and retry")
 
 
 @dataclass(frozen=True)
@@ -298,14 +346,19 @@ class _SubtitleIngestor:
     extensions: tuple[str, ...]
 
     def ingest(self, path: Path) -> SourceDocument:
-        cues = read_cues(read_utf8(path), path.name, self.format)
+        text, encoding = decode(path.read_bytes(), path.name, self.format)
+        cues = read_cues(text, path.name, self.format)
         items = [(BlockKind.PARAGRAPH, c.text, c.locator) for c in cues]
         protect = [(None, c.literals) for c in cues]
+        blocks = make_blocks(str(path), items, [c.marks for c in cues], protect)
+        if encoding.codec != UTF8:  # CGL-138: the run's notices need to know it
+            update = {"encoding": encoding.codec}
+            blocks = [
+                b.model_copy(update={"provenance": b.provenance.model_copy(update=update)})
+                for b in blocks
+            ]
         return SourceDocument(
-            source_path=str(path),
-            format=self.format,
-            sha256=file_sha256(path),
-            blocks=make_blocks(str(path), items, [c.marks for c in cues], protect),
+            source_path=str(path), format=self.format, sha256=file_sha256(path), blocks=blocks
         )
 
 
