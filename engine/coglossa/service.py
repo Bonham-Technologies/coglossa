@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import coglossa
 from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash
-from coglossa.export.subtitles import empty_cue_notices
+from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.registry import check_extension, check_supported
 from coglossa.llm.agent import CallLog, usage_of
@@ -577,7 +577,7 @@ async def build_report(
                 scored=any_scored(stored.spans),
                 unread=ingest_notices(rows),
             ),
-            *empty_cue_notices(doc.format, blocks, segments, stored.spans),
+            *subtitle_notices(doc.format, blocks, segments, stored.spans),
         ],
         errors=errors,
         usage=usage,

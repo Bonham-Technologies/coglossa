@@ -83,6 +83,9 @@ class Provenance(BaseModel):
     # per occurrence, which the literals check expects in the translation as written
     keep: KeepReason | None = None
     literals: list[str] = Field(default_factory=list)
+    # CGL-138: the codec of an SRT file that is not UTF-8 ("utf-16-le", "utf-16-be" or "cp1252",
+    # Windows-1252); None for UTF-8 and every other format
+    encoding: str | None = None
 
 
 class Block(BaseModel):

@@ -68,6 +68,7 @@ def test_flag_codes_match_spec():
         "literal_mismatch",
         "empty_cues",
         "inconsistent_repeat",
+        "subtitles_as_utf8",
     }
 
 
