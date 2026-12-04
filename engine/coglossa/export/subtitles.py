@@ -19,6 +19,7 @@ import hashlib
 import itertools
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Sequence
 
 from coglossa.export.office import ExportError, blocks_in_order, mismatch
@@ -93,6 +94,20 @@ def _mostly_spaceless(text: str) -> bool:
     return spaceless > words
 
 
+def _closest(places: Sequence[int], lo: int, ideal: int, *, later: bool) -> int:
+    """The place in the sorted `places[lo:]` closest to `ideal`; on a tie the later one when
+    `later`, else the earlier. `places[lo:]` is not empty."""
+    p = bisect_left(places, ideal, lo)
+    if p == len(places):
+        return places[p - 1]
+    if p == lo:
+        return places[p]
+    left, right = places[p - 1], places[p]
+    if ideal - left < right - ideal or (ideal - left == right - ideal and not later):
+        return left
+    return right
+
+
 def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int]) -> list[Marked]:
     """`text` cut into len(weights) parts about as long, in proportion, as `weights`: at the
     space closest to each cut, or, in a text written mostly in a script without spaces
@@ -111,17 +126,19 @@ def split_marked(text: str, marks: Sequence[InlineMark], weights: Sequence[int])
     )
     cuts: list[tuple[int, int]] = []  # each part's (start, end)
     start, done = 0, 0
+    # both lists are sorted, so each cut looks only at the two places either side of its
+    # ideal, found by bisection: no scan of the whole text per cut (CGL-143)
     for weight in weights[:-1]:
         done += weight
         ideal = round(len(text) * done / total)
         if cuttable is not None:
             # the closest place to the ideal cut, the later one on a tie
-            at = min((i for i in cuttable if i >= start), key=lambda i: (abs(i - ideal), -i))
+            at = _closest(cuttable, bisect_left(cuttable, start), ideal, later=True)
             cuts.append((start, at))
             start = at
             continue
-        later = [i for i in spaces if i >= start]
-        at = min(later, key=lambda i: abs(i - ideal)) if later else len(text)
+        lo = bisect_left(spaces, start)
+        at = _closest(spaces, lo, ideal, later=False) if lo < len(spaces) else len(text)
         cuts.append((start, at))
         start = min(at + 1, len(text))
     cuts.append((start, len(text)))
@@ -234,10 +251,34 @@ def _rebreak(text: str, source: str, literals: Sequence[str]) -> str:
     if len(spaces) < len(breaks):
         return text
     chars = list(text)
+    # each break takes the free space closest to its ideal place, the earlier one on a tie;
+    # a used space is skipped by two path-halving pointer tables, the next free space at or
+    # after an index and the one at or before it, so no break scans the whole text (CGL-143)
+    after = list(range(len(spaces) + 1))  # after[k]: a free index >= k, or len(spaces)
+    before = list(range(len(spaces) + 1))  # before[k + 1]: a free index <= k, or -1 (as 0)
+
+    def _next(k: int) -> int:
+        while after[k] != k:
+            after[k] = after[after[k]]
+            k = after[k]
+        return k
+
+    def _prev(k: int) -> int:  # in before's shifted indices
+        while before[k] != k:
+            before[k] = before[before[k]]
+            k = before[k]
+        return k
+
     for b in breaks:
         ideal = round(len(text) * b / len(source))
-        free = [i for i in spaces if chars[i] == " "]
-        chars[min(free, key=lambda i: abs(i - ideal))] = "\n"
+        p = bisect_left(spaces, ideal)
+        right, left = _next(p), _prev(p) - 1
+        if right == len(spaces) or (left >= 0 and ideal - spaces[left] <= spaces[right] - ideal):
+            k = left
+        else:
+            k = right
+        chars[spaces[k]] = "\n"
+        after[k], before[k + 1] = k + 1, k
     return "".join(chars)
 
 
