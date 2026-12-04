@@ -167,6 +167,11 @@
                 they were. Scanned pages are not read: Coglossa tells you which pages need text
                 recognition first.
               </p>
+              <p>
+                In a Word file, the tables, the page headers and footers, and the footnotes are
+                translated too. The Word download keeps the tables in place and the page header
+                and footer on every page, and lists the footnotes at the end.
+              </p>
             </div>
           </div>
         </div>
@@ -195,8 +200,10 @@
               <h3>Write a translation guide</h3>
               <p>
                 A summary, the names, the terms and the style every translator must follow. You
-                can lock an entry so it is always used exactly as written. A long document waits
-                here until you have reviewed the guide.
+                can lock an entry so it is always used exactly as written, and bring in a
+                glossary you already have, from a spreadsheet saved as CSV or tab-separated text
+                (TSV) or a TBX termbase. A long document waits here until you have reviewed the
+                guide.
               </p>
             </li>
             <li class="card">
@@ -224,6 +231,8 @@
                 A judge, ideally a different model, marks errors in the final text. A
                 back-translation into the original language is compared with the source. A
                 separate scoring service rates the quality and how closely the meaning matches.
+                A numbers check compares the numbers written in figures in the original and the
+                translation, however each language writes them, and flags one that doesn't match.
               </p>
               <p>
                 Together they give each passage a meaning score and, from the judge, a style
@@ -249,6 +258,7 @@
             <li><strong>The meaning may have shifted.</strong> The meaning score is low, or the judge found a serious error.</li>
             <li><strong>The style doesn't match the rest.</strong> The judge found a problem with tone or wording.</li>
             <li><strong>Doesn't follow your translation guide.</strong> A locked name or term wasn't used as written.</li>
+            <li><strong>A number doesn't match the original.</strong> A number was dropped, added or changed in the translation.</li>
             <li><strong>Something may be missing.</strong> The length looks wrong and the judge found an omission.</li>
             <li><strong>The translators disagreed.</strong> The reviewer rated their differences as major.</li>
             <li><strong>Wordplay or a cultural reference.</strong> Something that may not carry over to the new language.</li>
@@ -444,7 +454,7 @@
                   height="950"
                   loading="lazy"
                   decoding="async"
-                  alt="The Download menu open, offering a Word document, a side-by-side Word file with reviewer notes, a web page, a data file (JSON) and a quality report."
+                  alt="The Download menu open, offering a Word document, a side-by-side Word file with reviewer notes and a web page, and under Other formats a data file (JSON), a translation memory (TMX), a translation memory of only the passages a person checked, a file for a translation tool (XLIFF), bringing back edits from a translation tool, and a quality report."
                 />
               </figure>
               <div>
@@ -452,7 +462,9 @@
                 <h3>Download</h3>
                 <p>
                   As a Word document, a side-by-side Word file with the reviewer's notes, a web
-                  page, or the data behind it all. A PowerPoint, Excel or subtitle file can also
+                  page, or the data behind it all. A translation memory (TMX) carries each
+                  passage and its translation, or only the passages a person checked, into the
+                  translation tools you already use. A PowerPoint, Excel or subtitle file can also
                   come back as the same kind of file.
                 </p>
               </div>
