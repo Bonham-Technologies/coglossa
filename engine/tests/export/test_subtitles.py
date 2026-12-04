@@ -542,3 +542,13 @@ def test_subtitle_notices_name_empty_cues_too_and_only_for_subtitle_runs(tmp_pat
     # a UTF-8 file holds every language: no notice
     utf8 = _legacy_report(tmp_path, LEGACY.encode("utf-8"), ["Цена.", "Уже видел."])
     assert subtitle_notices("srt", utf8.blocks, utf8.segments, utf8.spans) == []
+
+
+def test_a_webvtt_cue_named_note_is_translated_in_the_download():
+    """CGL-144: a cue whose identifier starts with NOTE gets its translation; a real note
+    stays as written."""
+    text = "WEBVTT\n\nNOTE keep me\n\nNOTE 1\n00:01.000 --> 00:04.000\nSalut\n"
+    report = _cues_report("vtt", text, [make_span("p1", "s1", "s1", "Hi")])
+    got = translated_subtitles(report, text.encode(), "vtt").decode()
+    assert got == "WEBVTT\n\nNOTE keep me\n\nNOTE 1\n00:01.000 --> 00:04.000\nHi\n"
+    _outside(text, got, report)
