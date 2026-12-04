@@ -189,11 +189,56 @@ def test_a_file_with_no_cue_text_has_nothing_to_translate(tmp_path):
         _ingest(tmp_path, "empty.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\n<i></i>\n")
 
 
-def test_a_file_that_is_not_utf8_is_refused(tmp_path):
-    path = tmp_path / "latin.srt"
-    path.write_bytes("1\n00:00:01,000 --> 00:00:02,000\nÇa va.\n".encode("latin-1"))
-    with pytest.raises(IngestError, match="not valid UTF-8"):
-        registry.ingest_file(path)
+def _ingest_bytes(tmp_path, name: str, data: bytes):
+    path = tmp_path / name
+    path.write_bytes(data)
+    return registry.ingest_file(path)
+
+
+# CGL-138: an SRT file older tools saved as Windows-1252, with letters (é, €, …) that are
+# not valid UTF-8 and, for € and …, not Latin-1 either
+LEGACY = "1\r\n00:00:01,000 --> 00:00:02,000\r\nÇa coûte 5 € à Noël…\r\n\r\n"
+LEGACY += "2\r\n00:00:03,000 --> 00:00:04,000\r\n<i>Déjà</i> vu.\r\n"
+
+
+@pytest.mark.parametrize(
+    ("data", "encoding"),
+    [
+        (b"\xff\xfe" + LEGACY.encode("utf-16-le"), "utf-16-le"),
+        (b"\xfe\xff" + LEGACY.encode("utf-16-be"), "utf-16-be"),
+        (LEGACY.encode("cp1252"), "cp1252"),
+    ],
+)
+def test_an_srt_file_saved_as_utf16_or_windows_1252_is_read(tmp_path, data, encoding):
+    """CGL-138: UTF-16 with its byte order mark, and Windows-1252, are read like UTF-8, and
+    each block notes the encoding, so the download is written back in it."""
+    doc = _ingest_bytes(tmp_path, "vieux.srt", data)
+    utf8 = _ingest(tmp_path, "neuf.srt", LEGACY)
+    assert [b.text for b in doc.blocks] == ["Ça coûte 5 € à Noël…", "Déjà vu."]
+    assert [b.provenance.marks for b in doc.blocks] == [b.provenance.marks for b in utf8.blocks]
+    assert {b.provenance.encoding for b in doc.blocks} == {encoding}
+    assert {b.provenance.encoding for b in utf8.blocks} == {None}
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        # 0x81 is no letter in Windows-1252 either, and Ç in Latin-1 is not UTF-8
+        ("latin.srt", "1\n00:00:01,000 --> 00:00:02,000\nÇa va.\x81\n".encode("latin-1")),
+        # WebVTT is UTF-8 by its standard (CGL-138 is about SRT)
+        ("latin.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nÇa va.\n".encode("cp1252")),
+        ("wide.vtt", b"\xff\xfe" + "WEBVTT\n\n00:01.000 --> 00:02.000\nOui.\n".encode("utf-16-le")),
+    ],
+)
+def test_a_file_that_is_not_utf8_is_refused(tmp_path, name, data):
+    with pytest.raises(IngestError, match=f"{name} is not valid UTF-8 \\(byte \\d+\\); re-save"):
+        _ingest_bytes(tmp_path, name, data)
+
+
+def test_a_broken_utf16_file_is_refused(tmp_path):
+    data = b"\xff\xfe" + "1\n00:00:01,000 --> 00:00:02,000\nOui.\n".encode("utf-16-le")
+    with pytest.raises(IngestError, match=r"odd\.srt is not valid UTF-16 \(byte \d+\); re-save"):
+        _ingest_bytes(tmp_path, "odd.srt", data + b"\x00")
 
 
 def test_a_webvtt_line_of_spaces_does_not_end_a_cue(tmp_path):

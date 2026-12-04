@@ -1084,7 +1084,8 @@
           "formatting_lost",
           "literal_mismatch",
           "empty_cues",
-          "inconsistent_repeat"
+          "inconsistent_repeat",
+          "subtitles_as_utf8"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -2189,6 +2190,17 @@
                 "type": "null"
               }
             ]
+          },
+          "encoding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoding"
           },
           "index": {
             "title": "Index",

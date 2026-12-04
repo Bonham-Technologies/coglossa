@@ -18,6 +18,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   unread_content: "Not everything was translated",
   formatting_lost: "Formatting couldn't be kept",
   empty_cues: "Some subtitles came back empty",
+  subtitles_as_utf8: "Subtitles saved as UTF-8",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */
