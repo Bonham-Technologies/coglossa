@@ -241,6 +241,51 @@ def test_a_broken_utf16_file_is_refused(tmp_path):
         _ingest_bytes(tmp_path, "odd.srt", data + b"\x00")
 
 
+# CGL-157: a UTF-8 file with a stray byte (cut in the middle of a letter, or two files joined)
+# is refused, not read as Windows-1252 with every accent turned into two wrong letters
+_CUT = (LEGACY + "3\r\n00:00:05,000 --> 00:00:06,000\r\nÀ bientôt…").encode("utf-8")[:-1]
+_STRAY = LEGACY.encode("utf-8").replace(b"vu.", b"v\xe9u.")
+_JOINED = LEGACY.encode("utf-8") + "\r\n3\r\n00:00:05,000 --> 00:00:06,000\r\nÉté\r\n".encode(
+    "cp1252"
+)
+
+
+@pytest.mark.parametrize(
+    ("data", "first"),
+    [
+        # one stray byte in the middle of the file: é in Windows-1252, then an ASCII letter
+        (_STRAY, _STRAY.index(b"\xe9u.")),
+        # cut in the middle of its last letter: two of the three bytes of …, one mistake
+        (_CUT, len(_CUT) - 2),
+        # a UTF-8 file joined to a Windows-1252 one: É and é
+        (_JOINED, _JOINED.index(b"\xc9t")),
+    ],
+)
+def test_a_utf8_srt_file_with_stray_bytes_is_refused(tmp_path, data, first):
+    data.decode("cp1252")  # every one of them would read as Windows-1252, garbled
+    with pytest.raises(IngestError, match=rf"^mixed\.srt is not valid UTF-8 \(byte {first}\); "):
+        _ingest_bytes(tmp_path, "mixed.srt", data)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # ß then “ and É then … are each a valid two-byte UTF-8 letter; one such pair, or a few
+        # among letters such as é that are not UTF-8, leave the file Windows-1252
+        "„Spaß“, sagte er.",
+        "ÉTÉ…",
+        "„Spaß“ im ÉTÉ… Ça coûte 5 € à Noël, déjà.",
+        # plain ASCII but for one letter: nothing in it looks like UTF-8
+        "Café.",
+    ],
+)
+def test_a_windows_1252_srt_file_with_utf8_like_pairs_is_read(tmp_path, text):
+    data = f"1\r\n00:00:01,000 --> 00:00:02,000\r\n{text}\r\n".encode("cp1252")
+    doc = _ingest_bytes(tmp_path, "alt.srt", data)
+    assert [b.text for b in doc.blocks] == [text]
+    assert {b.provenance.encoding for b in doc.blocks} == {"cp1252"}
+
+
 def test_a_webvtt_line_of_spaces_does_not_end_a_cue(tmp_path):
     """Only an empty line ends a WebVTT cue: YouTube's automatic captions put a line holding
     one space before the words."""
