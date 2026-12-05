@@ -184,8 +184,10 @@ class _Reader:
             groups = [g for g in groups if any(line.text.strip() for _, line in g)]
         for group in groups:
             if self.fmt == VTT and self._vtt_block(group):
-                continue  # a NOTE, STYLE or REGION block: nothing to translate
-            self._group(group)
+                # a NOTE, STYLE or REGION block: nothing to translate, but cues may follow it
+                group = self._after_vtt_block(group)
+            if group:
+                self._group(group)
         return self.cues
 
     def _vtt_block(self, group: list[tuple[int, _Line]]) -> bool:
@@ -195,6 +197,14 @@ class _Reader:
         if not _VTT_BLOCK.match(group[0][1].text):
             return False
         return len(group) < 2 or "-->" not in group[1][1].text
+
+    def _after_vtt_block(self, group: list[tuple[int, _Line]]) -> list[tuple[int, _Line]]:
+        """The cues that follow a NOTE, STYLE or REGION block with no blank line between them
+        (CGL-158). As in WebVTT's "collect a WebVTT block", a line with --> after the block's
+        second line ends the block and starts a cue there; the line before it stays the
+        block's, as only a block's first line can be a cue's identifier."""
+        cut = next((k for k, (_, line) in enumerate(group) if k and "-->" in line.text), len(group))
+        return group[cut:]
 
     def _vtt_heading(self, groups: list[list[tuple[int, _Line]]]) -> list[list[tuple[int, _Line]]]:
         first = self.text.split("\n", 1)[0].split("\r", 1)[0]
