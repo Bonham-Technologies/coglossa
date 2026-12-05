@@ -3,7 +3,9 @@ those of the set's other finished files in the same language (each file's newest
 and the flags of every one of those files are brought up to date: a passage whose original
 another passage shares with a different translation is flagged, one whose conflict is gone loses
 its open flag. A flag a person accepted or dismissed is left as it is. Files still translating
-are compared when they finish. Functions take an AsyncSession and never commit."""
+are compared when they finish. A reviewer's change of a passage (an edit, a translator's version,
+an XLIFF upload) brings them up to date too (CGL-153). Only a file's newest run takes part: a
+superseded run changes nothing. Functions take an AsyncSession and never commit."""
 
 import uuid
 from collections import defaultdict
@@ -29,9 +31,10 @@ class Member:
 
 
 async def members(s: AsyncSession, run: Run) -> list[Member]:
-    """`run` and, for every other file of its set, that file's newest run in the same language
-    when it is finished: the files a person sees in the set and can review. In file-name
-    order."""
+    """For every file of `run`'s set, its newest run in `run`'s language when that run is
+    finished: the files a person sees in the set and can review. None when `run` is not one of
+    them (its file has a newer run, or it is not finished): a superseded run neither joins the
+    comparison nor changes other files' flags (CGL-153). In file-name order."""
     doc = await runs.get_document(s, run.document_id)
     newest = (
         select(
@@ -43,11 +46,7 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
             .label("rank"),
         )
         .join(Document, Document.id == Run.document_id)
-        .where(
-            Document.project_id == doc.project_id,
-            Run.target_lang == run.target_lang,
-            Run.document_id != run.document_id,
-        )
+        .where(Document.project_id == doc.project_id, Run.target_lang == run.target_lang)
         .subquery()
     )
     rows = await s.execute(
@@ -55,7 +54,9 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
         .join(Document, Document.id == newest.c.document_id)
         .where(newest.c.rank == 1, newest.c.state.in_(runs.FINISHED_STATES))
     )
-    found = [Member(run.id, doc.id, doc.filename), *(Member(*row) for row in rows)]
+    found = [Member(*row) for row in rows]
+    if all(m.run_id != run.id for m in found):
+        return []
     # by file name, so the versions a flag lists keep their order whichever file finished last
     return sorted(found, key=lambda m: (m.filename, str(m.run_id)))
 
@@ -133,7 +134,7 @@ async def refresh(s: AsyncSession, run: Run) -> SetPassages:
     order: runs, then the project, as in runs.delete_project)."""
     doc = await runs.get_document(s, run.document_id)
     await runs.lock_project(s, doc.project_id)
-    found = await load(s, await members(s, run))
+    found = await load(s, await members(s, run))  # nothing for a superseded run
     wanted = repeat_flags(found.passages)
     for span_id in found.span_ids:
         await _update(s, span_id, wanted.get(span_id), found.flags.get(span_id, []))
