@@ -252,7 +252,7 @@ async def edit_span(
     if not text.strip():
         raise service.InvalidRequestError(_EMPTY)
     async with db.session() as s, s.begin():
-        await _writable(s, run_id)
+        run = await _writable(s, run_id)
         await review_store.span_record(s, run_id, span_id)
         current = await _current_text(s, span_id)
         _check_base(base, current, text)
@@ -261,6 +261,7 @@ async def edit_span(
             await _record_edit(
                 s, run_id, span_id, before=current, after=text, reason=note, user=user
             )
+            await repeats.refresh(s, run)
         return await _detail(s, run_id, span_id)
 
 
@@ -283,7 +284,7 @@ async def use_candidate(
     user: str | None = None,
 ) -> SpanDetail:
     async with db.session() as s, s.begin():
-        await _writable(s, run_id)
+        run = await _writable(s, run_id)
         span = (await review_store.span_record(s, run_id, span_id)).span
         pieces = sorted(
             (
@@ -309,6 +310,7 @@ async def use_candidate(
             await review_store.add_revision(
                 s, span_id, before=current, after=text, reason=f"used the {translator} candidate"
             )
+            await repeats.refresh(s, run)
         await review_store.add_event(
             s,
             run_id,
@@ -365,6 +367,8 @@ async def use_everywhere(
         await runs.lock_project(s, doc.project_id)
         # a file that began a recheck before its lock was taken is left out
         found = [m for m in await repeats.members(s, run) if m.run_id in locked]
+        if all(m.run_id != run_id for m in found):  # a superseded run changes no file (CGL-153)
+            raise service.InvalidRunStateError(SUPERSEDED)
         loaded = await repeats.load(s, found)
         mine = next((p for p in loaded.passages if p.key == span_id), None)  # None: left as written
         same = [
@@ -398,6 +402,11 @@ async def use_everywhere(
             files=len({p.origin for p in same}),
         )
 
+
+SUPERSEDED = (
+    "This file has a newer translation. Open it to use this version in every passage with the "
+    "same original."
+)
 
 _FLAG_ACTIONS = {
     FlagStatus.ACCEPTED: ReviewAction.ACCEPT_FLAG,
@@ -658,7 +667,7 @@ async def import_xliff(
             "translation it came from."
         )
     async with db.session() as s, s.begin():
-        await _writable(s, run_id)
+        run = await _writable(s, run_id)
         order = await review_store.reading_order(s, run_id)
         rows = {f"p{n}": (n, row) for n, row in enumerate(order, start=1)}
         unknown = [u.span_id for u in file.units if u.span_id not in rows]
@@ -696,4 +705,6 @@ async def import_xliff(
                 s, run_id, span_id, before=current, after=text, reason=XLIFF_REASON, user=user
             )
             changed += 1
+        if changed:
+            await repeats.refresh(s, run)
     return XliffImport(changed=changed, unchanged=unchanged, refused=refused)
