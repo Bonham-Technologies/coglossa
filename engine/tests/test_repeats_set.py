@@ -214,10 +214,10 @@ async def test_a_flag_decided_while_another_file_finishes_is_left_as_decided(db)
     # between the check reading the flags and writing them: the decision stands
     a, b = await _two_files(db)
     [flag] = await _repeats(db, a.run_id, a.span_ids[0])
-    await review.edit_span(db, a.run_id, a.span_ids[0], "Chapter 1")  # the conflict is gone
     async with db.session() as s, s.begin():
         stale = await repeats.load(s, await repeats.members(s, await runs.get_run(s, b.run_id)))
         await review.set_flag_status(db, a.run_id, flag.id, FlagStatus.DISMISSED, reason="fine")
+        # the check, having read the flag open, finds the conflict gone (an edit since, CGL-153)
         await repeats._update(s, a.span_ids[0], None, stale.flags[a.span_ids[0]])
     [kept] = await _repeats(db, a.run_id, a.span_ids[0])
     assert (kept.id, kept.status) == (flag.id, FlagStatus.DISMISSED)
@@ -230,3 +230,95 @@ async def test_a_flag_decided_while_another_file_finishes_is_left_as_decided(db)
         await repeats._update(s, b.span_ids[0], wanted, [row])
     [accepted] = await _repeats(db, b.run_id, b.span_ids[0])
     assert accepted.status is FlagStatus.ACCEPTED and accepted.explanation != "changed"
+
+
+# CGL-153: a reviewer's change of a passage brings the set's flags up to date at once
+
+
+async def _others(db, run_id, span_id):
+    [flag] = await _repeats(db, run_id, span_id)
+    return [o["text"] for o in flag.evidence["others"]]
+
+
+async def test_an_edit_that_adds_a_version_flags_the_passages_and_updates_the_evidence(db):
+    a = await seed_run(db, filename="a.txt")
+    b = await seed_run(db, filename="b.txt")
+    c = await seed_run(db, filename="c.txt")
+    for seeded in (a, b, c):
+        await _finish(db, seeded.run_id)
+    assert await _repeats(db, a.run_id, a.span_ids[0]) == []  # every file reads the same
+    # an edit makes a second version: the passages are flagged without another file finishing
+    await review.edit_span(db, b.run_id, b.span_ids[0], "Chapter 1")
+    assert await _others(db, a.run_id, a.span_ids[0]) == ["Chapter 1"]
+    assert await _others(db, b.run_id, b.span_ids[0]) == ["Chapter One"]
+    # a third version: the others' evidence follows
+    await review.edit_span(db, c.run_id, c.span_ids[0], "Chapter I")
+    assert await _others(db, a.run_id, a.span_ids[0]) == ["Chapter 1", "Chapter I"]
+    assert await _others(db, b.run_id, b.span_ids[0]) == ["Chapter One", "Chapter I"]
+
+
+async def test_an_edit_or_a_translators_version_that_makes_them_match_clears_the_open_flags(db):
+    a, b = await _two_files(db)
+    c = await seed_run(db, filename="c.txt")
+    await review.edit_span(db, c.run_id, c.span_ids[0], "Chapter I")
+    await _finish(db, c.run_id)
+    [decided] = await _repeats(db, c.run_id, c.span_ids[0])
+    await review.set_flag_status(db, c.run_id, decided.id, FlagStatus.DISMISSED, reason="fine")
+    # b's edit leaves two versions: a's evidence loses b's, and c's dismissed flag stays
+    await review.edit_span(db, b.run_id, b.span_ids[0], "Chapter One")
+    assert await _others(db, a.run_id, a.span_ids[0]) == ["Chapter I"]
+    assert await _others(db, b.run_id, b.span_ids[0]) == ["Chapter I"]
+    # c takes the contextual translator's version, "Chapter One": every version matches
+    used = await review.use_candidate(db, c.run_id, c.span_ids[0], "contextual")
+    assert used.text == "Chapter One"
+    assert await _repeats(db, a.run_id, a.span_ids[0]) == []
+    assert await _repeats(db, b.run_id, b.span_ids[0]) == []
+    [kept] = [f for f in used.flags if f.code is REPEAT]  # the person's decision stands
+    assert (kept.id, kept.status, kept.explanation) == (
+        decided.id,
+        FlagStatus.DISMISSED,
+        decided.explanation,
+    )
+
+
+async def test_an_xliff_upload_that_makes_them_match_clears_the_open_flags(db):
+    from coglossa.export.xliff import read_xliff
+    from tests.test_review_xliff import _download, _edit
+
+    a, b = await _two_files(db)
+    edited = _edit(await _download(db, b.run_id), p1="Chapter One")
+    result = await review.import_xliff(db, b.run_id, read_xliff(edited))
+    assert result.changed == 1
+    assert await _repeats(db, a.run_id, a.span_ids[0]) == []
+    assert await _repeats(db, b.run_id, b.span_ids[0]) == []
+
+
+async def _superseded(db):
+    """a.txt's first run, flagged against b.txt, then a newer finished run of a.txt that agrees
+    with b.txt."""
+    old, b = await _two_files(db)
+    newer = await seed_run(db, filename="a.txt")
+    async with db.session() as s, s.begin():
+        run = await runs.get_run(s, newer.run_id)
+        run.document_id = old.document_id  # a second run of the same file
+    await review.edit_span(db, newer.run_id, newer.span_ids[0], "Chapter 1")
+    await _finish(db, newer.run_id)
+    assert await _repeats(db, b.run_id, b.span_ids[0]) == []
+    return old, newer, b
+
+
+async def test_a_superseded_run_neither_joins_the_comparison_nor_changes_other_files_flags(db):
+    old, newer, b = await _superseded(db)
+    async with db.session() as s:
+        assert await repeats.members(s, await runs.get_run(s, old.run_id)) == []
+        found = await repeats.members(s, await runs.get_run(s, newer.run_id))
+        assert [m.run_id for m in found] == [newer.run_id, b.run_id]
+    # a re-sweep of the old run finishes, or a person edits it: b.txt's passage stays unflagged
+    await _finish(db, old.run_id)
+    await review.edit_span(db, old.run_id, old.span_ids[0], "Chapter one")
+    assert await _repeats(db, b.run_id, b.span_ids[0]) == []
+    assert await _repeats(db, newer.run_id, newer.span_ids[0]) == []
+    # nor can its version be used across the set: nothing is changed
+    with pytest.raises(service.InvalidRunStateError, match="newer translation"):
+        await review.use_everywhere(db, old.run_id, old.span_ids[0])
+    assert (await review.span_detail(db, b.run_id, b.span_ids[0])).text == "Chapter 1"

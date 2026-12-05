@@ -128,6 +128,28 @@ def test_versions_in_another_file_name_the_file_and_long_lists_are_cut():
     assert len(found) == 9
 
 
+def test_at_most_five_other_versions_are_listed_with_a_count_of_the_rest():
+    # CGL-153: a heading translated eight ways names five other versions and counts the rest
+    passages = [_passage(n, "Nom", f"Name {n}", file="a.docx") for n in range(1, 9)]
+    found = repeat_flags(passages)
+    flag = found[("a", 1)]
+    assert flag.explanation == (
+        "The same original is translated differently elsewhere: “Name 2” (passage 2); "
+        "“Name 3” (passage 3); “Name 4” (passage 4); “Name 5” (passage 5); "
+        "“Name 6” (passage 6); and 2 other versions."
+    )
+    assert [o["text"] for o in flag.evidence["others"]] == [f"Name {n}" for n in range(2, 7)]
+    assert flag.evidence["more_versions"] == 2
+    # one left over is named in the singular
+    flag = repeat_flags(passages[:7])[("a", 1)]
+    assert flag.explanation.endswith("“Name 6” (passage 6); and 1 other version.")
+    assert flag.evidence["more_versions"] == 1
+    # five or fewer: all are listed and the evidence has no count of the rest
+    flag = repeat_flags(passages[:6])[("a", 1)]
+    assert flag.explanation.endswith("“Name 6” (passage 6).")
+    assert len(flag.evidence["others"]) == 5 and "more_versions" not in flag.evidence
+
+
 def test_a_long_version_is_shortened_in_the_explanation_only():
     long = "word " * 40
     found = repeat_flags([_passage(1, "Phrase", "Short"), _passage(2, "Phrase", long)])

@@ -187,8 +187,11 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
   same original (a heading, table label, warning or form field that comes back) are compared,
   ignoring spacing and final punctuation; where their translations differ each is flagged with
   the other versions and where they are. Within a file, and across the finished files of a set in
-  the same language: when a file finishes, the set's earlier finished files are flagged too. It
-  runs whether or not the sweep does, calls no model and never changes the scores; text left as
+  the same language (each file's newest translation): when a file finishes, the set's earlier
+  finished files are flagged too, and a reviewer's change of a passage (an edit, a translator's
+  version, an XLIFF upload) brings the flags up to date at once; a flag a person accepted or
+  dismissed stays. A flag lists at most five other versions and counts the rest. It runs whether
+  or not the sweep does, calls no model and never changes the scores; text left as
   written and originals without a letter (numbers, list markers) are skipped. **Use this version
   everywhere** in the passage panel gives every such passage this translation, as a reviewer's
   edit (each keeps its own final punctuation), and the flags clear. The rules are in
