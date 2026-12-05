@@ -88,12 +88,40 @@ def decode(data: bytes, name: str, fmt: str) -> tuple[str, Encoding]:
     try:
         return data.decode(UTF8), Encoding()
     except UnicodeDecodeError as e:
-        if fmt == SRT:
+        if fmt == SRT and not _mostly_utf8(data):
             try:  # Windows-1252 leaves five bytes undefined, so not every file is valid in it
                 return data.decode(WINDOWS_1252), Encoding(WINDOWS_1252)
             except UnicodeDecodeError:
                 pass
         raise _not_valid(name, "UTF-8", e.start) from e
+
+
+# A well-formed UTF-8 letter of two, three or four bytes; then, read as one mistake each, the
+# start of one cut short, or any other byte from 0x80 up (as Python's UTF-8 decoder reads them)
+_UTF8_RUN = re.compile(
+    rb"([\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
+    rb"|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}"
+    rb"|\xf4[\x80-\x8f][\x80-\xbf]{2})"
+    rb"|\xe0[\xa0-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]|\xed[\x80-\x9f]"
+    rb"|\xf0[\x90-\xbf][\x80-\xbf]?|[\xf1-\xf3][\x80-\xbf]{1,2}|\xf4[\x80-\x8f][\x80-\xbf]?"
+    rb"|[\x80-\xff]"
+)
+
+
+def _mostly_utf8(data: bytes) -> bool:
+    """Whether a file that is not valid UTF-8 has more well-formed UTF-8 letters of two bytes or
+    more than mistakes (CGL-157): a UTF-8 file cut in the middle of a letter, or joined to
+    another file. Windows-1252 writes each accented letter as one byte, which is a mistake in
+    UTF-8 unless it is an upper-case letter or ß followed by a byte such as „ … or “, as in
+    "Spaß“" or "ÉTÉ…"; those pairs are rare, so a tie, and a file of plain ASCII with one stray
+    byte, stay Windows-1252."""
+    letters = mistakes = 0
+    for m in _UTF8_RUN.finditer(data):
+        if m.group(1):
+            letters += 1
+        else:
+            mistakes += 1
+    return letters > mistakes
 
 
 def _not_valid(name: str, label: str, at: int) -> IngestError:
@@ -184,8 +212,10 @@ class _Reader:
             groups = [g for g in groups if any(line.text.strip() for _, line in g)]
         for group in groups:
             if self.fmt == VTT and self._vtt_block(group):
-                continue  # a NOTE, STYLE or REGION block: nothing to translate
-            self._group(group)
+                # a NOTE, STYLE or REGION block: nothing to translate, but cues may follow it
+                group = self._after_vtt_block(group)
+            if group:
+                self._group(group)
         return self.cues
 
     def _vtt_block(self, group: list[tuple[int, _Line]]) -> bool:
@@ -195,6 +225,14 @@ class _Reader:
         if not _VTT_BLOCK.match(group[0][1].text):
             return False
         return len(group) < 2 or "-->" not in group[1][1].text
+
+    def _after_vtt_block(self, group: list[tuple[int, _Line]]) -> list[tuple[int, _Line]]:
+        """The cues that follow a NOTE, STYLE or REGION block with no blank line between them
+        (CGL-158). As in WebVTT's "collect a WebVTT block", a line with --> after the block's
+        second line ends the block and starts a cue there; the line before it stays the
+        block's, as only a block's first line can be a cue's identifier."""
+        cut = next((k for k, (_, line) in enumerate(group) if k and "-->" in line.text), len(group))
+        return group[cut:]
 
     def _vtt_heading(self, groups: list[list[tuple[int, _Line]]]) -> list[list[tuple[int, _Line]]]:
         first = self.text.split("\n", 1)[0].split("\r", 1)[0]

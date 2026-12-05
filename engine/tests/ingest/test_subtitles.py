@@ -241,6 +241,51 @@ def test_a_broken_utf16_file_is_refused(tmp_path):
         _ingest_bytes(tmp_path, "odd.srt", data + b"\x00")
 
 
+# CGL-157: a UTF-8 file with a stray byte (cut in the middle of a letter, or two files joined)
+# is refused, not read as Windows-1252 with every accent turned into two wrong letters
+_CUT = (LEGACY + "3\r\n00:00:05,000 --> 00:00:06,000\r\nÀ bientôt…").encode("utf-8")[:-1]
+_STRAY = LEGACY.encode("utf-8").replace(b"vu.", b"v\xe9u.")
+_JOINED = LEGACY.encode("utf-8") + "\r\n3\r\n00:00:05,000 --> 00:00:06,000\r\nÉté\r\n".encode(
+    "cp1252"
+)
+
+
+@pytest.mark.parametrize(
+    ("data", "first"),
+    [
+        # one stray byte in the middle of the file: é in Windows-1252, then an ASCII letter
+        (_STRAY, _STRAY.index(b"\xe9u.")),
+        # cut in the middle of its last letter: two of the three bytes of …, one mistake
+        (_CUT, len(_CUT) - 2),
+        # a UTF-8 file joined to a Windows-1252 one: É and é
+        (_JOINED, _JOINED.index(b"\xc9t")),
+    ],
+)
+def test_a_utf8_srt_file_with_stray_bytes_is_refused(tmp_path, data, first):
+    data.decode("cp1252")  # every one of them would read as Windows-1252, garbled
+    with pytest.raises(IngestError, match=rf"^mixed\.srt is not valid UTF-8 \(byte {first}\); "):
+        _ingest_bytes(tmp_path, "mixed.srt", data)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # ß then “ and É then … are each a valid two-byte UTF-8 letter; one such pair, or a few
+        # among letters such as é that are not UTF-8, leave the file Windows-1252
+        "„Spaß“, sagte er.",
+        "ÉTÉ…",
+        "„Spaß“ im ÉTÉ… Ça coûte 5 € à Noël, déjà.",
+        # plain ASCII but for one letter: nothing in it looks like UTF-8
+        "Café.",
+    ],
+)
+def test_a_windows_1252_srt_file_with_utf8_like_pairs_is_read(tmp_path, text):
+    data = f"1\r\n00:00:01,000 --> 00:00:02,000\r\n{text}\r\n".encode("cp1252")
+    doc = _ingest_bytes(tmp_path, "alt.srt", data)
+    assert [b.text for b in doc.blocks] == [text]
+    assert {b.provenance.encoding for b in doc.blocks} == {"cp1252"}
+
+
 def test_a_webvtt_line_of_spaces_does_not_end_a_cue(tmp_path):
     """Only an empty line ends a WebVTT cue: YouTube's automatic captions put a line holding
     one space before the words."""
@@ -316,6 +361,54 @@ def test_a_one_line_cue_keeps_the_files_line_breaks():
 def test_a_webvtt_cue_named_by_a_line_of_spaces_is_read(tmp_path):
     doc = _ingest(tmp_path, "a.vtt", "WEBVTT\n\n \n00:01.000 --> 00:02.000\nUn.\n\nNOTE\nfin\n")
     assert [b.text for b in doc.blocks] == ["Un."]
+
+
+def test_a_webvtt_cue_right_after_a_note_with_no_blank_line_is_read():
+    """CGL-158: the ticket's probe; "Lost" used to be left out with the note."""
+    cues = read_cues("WEBVTT\n\nNOTE\nfoo\n00:01.000 --> 00:02.000\nLost\n", "a.vtt", "vtt")
+    assert [(c.text, c.locator) for c in cues] == [("Lost", "cue 1 at 00:01.000")]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "NOTE\nfoo",
+        "NOTE une note\nsur deux\nlignes",
+        "STYLE\n::cue { color: lime }",
+        "REGION\nid:a",
+    ],
+)
+def test_a_webvtt_cue_right_after_a_note_style_or_region_is_read(tmp_path, block):
+    """CGL-158: as in WebVTT's parsing algorithm, a line with --> after a NOTE, STYLE or REGION
+    block's second line ends the block and starts a cue, even with no blank line before it."""
+    text = f"WEBVTT\n\n{block}\n00:01.000 --> 00:02.000\nLost\n\n00:03.000 --> 00:04.000\nBye\n"
+    doc = _ingest(tmp_path, "a.vtt", text)
+    assert [b.text for b in doc.blocks] == ["Lost", "Bye"]
+    assert [b.provenance.locator for b in doc.blocks] == [
+        "cue 1 at 00:01.000",
+        "cue 2 at 00:03.000",
+    ]
+
+
+def test_the_line_before_a_cue_right_after_a_note_stays_in_the_note():
+    """CGL-158: WebVTT takes a cue's identifier only from the line before a timing line that
+    opens a block, so here `id` is the note's, and cues that follow without a blank line are
+    each read."""
+    text = "WEBVTT\n\nNOTE\nfoo\nid\n00:01.000 --> 00:02.000\nLost\n00:03.000 --> 00:04.000\nToo\n"
+    cues = read_cues(text, "a.vtt", "vtt")
+    assert [(c.text, c.locator) for c in cues] == [
+        ("Lost", "cue 1 at 00:01.000"),
+        ("Too", "cue 2 at 00:03.000"),
+    ]
+    assert text[: cues[0].start] == "WEBVTT\n\nNOTE\nfoo\nid\n00:01.000 --> 00:02.000\n"
+
+
+def test_a_cue_right_after_a_note_with_broken_times_fails(tmp_path):
+    """CGL-158: the line with --> that ends a note is a cue's, so broken times there make the
+    file unreadable, as for any other cue, instead of its text being left out as the note's."""
+    text = "WEBVTT\n\nNOTE\nfoo\n00:01 --> 00:02\nLost\n"
+    with pytest.raises(IngestError, match="line 5 should give the cue's start and end times"):
+        _ingest(tmp_path, "a.vtt", text)
 
 
 @pytest.mark.parametrize("name", ["NOTE 1", "NOTE", "STYLE intro", "REGION\tleft"])

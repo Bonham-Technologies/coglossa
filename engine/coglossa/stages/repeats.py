@@ -21,6 +21,7 @@ from coglossa.stages.sweep import span_sources
 # (with spacing) is not part of the comparison.
 FINAL_PUNCTUATION = ".,:;!?…‥。、，．：；！？؟،؛۔।॥"
 MAX_PLACES = 5  # places listed per other version; `count` says how many there are
+MAX_VERSIONS = 5  # other versions listed per flag; `more_versions` counts the rest (CGL-153)
 _QUOTE_MAX = 80
 
 
@@ -102,19 +103,24 @@ def _quoted(text: str) -> str:
 def _flag(here: Passage, others: list[list[Passage]]) -> Flag:
     evidence: list[dict[str, Any]] = []
     parts: list[str] = []
-    for version in others:
+    for version in others[:MAX_VERSIONS]:
         places = [_where(here, p) for p in version[:MAX_PLACES]]
         evidence.append({"text": version[0].text, "count": len(version), "places": places})
         named = ", ".join(_named(place) for place in places)
         if len(version) > len(places):
             named += f" and {len(version) - len(places)} more"
         parts.append(f"“{_quoted(version[0].text)}” ({named})")
+    found: dict[str, Any] = {"source": here.source, "others": evidence}
+    more = len(others) - len(evidence)
+    if more:
+        found["more_versions"] = more
+        parts.append(f"and {more} other version{'' if more == 1 else 's'}")
     return Flag(
         code=FlagCode.INCONSISTENT_REPEAT,
         explanation="The same original is translated differently elsewhere: "
         + "; ".join(parts)
         + ".",
-        evidence={"source": here.source, "others": evidence},
+        evidence=found,
     )
 
 

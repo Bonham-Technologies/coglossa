@@ -5,8 +5,10 @@ agents render each passage, a reviewer reconciles them, and every span of the re
 its alternatives, the reviewer's rationale and plain-language flags. It runs entirely on your
 own OpenAI-compatible model servers, including inside air-gapped networks.
 
-Status: **M5** (engine + CLI + scoring + queued runs + REST API + web app + offline bundle). See
-`docs/superpowers/specs/2026-10-09-coglossa-v1-design.md` for the roadmap.
+Status: **v0.1.0**, all six v1 milestones shipped (engine + CLI + scoring + queued runs + REST
+API + web app + offline bundle + calibration bench, M1 to M6). See
+`docs/superpowers/specs/2026-10-09-coglossa-v1-design.md` for the design and `CHANGELOG.md` for
+what each release changed.
 
 ## Quick start
 
@@ -185,8 +187,11 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
   same original (a heading, table label, warning or form field that comes back) are compared,
   ignoring spacing and final punctuation; where their translations differ each is flagged with
   the other versions and where they are. Within a file, and across the finished files of a set in
-  the same language: when a file finishes, the set's earlier finished files are flagged too. It
-  runs whether or not the sweep does, calls no model and never changes the scores; text left as
+  the same language (each file's newest translation): when a file finishes, the set's earlier
+  finished files are flagged too, and a reviewer's change of a passage (an edit, a translator's
+  version, an XLIFF upload) brings the flags up to date at once; a flag a person accepted or
+  dismissed stays. A flag lists at most five other versions and counts the rest. It runs whether
+  or not the sweep does, calls no model and never changes the scores; text left as
   written and originals without a letter (numbers, list markers) are skipped. **Use this version
   everywhere** in the passage panel gives every such passage this translation, as a reviewer's
   edit (each keeps its own final punctuation), and the flags clear. The rules are in
@@ -272,8 +277,8 @@ further columns are fine; UTF-8 with or without a byte-order mark) or a TBX term
 that are new, already there, or there with another translation, and the terms the file repeats;
 nothing is written until the import, which adds a guide version by the user, all or nothing. A
 term the guide has with another translation keeps it unless you choose to replace it
-(`--overwrite-conflicts`, `overwrite_conflicts`), locked ones too, and **Lock all imported terms**
-(`--lock-all`, `lock_all`) locks every imported term, so the sweep enforces it like one locked by
+(`--overwrite-conflicts`, `overwrite_conflicts`), locked ones too, and
+**Always use the translations of the imported terms** (`--lock-all`, `lock_all`) locks every imported term, so the sweep enforces it like one locked by
 hand. A file that cannot be read is refused with the line at fault, and so is a term,
 translation or note over 2,000 characters, the most a guide entry may hold. TBX languages match
 case-insensitively, with `-` and `_` alike: a guide in `pt-BR` takes `pt-BR`, else plain `pt`; a

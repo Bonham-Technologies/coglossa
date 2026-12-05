@@ -544,6 +544,16 @@ def test_subtitle_notices_name_empty_cues_too_and_only_for_subtitle_runs(tmp_pat
     assert subtitle_notices("srt", utf8.blocks, utf8.segments, utf8.spans) == []
 
 
+def test_a_webvtt_cue_right_after_a_note_is_translated_in_the_download():
+    """CGL-158: a cue that follows a note with no blank line gets its translation; the note's
+    own lines, the identifier-like line among them included, stay as written."""
+    text = "WEBVTT\n\nNOTE\nfoo\nid\n00:01.000 --> 00:02.000\nPerdu\n"
+    report = _cues_report("vtt", text, [make_span("p1", "s1", "s1", "Lost")])
+    got = translated_subtitles(report, text.encode(), "vtt").decode()
+    assert got == "WEBVTT\n\nNOTE\nfoo\nid\n00:01.000 --> 00:02.000\nLost\n"
+    _outside(text, got, report)
+
+
 def test_a_webvtt_cue_named_note_is_translated_in_the_download():
     """CGL-144: a cue whose identifier starts with NOTE gets its translation; a real note
     stays as written."""
