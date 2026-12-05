@@ -363,6 +363,54 @@ def test_a_webvtt_cue_named_by_a_line_of_spaces_is_read(tmp_path):
     assert [b.text for b in doc.blocks] == ["Un."]
 
 
+def test_a_webvtt_cue_right_after_a_note_with_no_blank_line_is_read():
+    """CGL-158: the ticket's probe; "Lost" used to be left out with the note."""
+    cues = read_cues("WEBVTT\n\nNOTE\nfoo\n00:01.000 --> 00:02.000\nLost\n", "a.vtt", "vtt")
+    assert [(c.text, c.locator) for c in cues] == [("Lost", "cue 1 at 00:01.000")]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "NOTE\nfoo",
+        "NOTE une note\nsur deux\nlignes",
+        "STYLE\n::cue { color: lime }",
+        "REGION\nid:a",
+    ],
+)
+def test_a_webvtt_cue_right_after_a_note_style_or_region_is_read(tmp_path, block):
+    """CGL-158: as in WebVTT's parsing algorithm, a line with --> after a NOTE, STYLE or REGION
+    block's second line ends the block and starts a cue, even with no blank line before it."""
+    text = f"WEBVTT\n\n{block}\n00:01.000 --> 00:02.000\nLost\n\n00:03.000 --> 00:04.000\nBye\n"
+    doc = _ingest(tmp_path, "a.vtt", text)
+    assert [b.text for b in doc.blocks] == ["Lost", "Bye"]
+    assert [b.provenance.locator for b in doc.blocks] == [
+        "cue 1 at 00:01.000",
+        "cue 2 at 00:03.000",
+    ]
+
+
+def test_the_line_before_a_cue_right_after_a_note_stays_in_the_note():
+    """CGL-158: WebVTT takes a cue's identifier only from the line before a timing line that
+    opens a block, so here `id` is the note's, and cues that follow without a blank line are
+    each read."""
+    text = "WEBVTT\n\nNOTE\nfoo\nid\n00:01.000 --> 00:02.000\nLost\n00:03.000 --> 00:04.000\nToo\n"
+    cues = read_cues(text, "a.vtt", "vtt")
+    assert [(c.text, c.locator) for c in cues] == [
+        ("Lost", "cue 1 at 00:01.000"),
+        ("Too", "cue 2 at 00:03.000"),
+    ]
+    assert text[: cues[0].start] == "WEBVTT\n\nNOTE\nfoo\nid\n00:01.000 --> 00:02.000\n"
+
+
+def test_a_cue_right_after_a_note_with_broken_times_fails(tmp_path):
+    """CGL-158: the line with --> that ends a note is a cue's, so broken times there make the
+    file unreadable, as for any other cue, instead of its text being left out as the note's."""
+    text = "WEBVTT\n\nNOTE\nfoo\n00:01 --> 00:02\nLost\n"
+    with pytest.raises(IngestError, match="line 5 should give the cue's start and end times"):
+        _ingest(tmp_path, "a.vtt", text)
+
+
 @pytest.mark.parametrize("name", ["NOTE 1", "NOTE", "STYLE intro", "REGION\tleft"])
 def test_a_webvtt_cue_named_like_a_note_style_or_region_is_read(tmp_path, name):
     """CGL-144: a block whose next line is a timing line is a cue, whatever its identifier;
