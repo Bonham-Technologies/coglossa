@@ -88,12 +88,40 @@ def decode(data: bytes, name: str, fmt: str) -> tuple[str, Encoding]:
     try:
         return data.decode(UTF8), Encoding()
     except UnicodeDecodeError as e:
-        if fmt == SRT:
+        if fmt == SRT and not _mostly_utf8(data):
             try:  # Windows-1252 leaves five bytes undefined, so not every file is valid in it
                 return data.decode(WINDOWS_1252), Encoding(WINDOWS_1252)
             except UnicodeDecodeError:
                 pass
         raise _not_valid(name, "UTF-8", e.start) from e
+
+
+# A well-formed UTF-8 letter of two, three or four bytes; then, read as one mistake each, the
+# start of one cut short, or any other byte from 0x80 up (as Python's UTF-8 decoder reads them)
+_UTF8_RUN = re.compile(
+    rb"([\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
+    rb"|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}"
+    rb"|\xf4[\x80-\x8f][\x80-\xbf]{2})"
+    rb"|\xe0[\xa0-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]|\xed[\x80-\x9f]"
+    rb"|\xf0[\x90-\xbf][\x80-\xbf]?|[\xf1-\xf3][\x80-\xbf]{1,2}|\xf4[\x80-\x8f][\x80-\xbf]?"
+    rb"|[\x80-\xff]"
+)
+
+
+def _mostly_utf8(data: bytes) -> bool:
+    """Whether a file that is not valid UTF-8 has more well-formed UTF-8 letters of two bytes or
+    more than mistakes (CGL-157): a UTF-8 file cut in the middle of a letter, or joined to
+    another file. Windows-1252 writes each accented letter as one byte, which is a mistake in
+    UTF-8 unless it is an upper-case letter or ß followed by a byte such as „ … or “, as in
+    "Spaß“" or "ÉTÉ…"; those pairs are rare, so a tie, and a file of plain ASCII with one stray
+    byte, stay Windows-1252."""
+    letters = mistakes = 0
+    for m in _UTF8_RUN.finditer(data):
+        if m.group(1):
+            letters += 1
+        else:
+            mistakes += 1
+    return letters > mistakes
 
 
 def _not_valid(name: str, label: str, at: int) -> IngestError:
