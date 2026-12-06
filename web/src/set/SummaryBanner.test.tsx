@@ -373,3 +373,22 @@ it("keeps Translate again off while the set's files are not known yet", async ()
   expect(await screen.findByText("Available once the files are listed")).toBeVisible();
   expect(button).toHaveAccessibleDescription("Available once the files are listed");
 });
+
+it("names the notice of a translation made elsewhere and offers to check it again (CGL-145)", async () => {
+  server.use(http.get("*/api/projects/p-1/documents", () => HttpResponse.json([documentSummary])));
+  const notice = {
+    code: "translated_elsewhere" as const,
+    explanation: "This translation was made outside Coglossa.",
+    evidence: {},
+    status: "open" as const,
+  };
+  const checked = detail("cancelled", { notices: [notice] });
+  renderAt(
+    <SummaryBanner detail={{ ...checked, run: { ...checked.run, translated_elsewhere: true } }} />,
+  );
+  expect(screen.getByRole("region", { name: "Summary" })).toHaveTextContent(
+    "Translated outside Coglossa. This translation was made outside Coglossa.",
+  );
+  expect(await screen.findByRole("button", { name: "Check again" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Translate again" })).toBeNull();
+});

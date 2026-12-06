@@ -331,6 +331,19 @@ it("offers no versions when the only other one has no words once cleaned", async
   expect(screen.queryByRole("region", { name: "Better versions" })).not.toBeInTheDocument();
 });
 
+it("offers no other translator's version for a translation made elsewhere (CGL-145)", async () => {
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-2", () =>
+      HttpResponse.json({ ...spanDetail, chosen_from: "elsewhere", candidates: [] }),
+    ),
+  );
+  renderPanel();
+  await screen.findByRole("complementary", { name: "Passage 2" });
+  expect(screen.queryByRole("region", { name: "Better versions" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Use version/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+});
+
 it("saves an edit, and says so when marking it checked fails", async () => {
   let sent: unknown;
   server.use(

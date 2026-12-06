@@ -76,6 +76,8 @@ class FlagCode(StrEnum):
     INCONSISTENT_REPEAT = "inconsistent_repeat"  # one original, two translations (CGL-113)
     # a document notice: a Windows-1252 subtitle file downloaded as UTF-8 (CGL-138)
     SUBTITLES_AS_UTF8 = "subtitles_as_utf8"
+    # a document notice: the translation was made outside Coglossa, which checked it (CGL-145)
+    TRANSLATED_ELSEWHERE = "translated_elsewhere"
 
 
 class FlagStatus(StrEnum):

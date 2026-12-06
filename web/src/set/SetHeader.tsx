@@ -16,14 +16,18 @@ import { runsIn } from "./languages";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
-/** CGL-110, CGL-131: a PowerPoint, Excel or subtitle file also downloads in its own format,
- * translated in place. */
-function ownFormat(
-  filename: string,
-): { kind: "pptx" | "xlsx" | "srt" | "vtt"; label: string } | null {
+/** CGL-110, CGL-131, CGL-146: a PowerPoint, Excel, OpenDocument or subtitle file also
+ * downloads in its own format, translated in place. */
+function ownFormat(filename: string): {
+  kind: "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt";
+  label: string;
+} | null {
   const name = filename.toLowerCase();
   if (name.endsWith(".pptx")) return { kind: "pptx", label: "PowerPoint file" };
   if (name.endsWith(".xlsx")) return { kind: "xlsx", label: "Excel file" };
+  if (name.endsWith(".odt")) return { kind: "odt", label: "OpenDocument text" };
+  if (name.endsWith(".ods")) return { kind: "ods", label: "OpenDocument spreadsheet" };
+  if (name.endsWith(".odp")) return { kind: "odp", label: "OpenDocument presentation" };
   if (name.endsWith(".srt")) return { kind: "srt", label: "Subtitle file" };
   if (name.endsWith(".vtt")) return { kind: "vtt", label: "Subtitle file" };
   return null;
@@ -36,7 +40,9 @@ export function DownloadMenu({ runId }: { runId: string }) {
   const uncheckedId = useId();
   const [importing, setImporting] = useState(false);
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
-  const own = ownFormat(run.data.run.filename);
+  // CGL-145: a file of pairs checked here (say pairs.xlsx) is not translated in place, so it
+  // has no own-format download
+  const own = run.data.run.translated_elsewhere ? null : ownFormat(run.data.run.filename);
   // CGL-121: with nothing checked the memory would have no passages. A run detail without the
   // count (an older server) offers it as before.
   const unchecked = run.data.stats.approved_spans === 0;
@@ -173,7 +179,10 @@ function MoreMenu({
                   );
                 }}
               >
-                Translate again
+                {/* CGL-145: a translation made elsewhere is checked, not translated, again */}
+                {runsIn(picked.doc, lang)[0]?.translated_elsewhere
+                  ? "Check again"
+                  : "Translate again"}
               </button>
             ) : null}
             {picked && busy ? (

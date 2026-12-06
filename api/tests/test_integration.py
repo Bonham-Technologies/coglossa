@@ -1,4 +1,5 @@
 import io
+import zipfile
 
 import docx
 import yaml
@@ -12,7 +13,16 @@ from pptx import Presentation
 from pptx.util import Inches
 
 from coglossa_api.app import create_app
-from coglossa_api.routes.exports import PPTX, SRT, VTT, XLSX, content_disposition
+from coglossa_api.routes.exports import (
+    ODP,
+    ODS,
+    ODT,
+    PPTX,
+    SRT,
+    VTT,
+    XLSX,
+    content_disposition,
+)
 from tests.conftest import serve
 
 STORY = "\n\n".join(
@@ -272,4 +282,91 @@ async def test_subtitle_files_come_back_with_the_same_cues(db, tmp_path, monkeyp
             assert refused.status_code == 422
             assert refused.json()["detail"] == (
                 "only a translation of a WebVTT subtitle file can be downloaded as one"
+            )
+
+
+_ODF_NS = (
+    'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+    'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+    'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"'
+)
+_ODF = {  # format: (media type, office:body's element, its content)
+    "odt": (ODT, "text", "<text:p>Le chat dort près de la fenêtre.</text:p>"),
+    "ods": (
+        ODS,
+        "spreadsheet",
+        '<table:table table:name="Ventes"><table:table-row><table:table-cell '
+        'office:value-type="string"><text:p>Le chat dort.</text:p></table:table-cell>'
+        '<table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p>'
+        "</table:table-cell></table:table-row></table:table>",
+    ),
+    "odp": (
+        ODP,
+        "presentation",
+        "<draw:page><draw:frame><draw:text-box><text:p>Les ventes augmentent.</text:p>"
+        "</draw:text-box></draw:frame></draw:page>",
+    ),
+}
+
+
+def _odf(fmt: str) -> bytes:
+    media, kind, body = _ODF[fmt]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), media, zipfile.ZIP_STORED)
+        z.writestr(
+            "content.xml",
+            f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_ODF_NS}>'
+            f"<office:body><office:{kind}>{body}</office:{kind}></office:body>"
+            "</office:document-content>",
+        )
+    return out.getvalue()
+
+
+async def test_opendocument_files_come_back_translated(db, tmp_path, monkeypatch, pg_url):
+    """CGL-146: an .odt, an .ods and an .odp are uploaded, translated and downloaded in their
+    own format; a run of another format cannot be downloaded as one."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post(
+                    "/api/projects",
+                    json={"name": "libre", "target_lang": "en", "source_lang": "fr"},
+                )
+            ).json()
+            runs = {}
+            for fmt in _ODF:
+                uploaded = await client.post(
+                    f"/api/projects/{project['id']}/runs",
+                    files={"file": (f"Rapport.{fmt}", _odf(fmt))},
+                )
+                assert uploaded.status_code == 202, uploaded.text
+                runs[fmt] = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+
+            for fmt, (media, _, _) in _ODF.items():
+                spans = (await client.get(f"/api/runs/{runs[fmt]}/spans")).json()["spans"]
+                assert len(spans) == 1
+                got = await client.get(f"/api/runs/{runs[fmt]}/exports/{fmt}")
+                assert got.status_code == 200, got.text
+                assert got.headers["content-type"] == media
+                assert got.headers["content-disposition"] == content_disposition(
+                    f"Rapport.en.{fmt}"
+                )
+                with zipfile.ZipFile(io.BytesIO(got.content)) as z:
+                    assert z.namelist()[0] == "mimetype"
+                    content = z.read("content.xml").decode("utf-8")
+                assert spans[0]["text"] in content
+                if fmt == "ods":
+                    assert 'office:value="42"><text:p>42</text:p>' in content
+
+            refused = await client.get(f"/api/runs/{runs['odt']}/exports/ods")
+            assert refused.status_code == 422
+            assert refused.json()["detail"] == (
+                "only a translation of an OpenDocument spreadsheet file can be downloaded as one"
             )

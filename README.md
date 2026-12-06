@@ -44,10 +44,11 @@ Exit codes: `0` complete, `1` failed, `2` usage error, `3` complete with errors,
 and `engine_error` flags in the report).
 
 Supported input formats: plain text and Markdown (`.txt`, `.md`, `.markdown`), Word (`.docx`),
-PowerPoint (`.pptx`), Excel (`.xlsx`), HTML (`.html`, `.htm`, `.xhtml`), EPUB, PDF with a
-text layer, and SRT and WebVTT subtitles (`.srt`, `.vtt`). A scanned PDF stops with `needs_ocr`
-and the pages that have no text. A password-protected Word, PowerPoint or Excel file is refused
-with a message saying so. So is one that unpacks to more than 256 MB or holds more than 20,000
+PowerPoint (`.pptx`), Excel (`.xlsx`), OpenDocument text, spreadsheets and presentations
+(`.odt`, `.ods`, `.odp`, as LibreOffice saves them), HTML (`.html`, `.htm`, `.xhtml`), EPUB, PDF
+with a text layer, and SRT and WebVTT subtitles (`.srt`, `.vtt`). A scanned PDF stops with
+`needs_ocr` and the pages that have no text. A password-protected Word, PowerPoint, Excel or
+OpenDocument file is refused with a message saying so. So is one that unpacks to more than 256 MB or holds more than 20,000
 parts, which keeps a small file built to fill the worker's memory (a "zip bomb") out.
 
 PowerPoint: slide text (titles, text boxes, body text), table cells and speaker notes are
@@ -63,6 +64,29 @@ text. Translating a cell changes what formulas see in it: a formula that compare
 a fixed text or looks it up (`IF`, `VLOOKUP` keys), or a validation list that limits a cell to
 certain words, may give a different result or reject the translated text, so check those
 workbooks after downloading.
+
+OpenDocument (CGL-146): `.odt`, `.ods` and `.odp` files follow the same rules and download in
+their own format (`exports/odt`, `exports/ods`, `exports/odp`): a copy of the original with
+the translated text in place, in which only the text of the paragraphs and cells that were
+translated changes; styles, pictures, charts, page layout, formulas, numbers and dates are
+byte for byte as they were. Text documents: headings, paragraphs, lists, table cells, text
+boxes, footnotes and endnotes are translated; a table cell holding a number, a date or a
+formula is not. Spreadsheets: only cells holding text, as for Excel. Presentations: slide
+text, tables, shapes and speaker notes. Bold, italic, underlined, superscript and subscript
+words and links come back on the translated words (or the passage is flagged
+`formatting_lost`). Not translated, and named in the file's notices: charts, embedded
+objects, comments, page headers and footers (printed headers and footers of a spreadsheet
+too), a presentation's footer text, a spreadsheet's text boxes and shapes, tables of contents
+and indexes (update them in LibreOffice after downloading, and they take the translated
+headings), a paragraph holding a field (a page number, a date, a cross-reference) or a link
+to another place in the document, and a paragraph holding a tracked change (accept or reject
+the changes in LibreOffice before uploading to have it translated); these keep their original
+text. Alt text, slide and
+sheet names, validation messages, the document's properties and title, master pages and
+deleted text kept by tracked changes are not translated either. In a translated paragraph,
+pictures, comments and bookmarks move to its start and footnotes to its end; a paragraph keeps
+its own style and the look of its first words. Right-to-left target languages are not marked
+right-to-left in the download.
 
 Subtitles (SRT and WebVTT, UTF-8; an SRT file also UTF-16 with its byte order mark, or
 Windows-1252, CGL-138): a cue's lines are read together, so a sentence written over
@@ -215,9 +239,10 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
 - `cultural_or_wordplay`: cultural reference, idiom or wordplay that may not carry over
 - `engine_error`: an engine step failed; the text is an unreviewed draft (or empty)
 - `formatting_lost`: "Formatting couldn't be kept". The source's bold, italic, underlined,
-  superscript, subscript or linked words (Word, PowerPoint, Excel, HTML, EPUB and subtitle
-  files) did not come back whole from the models, so the passage is plain in the clean Word
-  download and in a PowerPoint, Excel or subtitle download (CGL-108, CGL-110, CGL-131)
+  superscript, subscript or linked words (Word, PowerPoint, Excel, OpenDocument, HTML, EPUB
+  and subtitle files) did not come back whole from the models, so the passage is plain in the
+  clean Word download and in a PowerPoint, Excel, OpenDocument or subtitle download (CGL-108,
+  CGL-110, CGL-131, CGL-146)
 
 Document-level notices: `low_reliability_language` (tier C pairs) and `unscored`. Thresholds
 are set with `scoring.thresholds` (`meaning: 70` for every tier, or `meaning: {A: 70, C: 75}`).
@@ -380,10 +405,10 @@ air-gapped network cannot reach.
 | Area | Routes (under `/api`) |
 |---|---|
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents` |
-| Runs | `POST /projects/{id}/runs` (upload), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
+| Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart) |
 | Review | `GET /runs/{id}/spans` (filters), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `POST /runs/{id}/flags/{flag}` |
-| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,srt,vtt}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx` and `xlsx`: a PowerPoint or Excel file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged) |
+| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged) |
 | Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`) |
 | System | `GET /health`, `GET /me`, `GET /system/doctor`, `GET /system/config`, `GET /system/tiers` |
 
@@ -391,7 +416,27 @@ The API also serves the web app when `api.web_dir` points at the built files (`w
 path outside `/api` returns the app.
 
 A new run of an uploaded document (`POST /documents/{id}/runs`) takes the project's defaults
-for the fields it leaves out, as an upload does. A checkpoint draft records the project guide
+for the fields it leaves out, as an upload does.
+
+`POST /projects/{id}/checks` (CGL-145) takes a translation made elsewhere: a TMX file, or a CSV
+or Excel (.xlsx, first sheet) file with the original in the first column and its translation in
+the second. A first row naming the columns ("source, target", "id, original, translation", or
+the two languages) is a header: the pairs come from the two columns it names, in any order, and
+a header that doesn't name both is refused rather than guessed. `source_lang` and `target_lang`
+default to the project's; the original's language is required. The run calls no translator or
+reviewer: each pair is one passage that gets the judge, back-translation, scorer and exact
+checks, with no agreement signal (there are no candidates), and the sweep never changes it. The
+run and its report carry `translated_elsewhere: true` and a `translated_elsewhere` notice. A
+file with no usable pairs, none in the two languages, a header that doesn't name both columns,
+or one over `api.max_upload_mb` is refused with a plain message (422, 413). Pairs missing a side
+are left out and counted in a notice. The upload is checked only until its first pair in the two
+languages, and the worker reads the file as a stream, so a large file is checked in little
+memory; a TMX file is held a translation unit at a time, whatever else it holds, and a unit
+over 2 MB or 10,000 elements is refused, naming it (real units hold a few KB). A TMX file is
+read without its DTD: an HTML character name such as `&nbsp;` or `&eacute;` is read as its
+character, and any other entity in a pair's text refuses the file, naming it. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
+only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`)
+refuses it (409). A checkpoint draft records the project guide
 version it was built from. Approving it is refused (409) when the project guide is no longer that
 version (a save or another approval landed while the guide was being built), or, with a
 `base_version` of the project guide, no longer that version: reload the guide and approve the
@@ -409,10 +454,11 @@ in `X-Remote-User` (or the configured header); requests without it get 401.
 
 The web app (`web/`, React + Vite) is how reviewers use Coglossa:
 - **New translation:** pick a language, drop in one or more files and start. A translation is a set of files.
+- **Check a translation:** already have a translation from a contractor, another team or an older tool? Drop in a TMX file, or a CSV or Excel file with the original in the first column and the translation in the second, pick both languages and check it. Each pair gets the same scores and flags as a passage Coglossa translated; nothing is translated or changed, and the review says the translation was made outside Coglossa.
 - **A translation's page:** one tab per file, with live steps while it works, then a plain summary of how it went and the original beside the translation.
 - **Review:** open any passage to see why it was flagged, edit it, choose a better version, mark it checked, or fix a name or term everywhere.
 - **Translation guide:** the names, terms and style a translation follows; edit it, and update the translations to match.
-- **Download:** the translation as a web page, Word file or side-by-side Word file, a PowerPoint, Excel or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
+- **Download:** the translation as a web page, Word file or side-by-side Word file, a PowerPoint, Excel, OpenDocument or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
 - **Review summary (admins):** under Technical details on a translation's page, how much reviewing each language took: passages checked and changed, how much was changed, and what became of each kind of flag, with a CSV of every passage.
 - **Settings:** installation checks and, under Technical details, the scores and settings behind the results.
 

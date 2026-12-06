@@ -7,6 +7,7 @@ from coglossa import __version__
 from coglossa.cli import _write_report, main
 from coglossa.schema import Flag, FlagCode, FlagStatus, Report, Revision, RevisionSource
 from coglossa.testing.fake_openai import FakeOpenAIServer
+from tests.ingest.odf_files import presentation, spreadsheet, text_document
 
 TEXT = "Il pleut. Le chat dort.\n\nDemain, le soleil."
 
@@ -81,6 +82,20 @@ def test_run_end_to_end_over_http(tmp_path, server, doc, capsys):
     assert "tokens (unscored)\n" in printed and "(tier " not in printed
     assert "notice: No scores were computed" in captured.err
     assert str(out / "report.json") in printed
+
+
+@pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
+def test_run_reads_opendocument_files(tmp_path, server, fmt, capsys):
+    """CGL-146: `coglossa run` takes OpenDocument text, spreadsheets and presentations."""
+    build = {"odt": text_document, "ods": spreadsheet, "odp": presentation}[fmt]
+    out = tmp_path / "out"
+    cfg = str(_config(tmp_path, server.base_url))
+    args = ["run", str(build(tmp_path)), "--config", cfg, "--target-lang", "en", "--out", str(out)]
+    assert main([*args, "--source-lang", "fr"]) == 0
+    report = Report.model_validate_json((out / "report.json").read_text(encoding="utf-8"))
+    assert report.document.format == fmt
+    assert report.spans and all(s.text.startswith("[en] ") for s in report.spans)
+    assert "Some parts of this file couldn't be read" in capsys.readouterr().err
 
 
 def test_default_out_dir(tmp_path, server, doc, monkeypatch):
@@ -263,7 +278,7 @@ def test_invalid_guide_and_unsupported_input(tmp_path, server, doc, capsys):
     err = capsys.readouterr().err
     assert "not a valid guide" in err
     assert len(err.strip().splitlines()) == 1
-    pdf = tmp_path / "scan.odt"
+    pdf = tmp_path / "scan.rtf"
     pdf.write_bytes(b"%PDF")
     assert main(["run", str(pdf), "--config", cfg, "--target-lang", "en"]) == 1
     assert "unsupported file type" in capsys.readouterr().err

@@ -12,13 +12,21 @@ export const ACCEPTED = [
   ".pdf",
   ".pptx",
   ".xlsx",
+  ".odt",
+  ".ods",
+  ".odp",
   ".srt",
   ".vtt",
 ];
 
 /** The kinds of file Coglossa reads, in words. */
 export const FILE_KINDS =
-  "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
+  "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
+
+/** CGL-145: a translation made elsewhere, to check: a translation memory or a sheet of pairs. */
+export const CHECK_ACCEPTED = [".tmx", ".csv", ".xlsx"];
+export const CHECK_KINDS =
+  "TMX, or CSV or Excel with the original and its translation side by side";
 
 export const MB = 1024 * 1024;
 
@@ -27,15 +35,20 @@ export function sizeText(bytes: number): string {
   return `${(bytes / MB).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 
-function accepted(name: string): boolean {
+function accepted(name: string, types: readonly string[]): boolean {
   const dot = name.lastIndexOf(".");
-  return dot >= 0 && ACCEPTED.includes(name.slice(dot).toLowerCase());
+  return dot >= 0 && types.includes(name.slice(dot).toLowerCase());
 }
 
 /** Spec §4.1: what is wrong with a file, before it is uploaded; null when nothing is. */
-export function fileProblem(file: File, maxMb: number | null): string | null {
-  if (!accepted(file.name)) {
-    return `${file.name} isn't a file type Coglossa reads (${FILE_KINDS}).`;
+export function fileProblem(
+  file: File,
+  maxMb: number | null,
+  types: readonly string[] = ACCEPTED,
+  kinds: string = FILE_KINDS,
+): string | null {
+  if (!accepted(file.name, types)) {
+    return `${file.name} isn't a file type Coglossa reads (${kinds}).`;
   }
   if (file.size === 0) return `${file.name} is empty.`;
   if (maxMb !== null && file.size > maxMb * MB) {
@@ -53,9 +66,22 @@ type Props = {
   maxMb: number | null;
   /** False while another tab is showing: the notice is stale by the time it comes back. */
   active?: boolean;
+  /** The file types taken, and how they are named (CGL-145: a translation to check). */
+  types?: readonly string[];
+  kinds?: string;
+  /** The file chooser's name, which tells two drop areas on one page apart. */
+  chooseLabel?: string;
 };
 
-export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
+export function DropArea({
+  files,
+  onFiles,
+  maxMb,
+  active = true,
+  types = ACCEPTED,
+  kinds = FILE_KINDS,
+  chooseLabel = "Choose files",
+}: Props) {
   const [over, setOver] = useState(false);
   const inputId = useId();
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -99,7 +125,7 @@ export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
       >
         <strong>Drop files here, or click to choose</strong>
         <span className="muted">
-          {FILE_KINDS}
+          {kinds}
           {maxMb !== null ? ` · up to ${maxMb} MB each` : ""}
         </span>
       </label>
@@ -107,8 +133,8 @@ export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
         id={inputId}
         type="file"
         multiple
-        accept={ACCEPTED.join(",")}
-        aria-label="Choose files"
+        accept={types.join(",")}
+        aria-label={chooseLabel}
         className="visually-hidden"
         onChange={(e) => {
           add(e.target.files);
@@ -121,7 +147,7 @@ export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
       </p>
       <ul aria-label="Chosen files" aria-live="polite" aria-relevant="additions" className="chips">
         {files.map((file, i) => {
-          const problem = fileProblem(file, maxMb);
+          const problem = fileProblem(file, maxMb, types, kinds);
           return (
             <li key={`${file.name}-${i}`} className={problem ? "chip bad" : "chip"}>
               <span dir="auto">{file.name}</span>{" "}

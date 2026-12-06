@@ -8,6 +8,8 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
+from lxml import etree
+
 from coglossa.schema import Block, BlockKind, InlineMark, KeepReason, Provenance, SourceDocument
 
 # How a document notice about content left out begins (CGL-87). The run and its report show it
@@ -55,34 +57,41 @@ def read_utf8(path: Path) -> str:
 _OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 
 
-def check_office_zip(name: str, head: bytes, is_zip: bool, app: str, ext: str) -> None:
+def check_office_zip(
+    name: str, head: bytes, is_zip: bool, app: str, ext: str, editor: str | None = None
+) -> None:
     """Refuse, in plain words, an Office file that is not the zip package its extension says
     (CGL-110): a password-protected file (an encrypted OLE container), one saved in the old
-    format and renamed, or anything else. `head` is the file's first bytes."""
+    format and renamed, or anything else. `head` is the file's first bytes; `editor` is the
+    program the message says to open it in, `app` by default."""
     if head.startswith(_OLE_MAGIC):
         raise IngestError(
             f"{name} is password-protected or saved in an older {app} format, so it can't be "
-            f"read; open it in {app}, remove the password, save it as a {ext} file and try again"
+            f"read; {password_advice(editor or app, ext)}"
         )
     if not is_zip:
         raise IngestError(f"{name} is not a readable {app} file")
 
 
-# What a Word, PowerPoint or Excel file may expand to: their libraries read every part into
-# memory, so a small file that unpacks to gigabytes (a "zip bomb"), or that holds a great many
-# tiny parts, is refused before they open it (CGL-110, CGL-132). 256 MB is far more than the
-# text of any real document, and photos and video barely compress, so most files within the
-# default upload limit (`api.max_upload_mb`, 200 MB) stay under it; uncompressed artwork (BMP,
-# TIFF, EMF) or embedded objects can unpack past it.
+def password_advice(editor: str, ext: str) -> str:
+    return f"open it in {editor}, remove the password, save it as a {ext} file and try again"
+
+
+# What a Word, PowerPoint, Excel or OpenDocument file may expand to: their readers hold every
+# part they read in memory, so a small file that unpacks to gigabytes (a "zip bomb"), or that
+# holds a great many tiny parts, is refused before they open it (CGL-110, CGL-132, CGL-146).
+# 256 MB is far more than the text of any real document, and photos and video barely compress,
+# so most files within the default upload limit (`api.max_upload_mb`, 200 MB) stay under it;
+# uncompressed artwork (BMP, TIFF, EMF) or embedded objects can unpack past it.
 MAX_OFFICE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_OFFICE_MEMBERS = 20_000
 
 
-def check_office_file(path: Path, app: str, ext: str) -> None:
+def check_office_file(path: Path, app: str, ext: str, editor: str | None = None) -> None:
     with path.open("rb") as f:
         head = f.read(len(_OLE_MAGIC))
     is_zip = zipfile.is_zipfile(path)
-    check_office_zip(path.name, head, is_zip, app, ext)
+    check_office_zip(path.name, head, is_zip, app, ext, editor)
     try:
         with zipfile.ZipFile(path) as z:
             members = z.infolist()
@@ -107,6 +116,12 @@ def check_office_file(path: Path, app: str, ext: str) -> None:
                         pass
     except (zipfile.BadZipFile, ValueError, EOFError, zlib.error) as e:
         raise IngestError(f"{path.name} is not a readable {app} file ({error_reason(e)})") from e
+
+
+def xml_parser() -> etree.XMLParser:
+    """For XML from a file someone uploaded: no entities, no network. One per use: a parser
+    must not be shared between threads."""
+    return etree.XMLParser(resolve_entities=False, no_network=True)
 
 
 def unread_notices(counts: Iterable[tuple[int, str, str]]) -> list[str]:

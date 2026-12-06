@@ -71,6 +71,16 @@ function MissingLanguage({
   const again = useTranslateAgain(projectId);
   const navigate = useNavigate();
   const name = languageName(lang);
+  // CGL-145: a translation made elsewhere is checked in its own language only
+  const checked = doc.runs.find((r) => r.translated_elsewhere);
+  if (checked !== undefined) {
+    return (
+      <p className="notice">
+        This file holds a translation into {languageName(checked.target_lang)} made outside
+        Coglossa, so it is only checked in that language.
+      </p>
+    );
+  }
   return (
     <div className="notice">
       <p>This file hasn&apos;t been translated into {name} yet.</p>

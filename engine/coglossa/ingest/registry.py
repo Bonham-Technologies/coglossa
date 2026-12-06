@@ -10,6 +10,7 @@ from coglossa.ingest.docx import DocxIngestor
 from coglossa.ingest.epub import EpubIngestor
 from coglossa.ingest.html import HtmlIngestor
 from coglossa.ingest.markdown import MarkdownIngestor
+from coglossa.ingest.odf import OdpIngestor, OdsIngestor, OdtIngestor
 from coglossa.ingest.pdf import PdfIngestor
 from coglossa.ingest.pptx import PptxIngestor
 from coglossa.ingest.subtitles import SrtIngestor, VttIngestor
@@ -30,6 +31,9 @@ def available_ingestors() -> list[Ingestor]:
         PdfIngestor(),
         PptxIngestor(),
         XlsxIngestor(),
+        OdtIngestor(),
+        OdsIngestor(),
+        OdpIngestor(),
         SrtIngestor(),
         VttIngestor(),
     ]
