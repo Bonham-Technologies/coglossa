@@ -5,10 +5,12 @@ import codecs
 import openpyxl
 import pytest
 
+from coglossa.ingest import pairs as pairs_module
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import (
     PAIRS_FORMAT,
     PairsError,
+    check_pairs,
     is_pairs_file,
     made_elsewhere,
     read_pairs,
@@ -40,6 +42,10 @@ def _write(tmp_path, name, data):
 
 def _read(path, source="en", target="fr", **kw):
     return read_pairs(path, source_lang=source, target_lang=target, **kw)
+
+
+def _check(path, source="en", target="fr", **kw):
+    return check_pairs(path, source_lang=source, target_lang=target, **kw)
 
 
 def _pairs(doc):
@@ -204,9 +210,50 @@ def test_a_header_can_put_the_translation_first(tmp_path, header):
     assert _pairs(doc) == [("The cat sleeps.", "Le chat dort.")]
 
 
-def test_a_header_of_two_words_that_name_nothing_is_still_a_header(tmp_path):
-    doc = _read(_write(tmp_path, "pairs.csv", "source,source\nOne.,Un.\n"))
-    assert _pairs(doc) == [("One.", "Un.")]
+@pytest.mark.parametrize(
+    "header",
+    [
+        "id,source,target\n",  # "id" reads as Indonesian: still a header, and not a column
+        "id,French,English\n",  # the two languages, the translation first
+        "notes,translation,original\n",
+        "id,en-GB,fr-CA\n",  # regional codes for the bare languages chosen
+    ],
+)
+def test_a_header_finds_the_columns_it_names(tmp_path, header):
+    first, second = (
+        ("Le chat dort.", "The cat sleeps.")
+        if "French" in header
+        else (("The cat sleeps.", "Le chat dort."))
+    )
+    if header.startswith("notes"):
+        first, second = second, first
+    body = header + f"7,{first},{second}\n"
+    doc = _read(_write(tmp_path, "pairs.csv", body))
+    assert _pairs(doc) == [("The cat sleeps.", "Le chat dort.")]
+
+
+@pytest.mark.parametrize(
+    ("header", "message"),
+    [
+        (
+            "source,German\n",
+            "pairs.csv: the columns are headed “source” and “German”: none of them is the "
+            "translation in French (fr). Head that column “target”, or with its language",
+        ),
+        (
+            "id,translation\n",
+            "pairs.csv: the columns are headed “id” and “translation”: none of them is the "
+            "original in English (en). Head that column “source”, or with its language",
+        ),
+        ("source,source\n", "pairs.csv: the columns are headed “source” and “source”: none"),
+    ],
+)
+def test_a_header_that_does_not_name_both_columns_is_refused(tmp_path, header, message):
+    path = _write(tmp_path, "pairs.csv", header + "1,One.,Un.\n")
+    for read in (_read, _check):
+        with pytest.raises(PairsError) as e:
+            read(path)
+        assert str(e.value).startswith(message)
 
 
 def test_a_header_naming_other_languages_is_refused(tmp_path):
@@ -331,3 +378,103 @@ def test_each_pair_is_one_segment_whatever_its_sentences(tmp_path):
         ("b1", "One. Two. Three."),
         ("b2", "Four."),
     ]
+
+
+# The check before a file is stored ------------------------------------------------------------
+# The API checks an upload before storing it, and the upload limit is large: the check reads
+# only until it finds one pair in the two languages, and the worker's full read streams.
+
+
+def test_the_upload_check_stops_at_the_first_pair_in_the_two_languages(tmp_path):
+    # broken after the first pair: the check never gets there, the worker's full read does
+    units = _tu(("en", "Two."), ("de", "Zwei.")) + _tu(("en", "One."), ("fr", "Un."))
+    units += _tu(("en", "More."), ("fr", "Plus.")) * 5_000  # past the parser's read-ahead
+    path = _write(tmp_path, "m.tmx", TMX.format(units=units + "<tu><tuv></tu>"))
+    assert _check(path) is None
+    with pytest.raises(PairsError, match="m.tmx is not a TMX file Coglossa can read"):
+        _read(path)
+    lines = "Two.,Deux.\n" * 20_000  # past any read-ahead
+    csv_path = _write(tmp_path, "p.csv", b"One.,Un.\n" + lines.encode() + b"\xe9t\xe9,x\n")
+    assert _check(csv_path) is None
+    with pytest.raises(PairsError, match="^p.csv: line 20002 is not readable text"):
+        _read(csv_path)
+
+
+def test_a_bad_character_is_found_on_its_line_in_utf16(tmp_path):
+    lines = "Two.\tDeux.\n" * 20_000
+    data = codecs.BOM_UTF16_LE + (lines + "Three.\t").encode("utf-16-le") + b"\x00\xdc" + b"x\x00"
+    with pytest.raises(PairsError, match="^p.csv: line 20001 is not readable text"):
+        _read(_write(tmp_path, "p.csv", data))
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "message"),
+    [
+        ("m.tmx", TMX.format(units=""), "m.tmx has no translation units"),
+        ("m.tmx", TMX.format(units=_tu(("en", "One."), ("de", "Eins."))), "m.tmx has no pairs in"),
+        ("m.tmx", "<xliff/>", "m.tmx is not a TMX file: it has no <tmx> element"),
+        ("p.csv", "German,Spanish\nEins.,Uno.\n", "p.csv: the columns are headed"),
+        ("p.csv", "One.,\n,Deux.\n", "p.csv has no pairs to check"),
+        ("p.csv", b"\xe9,x\n", "p.csv: line 1 is not readable text"),
+    ],
+)
+def test_the_upload_check_refuses_what_the_full_read_refuses(tmp_path, name, body, message):
+    with pytest.raises(PairsError) as e:
+        _check(_write(tmp_path, name, body))
+    assert str(e.value).startswith(message)
+
+
+def test_tmx_is_read_as_a_stream_never_as_one_tree(tmp_path, monkeypatch):
+    def whole_tree(*args, **kwargs):
+        raise AssertionError("the whole file parsed into one tree")
+
+    monkeypatch.setattr(pairs_module.etree, "fromstring", whole_tree)
+    monkeypatch.setattr(pairs_module.etree, "parse", whole_tree)
+    units = _tu(("en", "One."), ("fr", "Un.")) + _tu(("en", "Two."), ("fr", "Deux."))
+    path = _write(tmp_path, "m.tmx", TMX.format(units=units))
+    assert _pairs(_read(path)) == [("One.", "Un."), ("Two.", "Deux.")]
+    assert _check(path) is None
+
+
+def test_excel_is_read_row_by_row_never_whole(tmp_path, monkeypatch):
+    path = _xlsx(tmp_path, [["One.", "Un."], ["Two.", "Deux."]])
+    opened = []
+    load = openpyxl.load_workbook
+
+    def spy(*args, **kwargs):
+        opened.append(kwargs.get("read_only", False))
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(pairs_module.openpyxl, "load_workbook", spy)
+    assert _pairs(_read(path)) == [("One.", "Un."), ("Two.", "Deux.")]
+    assert _check(path) is None
+    assert opened == [True, True]
+
+
+def _rewrite_sheet(tmp_path, old: bytes, new: bytes):
+    import zipfile
+
+    path = _xlsx(tmp_path, [["One.", "Un."], ["Two.", "Deux."]])
+    rewritten = tmp_path / "rewritten.xlsx"
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(rewritten, "w") as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                assert old in data
+                data = data.replace(old, new)
+            dst.writestr(item, data)
+    return rewritten
+
+
+def test_excel_with_a_recorded_size_far_larger_than_its_cells(tmp_path):
+    recorded = b'<dimension ref="A1:XFD1048576"/>'
+    path = _rewrite_sheet(tmp_path, b'<dimension ref="A1:B2"/>', recorded)
+    doc = _read(path)
+    assert _pairs(doc) == [("One.", "Un."), ("Two.", "Deux.")]
+    assert doc.notices == []
+
+
+def test_excel_whose_rows_are_broken_is_refused_when_they_are_read(tmp_path):
+    path = _rewrite_sheet(tmp_path, b"</sheetData>", b"<row><c></sheetData>")
+    with pytest.raises(PairsError, match="^rewritten.xlsx is not a readable Excel file"):
+        _read(path)

@@ -22,7 +22,7 @@ import coglossa
 from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pairs import PAIRS_FORMAT, made_elsewhere, read_pairs
+from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
 from coglossa.ingest.registry import check_extension, check_supported
 from coglossa.llm.agent import CallLog, usage_of
 from coglossa.prompts.check import run_prompt_ids
@@ -228,11 +228,13 @@ def _upload_name(filename: str, data: bytes) -> str:
 
 
 def _check_pairs(name: str, data: bytes, source_lang: str, target_lang: str) -> None:
-    """Reads the pairs as the worker will, so a file it can't check is refused at once."""
+    """Refuses at once a file the worker could find no pair in. The file is read only until
+    its first pair in the two languages, so the check takes little memory and time whatever
+    the upload's size; the worker reads it all."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / safe_filename(name)
         path.write_bytes(data)
-        read_pairs(path, source_lang=source_lang, target_lang=target_lang, name=name)
+        check_pairs(path, source_lang=source_lang, target_lang=target_lang, name=name)
 
 
 async def submit_pairs(

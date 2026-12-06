@@ -377,17 +377,20 @@ for the fields it leaves out, as an upload does.
 
 `POST /projects/{id}/checks` (CGL-145) takes a translation made elsewhere: a TMX file, or a CSV
 or Excel (.xlsx, first sheet) file with the original in the first column and its translation in
-the second; a first row naming the columns ("source, target", or the two languages) is skipped,
-in either order. `source_lang` and `target_lang` default to the project's; the original's
-language is required. The run calls no translator or reviewer: each pair is one passage that
-gets the judge, back-translation, scorer and exact checks, with no agreement signal (there are no
-candidates), and the sweep never changes it. The run and its report carry
-`translated_elsewhere: true` and a `translated_elsewhere` notice. A file with no usable pairs,
-none in the two languages, a header naming other languages, or one over `api.max_upload_mb` is
-refused with a plain message (422, 413). Pairs missing a side are left out and counted in a
-notice. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
-only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`) refuses
-it (409). A checkpoint draft records the project guide
+the second. A first row naming the columns ("source, target", "id, original, translation", or
+the two languages) is a header: the pairs come from the two columns it names, in any order, and
+a header that doesn't name both is refused rather than guessed. `source_lang` and `target_lang`
+default to the project's; the original's language is required. The run calls no translator or
+reviewer: each pair is one passage that gets the judge, back-translation, scorer and exact
+checks, with no agreement signal (there are no candidates), and the sweep never changes it. The
+run and its report carry `translated_elsewhere: true` and a `translated_elsewhere` notice. A
+file with no usable pairs, none in the two languages, a header that doesn't name both columns,
+or one over `api.max_upload_mb` is refused with a plain message (422, 413). Pairs missing a side
+are left out and counted in a notice. The upload is checked only until its first pair in the two
+languages, and the worker reads the file as a stream, so a large file is checked in little
+memory. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
+only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`)
+refuses it (409). A checkpoint draft records the project guide
 version it was built from. Approving it is refused (409) when the project guide is no longer that
 version (a save or another approval landed while the guide was being built), or, with a
 `base_version` of the project guide, no longer that version: reload the guide and approve the

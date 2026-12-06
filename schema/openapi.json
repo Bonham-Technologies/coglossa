@@ -4406,7 +4406,7 @@
     },
     "/api/projects/{project_id}/checks": {
       "post": {
-        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the columns or the two languages is\nskipped). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.",
+        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.",
         "operationId": "check_translation_api_projects__project_id__checks_post",
         "parameters": [
           {

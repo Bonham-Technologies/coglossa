@@ -528,8 +528,10 @@ with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-
 
 **New translation ▸ Check a translation** takes translations people already have, from
 contractors, older machine translation or other teams: a TMX file, or a CSV or Excel file with
-the original in the first column and the translation in the second (a heading row naming the
-columns or the two languages is skipped). Choose the language of the original and of the
+the original in the first column and the translation in the second. A heading row may name
+the columns ("source" and "target", "original" and "translation", or the two languages) in any
+order and among other columns, such as ids; a heading row that doesn't name both is refused
+rather than guessed. Choose the language of the original and of the
 translation. Coglossa asks no translator or reviewer model: each pair gets the judge, the
 back-translation, the scorer and the exact checks (numbers, links, untranslated text, locked
 terms) a translated passage gets, and the translation is never changed. It uses the set's

@@ -126,8 +126,8 @@ export interface paths {
          * Check Translation
          * @description CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX
          *     translation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column
-         *     and its translation in the second (a header row naming the columns or the two languages is
-         *     skipped). The run asks no translator or reviewer: each pair gets the judge,
+         *     and its translation in the second (a header row naming the two columns, by word or language,
+         *     picks them, in any order). The run asks no translator or reviewer: each pair gets the judge,
          *     back-translation, scorer and exact checks a translated passage gets, and the run is marked
          *     `translated_elsewhere`. Languages left out take the project's defaults; the original's
          *     language is required.

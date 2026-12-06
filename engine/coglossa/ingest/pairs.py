@@ -10,28 +10,39 @@ language for a regional one and the other way round, never a sibling region. Inl
 entities or network access.
 
 CSV and Excel: the original in the first column and its translation in the second. A first row
-that names the columns ("source, target", "original, translation", or the two languages, as
-codes or English names, in either order) is a header and is skipped; a header that names two
-other languages is refused. Excel: the first sheet. CSV: UTF-8 with or without a byte-order
-mark, or UTF-16 with one, split on commas, semicolons or tabs, whichever the file uses.
+of column names ("source, target", "id, original, translation", or the two languages, as codes
+or English names) is a header: the original and the translation are the columns it names, in
+any order and among other columns, and a header that doesn't name both is refused rather than
+guessed. Excel: the first sheet. CSV: UTF-8 with or without a byte-order mark, or UTF-16 with
+one, split on commas, semicolons or tabs, whichever the file uses.
 
 A pair with no original or no translation is left out, and the document's notices count them.
-A file with no pair in the two languages is refused with a plain message."""
+A file with no pair in the two languages is refused with a plain message.
 
+Every file is read as a stream, a translation unit or a row at a time, so memory stays small
+whatever its size. `check_pairs`, which the API runs before it stores an upload, reads only
+until it finds one pair in the two languages; the worker's `read_pairs` reads it all."""
+
+import codecs
+import contextlib
 import csv
 import io
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import openpyxl
 from lxml import etree
 
 from coglossa.glossary_import import (
+    _SNIFF_CHARS,
+    _TERM_WORDS,
+    _TRANSLATION_WORDS,
+    _UNUSED_WORDS,
     GlossaryFileError,
-    _decode,
     _delimiter,
     _is_language,
     _names_language,
+    _not_text,
     language_rank,
 )
 from coglossa.ingest.base import IngestError, check_office_file, error_reason, file_sha256
@@ -44,12 +55,12 @@ PAIRS_FORMAT = "pairs"  # the document format of a file of pairs
 PAIR_EXTENSIONS = (".tmx", ".csv", ".xlsx")
 _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 _CODES = frozenset({"bpt", "ept", "ph", "it", "ut"})  # TMX inline codes: never text
-_SOURCE_WORDS = frozenset(
-    {"source", "source text", "original", "original text", "term", "source language"}
-)
-_TARGET_WORDS = frozenset(
-    {"target", "target text", "translation", "translated text", "target language"}
-)
+# header cells that name the original's column and the translation's, as the glossary import
+# reads them, and those that name neither
+_SOURCE_WORDS = _TERM_WORDS | {"original", "original text", "source language"}
+_TARGET_WORDS = _TRANSLATION_WORDS | {"translated text", "target language"}
+_LABELS = _SOURCE_WORDS | _TARGET_WORDS | _UNUSED_WORDS
+_CHUNK = 1 << 16  # bytes read at a time when a CSV file's bad character is looked for
 
 
 class PairsError(IngestError):
@@ -82,29 +93,16 @@ def read_pairs(
     """The pairs of `path` in `source_lang` and `target_lang`. `name`: the file's name in
     messages (an upload is stored under a safe name of its own)."""
     shown = name or path.name
-    ext = Path(shown).suffix.lower() or path.suffix.lower()
-    if ext not in PAIR_EXTENSIONS:
-        raise PairsError(
-            f"{shown} is not a file of translations Coglossa can check: choose a TMX file, "
-            "or a CSV or Excel file with the original in one column and its translation in "
-            "the next"
-        )
-    if same_language(source_lang, target_lang):
-        raise PairsError("the original and the translation can't be in the same language")
-    try:
-        if ext == ".tmx":
-            pairs, skipped = _tmx_pairs(path.read_bytes(), shown, source_lang, target_lang)
-        else:
-            rows = _xlsx_rows(path, shown) if ext == ".xlsx" else _csv_rows(path.read_bytes())
-            pairs, skipped = _table_pairs(rows, source_lang, target_lang)
-    except (GlossaryFileError, _SheetError) as e:  # GlossaryFileError: its CSV decoding
-        raise PairsError(f"{shown}: {e}") from e
-    except OSError as e:
-        raise PairsError(f"{shown} cannot be read: {e.strerror or e}") from e
+    pairs: list[Pair] = []
+    skipped = 0
+    with contextlib.closing(_each_pair(path, shown, source_lang, target_lang)) as each:
+        for pair in each:
+            if pair is None:
+                skipped += 1
+            else:
+                pairs.append(pair)
     if not pairs:
-        raise PairsError(
-            f"{shown} has no pairs to check: each one needs the original and its translation"
-        )
+        raise _no_pairs(shown)
     blocks = [
         Block(
             id=f"b{i + 1}",
@@ -123,6 +121,47 @@ def read_pairs(
         blocks=blocks,
         notices=_left_out(skipped),
     )
+
+
+def check_pairs(path: Path, *, source_lang: str, target_lang: str, name: str | None = None) -> None:
+    """Refuses, as `read_pairs` would, a file with no pair in `source_lang` and `target_lang`,
+    reading it only until it finds one: the API checks an upload with this before storing it,
+    in little memory and time whatever the file's size. A fault further on is the worker's to
+    find, when its full read fails the run with a plain message."""
+    shown = name or path.name
+    with contextlib.closing(_each_pair(path, shown, source_lang, target_lang)) as each:
+        if any(pair is not None for pair in each):
+            return
+    raise _no_pairs(shown)
+
+
+def _no_pairs(shown: str) -> PairsError:
+    return PairsError(
+        f"{shown} has no pairs to check: each one needs the original and its translation"
+    )
+
+
+def _each_pair(path: Path, shown: str, source_lang: str, target_lang: str) -> Iterator[Pair | None]:
+    """The file's pairs as it is read, None for each one left out."""
+    ext = Path(shown).suffix.lower() or path.suffix.lower()
+    if ext not in PAIR_EXTENSIONS:
+        raise PairsError(
+            f"{shown} is not a file of translations Coglossa can check: choose a TMX file, "
+            "or a CSV or Excel file with the original in one column and its translation in "
+            "the next"
+        )
+    if same_language(source_lang, target_lang):
+        raise PairsError("the original and the translation can't be in the same language")
+    try:
+        if ext == ".tmx":
+            yield from _tmx_pairs(path, shown, source_lang, target_lang)
+        else:
+            rows = _xlsx_rows(path, shown) if ext == ".xlsx" else _csv_rows(path)
+            yield from _table_pairs(rows, source_lang, target_lang)
+    except (GlossaryFileError, _SheetError) as e:  # GlossaryFileError: its CSV decoding
+        raise PairsError(f"{shown}: {e}") from e
+    except OSError as e:
+        raise PairsError(f"{shown} cannot be read: {e.strerror or e}") from e
 
 
 def _left_out(skipped: int) -> list[str]:
@@ -149,23 +188,16 @@ def _seg_text(el: etree._Element) -> str:
     return "".join(parts)
 
 
-def _read_tmx(data: bytes, name: str) -> etree._Element:
-    # A parser per file: files are read in worker threads, and a parser is not thread-safe.
-    parser = etree.XMLParser(
-        resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False
-    )
-    try:
-        root = etree.fromstring(data, parser=parser)
-    except etree.XMLSyntaxError as e:
-        raise PairsError(
-            f"{name} is not a TMX file Coglossa can read (line {e.lineno or 1}: {e.msg})"
-        ) from e
+def _check_root(root: etree._Element, name: str) -> None:
     dtd = root.getroottree().docinfo.internalDTD
     if dtd is not None and any(True for _ in dtd.iterentities()):
         raise PairsError(f"{name} declares its own XML entities, which Coglossa does not read")
     if not isinstance(root.tag, str) or etree.QName(root).localname != "tmx":
         raise PairsError(f"{name} is not a TMX file: it has no <tmx> element")
-    return root
+
+
+def _is_unit(tag: object) -> bool:
+    return isinstance(tag, str) and (tag == "tu" or tag.endswith("}tu"))
 
 
 def _best(variants: list[tuple[str, etree._Element]], wanted: str) -> etree._Element | None:
@@ -177,33 +209,57 @@ def _best(variants: list[tuple[str, etree._Element]], wanted: str) -> etree._Ele
     return min(ranked, key=lambda r: (r[0], r[1]))[2] if ranked else None
 
 
-def _tmx_pairs(
-    data: bytes, name: str, source_lang: str, target_lang: str
-) -> tuple[list[Pair], int]:
-    root = _read_tmx(data, name)
-    pairs: list[Pair] = []
-    skipped = units = 0
+def _tmx_pairs(path: Path, name: str, source_lang: str, target_lang: str) -> Iterator[Pair | None]:
+    """Unit by unit, each dropped once read: a large memory never becomes one tree. The parser
+    reads no DTD, entities or network, and refuses very deep trees and huge text nodes; one
+    per file, as files are read in worker threads and a parser is not thread-safe."""
+    units = 0
     seen: dict[str, str] = {}  # the languages the file has, for a message
     both = False
-    for number, tu in enumerate(root.iter("{*}tu"), start=1):
-        units += 1
-        variants: list[tuple[str, etree._Element]] = []
-        for tuv in tu.iterchildren("{*}tuv"):
-            code = tuv.get(_XML_LANG) or tuv.get("lang")
-            if code:
-                seen.setdefault(code.casefold(), code)
-                variants.append((code, tuv))
-        source, target = _best(variants, source_lang), _best(variants, target_lang)
-        both = both or (source is not None and target is not None and source is not target)
-        texts = [
-            _cell(_seg_text(seg)) if (seg := v.find("{*}seg")) is not None else ""
-            for v in (source, target)
-            if v is not None
-        ]
-        if source is None or target is None or source is target or not all(texts):
-            skipped += 1
-            continue
-        pairs.append((texts[0], texts[1], f"translation unit {number}"))
+    with path.open("rb") as f:
+        events = etree.iterparse(
+            f,
+            events=("start", "end"),
+            resolve_entities=False,
+            no_network=True,
+            load_dtd=False,
+            huge_tree=False,
+        )
+        try:
+            for event, el in events:
+                if not units and event == "start" and el.getparent() is None:
+                    _check_root(el, name)
+                if event != "end" or not _is_unit(el.tag):
+                    continue
+                units += 1
+                variants: list[tuple[str, etree._Element]] = []
+                for tuv in el.iterchildren("{*}tuv"):
+                    code = tuv.get(_XML_LANG) or tuv.get("lang")
+                    if code:
+                        seen.setdefault(code.casefold(), code)
+                        variants.append((code, tuv))
+                source, target = _best(variants, source_lang), _best(variants, target_lang)
+                paired = source is not None and target is not None and source is not target
+                texts = [
+                    _cell(_seg_text(seg)) if (seg := v.find("{*}seg")) is not None else ""
+                    for v in (source, target)
+                    if v is not None
+                ]
+                both = both or paired
+                # drop the unit, and the units before it, from the tree being built
+                el.clear()
+                parent = el.getparent()
+                while parent is not None and el.getprevious() is not None:
+                    del parent[0]
+                yield (
+                    (texts[0], texts[1], f"translation unit {units}")
+                    if paired and all(texts)
+                    else None
+                )
+        except etree.XMLSyntaxError as e:
+            raise PairsError(
+                f"{name} is not a TMX file Coglossa can read (line {e.lineno or 1}: {e.msg})"
+            ) from e
     if not units:
         raise PairsError(f"{name} has no translation units (<tu>) in it")
     if not both:
@@ -212,26 +268,61 @@ def _tmx_pairs(
             f"{name} has no pairs in {label(source_lang)} and {label(target_lang)}: the "
             f"languages in it are {found}"
         )
-    return pairs, skipped
 
 
 # CSV and Excel -----------------------------------------------------------------------------
 
 
-def _csv_rows(data: bytes) -> Iterator[tuple[str, list[str]]]:
-    text = _decode(data)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text), strict=True)
-    while True:
+def _csv_rows(path: Path) -> Iterator[tuple[str, list[str]]]:
+    with path.open("rb") as raw:
+        utf16 = raw.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+        raw.seek(0)
+        text = io.TextIOWrapper(raw, encoding="utf-16" if utf16 else "utf-8-sig", newline="")
         try:
-            row = next(reader)
-        except StopIteration:
-            return
-        except csv.Error as e:
-            raise _SheetError(
-                f"line {reader.line_num} cannot be read ({error_reason(e)}): check its "
-                "quotation marks"
-            ) from e
-        yield f"line {reader.line_num}", [_cell(c) for c in row]
+            delimiter = _delimiter(text.read(_SNIFF_CHARS))
+            text.seek(0)
+            reader = csv.reader(text, delimiter=delimiter, strict=True)
+            while True:
+                try:
+                    row = next(reader)
+                except StopIteration:
+                    return
+                except csv.Error as e:
+                    raise _SheetError(
+                        f"line {reader.line_num} cannot be read ({error_reason(e)}): check its "
+                        "quotation marks"
+                    ) from e
+                yield f"line {reader.line_num}", [_cell(c) for c in row]
+        except UnicodeDecodeError as e:
+            raise _not_text(_bad_line(path, utf16)) from e
+
+
+def _bad_line(path: Path, utf16: bool) -> int:
+    """The line of the first bytes that aren't text in the file's encoding. The text is read in
+    chunks, so where in a line a decoding error arises is not known until it is looked for."""
+    count: Callable[[bytes], int]
+    with path.open("rb") as f:
+        if utf16:
+            order = "utf-16-le" if f.read(2) == codecs.BOM_UTF16_LE else "utf-16-be"
+            f.seek(0)
+            decoder = codecs.getincrementaldecoder("utf-16")()
+
+            def count(b: bytes) -> int:
+                return b.decode(order, errors="replace").count("\n")
+        else:
+            decoder = codecs.getincrementaldecoder("utf-8")()
+
+            def count(b: bytes) -> int:
+                return b.count(b"\n")
+
+        line = 1
+        for chunk in iter(lambda: f.read(_CHUNK), b""):
+            try:
+                decoder.decode(chunk)
+            except UnicodeDecodeError as e:
+                return line + count(chunk[: e.start])
+            line += count(chunk)
+    return line  # the file ends inside a character
 
 
 def _xlsx_rows(path: Path, name: str) -> Iterator[tuple[str, list[str]]]:
@@ -239,18 +330,31 @@ def _xlsx_rows(path: Path, name: str) -> Iterator[tuple[str, list[str]]]:
         check_office_file(path, "Excel", ".xlsx")  # passwords, zip bombs (CGL-110, CGL-132)
     except IngestError as e:
         raise PairsError(str(e).replace(path.name, name)) from e
+    # read-only: the sheet's rows are read one at a time, never loaded whole
+    rows: Iterator[tuple[int, tuple[object, ...]]] | None = None
     try:
-        workbook = openpyxl.load_workbook(path, data_only=True)
-        sheet = workbook.worksheets[0]
-        # the cells that exist, row by row: a sheet's recorded size can be far larger
-        by_row: dict[int, dict[int, object]] = {}
-        for (row, column), cell in sorted(sheet._cells.items()):
-            by_row.setdefault(row, {})[column] = cell.value
+        workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
     except Exception as e:  # openpyxl raises several unrelated types for bad files
-        raise PairsError(f"{name} is not a readable Excel file ({error_reason(e)})") from e
-    for row, cells in by_row.items():
-        width = max(cells)
-        yield f"row {row}", [_xlsx_cell(cells.get(c)) for c in range(1, width + 1)]
+        raise _not_excel(name, e) from e
+    try:
+        while True:
+            try:
+                if rows is None:
+                    sheet = workbook.worksheets[0]
+                    sheet.reset_dimensions()  # its recorded size can be far larger than its cells
+                    rows = enumerate(sheet.iter_rows(values_only=True), start=1)
+                number, values = next(rows)
+            except StopIteration:
+                return
+            except Exception as e:  # rows are parsed as they are read
+                raise _not_excel(name, e) from e
+            yield f"row {number}", [_xlsx_cell(v) for v in values]
+    finally:
+        workbook.close()
+
+
+def _not_excel(name: str, e: Exception) -> PairsError:
+    return PairsError(f"{name} is not a readable Excel file ({error_reason(e)})")
 
 
 def _xlsx_cell(value: object) -> str:
@@ -259,34 +363,46 @@ def _xlsx_cell(value: object) -> str:
 
 
 def _header(cells: list[str], source_lang: str, target_lang: str) -> tuple[int, int] | None:
-    """The original's and the translation's columns when `cells` is a header row; None when it
-    is not. A header that names two languages other than these is refused."""
-    first = [c.casefold() for c in cells[:2]]
-    words = _SOURCE_WORDS | _TARGET_WORDS
-    if len(first) < 2 or not all(c in words or _is_language(c) for c in first):
+    """The original's and the translation's columns when `cells` is a header row, None when it
+    is not: a header's first two cells are column names, words or languages. The columns are
+    found by name, a word ("source", "translation"…) before a language, so a column of ids
+    ("id" is also Indonesian) is never taken for one; a header that doesn't name both columns
+    is refused rather than guessed."""
+    folded = [c.casefold() for c in cells]
+    if len(folded) < 2 or not all(c in _LABELS or _is_language(c) for c in folded[:2]):
         return None
 
-    def names(cell: str, lang: str, said: frozenset[str]) -> bool:
-        return cell in said or _names_language(cell, lang)
+    def column(found: Callable[[str], bool], other: int | None = None) -> int | None:
+        return next((i for i, c in enumerate(folded) if i != other and found(c)), None)
 
-    a, b = first
-    if names(a, source_lang, _SOURCE_WORDS) and names(b, target_lang, _TARGET_WORDS):
-        return 0, 1
-    if names(a, target_lang, _TARGET_WORDS) and names(b, source_lang, _SOURCE_WORDS):
-        return 1, 0
-    if all(_is_language(c) for c in first):
+    target = column(lambda c: c in _TARGET_WORDS)
+    if target is None:
+        target = column(lambda c: _names_language(c, target_lang))
+    source = column(lambda c: c in _SOURCE_WORDS, target)
+    if source is None:
+        source = column(lambda c: _names_language(c, source_lang), target)
+    if source is not None and target is not None:
+        return source, target
+    headed = [f"“{c}”" for c in cells if c]
+    headed_as = f"{', '.join(headed[:-1])} and {headed[-1]}"
+    if source is None and target is None:
         raise _SheetError(
-            f"the columns are headed “{cells[0]}” and “{cells[1]}”, not "
-            f"{label(source_lang)} and {label(target_lang)}"
+            f"the columns are headed {headed_as}, not {label(source_lang)} and {label(target_lang)}"
         )
-    return 0, 1
+    what, word = (
+        (f"original in {label(source_lang)}", "source")
+        if source is None
+        else (f"translation in {label(target_lang)}", "target")
+    )
+    raise _SheetError(
+        f"the columns are headed {headed_as}: none of them is the {what}. Head that column "
+        f"“{word}”, or with its language"
+    )
 
 
 def _table_pairs(
     rows: Iterable[tuple[str, list[str]]], source_lang: str, target_lang: str
-) -> tuple[list[Pair], int]:
-    pairs: list[Pair] = []
-    skipped = 0
+) -> Iterator[Pair | None]:
     columns: tuple[int, int] | None = None
     for where, cells in rows:
         if not any(cells):
@@ -297,8 +413,4 @@ def _table_pairs(
                 continue
             columns = (0, 1)
         original, translation = (cells[c] if c < len(cells) else "" for c in columns)
-        if original and translation:
-            pairs.append((original, translation, where))
-        else:
-            skipped += 1
-    return pairs, skipped
+        yield (original, translation, where) if original and translation else None
