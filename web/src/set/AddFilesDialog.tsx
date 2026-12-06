@@ -26,7 +26,9 @@ function AddFilesForm({ project, lang, onClose }: Omit<Props, "open">) {
   const [target, setTarget] = useState(known);
   const maxMb = uploadLimit(me.data);
   const pictures = readsPictures(me.data);
-  const usable = files.filter((f) => fileProblem(f, maxMb, ACCEPTED, FILE_KINDS, pictures) === null);
+  const usable = files.filter(
+    (f) => fileProblem(f, maxMb, ACCEPTED, FILE_KINDS, pictures) === null,
+  );
   const ready = usable.length > 0 && languageOk(target, true);
   return (
     <div>
