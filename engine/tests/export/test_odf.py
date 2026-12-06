@@ -406,6 +406,14 @@ def test_a_file_that_cannot_be_read_back_says_so(tmp_path):
             translated_odf(report, data, "odp")
 
 
+def test_a_file_whose_text_expands_past_the_limits_is_not_written_back(tmp_path):
+    """The download walks the file as the reading does, so the same limits hold there."""
+    data = package("odt", '<text:p>a<text:s text:c="100"/>b</text:p>' * 12_000)
+    report = translated_report([], data, fmt="odt")
+    with pytest.raises(ExportError, match="source.odt is too large to translate once unpacked"):
+        translated_odf(report, data, "odt")
+
+
 def test_a_file_damaged_where_the_reading_did_not_look_says_so(tmp_path, monkeypatch):
     original = text_document(tmp_path).read_bytes()
     report = _report_of(original, tmp_path, "odt")

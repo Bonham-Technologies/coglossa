@@ -27,6 +27,7 @@ finds is the one the n-th block was read from, and writes the translation in its
 
 import dataclasses
 import io
+import re
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -177,8 +178,17 @@ _MASTER_PARTS = tuple(
     q(f"style:{name}")
     for name in ("header", "header-left", "header-first", "footer", "footer-left", "footer-first")
 )
-_WHITESPACE = " \t\n\r"
-_MAX_SPACES = 1000  # a text:s that claims more is read as this many
+_LOOSE_SPACE = re.compile("[ \t\n\r]+")  # whitespace in the file's text, shown as one space
+# What a paragraph's text may expand to (CGL-146). The unpacked size guard (`check_office_file`)
+# bounds the file's XML, but a text:s says how many spaces it stands for, so a few bytes can
+# claim a hundred, and a paragraph with marks keeps a look for each of its characters while it
+# is read: unbounded, a 7 KB file took a minute and gigabytes. No line on a page holds more than
+# about a hundred spaces, no real paragraph runs to a million characters, and no real file writes
+# a million spaces as counts, so a file past either limit is refused as too large. Tabs and line
+# breaks are one character each, and repeated table rows and cells are only counted.
+_MAX_SPACES = 100  # a text:s that claims more is read as this many
+_MAX_PARAGRAPH_CHARS = 1_000_000  # characters one paragraph may hold
+_MAX_COUNTED_SPACES = 1_000_000  # spaces the text:s of one file may stand for, in all
 _MAX_GRID = 50_000  # a table larger than this many cells gets no positions to rebuild it from
 # What cannot be read, in the order a notice names it: (key, singular, plural)
 _UNREADABLE = (
@@ -324,24 +334,40 @@ class Inline:
     tracked: bool = False  # it holds a tracked change's mark: its text is left as it is
 
 
-def read_inline(p: Any, styles: Styles) -> Inline:
+class TooLarge(Exception):
+    """The file's text expands past a limit above; `walk` refuses the file as too large."""
+
+
+@dataclasses.dataclass
+class Budget:
+    """What one file's paragraphs have used of `_MAX_COUNTED_SPACES`."""
+
+    spaces: int = 0
+
+
+def read_inline(p: Any, styles: Styles, budget: Budget) -> Inline:
     """The paragraph's text ("\\n" for a line break), its marks, without surrounding space.
-    Spaces in the file's text collapse to one, as the office programs show them."""
-    chars: list[tuple[str, frozenset[MarkKey]]] = []
-    collapsible: list[bool] = []
+    Spaces in the file's text collapse to one, as the office programs show them. Raises
+    `TooLarge` past the paragraph's or the file's limit (`budget`)."""
+    pieces: list[tuple[str, frozenset[MarkKey]]] = []  # runs of text in one look, not empty
     kept: list[Any] = []
     state: dict[str, Any] = {"field": False, "tracked": False, "base": None, "off": set()}
+    size = 0
 
     def add(text: str | None, keys: frozenset[MarkKey], span: str | None, loose: bool) -> None:
-        for c in text or "":
-            if loose and c in _WHITESPACE:
-                if chars and chars[-1][0] == " ":
-                    continue
-                c = " "
-            if state["base"] is None and not c.isspace():
-                state["base"] = span or ""
-            chars.append((c, keys))
-            collapsible.append(loose)
+        nonlocal size
+        if loose and text:  # a run of whitespace is one space, none after a space
+            text = _LOOSE_SPACE.sub(" ", text)
+            if text[0] == " " and pieces and pieces[-1][0][-1] == " ":
+                text = text[1:]
+        if not text:
+            return
+        if size + len(text) > _MAX_PARAGRAPH_CHARS:
+            raise TooLarge(f"a paragraph of more than {_MAX_PARAGRAPH_CHARS:,} characters")
+        if state["base"] is None and not text.isspace():
+            state["base"] = span or ""
+        pieces.append((text, keys))
+        size += len(text)
 
     def walk(element: Any, props: Props, href: str | None, span: str | None) -> None:
         keys = props_keys(props) | ({(MarkKind.LINK, href)} if href else set())
@@ -361,7 +387,11 @@ def read_inline(p: Any, styles: Styles) -> Inline:
                     state["field"] = True  # a link inside the document, or to a file
                 walk(child, props, target or href, span)
             elif tag == S:
-                add(" " * min(_count(child, "text:c"), _MAX_SPACES), frozenset(keys), span, False)
+                spaces = min(_count(child, "text:c"), _MAX_SPACES)
+                budget.spaces += spaces
+                if budget.spaces > _MAX_COUNTED_SPACES:
+                    raise TooLarge(f"more than {_MAX_COUNTED_SPACES:,} spaces written as a count")
+                add(" " * spaces, frozenset(keys), span, False)
             elif tag == TAB:
                 add("\t", frozenset(keys), span, False)
             elif tag == LINE_BREAK:
@@ -374,9 +404,11 @@ def read_inline(p: Any, styles: Styles) -> Inline:
             add(child.tail, frozenset(keys), span, True)
 
     walk(p, {}, None, None)
-    text = "".join(c for c, _ in chars)
-    keys = [k for _, k in chars]
-    text, marks = strip_marked(text, marks_from_keys(text, keys) if any(keys) else [])
+    text = "".join(t for t, _ in pieces)
+    marks: list[InlineMark] = []
+    if any(k for _, k in pieces):
+        marks = marks_from_keys(text, [k for t, k in pieces for _ in t])
+    text, marks = strip_marked(text, marks)
     base = state["base"] or None
     return Inline(text, marks, kept, state["field"], base, state["off"], state["tracked"])
 
@@ -422,6 +454,7 @@ class _Walker:
         self.tables = 0
         self.boxes = 0
         self.notes: list[tuple[Any, _Context]] = []
+        self.budget = Budget()
 
     def body(self, body: Any) -> None:
         if self.fmt is ODS:
@@ -478,7 +511,7 @@ class _Walker:
 
     def _paragraph(self, p: Any, ctx: _Context) -> None:
         self.paragraphs += 1
-        inline = read_inline(p, self.styles)
+        inline = read_inline(p, self.styles, self.budget)
         refs: list[str] = []
         for element in inline.kept:
             if element.tag == NOTE:
@@ -531,8 +564,9 @@ class _Walker:
                     cols=cols,
                     row=row,
                     col=col,
-                    row_span=_count(tc, "table:number-rows-spanned"),
-                    col_span=_count(tc, "table:number-columns-spanned"),
+                    # a span past the table's edge ends at it (the Word download merges to it)
+                    row_span=min(_count(tc, "table:number-rows-spanned"), rows - row + 1),
+                    col_span=min(_count(tc, "table:number-columns-spanned"), cols - col + 1),
                     parent=ctx.cell,
                 )
                 if positioned
@@ -551,7 +585,7 @@ class _Walker:
             if not text_cell(tc):
                 continue
             paragraphs = list(tc.iterchildren(P, H))
-            inlines = [read_inline(p, self.styles) for p in paragraphs]
+            inlines = [read_inline(p, self.styles, self.budget) for p in paragraphs]
             text, marks = strip_marked(*join_marked([(i.text, i.marks) for i in inlines], "\n"))
             if not has_letters(text):
                 continue
@@ -649,6 +683,11 @@ def walk(document: OdfDocument, name: str, fmt: OdfFormat) -> tuple[list[Unit], 
     try:
         walker.body(body)
         _count_unread(walker.unread, document, body, fmt)
+    except TooLarge as e:  # the wording of the unpacked size guard (`check_office_file`)
+        raise IngestError(
+            f"{name} is too large to translate once unpacked ({e}); split it into smaller "
+            "files and try again"
+        ) from e
     except Exception as e:  # malformed content in a file that opens
         raise IngestError(
             f"{name} is not a readable {fmt.app} file: part of it is damaged ({error_reason(e)})"

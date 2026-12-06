@@ -162,7 +162,7 @@ def test_every_kind_of_formatting_and_heading(tmp_path):
         InlineMark(start=17, end=21, kind=MarkKind.ITALIC),
         InlineMark(start=22, end=25, kind=MarkKind.LINK, href="mailto:a@example.org"),
     ]
-    assert spaces.text == "a" + " " * 1000 + "b"  # a bogus or huge count is bounded
+    assert spaces.text == "a" + " " * 100 + "b"  # a bogus or huge count is bounded
     assert styled.provenance.marks == [
         InlineMark(start=0, end=4, kind=MarkKind.BOLD),
         InlineMark(start=0, end=4, kind=MarkKind.SUBSCRIPT),
@@ -346,6 +346,57 @@ def test_files_that_unpack_to_too_much_or_hold_too_many_parts_are_refused(tmp_pa
     monkeypatch.setattr("coglossa.ingest.base.MAX_OFFICE_UNCOMPRESSED_BYTES", 1024)
     with pytest.raises(IngestError, match="ventes.ods is too large to translate once unpacked"):
         registry.ingest_file(path)
+
+
+TOO_LARGE = "is too large to translate once unpacked"
+
+
+@pytest.mark.parametrize(
+    ("fmt", "body"),
+    [
+        # one paragraph of spaces written as counts (QC's file had 100,000 claiming 1,000 each)
+        ("odt", "<text:p>a" + '<text:s text:c="100"/>' * 12_000 + "b</text:p>"),
+        # the same spread over many paragraphs, none of them large
+        ("odt", '<text:p>a<text:s text:c="100"/>b</text:p>' * 12_000),
+        # and over a spreadsheet's cells
+        (
+            "ods",
+            "<table:table><table:table-row>"
+            + '<table:table-cell><text:p>a<text:s text:c="100"/>b</text:p></table:table-cell>'
+            * 12_000
+            + "</table:table-row></table:table>",
+        ),
+        # one paragraph of plain text longer than any real one, which packs into a small file
+        ("odp", "<draw:page><draw:frame><draw:text-box><text:p>" + "a" * 1_000_001
+                + "</text:p></draw:text-box></draw:frame></draw:page>"),
+    ],
+)  # fmt: skip
+def test_text_that_expands_past_what_any_real_file_holds_is_refused(tmp_path, fmt, body):
+    """A small file whose spaces, written as counts (text:s), or whose paragraph unpack to
+    millions of characters is refused before reading it takes minutes and gigabytes."""
+    path = _write(tmp_path, f"bombe.{fmt}", package(fmt, body))
+    assert path.stat().st_size < 200_000  # the unpacked size guard lets it through
+    with pytest.raises(IngestError, match=f"bombe.{fmt} {TOO_LARGE}"):
+        registry.ingest_file(path)
+
+
+def test_many_spaces_written_as_counts_within_the_limits_are_read(tmp_path):
+    body = '<text:p>a<text:s text:c="99"/>b</text:p>' * 9_000
+    doc = registry.ingest_file(_write(tmp_path, "espaces.odt", package("odt", body)))
+    assert len(doc.blocks) == 9_000
+    assert doc.blocks[0].text == "a" + " " * 99 + "b"
+
+
+def test_a_cell_span_past_the_edge_of_its_table_ends_at_the_edge(tmp_path):
+    body = (
+        '<table:table><table:table-row><table:table-cell table:number-rows-spanned="5" '
+        'table:number-columns-spanned="9"><text:p>Grande</text:p></table:table-cell>'
+        "<table:table-cell><text:p>Autre</text:p></table:table-cell></table:table-row>"
+        "</table:table>"
+    )
+    doc = OdtIngestor().ingest(_write(tmp_path, "t.odt", package("odt", body)))
+    cell = doc.blocks[0].provenance.cell
+    assert (cell.rows, cell.cols, cell.row_span, cell.col_span) == (1, 2, 1, 2)
 
 
 @pytest.mark.parametrize(

@@ -533,7 +533,9 @@ Download menu offers each one back in its own format (`GET /api/runs/{id}/export
 or `odp`), a copy of the uploaded file with only the translated text changed. They are guarded
 like Word, PowerPoint and Excel files: a password-protected file is refused with a message
 saying how to remove the password, and so is a file that unpacks to more than 256 MB or holds
-more than 20,000 parts. What is not translated (charts, comments, page headers and footers,
+more than 20,000 parts, or whose text would expand to a paragraph of more than a million
+characters or to more than a million spaces stored as a count (a run of spaces is kept to 100).
+What is not translated (charts, comments, page headers and footers,
 tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
 and listed in the README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
