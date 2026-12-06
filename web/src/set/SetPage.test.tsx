@@ -97,6 +97,9 @@ it("opens a single file straight into its document", async () => {
 it.each([
   ["Rapport annuel.PPTX", "PowerPoint file", "pptx"],
   ["Budget.xlsx", "Excel file", "xlsx"],
+  ["Rapport.ODT", "OpenDocument text", "odt"], // CGL-146
+  ["ventes.ods", "OpenDocument spreadsheet", "ods"],
+  ["slides.odp", "OpenDocument presentation", "odp"],
   ["Film.SRT", "Subtitle file", "srt"],
   ["film.vtt", "Subtitle file", "vtt"],
 ])("offers %s back in its own format first (CGL-110, CGL-131)", async (filename, label, kind) => {

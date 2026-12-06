@@ -16,14 +16,18 @@ import { runsIn } from "./languages";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
-/** CGL-110, CGL-131: a PowerPoint, Excel or subtitle file also downloads in its own format,
- * translated in place. */
-function ownFormat(
-  filename: string,
-): { kind: "pptx" | "xlsx" | "srt" | "vtt"; label: string } | null {
+/** CGL-110, CGL-131, CGL-146: a PowerPoint, Excel, OpenDocument or subtitle file also
+ * downloads in its own format, translated in place. */
+function ownFormat(filename: string): {
+  kind: "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt";
+  label: string;
+} | null {
   const name = filename.toLowerCase();
   if (name.endsWith(".pptx")) return { kind: "pptx", label: "PowerPoint file" };
   if (name.endsWith(".xlsx")) return { kind: "xlsx", label: "Excel file" };
+  if (name.endsWith(".odt")) return { kind: "odt", label: "OpenDocument text" };
+  if (name.endsWith(".ods")) return { kind: "ods", label: "OpenDocument spreadsheet" };
+  if (name.endsWith(".odp")) return { kind: "odp", label: "OpenDocument presentation" };
   if (name.endsWith(".srt")) return { kind: "srt", label: "Subtitle file" };
   if (name.endsWith(".vtt")) return { kind: "vtt", label: "Subtitle file" };
   return null;

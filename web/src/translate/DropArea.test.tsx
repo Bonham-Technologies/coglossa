@@ -61,18 +61,27 @@ it("takes PowerPoint and Excel files and names them (CGL-110)", () => {
   expect(fileProblem(new File(["x"], "Slides.PPTX"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "Budget.xlsx"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "old.xls"), null)).toBe(
-    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)).",
+    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)).",
   );
   render(<DropArea files={[]} onFiles={() => {}} maxMb={null} />);
   expect(screen.getByLabelText("Choose files")).toHaveAttribute(
     "accept",
-    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.srt,.vtt",
+    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.odt,.ods,.odp,.srt,.vtt",
   );
   expect(
     screen.getByText(
-      "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)",
+      "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)",
     ),
   ).toBeInTheDocument();
+});
+
+it("takes OpenDocument files (CGL-146)", () => {
+  for (const name of ["Rapport.ODT", "ventes.ods", "slides.odp"]) {
+    expect(fileProblem(new File(["x"], name), null)).toBeNull();
+  }
+  expect(fileProblem(new File(["x"], "dessin.odg"), null)).toBe(
+    `dessin.odg isn't a file type Coglossa reads (${FILE_KINDS}).`,
+  );
 });
 
 it("takes subtitle files (CGL-131)", () => {

@@ -12,13 +12,16 @@ export const ACCEPTED = [
   ".pdf",
   ".pptx",
   ".xlsx",
+  ".odt",
+  ".ods",
+  ".odp",
   ".srt",
   ".vtt",
 ];
 
 /** The kinds of file Coglossa reads, in words. */
 export const FILE_KINDS =
-  "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
+  "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
 
 /** CGL-145: a translation made elsewhere, to check: a translation memory or a sheet of pairs. */
 export const CHECK_ACCEPTED = [".tmx", ".csv", ".xlsx"];
