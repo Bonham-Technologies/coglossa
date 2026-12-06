@@ -174,9 +174,61 @@ def test_tmx_never_reads_an_external_dtd_or_its_entities(tmp_path):
         '<tu><tuv xml:lang="en"><seg>One &e;.</seg></tuv><tuv xml:lang="fr"><seg>Un.</seg>'
         "</tuv></tu></body></tmx>"
     )
-    doc = _read(_write(tmp_path, "m.tmx", body))
-    assert "SECRET" not in repr(doc.model_dump())
-    assert _pairs(doc) == [("One .", "Un.")]
+    path = _write(tmp_path, "m.tmx", body)
+    for read in (_read, _check):  # the entity is never read: it is refused, not dropped
+        with pytest.raises(PairsError) as e:
+            read(path)
+        assert "SECRET" not in str(e.value)
+        assert str(e.value).startswith("m.tmx: translation unit 1 uses &e;")
+
+
+DOCTYPE = '<?xml version="1.0"?><!DOCTYPE tmx SYSTEM "tmx14.dtd">'
+
+
+def test_tmx_html_character_names_are_read_as_their_characters(tmp_path):
+    # the usual DOCTYPE names the TMX DTD, which is never read: an HTML name such as &nbsp; is
+    # read from a fixed table, never dropped from the text
+    units = _tu(
+        ("en", "Drive 10&nbsp;km &eacute; north &amp; &#233;."), ("fr", "&Eacute;t&eacute;")
+    )
+    path = _write(tmp_path, "m.tmx", DOCTYPE + TMX.format(units=units).split("?>", 1)[1])
+    assert _pairs(_read(path)) == [("Drive 10\u00a0km é north & é.", "Été")]
+    assert _check(path) is None
+
+
+def test_tmx_with_an_entity_and_no_doctype_is_refused_naming_it(tmp_path):
+    # without a DOCTYPE the XML can't hold an entity it doesn't declare: the parser's cause is
+    # given, not the generic "no element found" it raises with, nor an earlier file's error
+    broken = _write(tmp_path, "b.tmx", "<tmx><body><tu>")
+    path = _write(tmp_path, "m.tmx", TMX.format(units=_tu(("en", "10&nbsp;km"), ("fr", "x"))))
+    for read in (_read, _check):
+        with pytest.raises(PairsError):
+            read(broken)
+        with pytest.raises(PairsError) as e:
+            read(path)
+        assert str(e.value) == (
+            "m.tmx is not a TMX file Coglossa can read (line 6: Entity 'nbsp' not defined)"
+        )
+
+
+def test_tmx_with_an_unknown_entity_is_refused_naming_it(tmp_path):
+    units = _tu(("en", "One."), ("fr", "Un.")) + _tu(("en", "Two &foo; x."), ("fr", "Deux."))
+    path = _write(tmp_path, "m.tmx", DOCTYPE + TMX.format(units=units).split("?>", 1)[1])
+    message = (
+        "m.tmx: translation unit 2 uses &foo;, which is not a character Coglossa knows: "
+        "write the character itself"
+    )
+    with pytest.raises(PairsError) as e:
+        _read(path)
+    assert str(e.value) == message
+    assert _check(path) is None  # the check stops at the first pair; the worker's read refuses
+    first = _write(
+        tmp_path,
+        "f.tmx",
+        DOCTYPE + TMX.format(units=_tu(("en", "&foo;"), ("fr", "x"))).split("?>", 1)[1],
+    )
+    with pytest.raises(PairsError, match="^f.tmx: translation unit 1 uses &foo;"):
+        _check(first)
 
 
 def test_tmx_whose_units_all_lack_a_side_has_no_pairs(tmp_path):
@@ -434,6 +486,48 @@ def test_tmx_is_read_as_a_stream_never_as_one_tree(tmp_path, monkeypatch):
     path = _write(tmp_path, "m.tmx", TMX.format(units=units))
     assert _pairs(_read(path)) == [("One.", "Un."), ("Two.", "Deux.")]
     assert _check(path) is None
+
+
+def _tree_sizes(monkeypatch):
+    """The number of nodes in the tree being built, each time the TMX reader trims it."""
+    sizes: list[int] = []
+    trim = pairs_module._trim
+
+    def counting(open_elements):
+        if open_elements:  # none before the root starts or once it ends
+            sizes.append(sum(1 for _ in open_elements[0].iter()))
+        trim(open_elements)
+
+    monkeypatch.setattr(pairs_module, "_trim", counting)
+    monkeypatch.setattr(pairs_module, "_TMX_CHUNK", 4096)
+    return sizes
+
+
+@pytest.mark.parametrize("read", [_read, _check])
+def test_tmx_without_units_never_builds_a_tree(tmp_path, monkeypatch, read):
+    # 200,000 empty elements and no unit: the reader keeps only the elements still open
+    sizes = _tree_sizes(monkeypatch)
+    body = DOCTYPE + "<tmx><header/><body>" + "<x/>&nbsp;<!-- c -->" * 200_000 + "</body></tmx>"
+    with pytest.raises(PairsError, match="^m.tmx has no translation units"):
+        read(_write(tmp_path, "m.tmx", body))
+    assert len(sizes) > 100
+    assert max(sizes) < 2_000
+
+
+@pytest.mark.parametrize("read", [_read, _check])
+def test_tmx_with_a_heavy_header_never_builds_a_tree(tmp_path, monkeypatch, read):
+    sizes = _tree_sizes(monkeypatch)
+    header = '<header srclang="en">' + "<prop type='a'>b</prop>" * 100_000 + "</header>"
+    units = (
+        _tu(("en", "One."), ("fr", "Un.")) + "<x/>" * 50_000 + _tu(("en", "Two."), ("fr", "Deux."))
+    )
+    path = _write(tmp_path, "m.tmx", f"<tmx>{header}<body>{units}</body></tmx>")
+    if read is _read:
+        assert _pairs(read(path)) == [("One.", "Un."), ("Two.", "Deux.")]
+    else:
+        assert read(path) is None  # after reading the 100,000 header elements
+    assert len(sizes) > 100
+    assert max(sizes) < 2_000
 
 
 def test_excel_is_read_row_by_row_never_whole(tmp_path, monkeypatch):

@@ -538,7 +538,9 @@ terms) a translated passage gets, and the translation is never changed. It uses 
 translation guide in that language when there is one, and builds one otherwise. The review,
 the downloads and the review summary work as for any translation, and say it was made outside
 Coglossa. A file with no usable pairs, in other languages, or over the upload limit
-(`api.max_upload_mb`) is refused with a message saying why.
+(`api.max_upload_mb`) is refused with a message saying why. In a TMX file, characters written
+as HTML names (`&nbsp;`, `&eacute;`) are read as those characters; any other named entity is
+refused with its name, so no text is ever dropped: replace it with the character itself.
 
 ### Translators working in a CAT tool (XLIFF)
 

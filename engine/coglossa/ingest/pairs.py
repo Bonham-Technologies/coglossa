@@ -7,7 +7,9 @@ TMX: each translation unit gives the pair its variants in the two languages (`xm
 `lang` in TMX 1.1), matched as the glossary import matches them: case-insensitively, a bare
 language for a regional one and the other way round, never a sibling region. Inline codes
 (`bpt`, `ept`, `ph`, `it`, `ut`) are left out of the text. The XML is read without a DTD,
-entities or network access.
+entities or network access. A character named as in HTML (`&nbsp;`, `&eacute;`), as TMX files
+naming the TMX DTD often have them, is read from a fixed table of those names; any other entity
+in a pair's text refuses the file, rather than leave its text out.
 
 CSV and Excel: the original in the first column and its translation in the second. A first row
 of column names ("source, target", "id, original, translation", or the two languages, as codes
@@ -26,6 +28,7 @@ until it finds one pair in the two languages; the worker's `read_pairs` reads it
 import codecs
 import contextlib
 import csv
+import html.entities
 import io
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -61,6 +64,7 @@ _SOURCE_WORDS = _TERM_WORDS | {"original", "original text", "source language"}
 _TARGET_WORDS = _TRANSLATION_WORDS | {"translated text", "target language"}
 _LABELS = _SOURCE_WORDS | _TARGET_WORDS | _UNUSED_WORDS
 _CHUNK = 1 << 16  # bytes read at a time when a CSV file's bad character is looked for
+_TMX_CHUNK = 1 << 16  # bytes of a TMX file parsed at a time
 
 
 class PairsError(IngestError):
@@ -178,11 +182,22 @@ def _cell(value: object) -> str:
 # TMX ---------------------------------------------------------------------------------------
 
 
+class _UnknownEntity(Exception):
+    """An entity in a pair's text that is not an HTML character name."""
+
+
 def _seg_text(el: etree._Element) -> str:
-    """The text of a TMX `seg` (or `hi`), without its inline codes."""
+    """The text of a TMX `seg` (or `hi`), without its inline codes. The parser leaves an entity
+    it has no declaration for (the DTD is never read) as a reference: one that HTML names is
+    read as its character, any other is refused."""
     parts = [el.text or ""]
     for child in el:
-        if isinstance(child.tag, str) and etree.QName(child).localname not in _CODES:
+        if child.tag is etree.Entity:
+            char = html.entities.html5.get(f"{child.name};")
+            if char is None:
+                raise _UnknownEntity(f"&{child.name};")
+            parts.append(char)
+        elif isinstance(child.tag, str) and etree.QName(child).localname not in _CODES:
             parts.append(_seg_text(child))
         parts.append(child.tail or "")
     return "".join(parts)
@@ -209,27 +224,80 @@ def _best(variants: list[tuple[str, etree._Element]], wanted: str) -> etree._Ele
     return min(ranked, key=lambda r: (r[0], r[1]))[2] if ranked else None
 
 
+def _trim(open_elements: list[etree._Element]) -> None:
+    """Drops what the tree holds outside the unit being read: of each element still open
+    outside a unit, every child but the last (the one still being read, or the last one read)
+    and the text before them. Elements, entity references and text with no end event between
+    them are dropped too, so the tree never holds more than one chunk and one unit."""
+    for el in open_elements:
+        if len(el) > 1:
+            del el[:-1]
+        if len(el):
+            el.text = None
+
+
+def _tmx_root_and_units(f: io.BufferedReader) -> Iterator[etree._Element]:
+    """The file's root element once it starts, then each unit once read (a unit inside a unit
+    is part of it), the tree trimmed after each chunk. The parser reads no DTD, entities or
+    network, and refuses very deep trees and huge text nodes; one per file, as files are read
+    in worker threads and a parser is not thread-safe."""
+    etree.clear_error_log()  # this thread's: what is logged from here on is this file's
+    parser = etree.XMLPullParser(
+        events=("start", "end"),
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+        remove_comments=True,
+        remove_pis=True,
+    )
+    root = None
+    open_elements: list[etree._Element] = []  # open outside a unit, the root first
+    in_unit = 0  # how deep in a unit the parser is, 0 outside one
+    chunks = iter(lambda: f.read(_TMX_CHUNK), b"")
+    while True:
+        chunk = next(chunks, None)
+        error: etree.XMLSyntaxError | None = None
+        try:
+            parser.feed(chunk) if chunk is not None else parser.close()
+        except etree.XMLSyntaxError as e:
+            error = e  # the events before it come first
+        for event, el in parser.read_events():
+            if event == "start":
+                if root is None:
+                    root = el
+                    yield el
+                if in_unit or _is_unit(el.tag):
+                    in_unit += 1
+                else:
+                    open_elements.append(el)
+                continue
+            if in_unit:
+                in_unit -= 1
+                if in_unit:
+                    continue
+                yield el
+            else:
+                open_elements.pop()
+            el.clear()  # a unit once read, or an element outside one
+        if error is not None:
+            raise error
+        if chunk is None:
+            return
+        _trim(open_elements)
+
+
 def _tmx_pairs(path: Path, name: str, source_lang: str, target_lang: str) -> Iterator[Pair | None]:
-    """Unit by unit, each dropped once read: a large memory never becomes one tree. The parser
-    reads no DTD, entities or network, and refuses very deep trees and huge text nodes; one
-    per file, as files are read in worker threads and a parser is not thread-safe."""
+    """Unit by unit, each dropped once read, and nothing kept outside them: a large memory, or
+    a file holding other things, never becomes one tree."""
     units = 0
     seen: dict[str, str] = {}  # the languages the file has, for a message
     both = False
     with path.open("rb") as f:
-        events = etree.iterparse(
-            f,
-            events=("start", "end"),
-            resolve_entities=False,
-            no_network=True,
-            load_dtd=False,
-            huge_tree=False,
-        )
         try:
-            for event, el in events:
-                if not units and event == "start" and el.getparent() is None:
+            for el in _tmx_root_and_units(f):
+                if el.getparent() is None:
                     _check_root(el, name)
-                if event != "end" or not _is_unit(el.tag):
                     continue
                 units += 1
                 variants: list[tuple[str, etree._Element]] = []
@@ -240,25 +308,30 @@ def _tmx_pairs(path: Path, name: str, source_lang: str, target_lang: str) -> Ite
                         variants.append((code, tuv))
                 source, target = _best(variants, source_lang), _best(variants, target_lang)
                 paired = source is not None and target is not None and source is not target
-                texts = [
-                    _cell(_seg_text(seg)) if (seg := v.find("{*}seg")) is not None else ""
-                    for v in (source, target)
-                    if v is not None
-                ]
+                try:
+                    texts = [
+                        _cell(_seg_text(seg)) if (seg := v.find("{*}seg")) is not None else ""
+                        for v in (source, target)
+                        if v is not None
+                    ]
+                except _UnknownEntity as e:
+                    raise PairsError(
+                        f"{name}: translation unit {units} uses {e}, which is not a character "
+                        "Coglossa knows: write the character itself"
+                    ) from None
                 both = both or paired
-                # drop the unit, and the units before it, from the tree being built
-                el.clear()
-                parent = el.getparent()
-                while parent is not None and el.getprevious() is not None:
-                    del parent[0]
                 yield (
                     (texts[0], texts[1], f"translation unit {units}")
                     if paired and all(texts)
                     else None
                 )
         except etree.XMLSyntaxError as e:
+            # the fatal error is the cause: lxml can raise with a generic "no element found"
+            # (an entity no DOCTYPE could name) or an earlier error it went on from
+            fatal = e.error_log.filter_from_fatals()
+            line, msg = (fatal[-1].line, fatal[-1].message) if fatal else (e.lineno, e.msg)
             raise PairsError(
-                f"{name} is not a TMX file Coglossa can read (line {e.lineno or 1}: {e.msg})"
+                f"{name} is not a TMX file Coglossa can read (line {line or 1}: {msg})"
             ) from e
     if not units:
         raise PairsError(f"{name} has no translation units (<tu>) in it")
