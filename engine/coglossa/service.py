@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import hashlib
 import logging
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ import coglossa
 from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
+from coglossa.ingest.pairs import PAIRS_FORMAT, made_elsewhere, read_pairs
 from coglossa.ingest.registry import check_extension, check_supported
 from coglossa.llm.agent import CallLog, usage_of
 from coglossa.prompts.check import run_prompt_ids
@@ -100,6 +102,14 @@ class PassageChangedError(ConflictError):
 
 class InvalidRequestError(ValueError):
     """The request itself is invalid; the message says why (HTTP 422)."""
+
+
+# CGL-145: the sweep rewrites passages to follow the guide; a translation made elsewhere is
+# checked, never changed, so it is never swept
+ELSEWHERE_NOT_SWEPT = (
+    "this translation was made outside Coglossa, which checks it but doesn't change it, so it "
+    "isn't rechecked against the translation guide"
+)
 
 
 def _sweep_setting(run: Run) -> bool | None:
@@ -189,14 +199,86 @@ async def submit_bytes(
     missing, as the CLI does) or the id of an existing project. `all_languages`: also a run in
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
+    name = _upload_name(filename, data)
+    check_extension(name)
+    return await _store_and_queue(
+        db,
+        storage,
+        queue,
+        cfg,
+        prompts,
+        name,
+        data,
+        opts,
+        project=project,
+        all_languages=all_languages,
+        fmt=Path(name).suffix.lower().lstrip("."),
+    )
+
+
+def _upload_name(filename: str, data: bytes) -> str:
     name = display_name(filename)
     if not name:
         raise InvalidRequestError("the upload has no file name")
     if len(name) > _MAX_FILENAME:
         raise InvalidRequestError(f"the file name is longer than {_MAX_FILENAME} characters")
-    check_extension(name)
     if not data:
         raise IngestError(f"{name} is empty")
+    return name
+
+
+def _check_pairs(name: str, data: bytes, source_lang: str, target_lang: str) -> None:
+    """Reads the pairs as the worker will, so a file it can't check is refused at once."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / safe_filename(name)
+        path.write_bytes(data)
+        read_pairs(path, source_lang=source_lang, target_lang=target_lang, name=name)
+
+
+async def submit_pairs(
+    db: Database,
+    storage: Storage,
+    queue: JobQueue,
+    cfg: CoglossaConfig,
+    prompts: PromptLibrary,
+    filename: str,
+    data: bytes,
+    *,
+    project: uuid.UUID,
+    source_lang: str,
+    target_lang: str,
+) -> uuid.UUID:
+    """CGL-145: store a translation made elsewhere (a TMX file, or a CSV or Excel sheet of
+    pairs) and queue a run that checks it: no translator or reviewer is asked, the judge,
+    back-translation, scorer and exact checks are. The run never pauses for the guide and uses
+    the set's guide in its language when there is one."""
+    name = _upload_name(filename, data)
+    await asyncio.to_thread(_check_pairs, name, data, source_lang, target_lang)
+    opts = RunOptions(
+        target_lang=target_lang,
+        source_lang=source_lang,
+        checkpoint=False,
+        use_project_guide=True,
+    )
+    return await _store_and_queue(
+        db, storage, queue, cfg, prompts, name, data, opts, project=project, fmt=PAIRS_FORMAT
+    )
+
+
+async def _store_and_queue(
+    db: Database,
+    storage: Storage,
+    queue: JobQueue,
+    cfg: CoglossaConfig,
+    prompts: PromptLibrary,
+    name: str,
+    data: bytes,
+    opts: RunOptions,
+    *,
+    project: str | uuid.UUID,
+    fmt: str,
+    all_languages: bool = False,
+) -> uuid.UUID:
     document_id = uuid.uuid4()
     stored_dir: str | None = None
     try:
@@ -227,7 +309,7 @@ async def submit_bytes(
                 row.id,
                 document_id=document_id,
                 filename=name,
-                format=Path(name).suffix.lower().lstrip("."),
+                format=fmt,
                 sha256=hashlib.sha256(data).hexdigest(),
                 storage_key=key,
             )
@@ -273,14 +355,38 @@ async def submit_existing(
     document_id: uuid.UUID,
     opts: RunOptions,
 ) -> uuid.UUID:
-    """A new run of a document already uploaded (spec §5: re-running creates a new run)."""
+    """A new run of a document already uploaded (spec §5: re-running creates a new run). A
+    translation made elsewhere (CGL-145) is checked again, in its own two languages only."""
     async with db.session() as s, s.begin():
         doc = await runs.get_document(s, document_id)
         project = await runs.lock_project(s, doc.project_id)
         opts = await _in_set_spelling(s, project, opts)
+        if made_elsewhere(doc.format):
+            opts = await _check_again(s, doc, opts)
         run_id = await _new_run(s, doc.id, cfg, prompts, opts)
     await _queue_run_job(queue, TASK_START_RUN, run_id)
     return run_id
+
+
+async def _check_again(s: AsyncSession, doc: Document, opts: RunOptions) -> RunOptions:
+    """The options of another check of a translation made elsewhere (CGL-145): the languages of
+    its first check, which are the file's."""
+    first = await s.scalar(
+        select(Run).where(Run.document_id == doc.id).order_by(Run.created_at, Run.id).limit(1)
+    )
+    if first is None:  # pragma: no cover - a document is stored with its first run
+        raise InvalidRequestError(f"{doc.filename} has no languages to check it in")
+    if runs.language_key(first.target_lang) != runs.language_key(opts.target_lang):
+        raise InvalidRequestError(
+            f"{doc.filename} holds a translation into {first.target_lang} made outside "
+            f"Coglossa, so it can only be checked again in {first.target_lang}"
+        )
+    return RunOptions(
+        target_lang=first.target_lang,
+        source_lang=first.source_lang,
+        checkpoint=False,
+        use_project_guide=True,
+    )
 
 
 async def add_language(
@@ -293,7 +399,8 @@ async def add_language(
 ) -> list[uuid.UUID]:
     """Every file of a set in another language, with nothing uploaded again (CGL-24). One
     transaction under the project lock: every file gets a run or none does. The runs build the
-    new language's own guide and never pause for it."""
+    new language's own guide and never pause for it. A translation made elsewhere (CGL-145) is
+    in its own language only, so it gets no run."""
     opts = dataclasses.replace(opts, checkpoint=False, use_project_guide=False)
     async with db.session() as s, s.begin():
         project = await runs.lock_project(s, project_id)
@@ -305,7 +412,7 @@ async def add_language(
         documents = list(
             await s.scalars(
                 select(Document.id)
-                .where(Document.project_id == project_id)
+                .where(Document.project_id == project_id, Document.format != PAIRS_FORMAT)
                 .order_by(Document.created_at, Document.id)
             )
         )
@@ -550,6 +657,7 @@ async def build_report(
             usage = usage_of(await runs.load_llm_usage(s, run_id))
         rows = await runs.stage_rows(s, run_id)
         errors = stage_errors(rows)
+    elsewhere = made_elsewhere(doc.format)
     profile = DocumentProfile.model_validate(run.profile)
     tier = Reliability(run.language_tier)
     snapshot = CoglossaConfig.model_validate(run.config_snapshot)
@@ -569,6 +677,7 @@ async def build_report(
         spans=stored.spans,
         revisions=revisions,
         language_tier=tier,
+        translated_elsewhere=elsewhere,
         notices=[
             *document_notices(
                 tier,
@@ -576,6 +685,7 @@ async def build_report(
                 profile.target_lang,
                 scored=any_scored(stored.spans),
                 unread=ingest_notices(rows),
+                elsewhere=elsewhere,
             ),
             *subtitle_notices(doc.format, blocks, segments, stored.spans),
         ],
@@ -629,6 +739,9 @@ async def rerun_sweep(db: Database, queue: JobQueue, run_id: uuid.UUID) -> str:
             raise InvalidRunStateError(
                 f"run {run_id} is {state}; the sweep can be re-run once the run is complete"
             )
+        doc = await runs.get_document(s, run.document_id)
+        if made_elsewhere(doc.format):
+            raise InvalidRunStateError(ELSEWHERE_NOT_SWEPT)
         setting = _sweep_setting(run)
         if setting is None:
             raise InvalidRunStateError(
@@ -639,7 +752,6 @@ async def rerun_sweep(db: Database, queue: JobQueue, run_id: uuid.UUID) -> str:
             raise InvalidRunStateError(
                 f"the sweep is off for {profile} documents (profiles.sweep in the config)"
             )
-        doc = await runs.get_document(s, run.document_id)
         approved = await runs.latest_guide(s, doc.project_id, run.target_lang, approved_only=True)
         if approved is not None:
             run.guide_version_id = approved.id

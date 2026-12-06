@@ -80,6 +80,8 @@ class Report(BaseModel):
         default_factory=list
     )  # sweep and user edits; reconciled text is the baseline
     language_tier: Reliability = Reliability.UNSCORED
+    # CGL-145: the translation was made outside Coglossa (a file of pairs) and only checked here
+    translated_elsewhere: bool = False
     notices: list[Flag] = Field(
         default_factory=list
     )  # document-level, e.g. low_reliability_language

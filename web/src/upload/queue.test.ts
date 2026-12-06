@@ -194,3 +194,32 @@ describe("leave-page guard", () => {
     expect(guards(add)).toHaveLength(0);
   });
 });
+
+it("sends a translation to check to the checks endpoint with its two languages (CGL-145)", async () => {
+  const seen: Record<string, unknown>[] = [];
+  server.use(
+    http.post("*/api/projects/p-1/checks", async ({ request }) => {
+      const form = await request.formData();
+      seen.push(Object.fromEntries([...form.keys()].map((k) => [k, form.get(k)])));
+      return HttpResponse.json(
+        { ...runSummary, id: "r-7", translated_elsewhere: true },
+        { status: 202 },
+      );
+    }),
+  );
+  const { queryClient, wrapper } = queryWrapper();
+  const { result } = renderHook(() => useUploads("p-1"), { wrapper });
+  act(() =>
+    enqueueUploads(
+      "p-1",
+      [file("pairs.csv")],
+      { target_lang: "en", source_lang: "fr", pipeline_profile: null, check: true },
+      queryClient,
+    ),
+  );
+  await waitFor(() => expect(result.current.map((u) => u.status)).toEqual(["done"]));
+  expect(result.current[0]!.runId).toBe("r-7");
+  expect(seen).toHaveLength(1);
+  expect(Object.keys(seen[0]!).sort()).toEqual(["file", "source_lang", "target_lang"]);
+  expect([seen[0]!.source_lang, seen[0]!.target_lang]).toEqual(["fr", "en"]);
+});

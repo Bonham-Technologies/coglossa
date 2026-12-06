@@ -882,3 +882,29 @@ it("does not show the review summary to a translator", async () => {
   await vi.waitFor(() => expect(queryClient.getQueryData(["me"])).toBeDefined());
   expect(screen.queryByText("Technical details")).not.toBeInTheDocument();
 });
+
+const checkedFile = {
+  ...second,
+  format: "pairs",
+  runs: [{ ...documentRun, id: "r-2", document_id: "d-2", translated_elsewhere: true }],
+};
+
+it("keeps a translation made elsewhere to its own language (CGL-145)", async () => {
+  serveBilingual([bilingual, checkedFile]);
+  open("/t/p-1?file=d-2&lang=es");
+  expect(
+    await screen.findByText(
+      "This file holds a translation into English made outside Coglossa, so it is only checked in that language.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Translate into Spanish" })).toBeNull();
+});
+
+it("offers to check a translation made elsewhere again, not to translate it (CGL-145)", async () => {
+  serve([checkedFile]);
+  const { user } = open("/t/p-1/r-2");
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  const menu = screen.getByRole("menu", { name: "More actions" });
+  expect(within(menu).getByRole("menuitem", { name: "Check again" })).toBeInTheDocument();
+  expect(within(menu).queryByRole("menuitem", { name: "Translate again" })).toBeNull();
+});

@@ -173,7 +173,10 @@ function MoreMenu({
                   );
                 }}
               >
-                Translate again
+                {/* CGL-145: a translation made elsewhere is checked, not translated, again */}
+                {runsIn(picked.doc, lang)[0]?.translated_elsewhere
+                  ? "Check again"
+                  : "Translate again"}
               </button>
             ) : null}
             {picked && busy ? (

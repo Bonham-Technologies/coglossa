@@ -113,6 +113,32 @@ export interface paths {
         patch: operations["update_project_api_projects__project_id__patch"];
         trace?: never;
     };
+    "/api/projects/{project_id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Translation
+         * @description CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX
+         *     translation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column
+         *     and its translation in the second (a header row naming the columns or the two languages is
+         *     skipped). The run asks no translator or reviewer: each pair gets the judge,
+         *     back-translation, scorer and exact checks a translated passage gets, and the run is marked
+         *     `translated_elsewhere`. Languages left out take the project's defaults; the original's
+         *     language is required.
+         */
+        post: operations["check_translation_api_projects__project_id__checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/documents": {
         parameters: {
             query?: never;
@@ -887,6 +913,15 @@ export interface components {
          * @enum {string}
          */
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
+        /** Body_check_translation_api_projects__project_id__checks_post */
+        Body_check_translation_api_projects__project_id__checks_post: {
+            /** File */
+            file: string;
+            /** Source Lang */
+            source_lang?: string | null;
+            /** Target Lang */
+            target_lang?: string | null;
+        };
         /** Body_import_glossary_api_projects__project_id__guide_import_post */
         Body_import_glossary_api_projects__project_id__guide_import_post: {
             /** Base Version */
@@ -1099,6 +1134,11 @@ export interface components {
             target_lang: string;
             /** To Check */
             to_check: number;
+            /**
+             * Translated Elsewhere
+             * @default false
+             */
+            translated_elsewhere: boolean;
         };
         /** DocumentSummary */
         DocumentSummary: {
@@ -1262,7 +1302,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "translated_elsewhere";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1800,6 +1840,8 @@ export interface components {
             region?: components["schemas"]["Region"] | null;
             /** Source Path */
             source_path: string;
+            /** Translation */
+            translation?: string | null;
         };
         /**
          * RefusedPassage
@@ -1877,6 +1919,11 @@ export interface components {
             /** Spans */
             spans: components["schemas"]["Span"][];
             status: components["schemas"]["RunStatus"];
+            /**
+             * Translated Elsewhere
+             * @default false
+             */
+            translated_elsewhere: boolean;
             usage: components["schemas"]["Usage"];
         };
         /** ReviewFlag */
@@ -2153,6 +2200,11 @@ export interface components {
             state: components["schemas"]["RunState"];
             /** Target Lang */
             target_lang: string;
+            /**
+             * Translated Elsewhere
+             * @default false
+             */
+            translated_elsewhere: boolean;
         };
         /** SaveGuide */
         SaveGuide: {
@@ -2699,6 +2751,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_translation_api_projects__project_id__checks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_check_translation_api_projects__project_id__checks_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description No such project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file is larger than the upload limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

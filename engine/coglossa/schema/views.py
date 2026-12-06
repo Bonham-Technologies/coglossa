@@ -70,6 +70,9 @@ class RunSummary(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     error: str | None
+    # CGL-145: a check of a translation made outside Coglossa, which it scores and flags but
+    # does not translate
+    translated_elsewhere: bool = False
 
 
 class DocumentRun(RunSummary):
