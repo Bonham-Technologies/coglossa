@@ -500,3 +500,29 @@ async def test_teams_warn_when_the_filter_leaves_out_every_group(tmp_path):
 async def test_no_teams_line_without_named_users(tmp_path):
     report = await run_doctor(_config(tmp_path, "http://127.0.0.1:9/v1"), probe_context=False)
     assert "teams" not in _by_name(report)
+
+
+async def test_doctor_warns_when_the_refine_role_uses_the_judges_model(tmp_path, server):
+    """CGL-159: the judge would check fixes its own model made."""
+    roles = {
+        "literal_translator": {"model": "fake-model"},
+        "contextual_translator": {"model": "fake-model"},
+        "reviewer": {"model": "fake-model"},
+        "profiler_guide": {"model": "fake-model"},
+        "judge": {"model": "other-model"},
+        "refine": {"model": "other-model"},
+    }
+    models = {
+        "fake-model": {"backend": "local", "context_window": 4096},
+        "other-model": {"backend": "local", "context_window": 4096, "name": "fake-model"},
+    }
+    path = _config(
+        tmp_path, server.base_url, models=models, roles=roles, profiles={"refine": {"short": True}}
+    )
+    report = await run_doctor(path, probe_context=False)
+    warned = [c for c in report.checks if c.name == "config" and c.status is CheckStatus.WARN]
+    assert [c.message for c in warned if "refine" in c.message] == [
+        "refine uses the judge's model 'other-model': the judge would check fixes its own model "
+        "made, so it may keep fixes it should not; give roles.refine another model"
+    ]
+    assert _by_name(report)["prompts"].status is CheckStatus.PASS  # the refine prompt renders

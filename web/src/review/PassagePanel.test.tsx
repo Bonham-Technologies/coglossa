@@ -275,6 +275,47 @@ it("offers each version as the server would write it, and only those it accepts"
   expect(chosen).toEqual({ translator: "late", base: detail.text });
 });
 
+it("offers a text once when two versions read the same, usable if either is", async () => {
+  const piece = (translator: string, start: string, end: string, text: string) => ({
+    translator,
+    model: "m",
+    chunk_id: "c-1",
+    start,
+    end,
+    text,
+    notes: "",
+  });
+  const detail: SpanDetail = {
+    ...spanDetail,
+    text: "The cat is asleep. It rains.",
+    candidates: [
+      piece("split", "s2", "s2", "The cat sleeps. It rains."),
+      // the version before a correction (CGL-159), the same as a translator's
+      piece("reviewer", "s2", "s3", "The cat sleeps. It rains."),
+      piece("other", "s2", "s3", "The cat naps. It rains."),
+      piece("again", "s2", "s3", "The cat naps. It rains."),
+    ],
+  };
+  let chosen: unknown;
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(detail)),
+    http.post("*/api/runs/r-1/spans/s-2/use-candidate", async ({ request }) => {
+      chosen = await request.json();
+      return HttpResponse.json({ ...resolved, text: "The cat sleeps. It rains." });
+    }),
+  );
+  const { user } = renderPanel();
+  const versions = await screen.findByRole("region", { name: "Better versions" });
+  const items = within(versions).getAllByRole("listitem");
+  expect(items.map((li) => li.querySelector("p")?.textContent)).toEqual([
+    "The cat sleeps. It rains.",
+    "The cat naps. It rains.",
+  ]);
+  await user.click(within(versions).getByRole("button", { name: "Use version 1" }));
+  expect(await screen.findByRole("status")).toHaveTextContent(CHANGED);
+  expect(chosen).toEqual({ translator: "reviewer", base: detail.text });
+});
+
 it("offers no versions when the only other one has no words once cleaned", async () => {
   const blank = { ...spanDetail.candidates[2]!, translator: "blank", text: " \u0001 \u000b" };
   server.use(

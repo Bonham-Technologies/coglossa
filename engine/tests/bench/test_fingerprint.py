@@ -217,3 +217,22 @@ def test_source_version_changes_the_hash(spec, monkeypatch):
     before = output_hash(cfg, spec)
     monkeypatch.setattr(fp, "SOURCE_VERSION", fp.SOURCE_VERSION + 1)
     assert output_hash(cfg, spec) != before
+
+
+def test_a_pipeline_that_never_refines_keeps_the_hash_it_had_before_refine():
+    # CGL-159: the value before the refine prompt and settings existed, so bench results made
+    # then are not redone
+    assert output_hash(base(), PIPELINE) == "b0a398873195b071"
+    off = variant(["profiles", "refine"], {"short": False, "standard": False})
+    assert output_hash(off, PIPELINE) == "b0a398873195b071"
+
+
+def test_turning_refine_on_changes_the_pipeline_hash(tmp_path):
+    on = variant(["profiles", "refine"], {"standard": True})
+    assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)
+    prompts = write_prompts(tmp_path / "a", refine="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    edited = edited.model_copy(update={"profiles": on.profiles})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "refine" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before

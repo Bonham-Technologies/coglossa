@@ -70,6 +70,7 @@ class _Collected:
     proposals: list[GlossaryEntry]
     errors: list[RunError]
     engine_error: bool
+    revisions: list[Revision]  # the refine step's (CGL-159), by report span id
 
 
 @dataclass
@@ -161,10 +162,11 @@ async def run_document(
     collected = _collect(list(outcomes))
     errors.extend(collected.errors)
     spans = collected.spans
-    revisions: list[Revision] = []
+    revisions = list(collected.revisions)
     if cfg.profiles.sweep.get(profile.pipeline_profile, True):
         swept = await run_sweep(ctx, profile, guide, spans, segments)
-        spans, revisions = swept.spans, swept.revisions
+        spans = swept.spans
+        revisions += swept.revisions
         errors.extend(swept.errors)
         say(f"sweep: {len(swept.changes)} passage(s) revised")
     else:
@@ -200,14 +202,19 @@ async def run_document(
 
 
 def _collect(outcomes: list[ChunkOutcome]) -> _Collected:
-    collected = _Collected([], [], [], [], False)
+    collected = _Collected([], [], [], [], False, [])
     for outcome in outcomes:
         collected.candidates.extend(outcome.candidates)
         collected.errors.extend(outcome.errors)
         collected.engine_error = collected.engine_error or outcome.engine_error
+        report_ids: dict[str, str] = {}
         for span, terms in zip(outcome.spans, outcome.proposed_terms, strict=True):
-            collected.spans.append(span.model_copy(update={"id": f"p{len(collected.spans) + 1}"}))
+            report_ids[span.id] = f"p{len(collected.spans) + 1}"
+            collected.spans.append(span.model_copy(update={"id": report_ids[span.id]}))
             collected.proposals.extend(terms)
+        collected.revisions += [
+            r.model_copy(update={"span_id": report_ids[r.span_id]}) for r in outcome.revisions
+        ]
     return collected
 
 

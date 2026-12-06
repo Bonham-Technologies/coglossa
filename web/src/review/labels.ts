@@ -21,6 +21,8 @@ export const signalLabel = lookup({
 export const revisionSourceLabel = lookup<RevisionEntry["source"]>({
   engine: "Translated",
   sweep: "Translation guide applied",
+  // CGL-159: corrected after the checker found a problem, and kept because it checked out better
+  refine: "Corrected after a check",
   // any reviewer's edit or choice of another version, not only the viewer's
   user: "Changed by a reviewer",
 });

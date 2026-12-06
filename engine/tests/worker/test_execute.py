@@ -1740,3 +1740,44 @@ async def test_a_recheck_clears_a_terminology_flag_an_accepted_form_now_upholds(
         statuses = [f.status for f in await s.scalars(select(FlagRow).where(FlagRow.id.in_(ids)))]
     assert statuses == ["resolved"] * len(spans)
     assert any("chat" in sp.text for sp in after.spans)  # the entry applied, and a form held
+
+
+async def test_a_refined_passage_is_stored_as_a_revision_with_the_reviewed_text_to_pick(
+    db, fake_backend, tmp_path
+):
+    """CGL-159: the reviewed text is the baseline revision, the kept correction a refine revision
+    on it, and the reviewed text a version a reviewer can go back to."""
+    from coglossa.testing.synthetic import MISTRANSLATED
+
+    models = {k: {"backend": "fake", "context_window": 32768} for k in ("a", "b", "c", "d")}
+    roles = {
+        "literal_translator": {"model": "a"},
+        "contextual_translator": {"model": "b"},
+        "reviewer": {"model": "a"},
+        "profiler_guide": {"model": "b"},
+        "judge": {"model": "d"},
+        "roundtrip": {"model": "c"},
+    }
+    svc = make_services(
+        db, fake_backend, tmp_path, models=models, roles=roles, profiles={"refine": {"short": True}}
+    )
+    run_id = await submit(svc, tmp_path, text=f"Le chat dort. Il pleut {MISTRANSLATED}.")
+    await drain(svc)
+    report = await service.build_report(svc.db, run_id)
+    reviewed = f"[en] Il pleut {MISTRANSLATED}."
+    assert [s.text for s in report.spans] == ["[en] Le chat dort.", "[en] Il pleut."]
+    (revision,) = report.revisions
+    assert (revision.span_id, revision.source) == ("p2", RevisionSource.REFINE)
+    assert (revision.before, revision.after) == (reviewed, "[en] Il pleut.")
+    assert report.spans[1].judge_errors == [] and report.spans[1].flags == []
+    async with svc.db.session() as s:
+        stored = await outputs.load_spans(s, run_id)
+    span_id = stored.row_ids["p2"]
+    detail = await review.span_detail(svc.db, run_id, span_id)
+    assert [(r.source, r.before, r.after) for r in detail.revisions] == [
+        (RevisionSource.ENGINE, None, reviewed),
+        (RevisionSource.REFINE, reviewed, "[en] Il pleut."),
+    ]
+    assert "reviewer" in {c.translator for c in detail.candidates}
+    back = await review.use_candidate(svc.db, run_id, span_id, "reviewer")
+    assert back.text == reviewed

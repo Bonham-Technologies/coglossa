@@ -2733,6 +2733,7 @@
         "enum": [
           "engine",
           "sweep",
+          "refine",
           "user"
         ],
         "title": "RevisionSource",
