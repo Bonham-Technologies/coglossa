@@ -162,10 +162,11 @@ it("says why pasted text over the limit cannot be translated", async () => {
   expect(screen.getByRole("button", { name: "Translate" })).toBeEnabled();
 });
 
-it("makes Files and Paste text a proper tab set, moved by the arrow keys", async () => {
+it("makes Files, Paste text and Check a translation a proper tab set, moved by the arrow keys", async () => {
   const { user } = renderAt(<NewTranslationPage />);
   const files = screen.getByRole("tab", { name: "Files" });
   const paste = screen.getByRole("tab", { name: "Paste text" });
+  const check = screen.getByRole("tab", { name: "Check a translation" });
   expect(files).toHaveAttribute("aria-selected", "true");
   expect(files).toHaveAttribute("tabindex", "0");
   expect(paste).toHaveAttribute("tabindex", "-1");
@@ -182,16 +183,18 @@ it("makes Files and Paste text a proper tab set, moved by the arrow keys", async
   expect(screen.getByRole("tabpanel", { name: "Paste text" })).toContainElement(
     screen.getByLabelText("Text to translate"),
   );
+  await user.keyboard("{ArrowRight}");
+  expect(check).toHaveFocus();
   await user.keyboard("{ArrowRight}"); // wraps
   expect(files).toHaveFocus();
   await user.keyboard("{ArrowLeft}"); // wraps back
-  expect(paste).toHaveFocus();
+  expect(check).toHaveFocus();
   await user.keyboard("{Home}");
   expect(files).toHaveFocus();
   expect(files).toHaveAttribute("aria-selected", "true");
   await user.keyboard("{End}");
-  expect(paste).toHaveFocus();
-  expect(paste).toHaveAttribute("aria-selected", "true");
+  expect(check).toHaveFocus();
+  expect(check).toHaveAttribute("aria-selected", "true");
 });
 
 async function startOne(user: ReturnType<typeof renderAt>["user"]) {
@@ -309,4 +312,33 @@ it("treats en-US and en-GB as different, and Detect automatically as never the s
   await user.clear(screen.getByLabelText("To: language code"));
   await user.type(screen.getByLabelText("To: language code"), "EN_us");
   expect(translate).toBeDisabled();
+});
+
+it("checks a translation made elsewhere in the two languages chosen", async () => {
+  const { user, router } = renderAt(<NewTranslationPage />);
+  await user.click(screen.getByRole("tab", { name: "Check a translation" }));
+  expect(screen.getByText(/Already have a translation\?/)).toBeInTheDocument();
+  expect(screen.queryByText("More options")).not.toBeInTheDocument();
+  const check = screen.getByRole("button", { name: "Check" });
+  await user.upload(screen.getByLabelText("Choose translations to check"), [
+    new File(["Il pleut.,It rains."], "contractor.csv"),
+  ]);
+  await screen.findAllByRole("option", { name: "English" });
+  // the original's language is never detected: the button waits for it
+  const from = screen.getByLabelText("From");
+  expect(within(from).queryByRole("option", { name: "Detect automatically" })).toBeNull();
+  await user.selectOptions(screen.getByLabelText("To"), "en");
+  expect(check).toBeDisabled();
+  await user.selectOptions(from, "fr");
+  await user.click(check);
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/t/p-9"));
+  expect(created).toEqual([
+    { name: "contractor", target_lang: "en", source_lang: "fr", pipeline_profile: null },
+  ]);
+  expect(enqueueUploads).toHaveBeenCalledWith(
+    "p-9",
+    [expect.objectContaining({ name: "contractor.csv" })],
+    { target_lang: "en", source_lang: "fr", pipeline_profile: null, check: true },
+    expect.anything(),
+  );
 });

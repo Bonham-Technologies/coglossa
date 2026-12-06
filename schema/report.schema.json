@@ -364,7 +364,8 @@
         "empty_cues",
         "inconsistent_repeat",
         "subtitles_as_utf8",
-        "read_from_picture"
+        "read_from_picture",
+        "translated_elsewhere"
       ],
       "title": "FlagCode",
       "type": "string"
@@ -815,6 +816,18 @@
         "source_path": {
           "title": "Source Path",
           "type": "string"
+        },
+        "translation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Translation"
         }
       },
       "required": [
@@ -1413,6 +1426,11 @@
     },
     "status": {
       "$ref": "#/$defs/RunStatus"
+    },
+    "translated_elsewhere": {
+      "default": false,
+      "title": "Translated Elsewhere",
+      "type": "boolean"
     },
     "usage": {
       "$ref": "#/$defs/Usage"

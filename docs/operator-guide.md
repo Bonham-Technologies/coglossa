@@ -545,6 +545,26 @@ byte order mark, so Excel opens accents correctly, and a cell that would start a
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
 
+### Checking a translation made elsewhere
+
+**New translation ▸ Check a translation** takes translations people already have, from
+contractors, older machine translation or other teams: a TMX file, or a CSV or Excel file with
+the original in the first column and the translation in the second. A heading row may name
+the columns ("source" and "target", "original" and "translation", or the two languages) in any
+order and among other columns, such as ids; a heading row that doesn't name both is refused
+rather than guessed. Choose the language of the original and of the
+translation. Coglossa asks no translator or reviewer model: each pair gets the judge, the
+back-translation, the scorer and the exact checks (numbers, links, untranslated text, locked
+terms) a translated passage gets, and the translation is never changed. It uses the set's
+translation guide in that language when there is one, and builds one otherwise. The review,
+the downloads and the review summary work as for any translation, and say it was made outside
+Coglossa. A file with no usable pairs, in other languages, or over the upload limit
+(`api.max_upload_mb`) is refused with a message saying why. In a TMX file, characters written
+as HTML names (`&nbsp;`, `&eacute;`) are read as those characters; any other named entity is
+refused with its name, so no text is ever dropped: replace it with the character itself.
+A TMX translation unit over 2 MB, or with more than 10,000 elements, is refused, naming
+the unit: a real unit holds a few KB, so such a file is damaged or not a translation memory.
+
 ### Translators working in a CAT tool (XLIFF)
 
 A translator who finishes the work in a CAT tool (Trados, memoQ, OmegaT) downloads **File for a

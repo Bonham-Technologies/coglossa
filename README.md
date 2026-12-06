@@ -365,7 +365,7 @@ air-gapped network cannot reach.
 | Area | Routes (under `/api`) |
 |---|---|
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents` |
-| Runs | `POST /projects/{id}/runs` (upload), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
+| Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart) |
 | Review | `GET /runs/{id}/spans` (filters), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `POST /runs/{id}/flags/{flag}` |
 | Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,srt,vtt}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx` and `xlsx`: a PowerPoint or Excel file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged) |
@@ -376,7 +376,27 @@ The API also serves the web app when `api.web_dir` points at the built files (`w
 path outside `/api` returns the app.
 
 A new run of an uploaded document (`POST /documents/{id}/runs`) takes the project's defaults
-for the fields it leaves out, as an upload does. A checkpoint draft records the project guide
+for the fields it leaves out, as an upload does.
+
+`POST /projects/{id}/checks` (CGL-145) takes a translation made elsewhere: a TMX file, or a CSV
+or Excel (.xlsx, first sheet) file with the original in the first column and its translation in
+the second. A first row naming the columns ("source, target", "id, original, translation", or
+the two languages) is a header: the pairs come from the two columns it names, in any order, and
+a header that doesn't name both is refused rather than guessed. `source_lang` and `target_lang`
+default to the project's; the original's language is required. The run calls no translator or
+reviewer: each pair is one passage that gets the judge, back-translation, scorer and exact
+checks, with no agreement signal (there are no candidates), and the sweep never changes it. The
+run and its report carry `translated_elsewhere: true` and a `translated_elsewhere` notice. A
+file with no usable pairs, none in the two languages, a header that doesn't name both columns,
+or one over `api.max_upload_mb` is refused with a plain message (422, 413). Pairs missing a side
+are left out and counted in a notice. The upload is checked only until its first pair in the two
+languages, and the worker reads the file as a stream, so a large file is checked in little
+memory; a TMX file is held a translation unit at a time, whatever else it holds, and a unit
+over 2 MB or 10,000 elements is refused, naming it (real units hold a few KB). A TMX file is
+read without its DTD: an HTML character name such as `&nbsp;` or `&eacute;` is read as its
+character, and any other entity in a pair's text refuses the file, naming it. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
+only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`)
+refuses it (409). A checkpoint draft records the project guide
 version it was built from. Approving it is refused (409) when the project guide is no longer that
 version (a save or another approval landed while the guide was being built), or, with a
 `base_version` of the project guide, no longer that version: reload the guide and approve the
@@ -394,6 +414,7 @@ in `X-Remote-User` (or the configured header); requests without it get 401.
 
 The web app (`web/`, React + Vite) is how reviewers use Coglossa:
 - **New translation:** pick a language, drop in one or more files and start. A translation is a set of files.
+- **Check a translation:** already have a translation from a contractor, another team or an older tool? Drop in a TMX file, or a CSV or Excel file with the original in the first column and the translation in the second, pick both languages and check it. Each pair gets the same scores and flags as a passage Coglossa translated; nothing is translated or changed, and the review says the translation was made outside Coglossa.
 - **A translation's page:** one tab per file, with live steps while it works, then a plain summary of how it went and the original beside the translation.
 - **Review:** open any passage to see why it was flagged, edit it, choose a better version, mark it checked, or fix a name or term everywhere.
 - **Translation guide:** the names, terms and style a translation follows; edit it, and update the translations to match.

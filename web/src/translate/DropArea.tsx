@@ -26,8 +26,13 @@ export const FILE_KINDS =
 /** The same, with pictures of text when the server reads them. */
 export function fileKinds(pictures: boolean): string {
   if (!pictures) return FILE_KINDS;
-  return "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or pictures of text (PNG, JPEG, TIFF)";
+  return `${FILE_KINDS.replace(/ or subtitles/, ", subtitles")} or pictures of text (PNG, JPEG, TIFF)`;
 }
+
+/** CGL-145: a translation made elsewhere, to check: a translation memory or a sheet of pairs. */
+export const CHECK_ACCEPTED = [".tmx", ".csv", ".xlsx"];
+export const CHECK_KINDS =
+  "TMX, or CSV or Excel with the original and its translation side by side";
 
 export const MB = 1024 * 1024;
 
@@ -43,15 +48,22 @@ function extension(name: string): string {
 
 /**
  * Spec §4.1: what is wrong with a file, before it is uploaded; null when nothing is.
- * `pictures`: the server reads pictures of text (CGL-160).
+ * `types` and `kinds`: the files taken and their name in words (CGL-145: a translation to
+ * check). `pictures`: pictures of text are taken too, since the server reads them (CGL-160).
  */
-export function fileProblem(file: File, maxMb: number | null, pictures = false): string | null {
+export function fileProblem(
+  file: File,
+  maxMb: number | null,
+  types: readonly string[] = ACCEPTED,
+  kinds: string = FILE_KINDS,
+  pictures = false,
+): string | null {
   const ext = extension(file.name);
-  if (PICTURES.includes(ext) && !pictures) {
-    return `${file.name} is a picture, and reading text in pictures isn't set up here.`;
-  }
-  if (!ACCEPTED.includes(ext) && !PICTURES.includes(ext)) {
-    return `${file.name} isn't a file type Coglossa reads (${fileKinds(pictures)}).`;
+  if (!types.includes(ext) && !(pictures && PICTURES.includes(ext))) {
+    if (types === ACCEPTED && PICTURES.includes(ext)) {
+      return `${file.name} is a picture, and reading text in pictures isn't set up here.`;
+    }
+    return `${file.name} isn't a file type Coglossa reads (${pictures ? fileKinds(true) : kinds}).`;
   }
   if (file.size === 0) return `${file.name} is empty.`;
   if (maxMb !== null && file.size > maxMb * MB) {
@@ -69,11 +81,25 @@ type Props = {
   maxMb: number | null;
   /** False while another tab is showing: the notice is stale by the time it comes back. */
   active?: boolean;
-  /** CGL-160: the server reads pictures of text. */
+  /** The file types taken, and how they are named (CGL-145: a translation to check). */
+  types?: readonly string[];
+  kinds?: string;
+  /** The file chooser's name, which tells two drop areas on one page apart. */
+  chooseLabel?: string;
+  /** CGL-160: the server reads pictures of text, so they are taken too. */
   pictures?: boolean;
 };
 
-export function DropArea({ files, onFiles, maxMb, active = true, pictures = false }: Props) {
+export function DropArea({
+  files,
+  onFiles,
+  maxMb,
+  active = true,
+  types = ACCEPTED,
+  kinds = FILE_KINDS,
+  chooseLabel = "Choose files",
+  pictures = false,
+}: Props) {
   const [over, setOver] = useState(false);
   const inputId = useId();
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -117,7 +143,7 @@ export function DropArea({ files, onFiles, maxMb, active = true, pictures = fals
       >
         <strong>Drop files here, or click to choose</strong>
         <span className="muted">
-          {fileKinds(pictures)}
+          {pictures ? fileKinds(true) : kinds}
           {maxMb !== null ? ` · up to ${maxMb} MB each` : ""}
         </span>
       </label>
@@ -125,8 +151,8 @@ export function DropArea({ files, onFiles, maxMb, active = true, pictures = fals
         id={inputId}
         type="file"
         multiple
-        accept={(pictures ? [...ACCEPTED, ...PICTURES] : ACCEPTED).join(",")}
-        aria-label="Choose files"
+        accept={(pictures ? [...types, ...PICTURES] : types).join(",")}
+        aria-label={chooseLabel}
         className="visually-hidden"
         onChange={(e) => {
           add(e.target.files);
@@ -139,7 +165,7 @@ export function DropArea({ files, onFiles, maxMb, active = true, pictures = fals
       </p>
       <ul aria-label="Chosen files" aria-live="polite" aria-relevant="additions" className="chips">
         {files.map((file, i) => {
-          const problem = fileProblem(file, maxMb, pictures);
+          const problem = fileProblem(file, maxMb, types, kinds, pictures);
           return (
             <li key={`${file.name}-${i}`} className={problem ? "chip bad" : "chip"}>
               <span dir="auto">{file.name}</span>{" "}

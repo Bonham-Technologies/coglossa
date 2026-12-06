@@ -48,6 +48,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.EMPTY_CUES: "Some subtitles came back empty",
     FlagCode.SUBTITLES_AS_UTF8: "Subtitles saved as UTF-8",
     FlagCode.READ_FROM_PICTURE: "Read from a picture of the page",
+    FlagCode.TRANSLATED_ELSEWHERE: "Translated outside Coglossa",
 }
 
 

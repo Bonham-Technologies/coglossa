@@ -132,6 +132,46 @@
         "title": "BlockKind",
         "type": "string"
       },
+      "Body_check_translation_api_projects__project_id__checks_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "source_lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Lang"
+          },
+          "target_lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Lang"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_check_translation_api_projects__project_id__checks_post",
+        "type": "object"
+      },
       "Body_import_glossary_api_projects__project_id__guide_import_post": {
         "properties": {
           "base_version": {
@@ -706,6 +746,11 @@
           "to_check": {
             "title": "To Check",
             "type": "integer"
+          },
+          "translated_elsewhere": {
+            "default": false,
+            "title": "Translated Elsewhere",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1086,7 +1131,8 @@
           "empty_cues",
           "inconsistent_repeat",
           "subtitles_as_utf8",
-          "read_from_picture"
+          "read_from_picture",
+          "translated_elsewhere"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -2305,6 +2351,17 @@
           "source_path": {
             "title": "Source Path",
             "type": "string"
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translation"
           }
         },
         "required": [
@@ -2486,6 +2543,11 @@
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
+          },
+          "translated_elsewhere": {
+            "default": false,
+            "title": "Translated Elsewhere",
+            "type": "boolean"
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -3207,6 +3269,11 @@
           "target_lang": {
             "title": "Target Lang",
             "type": "string"
+          },
+          "translated_elsewhere": {
+            "default": false,
+            "title": "Translated Elsewhere",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4343,6 +4410,80 @@
           }
         },
         "summary": "Update Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/checks": {
+      "post": {
+        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.",
+        "operationId": "check_translation_api_projects__project_id__checks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_translation_api_projects__project_id__checks_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such project."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file is larger than the upload limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages."
+          }
+        },
+        "summary": "Check Translation",
         "tags": [
           "projects"
         ]

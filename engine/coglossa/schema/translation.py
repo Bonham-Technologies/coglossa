@@ -78,6 +78,8 @@ class FlagCode(StrEnum):
     SUBTITLES_AS_UTF8 = "subtitles_as_utf8"
     # the passage was read by a model from a picture of its page, so it may misread (CGL-160)
     READ_FROM_PICTURE = "read_from_picture"
+    # a document notice: the translation was made outside Coglossa, which checked it (CGL-145)
+    TRANSLATED_ELSEWHERE = "translated_elsewhere"
 
 
 class FlagStatus(StrEnum):

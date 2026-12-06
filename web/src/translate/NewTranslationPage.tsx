@@ -13,7 +13,15 @@ import { languageName, lessPractised, rememberLanguage } from "../lib/languages"
 import { pastedFile, setNameFor } from "../lib/names";
 import { rememberedTeam, rememberTeam } from "../lib/teams";
 import { enqueueUploads } from "../upload/queue";
-import { DropArea, fileProblem, MB } from "./DropArea";
+import {
+  ACCEPTED,
+  CHECK_ACCEPTED,
+  CHECK_KINDS,
+  DropArea,
+  FILE_KINDS,
+  fileProblem,
+  MB,
+} from "./DropArea";
 import { LanguagePicker } from "./LanguagePicker";
 
 /** Spec §3.3: the length setting in plain words. */
@@ -34,11 +42,20 @@ export function readsPictures(me: Me | undefined): boolean {
   return me?.reads_pictures ?? false;
 }
 
-type Mode = "files" | "paste";
-const MODES: Mode[] = ["files", "paste"];
-const MODE_LABELS: Record<Mode, string> = { files: "Files", paste: "Paste text" };
+type Mode = "files" | "paste" | "check";
+const MODES: Mode[] = ["files", "paste", "check"];
+const MODE_LABELS: Record<Mode, string> = {
+  files: "Files",
+  paste: "Paste text",
+  check: "Check a translation",
+};
 
-/** Spec §4.1: drop files or paste text, pick the languages, Translate. */
+/** CGL-145: what "Check a translation" does, in plain words. */
+export const CHECK_INTRO =
+  "Already have a translation? Coglossa checks it as it checks its own and shows what to look at. It doesn't change it.";
+
+/** Spec §4.1: drop files or paste text, pick the languages, Translate; or (CGL-145) drop a
+ * translation made elsewhere and Check it. */
 export function NewTranslationPage() {
   const tiers = useTiers();
   const me = useMe();
@@ -46,6 +63,7 @@ export function NewTranslationPage() {
   const navigate = useNavigate();
   const { selected: mode, tabProps, panelProps } = useTabs(MODES);
   const [files, setFiles] = useState<File[]>([]);
+  const [checkFiles, setCheckFiles] = useState<File[]>([]);
   const [text, setText] = useState("");
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
@@ -63,7 +81,9 @@ export function NewTranslationPage() {
   const create = useMutation({ mutationFn: (body: CreateProject) => createSet(body) });
 
   const maxMb = uploadLimit(me.data);
-  const chosen = mode === "files" ? files : text.trim() ? [pastedFile(text)] : [];
+  const checking = mode === "check";
+  const chosen =
+    mode === "files" ? files : checking ? checkFiles : text.trim() ? [pastedFile(text)] : [];
   // Pasted text is sent as a file, so the upload limit is its limit.
   const pasted = mode === "paste" ? chosen[0] : undefined;
   const tooLong = pasted !== undefined && maxMb !== null && pasted.size > maxMb * MB;
@@ -71,13 +91,18 @@ export function NewTranslationPage() {
   // (en-US to en-GB) are different codes, so they stay allowed; "Detect automatically" is empty.
   const sameLang = source !== "" && target !== "" && sameLanguage(source, target);
   const pictures = readsPictures(me.data);
-  const usable = chosen.filter((file) => fileProblem(file, maxMb, pictures) === null);
+  const usable = chosen.filter((file) =>
+    checking
+      ? fileProblem(file, maxMb, CHECK_ACCEPTED, CHECK_KINDS) === null
+      : fileProblem(file, maxMb, ACCEPTED, FILE_KINDS, pictures) === null,
+  );
   // CGL-31: the team to send comes from /api/me, so wait for it.
   const ready =
     me.isSuccess &&
     usable.length > 0 &&
     languageOk(target, true) &&
-    languageOk(source) &&
+    // a translation's original language is never detected: the file's columns name no language
+    languageOk(source, checking) &&
     !sameLang &&
     !create.isPending;
   const sourceOrNull = source || null;
@@ -95,7 +120,12 @@ export function NewTranslationPage() {
           rememberLanguage(target);
           if (teams.length > 1) rememberTeam(chosenTeam);
           void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
-          enqueueUploads(set.id, usable, options, queryClient);
+          enqueueUploads(
+            set.id,
+            usable,
+            checking ? { ...options, pipeline_profile: null, check: true } : options,
+            queryClient,
+          );
           navigate(`/t/${set.id}`);
         },
       },
@@ -119,6 +149,18 @@ export function NewTranslationPage() {
           maxMb={maxMb}
           active={mode === "files"}
           pictures={pictures}
+        />
+      </div>
+      <div {...panelProps("check")}>
+        <p className="muted">{CHECK_INTRO}</p>
+        <DropArea
+          files={checkFiles}
+          onFiles={setCheckFiles}
+          maxMb={maxMb}
+          active={checking}
+          types={CHECK_ACCEPTED}
+          kinds={CHECK_KINDS}
+          chooseLabel="Choose translations to check"
         />
       </div>
       <div {...panelProps("paste")}>
@@ -146,7 +188,7 @@ export function NewTranslationPage() {
           value={source}
           onChange={setSource}
           tiers={tiers.data}
-          allowDetect
+          allowDetect={!checking}
         />
         <span aria-hidden="true">→</span>
         <LanguagePicker label="To" value={target} onChange={setTarget} tiers={tiers.data} />
@@ -176,28 +218,30 @@ export function NewTranslationPage() {
           Coglossa has less practice with {languageName(target)}, so check carefully.
         </p>
       ) : null}
-      <details className="more-options">
-        <summary>More options</summary>
-        <div className="field">
-          <label htmlFor={lengthId}>Length</label>
-          <select
-            id={lengthId}
-            value={length}
-            onChange={(e) => setLength(e.target.value as PipelineProfile | "")}
-          >
-            {LENGTHS.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </details>
+      {checking ? null : (
+        <details className="more-options">
+          <summary>More options</summary>
+          <div className="field">
+            <label htmlFor={lengthId}>Length</label>
+            <select
+              id={lengthId}
+              value={length}
+              onChange={(e) => setLength(e.target.value as PipelineProfile | "")}
+            >
+              {LENGTHS.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </details>
+      )}
       {usable.length > 0 && usable.length < chosen.length ? (
         <p className="muted">Files marked in red will be left out.</p>
       ) : null}
       <button type="button" className="primary translate" disabled={!ready} onClick={translate}>
-        {create.isPending ? "Starting…" : "Translate"}
+        {create.isPending ? "Starting…" : checking ? "Check" : "Translate"}
       </button>
       {me.isError ? <ErrorMessage error={me.error} /> : null}
       {create.isError ? <ErrorMessage error={create.error} /> : null}

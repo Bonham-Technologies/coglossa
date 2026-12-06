@@ -19,6 +19,7 @@ export const FLAG_CODES: FlagCode[] = [
   "empty_cues",
   "subtitles_as_utf8",
   "read_from_picture",
+  "translated_elsewhere",
 ];
 
 export function score(text: string | null): number | null {

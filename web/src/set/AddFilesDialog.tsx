@@ -5,7 +5,7 @@ import type { ProjectInfo } from "../api/types";
 import { Dialog } from "../components/Dialog";
 import { languageOk } from "../components/LanguageInput";
 import { languageName } from "../lib/languages";
-import { DropArea, fileProblem } from "../translate/DropArea";
+import { ACCEPTED, DropArea, FILE_KINDS, fileProblem } from "../translate/DropArea";
 import { LanguagePicker } from "../translate/LanguagePicker";
 import { readsPictures, uploadLimit } from "../translate/NewTranslationPage";
 import { enqueueUploads } from "../upload/queue";
@@ -26,7 +26,7 @@ function AddFilesForm({ project, lang, onClose }: Omit<Props, "open">) {
   const [target, setTarget] = useState(known);
   const maxMb = uploadLimit(me.data);
   const pictures = readsPictures(me.data);
-  const usable = files.filter((f) => fileProblem(f, maxMb, pictures) === null);
+  const usable = files.filter((f) => fileProblem(f, maxMb, ACCEPTED, FILE_KINDS, pictures) === null);
   const ready = usable.length > 0 && languageOk(target, true);
   return (
     <div>
