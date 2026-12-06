@@ -24,6 +24,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from coglossa.export.rows import FLAG_TITLES
 from coglossa.schema import FlagStatus, RevisionSource
 from coglossa.schema.review_summary import (
     DismissReason,
@@ -403,6 +404,21 @@ def csv_cell(text: str) -> str:
     return f"'{text}" if text.startswith(_FORMULA_START) else text
 
 
+# what the web app calls each status (web/src/lib/flags.ts, spec §3.3)
+CSV_STATUS_WORDS: dict[FlagStatus, str] = {
+    FlagStatus.OPEN: "to check",
+    FlagStatus.ACCEPTED: "checked",
+    FlagStatus.DISMISSED: "not a problem",
+    FlagStatus.RESOLVED: "fixed by the recheck",
+}
+
+
+def csv_flag(code: str) -> str:
+    """A flag's plain title, as the web app and the HTML download show it (CGL-152); a code
+    no longer raised keeps its code. The JSON summary keeps the codes."""
+    return FLAG_TITLES.get(code, code)
+
+
 def _yes(value: bool) -> str:
     return "yes" if value else "no"
 
@@ -414,8 +430,10 @@ def _csv(rows: list[tuple[_Counted, _Passage]]) -> bytes:
     writer = csv.writer(out)
     writer.writerow(CSV_HEADER)
     for counted, p in rows:
-        flags = "; ".join(f"{f.code} ({f.status})" for f in p.flags)
-        reasons = "; ".join(f"{f.code}: {f.reason}" for f in p.flags if f.reason)
+        flags = "; ".join(
+            f"{csv_flag(f.code)} ({CSV_STATUS_WORDS.get(f.status, f.status)})" for f in p.flags
+        )
+        reasons = "; ".join(f"{csv_flag(f.code)}: {f.reason}" for f in p.flags if f.reason)
         cells = [
             counted.filename,
             counted.target_lang,

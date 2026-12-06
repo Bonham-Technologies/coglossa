@@ -260,7 +260,7 @@ In `.env`: `COGLOSSA_HTTP_PORT` (default 8080) and `COGLOSSA_HTTP_BIND` (default
 
 ### Your own prompt templates
 
-`prompts_dir` in `config/coglossa.yaml` names a folder of your own prompt templates (`<prompt>/v<N>.j2`). For each prompt, a folder there with a template in it replaces every built-in version of that prompt, whatever their numbers. Since CGL-108, the built-in `contextual`, `literal` and `reconcile` prompts (version 2 and later) tell the models to keep the numbered markers (`<1>…</1>`) that stand for bold, italic, underlined, superscript and subscript words and links in Word, HTML and EPUB files (and, since CGL-110, PowerPoint and Excel files; since CGL-131, SRT and WebVTT subtitle files). If you override any of these three prompts, your templates get the same markers in the text without those instructions: expect many passages flagged "Formatting couldn't be kept" and plain text for them in the Word, PowerPoint, Excel and subtitle downloads. Add the built-in instruction line about markers (in the newest `engine/coglossa/prompts/templates/<prompt>/v<N>.j2`) to your templates. Since CGL-109 the built-in prompts that read the guide (version 3 of these three, version 2 of `judge` and `sweep`) also explain a guide entry's accepted forms; an override without that line still works, but its models may rewrite a correct inflected form.
+`prompts_dir` in `config/coglossa.yaml` names a folder of your own prompt templates (`<prompt>/v<N>.j2`). For each prompt, a folder there with a template in it replaces every built-in version of that prompt, whatever their numbers. Since CGL-108, the built-in `contextual`, `literal` and `reconcile` prompts (version 2 and later) tell the models to keep the numbered markers (`<1>…</1>`) that stand for bold, italic, underlined, superscript and subscript words and links in Word, HTML and EPUB files (and, since CGL-110, PowerPoint and Excel files; since CGL-131, SRT and WebVTT subtitle files; since CGL-146, OpenDocument files). If you override any of these three prompts, your templates get the same markers in the text without those instructions: expect many passages flagged "Formatting couldn't be kept" and plain text for them in the Word, PowerPoint, Excel, OpenDocument and subtitle downloads. Add the built-in instruction line about markers (in the newest `engine/coglossa/prompts/templates/<prompt>/v<N>.j2`) to your templates. Since CGL-109 the built-in prompts that read the guide (version 3 of these three, version 2 of `judge` and `sweep`) also explain a guide entry's accepted forms; an override without that line still works, but its models may rewrite a correct inflected form.
 
 ### Applying changes
 
@@ -518,11 +518,47 @@ That last figure says how often a flag points at something reviewers actually fi
 
 It is read from what reviewing already records; nothing is stored for it, and it changes no
 setting or threshold. **Download every passage as a spreadsheet (CSV)** gives one row per passage
-(its flags, whether it was checked and changed, the size of the change, and who reviewed it, by
+(its flags, by the plain names the review shows, such as "The meaning may have shifted (checked)", whether it was checked and changed, the size of the change, and who reviewed it, by
 the name the sign-in proxy passes), for the language or for one file. The CSV is UTF-8 with a
 byte order mark, so Excel opens accents correctly, and a cell that would start a formula begins
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
+
+### OpenDocument files (LibreOffice)
+
+Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,
+`.odp`, CGL-146) with the libraries it already ships, so nothing is added to the bundle, and
+nothing has to be installed on the host: LibreOffice is not needed to translate them. The
+Download menu offers each one back in its own format (`GET /api/runs/{id}/exports/odt`, `ods`
+or `odp`), a copy of the uploaded file with only the translated text changed. They are guarded
+like Word, PowerPoint and Excel files: a password-protected file is refused with a message
+saying how to remove the password, and so is a file that unpacks to more than 256 MB or holds
+more than 20,000 parts, or whose text would expand to a paragraph of more than a million
+characters or to more than a million spaces stored as a count (a run of spaces is kept to 100).
+What is not translated (charts, comments, page headers and footers,
+tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
+and listed in the README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
+read: save them as `.odt`, `.ods` or `.odp` first.
+
+### Checking a translation made elsewhere
+
+**New translation ▸ Check a translation** takes translations people already have, from
+contractors, older machine translation or other teams: a TMX file, or a CSV or Excel file with
+the original in the first column and the translation in the second. A heading row may name
+the columns ("source" and "target", "original" and "translation", or the two languages) in any
+order and among other columns, such as ids; a heading row that doesn't name both is refused
+rather than guessed. Choose the language of the original and of the
+translation. Coglossa asks no translator or reviewer model: each pair gets the judge, the
+back-translation, the scorer and the exact checks (numbers, links, untranslated text, locked
+terms) a translated passage gets, and the translation is never changed. It uses the set's
+translation guide in that language when there is one, and builds one otherwise. The review,
+the downloads and the review summary work as for any translation, and say it was made outside
+Coglossa. A file with no usable pairs, in other languages, or over the upload limit
+(`api.max_upload_mb`) is refused with a message saying why. In a TMX file, characters written
+as HTML names (`&nbsp;`, `&eacute;`) are read as those characters; any other named entity is
+refused with its name, so no text is ever dropped: replace it with the character itself.
+A TMX translation unit over 2 MB, or with more than 10,000 elements, is refused, naming
+the unit: a real unit holds a few KB, so such a file is damaged or not a translation memory.
 
 ### Translators working in a CAT tool (XLIFF)
 

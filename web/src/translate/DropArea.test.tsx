@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { DropArea, FILE_KINDS, fileProblem, sizeText } from "./DropArea";
+import {
+  CHECK_ACCEPTED,
+  CHECK_KINDS,
+  DropArea,
+  FILE_KINDS,
+  fileProblem,
+  sizeText,
+} from "./DropArea";
 
 function Harness({ maxMb = 4, active = true }: { maxMb?: number | null; active?: boolean }) {
   const [files, setFiles] = useState<File[]>([]);
@@ -54,18 +61,27 @@ it("takes PowerPoint and Excel files and names them (CGL-110)", () => {
   expect(fileProblem(new File(["x"], "Slides.PPTX"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "Budget.xlsx"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "old.xls"), null)).toBe(
-    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)).",
+    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)).",
   );
   render(<DropArea files={[]} onFiles={() => {}} maxMb={null} />);
   expect(screen.getByLabelText("Choose files")).toHaveAttribute(
     "accept",
-    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.srt,.vtt",
+    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.odt,.ods,.odp,.srt,.vtt",
   );
   expect(
     screen.getByText(
-      "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)",
+      "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)",
     ),
   ).toBeInTheDocument();
+});
+
+it("takes OpenDocument files (CGL-146)", () => {
+  for (const name of ["Rapport.ODT", "ventes.ods", "slides.odp"]) {
+    expect(fileProblem(new File(["x"], name), null)).toBeNull();
+  }
+  expect(fileProblem(new File(["x"], "dessin.odg"), null)).toBe(
+    `dessin.odg isn't a file type Coglossa reads (${FILE_KINDS}).`,
+  );
 });
 
 it("takes subtitle files (CGL-131)", () => {
@@ -138,4 +154,30 @@ it("announces only what is added to the chips", () => {
     "aria-relevant",
     "additions",
   );
+});
+
+it("takes only files of translations to check when asked to (CGL-145)", () => {
+  const problem = (name: string) =>
+    fileProblem(new File(["x"], name), null, CHECK_ACCEPTED, CHECK_KINDS);
+  expect(problem("memory.TMX")).toBeNull();
+  expect(problem("pairs.csv")).toBeNull();
+  expect(problem("pairs.xlsx")).toBeNull();
+  expect(problem("letter.docx")).toBe(
+    "letter.docx isn't a file type Coglossa reads (TMX, or CSV or Excel with the original and its translation side by side).",
+  );
+  render(
+    <DropArea
+      files={[new File(["x"], "notes.txt")]}
+      onFiles={() => {}}
+      maxMb={null}
+      types={CHECK_ACCEPTED}
+      kinds={CHECK_KINDS}
+      chooseLabel="Choose translations to check"
+    />,
+  );
+  expect(screen.getByLabelText("Choose translations to check")).toHaveAttribute(
+    "accept",
+    ".tmx,.csv,.xlsx",
+  );
+  expect(screen.getByText(/notes\.txt isn't a file type Coglossa reads \(TMX/)).toBeInTheDocument();
 });

@@ -132,6 +132,46 @@
         "title": "BlockKind",
         "type": "string"
       },
+      "Body_check_translation_api_projects__project_id__checks_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "source_lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Lang"
+          },
+          "target_lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Lang"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_check_translation_api_projects__project_id__checks_post",
+        "type": "object"
+      },
       "Body_import_glossary_api_projects__project_id__guide_import_post": {
         "properties": {
           "base_version": {
@@ -706,6 +746,11 @@
           "to_check": {
             "title": "To Check",
             "type": "integer"
+          },
+          "translated_elsewhere": {
+            "default": false,
+            "title": "Translated Elsewhere",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1025,7 +1070,10 @@
           "xlsx",
           "srt",
           "vtt",
-          "xliff"
+          "xliff",
+          "odt",
+          "ods",
+          "odp"
         ],
         "title": "ExportKind",
         "type": "string"
@@ -1085,7 +1133,8 @@
           "literal_mismatch",
           "empty_cues",
           "inconsistent_repeat",
-          "subtitles_as_utf8"
+          "subtitles_as_utf8",
+          "translated_elsewhere"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -2294,6 +2343,17 @@
           "source_path": {
             "title": "Source Path",
             "type": "string"
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translation"
           }
         },
         "required": [
@@ -2475,6 +2535,11 @@
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
+          },
+          "translated_elsewhere": {
+            "default": false,
+            "title": "Translated Elsewhere",
+            "type": "boolean"
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -3196,6 +3261,11 @@
           "target_lang": {
             "title": "Target Lang",
             "type": "string"
+          },
+          "translated_elsewhere": {
+            "default": false,
+            "title": "Translated Elsewhere",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4337,6 +4407,80 @@
         ]
       }
     },
+    "/api/projects/{project_id}/checks": {
+      "post": {
+        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.",
+        "operationId": "check_translation_api_projects__project_id__checks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_translation_api_projects__project_id__checks_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such project."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file is larger than the upload limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages."
+          }
+        },
+        "summary": "Check Translation",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/projects/{project_id}/documents": {
       "get": {
         "operationId": "list_documents_api_projects__project_id__documents_get",
@@ -5236,7 +5380,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text\ntranslated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times\nunchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags\nas notes, to upload again with `POST /runs/{run_id}/imports/xliff`.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a\nCAT tool, one unit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`.",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {
@@ -5282,6 +5426,9 @@
           "200": {
             "content": {
               "application/json": {},
+              "application/vnd.oasis.opendocument.presentation": {},
+              "application/vnd.oasis.opendocument.spreadsheet": {},
+              "application/vnd.oasis.opendocument.text": {},
               "application/vnd.openxmlformats-officedocument.presentationml.presentation": {},
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
@@ -5301,7 +5448,7 @@
                 }
               }
             },
-            "description": "pptx, xlsx, srt or vtt of a run of another format, or a file that can't be written back."
+            "description": "pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, or a file that can't be written back."
           }
         },
         "summary": "Export",

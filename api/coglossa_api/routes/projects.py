@@ -1,4 +1,5 @@
-"""Projects, their documents, and uploads that start a run (spec §8.1, §8.2)."""
+"""Projects, their documents, uploads that start a run (spec §8.1, §8.2) and checks of a
+translation made elsewhere (CGL-145)."""
 
 import uuid
 from typing import Annotated
@@ -163,6 +164,56 @@ async def upload(
         opts,
         project=project_id,
         all_languages=all_languages,
+    )
+    return (await catalog.run_detail(ctx.db, run_id)).run
+
+
+@router.post(
+    "/projects/{project_id}/checks",
+    status_code=202,
+    responses={
+        404: {"model": ErrorBody, "description": "No such project."},
+        413: {"model": ErrorBody, "description": "The file is larger than the upload limit."},
+        422: {
+            "model": ErrorBody,
+            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in "
+            "the two languages.",
+        },
+    },
+)
+async def check_translation(
+    project_id: uuid.UUID,
+    file: UploadFile,
+    ctx: Ctx,
+    target_lang: LanguageField = None,
+    source_lang: LanguageField = None,
+) -> RunSummary:
+    """CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX
+    translation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column
+    and its translation in the second (a header row naming the two columns, by word or language,
+    picks them, in any order). The run asks no translator or reviewer: each pair gets the judge,
+    back-translation, scorer and exact checks a translated passage gets, and the run is marked
+    `translated_elsewhere`. Languages left out take the project's defaults; the original's
+    language is required."""
+    project = await catalog.get_project(ctx.db, project_id)
+    target = target_lang or project.target_lang
+    source = source_lang or project.source_lang
+    if target is None:
+        raise service.InvalidRequestError("choose the language the file was translated into")
+    if source is None:
+        raise service.InvalidRequestError("choose the language of the original")
+    data = await read_upload(file, ctx.cfg.api.max_upload_mb)
+    run_id = await service.submit_pairs(
+        ctx.db,
+        ctx.storage,
+        ctx.queue,
+        ctx.cfg,
+        ctx.prompts,
+        file.filename or "",
+        data,
+        project=project_id,
+        source_lang=source,
+        target_lang=target,
     )
     return (await catalog.run_detail(ctx.db, run_id)).run
 

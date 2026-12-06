@@ -113,6 +113,32 @@ export interface paths {
         patch: operations["update_project_api_projects__project_id__patch"];
         trace?: never;
     };
+    "/api/projects/{project_id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Translation
+         * @description CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX
+         *     translation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column
+         *     and its translation in the second (a header row naming the two columns, by word or language,
+         *     picks them, in any order). The run asks no translator or reviewer: each pair gets the judge,
+         *     back-translation, scorer and exact checks a translated passage gets, and the run is marked
+         *     `translated_elsewhere`. Languages left out take the project's defaults; the original's
+         *     language is required.
+         */
+        post: operations["check_translation_api_projects__project_id__checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/documents": {
         parameters: {
             query?: never;
@@ -393,10 +419,11 @@ export interface paths {
          * Export
          * @description `comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies
          *     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
-         *     xlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text
-         *     translated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times
-         *     unchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags
-         *     as notes, to upload again with `POST /runs/{run_id}/imports/xliff`.
+         *     xlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or
+         *     OpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of
+         *     a subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a
+         *     CAT tool, one unit per passage with its open flags as notes, to upload again with
+         *     `POST /runs/{run_id}/imports/xliff`.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -887,6 +914,15 @@ export interface components {
          * @enum {string}
          */
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
+        /** Body_check_translation_api_projects__project_id__checks_post */
+        Body_check_translation_api_projects__project_id__checks_post: {
+            /** File */
+            file: string;
+            /** Source Lang */
+            source_lang?: string | null;
+            /** Target Lang */
+            target_lang?: string | null;
+        };
         /** Body_import_glossary_api_projects__project_id__guide_import_post */
         Body_import_glossary_api_projects__project_id__guide_import_post: {
             /** Base Version */
@@ -1099,6 +1135,11 @@ export interface components {
             target_lang: string;
             /** To Check */
             to_check: number;
+            /**
+             * Translated Elsewhere
+             * @default false
+             */
+            translated_elsewhere: boolean;
         };
         /** DocumentSummary */
         DocumentSummary: {
@@ -1243,7 +1284,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -1262,7 +1303,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "translated_elsewhere";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1800,6 +1841,8 @@ export interface components {
             region?: components["schemas"]["Region"] | null;
             /** Source Path */
             source_path: string;
+            /** Translation */
+            translation?: string | null;
         };
         /**
          * RefusedPassage
@@ -1877,6 +1920,11 @@ export interface components {
             /** Spans */
             spans: components["schemas"]["Span"][];
             status: components["schemas"]["RunStatus"];
+            /**
+             * Translated Elsewhere
+             * @default false
+             */
+            translated_elsewhere: boolean;
             usage: components["schemas"]["Usage"];
         };
         /** ReviewFlag */
@@ -2153,6 +2201,11 @@ export interface components {
             state: components["schemas"]["RunState"];
             /** Target Lang */
             target_lang: string;
+            /**
+             * Translated Elsewhere
+             * @default false
+             */
+            translated_elsewhere: boolean;
         };
         /** SaveGuide */
         SaveGuide: {
@@ -2699,6 +2752,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_translation_api_projects__project_id__checks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_check_translation_api_projects__project_id__checks_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description No such project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file is larger than the upload limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -3257,6 +3363,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/vnd.oasis.opendocument.presentation": unknown;
+                    "application/vnd.oasis.opendocument.spreadsheet": unknown;
+                    "application/vnd.oasis.opendocument.text": unknown;
                     "application/vnd.openxmlformats-officedocument.presentationml.presentation": unknown;
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
@@ -3267,7 +3376,7 @@ export interface operations {
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, srt or vtt of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;

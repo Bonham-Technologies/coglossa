@@ -47,6 +47,20 @@ export function uploadDocument(projectId: string, upload: Upload): Promise<RunSu
   );
 }
 
+/** CGL-145: a translation made elsewhere, as a file of pairs (TMX, or a CSV or Excel sheet with
+ * the original in one column and its translation in the next), checked but not translated. */
+export type Check = { file: File; source_lang: string; target_lang: string };
+
+export function checkTranslation(projectId: string, check: Check): Promise<RunSummary> {
+  return unwrap(
+    client.POST("/api/projects/{project_id}/checks", {
+      params: { path: { project_id: projectId } },
+      body: { ...check, file: check.file as unknown as string },
+      bodySerializer: formData,
+    }),
+  );
+}
+
 export function useDeleteProject(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({

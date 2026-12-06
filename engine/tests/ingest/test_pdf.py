@@ -84,7 +84,7 @@ def test_password_protected_pdfs_say_so(tmp_path, monkeypatch):
 
 def test_registry_reads_pdf_and_lists_every_format(tmp_path):
     assert ingest_file(_write(tmp_path, [["Bonjour."]])).format == "pdf"
-    bad = tmp_path / "a.odt"
+    bad = tmp_path / "a.rtf"
     bad.write_text("x", encoding="utf-8")
     with pytest.raises(IngestError) as e:
         check_supported(bad)

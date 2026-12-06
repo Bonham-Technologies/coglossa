@@ -298,11 +298,16 @@ async def test_the_csv_has_a_row_per_passage_with_reviewers(db):
     assert (p1["file"], p1["language"]) == ("story.txt", "en")
     assert (p1["checked"], p1["edited"], p1["edit_distance"]) == ("yes", "yes", "3")
     assert p1["reviewers"] == "Ana Lima"
-    assert p2["flags"] == "low_meaning (accepted); agent_disagreement (accepted)"
+    # plain words, as the web app shows them; the JSON keeps the codes (CGL-152)
+    assert p2["flags"] == (
+        "The meaning may have shifted (checked); The translators disagreed (checked)"
+    )
     assert p2["reviewers"] == "Tevita; Ana Lima"
     assert (p3["checked"], p3["edited"], p3["edit_distance"]) == ("no", "no", "")
-    assert p3["flags"] == "terminology_violation (dismissed)"
-    assert p3["dismiss_reasons"] == "terminology_violation: =HYPERLINK(x) the client prefers End"
+    assert p3["flags"] == "Doesn't follow your translation guide (not a problem)"
+    assert p3["dismiss_reasons"] == (
+        "Doesn't follow your translation guide: =HYPERLINK(x) the client prefers End"
+    )
     assert p3["reviewers"] == "Tevita"
 
 
@@ -347,3 +352,10 @@ async def test_a_set_csv_lists_every_counted_passage(db):
     ]
     _, german = await review_summary.set_csv(db, first.project_id, target_lang="DE")
     assert [r["language"] for r in _rows(german)] == ["de", "de", "de"]
+
+
+def test_every_flag_and_status_has_plain_words_for_the_csv():
+    """CGL-152: the CSV names flags as the web app does, never by their codes."""
+    assert set(review_summary.CSV_STATUS_WORDS) == set(FlagStatus)
+    assert review_summary.csv_flag("number_mismatch") == "A number doesn't match the original"
+    assert review_summary.csv_flag("retired_code") == "retired_code"  # an older run's flag

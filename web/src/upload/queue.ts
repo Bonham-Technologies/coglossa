@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useMemo, useSyncExternalStore } from "react";
 import { ApiError } from "../api/client";
-import { projectKeys, uploadDocument } from "../api/projects";
+import { checkTranslation, projectKeys, uploadDocument } from "../api/projects";
 import type { PipelineProfile } from "../api/types";
 import { messageOf } from "../components/ErrorMessage";
 
@@ -9,6 +9,8 @@ export type UploadOptions = {
   target_lang: string;
   source_lang: string | null;
   pipeline_profile: PipelineProfile | null;
+  /** CGL-145: the file is a translation made elsewhere, to check rather than translate. */
+  check?: boolean;
 };
 
 export type UploadItem = {
@@ -81,15 +83,22 @@ async function drain(): Promise<void> {
       const entry = next;
       update(entry, { status: "uploading" });
       try {
-        const run = await uploadDocument(entry.projectId, {
-          file: entry.file,
-          ...entry.options,
-          // CGL-24: every language of the set, as it is when the file arrives; for a set in one
-          // language this is just that one
-          all_languages: true,
-          checkpoint: false,
-          use_project_guide: false,
-        });
+        const { check, ...options } = entry.options;
+        const run = check
+          ? await checkTranslation(entry.projectId, {
+              file: entry.file,
+              source_lang: options.source_lang ?? "",
+              target_lang: options.target_lang,
+            })
+          : await uploadDocument(entry.projectId, {
+              file: entry.file,
+              ...options,
+              // CGL-24: every language of the set, as it is when the file arrives; for a set in
+              // one language this is just that one
+              all_languages: true,
+              checkpoint: false,
+              use_project_guide: false,
+            });
         update(entry, { status: "done", runId: run.id });
         void entry.queryClient.invalidateQueries({
           queryKey: projectKeys.documents(entry.projectId),

@@ -278,6 +278,19 @@ def unread_notices(notices: Sequence[str]) -> list[Flag]:
     return [Flag(code=FlagCode.UNREAD_CONTENT, explanation=n) for n in dict.fromkeys(notices)]
 
 
+ELSEWHERE_EXPLANATION = (
+    "This translation was made outside Coglossa. Coglossa checked each pair and changed "
+    "nothing; there are no other translators' versions to compare."
+)
+
+
+def elsewhere_notices(elsewhere: bool) -> list[Flag]:
+    """The notice that says a run checked a translation made elsewhere (CGL-145)."""
+    if not elsewhere:
+        return []
+    return [Flag(code=FlagCode.TRANSLATED_ELSEWHERE, explanation=ELSEWHERE_EXPLANATION)]
+
+
 def document_notices(
     tier: Reliability,
     source_lang: str,
@@ -285,8 +298,10 @@ def document_notices(
     *,
     scored: bool = True,
     unread: Sequence[str] = (),
+    elsewhere: bool = False,
 ) -> list[Flag]:
-    notices = unread_notices(unread)
+    """`elsewhere`: the run checked a translation made outside Coglossa (CGL-145)."""
+    notices = [*elsewhere_notices(elsewhere), *unread_notices(unread)]
     if not scored:
         return [*notices, Flag(code=FlagCode.UNSCORED, explanation=UNSCORED_EXPLANATION)]
     if tier is not Reliability.C:

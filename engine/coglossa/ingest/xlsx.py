@@ -29,6 +29,7 @@ from coglossa.ingest.base import (
     error_reason,
     file_sha256,
     unread_notices,
+    xml_parser,
 )
 from coglossa.schema import Block, BlockKind, InlineMark, MarkKind, Provenance, SourceDocument
 from coglossa.segment.markup import MarkKey, marks_from_keys, strip_marked
@@ -44,12 +45,6 @@ _SHAPE_WITH_TEXT = etree.XPath(
         "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     },
 )
-
-
-def xml_parser() -> etree.XMLParser:
-    """For XML from a file someone uploaded: no entities, no network. One per use: a parser
-    must not be shared between threads."""
-    return etree.XMLParser(resolve_entities=False, no_network=True)
 
 
 def cell_locator(sheet: str, coordinate: str) -> str:
