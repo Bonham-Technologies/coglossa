@@ -16,9 +16,18 @@ export const ACCEPTED = [
   ".vtt",
 ];
 
+/** CGL-160: pictures of text, taken only when the server has a model that reads them. */
+export const PICTURES = [".png", ".jpg", ".jpeg", ".tif", ".tiff"];
+
 /** The kinds of file Coglossa reads, in words. */
 export const FILE_KINDS =
   "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
+
+/** The same, with pictures of text when the server reads them. */
+export function fileKinds(pictures: boolean): string {
+  if (!pictures) return FILE_KINDS;
+  return "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or pictures of text (PNG, JPEG, TIFF)";
+}
 
 export const MB = 1024 * 1024;
 
@@ -27,15 +36,22 @@ export function sizeText(bytes: number): string {
   return `${(bytes / MB).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 
-function accepted(name: string): boolean {
+function extension(name: string): string {
   const dot = name.lastIndexOf(".");
-  return dot >= 0 && ACCEPTED.includes(name.slice(dot).toLowerCase());
+  return dot >= 0 ? name.slice(dot).toLowerCase() : "";
 }
 
-/** Spec §4.1: what is wrong with a file, before it is uploaded; null when nothing is. */
-export function fileProblem(file: File, maxMb: number | null): string | null {
-  if (!accepted(file.name)) {
-    return `${file.name} isn't a file type Coglossa reads (${FILE_KINDS}).`;
+/**
+ * Spec §4.1: what is wrong with a file, before it is uploaded; null when nothing is.
+ * `pictures`: the server reads pictures of text (CGL-160).
+ */
+export function fileProblem(file: File, maxMb: number | null, pictures = false): string | null {
+  const ext = extension(file.name);
+  if (PICTURES.includes(ext) && !pictures) {
+    return `${file.name} is a picture, and reading text in pictures isn't set up here.`;
+  }
+  if (!ACCEPTED.includes(ext) && !PICTURES.includes(ext)) {
+    return `${file.name} isn't a file type Coglossa reads (${fileKinds(pictures)}).`;
   }
   if (file.size === 0) return `${file.name} is empty.`;
   if (maxMb !== null && file.size > maxMb * MB) {
@@ -53,9 +69,11 @@ type Props = {
   maxMb: number | null;
   /** False while another tab is showing: the notice is stale by the time it comes back. */
   active?: boolean;
+  /** CGL-160: the server reads pictures of text. */
+  pictures?: boolean;
 };
 
-export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
+export function DropArea({ files, onFiles, maxMb, active = true, pictures = false }: Props) {
   const [over, setOver] = useState(false);
   const inputId = useId();
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -99,7 +117,7 @@ export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
       >
         <strong>Drop files here, or click to choose</strong>
         <span className="muted">
-          {FILE_KINDS}
+          {fileKinds(pictures)}
           {maxMb !== null ? ` · up to ${maxMb} MB each` : ""}
         </span>
       </label>
@@ -107,7 +125,7 @@ export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
         id={inputId}
         type="file"
         multiple
-        accept={ACCEPTED.join(",")}
+        accept={(pictures ? [...ACCEPTED, ...PICTURES] : ACCEPTED).join(",")}
         aria-label="Choose files"
         className="visually-hidden"
         onChange={(e) => {
@@ -121,7 +139,7 @@ export function DropArea({ files, onFiles, maxMb, active = true }: Props) {
       </p>
       <ul aria-label="Chosen files" aria-live="polite" aria-relevant="additions" className="chips">
         {files.map((file, i) => {
-          const problem = fileProblem(file, maxMb);
+          const problem = fileProblem(file, maxMb, pictures);
           return (
             <li key={`${file.name}-${i}`} className={problem ? "chip bad" : "chip"}>
               <span dir="auto">{file.name}</span>{" "}

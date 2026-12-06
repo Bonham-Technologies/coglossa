@@ -82,7 +82,7 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
      ```
 
      Also set `context_window` and `structured_output` (`json_schema`, `json_object` or `none`, whichever the server supports).
-   - **`roles`**: which model does each job: `literal_translator`, `contextual_translator`, `reviewer`, `profiler_guide`, and optionally `judge` and `roundtrip`.
+   - **`roles`**: which model does each job: `literal_translator`, `contextual_translator`, `reviewer`, `profiler_guide`, and optionally `judge`, `roundtrip` and `ocr` (reading scanned pages and pictures, below).
 
    Give the `judge` and the `roundtrip` a model from a different family than the translators and the reviewer. The judge scores errors and must differ from the reviewer's model; the roundtrip back-translates and must differ from every translator's. A model that checks its own work shares its blind spots, so the scores would be flattering rather than useful. Without a judge there is no style score, and passages keep a lower reliability tier.
 
@@ -214,6 +214,27 @@ Coglossa sends one sentence per request. With `segments_per_call`, it sends up t
 `output: plain` is for translators only: the `reviewer`, `profiler_guide`, `judge` and `roundtrip` must answer in JSON, so `doctor` and the services refuse `output: plain`, `prompt` and `segments_per_call` on them. `doctor` asks each plain translator to translate one English sentence into French and says what is wrong if the answer is not a translation alone: an explanation or notes added, JSON instead of plain text, an empty answer, or the sentence given back unchanged. It does not check the JSON output of a model that only plain translators use.
 
 Coglossa ships no translation model. Before you install one, read its licence yourself: some limit who may use the model, where, or for what. Measure it on your languages with `coglossa bench` before you rely on it (section 12, "Benchmark your models").
+
+### Reading scanned pages and pictures
+
+A scanned PDF has pages with no text in them, only a picture of the text. Without an `ocr` role Coglossa refuses such a PDF as needing OCR (`needs_ocr`, with the page numbers), and refuses PNG, JPEG and TIFF uploads in plain words; the web app does not offer pictures at all. To read them, serve a vision model (one that reads images, such as Qwen2.5-VL or olmOCR) on one of your OpenAI-compatible servers, add it under `models`, and name it in the `ocr` role:
+
+```yaml
+models:
+  vision-model: { backend: gpu-a, name: Qwen/Qwen2.5-VL-7B-Instruct, context_window: 32768 }
+roles:
+  # ...
+  ocr: { model: vision-model }   # optional: max_output_tokens, as for any role
+```
+
+Then a picture upload (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`; each page of a TIFF) and every PDF page with no text layer are drawn as a picture on the server and sent to that model, one page per request, with the prompt `ocr` (override it like any prompt, below). Nothing leaves your network: the pictures are drawn by the engine itself (Pillow and pdfminer, both in the app image), and the only request goes to the backend you configured. PDF pages that have text are read as before.
+
+- Every passage read from a picture carries the note "Read from a picture of the page; check it against the original." Reviewers see it as a flag they can accept once they have checked it.
+- A page the model can't read (it answers that it sees no text, its answer fails, or the page's picture can't be decoded) is never skipped silently: the translation lists it, by page number, among the parts of the file that couldn't be read. A file with no page that could be read is refused. If the model doesn't answer at all (after the usual retries), the run fails and says so; retry it once the server is back.
+- Limits, so a picture can't exhaust the server's memory: a picture of more than 40 million pixels (an A4 page scanned at 600 dpi is 35 million) is not decoded, a compressed picture is refused when it unpacks to more than its size allows, and one file can have at most 500 pages to read from pictures. The upload limit (`api.max_upload_mb`) applies as to any file. Pages are sent at most 1600 pixels on their longest side.
+- Some scanners store pages as JBIG2, a format the engine can't decode; such pages are listed as unreadable. Print the PDF to a new PDF, or save its pages as PNG or TIFF, to work around it.
+
+`coglossa doctor` sends the `ocr` model a small test picture with two words on it and checks that it reads them. When the server refuses pictures, or the model answers without reading them, the check fails and says that the model probably can't read pictures. The ocr model's JSON output is not checked unless another role uses the same model.
 
 ### API keys
 

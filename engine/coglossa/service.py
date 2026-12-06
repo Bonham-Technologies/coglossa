@@ -194,7 +194,7 @@ async def submit_bytes(
         raise InvalidRequestError("the upload has no file name")
     if len(name) > _MAX_FILENAME:
         raise InvalidRequestError(f"the file name is longer than {_MAX_FILENAME} characters")
-    check_extension(name)
+    check_extension(name, pictures=cfg.roles.ocr is not None)  # CGL-160
     if not data:
         raise IngestError(f"{name} is empty")
     document_id = uuid.uuid4()
@@ -255,7 +255,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path)
+    check_supported(path, pictures=cfg.roles.ocr is not None)  # CGL-160
     try:
         data = path.read_bytes()
     except OSError as e:

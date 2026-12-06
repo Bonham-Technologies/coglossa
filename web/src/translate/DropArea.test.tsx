@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { DropArea, FILE_KINDS, fileProblem, sizeText } from "./DropArea";
+import { DropArea, FILE_KINDS, fileKinds, fileProblem, sizeText } from "./DropArea";
 
 function Harness({ maxMb = 4, active = true }: { maxMb?: number | null; active?: boolean }) {
   const [files, setFiles] = useState<File[]>([]);
@@ -137,5 +137,32 @@ it("announces only what is added to the chips", () => {
   expect(screen.getByRole("list", { name: "Chosen files" })).toHaveAttribute(
     "aria-relevant",
     "additions",
+  );
+});
+
+it("takes pictures of text only when the server reads them (CGL-160)", () => {
+  const photo = new File(["x"], "Letter.JPG");
+  expect(fileProblem(photo, null)).toBe(
+    "Letter.JPG is a picture, and reading text in pictures isn't set up here.",
+  );
+  expect(fileProblem(photo, null, true)).toBeNull();
+  expect(fileProblem(new File(["x"], "scan.tiff"), null, true)).toBeNull();
+  expect(fileProblem(new File(["x"], "anim.gif"), null, true)).toBe(
+    `anim.gif isn't a file type Coglossa reads (${fileKinds(true)}).`,
+  );
+  expect(fileKinds(false)).toBe(FILE_KINDS);
+  expect(fileKinds(true)).toMatch(/or pictures of text \(PNG, JPEG, TIFF\)$/);
+  render(<DropArea files={[photo]} onFiles={() => {}} maxMb={null} pictures />);
+  expect(screen.getByLabelText("Choose files").getAttribute("accept")).toMatch(
+    /\.vtt,\.png,\.jpg,\.jpeg,\.tif,\.tiff$/,
+  );
+  expect(screen.getByText(fileKinds(true))).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Chosen files" })).not.toHaveTextContent("picture");
+});
+
+it("marks a picture it can't take in plain words", () => {
+  render(<DropArea files={[new File(["x"], "page.png")]} onFiles={() => {}} maxMb={null} />);
+  expect(screen.getByRole("list", { name: "Chosen files" })).toHaveTextContent(
+    "page.png is a picture, and reading text in pictures isn't set up here.",
   );
 });

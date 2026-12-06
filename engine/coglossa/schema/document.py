@@ -86,6 +86,9 @@ class Provenance(BaseModel):
     # CGL-138: the codec of an SRT file that is not UTF-8 ("utf-16-le", "utf-16-be" or "cp1252",
     # Windows-1252); None for UTF-8 and every other format
     encoding: str | None = None
+    # CGL-160: the block was read by a model from a picture of its page (the ocr role); left out
+    # of dumps when false, so other blocks are stored as before
+    from_picture: bool = Field(False, exclude_if=lambda v: not v)
 
 
 class Block(BaseModel):

@@ -33,6 +33,7 @@ from coglossa.schema import (
 from coglossa.scoring.client import Scorer
 from coglossa.segment.markup import Unmarked, formatting_flag, strip_markers, unmark
 from coglossa.stages.context import StageContext
+from coglossa.stages.ocr import picture_flag
 from coglossa.stages.reconcile import ReconcileResult, reconcile_chunk
 from coglossa.stages.score import (
     ChunkScores,
@@ -199,6 +200,8 @@ def build_outcome(
         competing = competing_candidates(candidates, rs.start, rs.end, positions)
         found = formats[j] if formats is not None else None
         lost = [formatting_flag()] if found is not None and found.lost else []
+        covered = ci.segments[positions[rs.start] : positions[rs.end] + 1]
+        pictured = [picture_flag()] if any(s.id in ci.pictured for s in covered) else []
         spans.append(
             Span(
                 id=f"{ci.chunk.id}.{j + 1}",
@@ -213,7 +216,8 @@ def build_outcome(
                 score=scored.scores[j],
                 flags=initial_flags(rs, engine_error=reconciled.engine_error, competing=competing)
                 + scored.flags[j]
-                + lost,
+                + lost
+                + pictured,
                 judge_errors=scored.judge_errors[j],
                 back_translation=scored.back_translations[j],
                 formatting=found.formatting if found is not None else None,
@@ -301,6 +305,7 @@ def split_chunk_input(ci: ChunkInput) -> tuple[ChunkInput, ChunkInput]:
             markup=ci.markup,
             keep=ci.keep,
             gaps=ci.gaps,
+            pictured=ci.pictured,
         )
 
     return (

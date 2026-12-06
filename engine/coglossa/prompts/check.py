@@ -4,6 +4,7 @@ from jinja2 import TemplateError
 
 from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
+from coglossa.stages.ocr import OCR_PROMPT, ocr_vars
 from coglossa.stages.plain import plain_vars
 
 _LANGS = {"source_lang": "xx", "target_lang": "yy"}
@@ -29,6 +30,8 @@ def validate_prompts(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         checks.append(("judge", dict(_LANGS)))
     if cfg.roles.roundtrip is not None:
         checks.append(("back_translate", {"from_lang": "yy", "to_lang": "xx"}))
+    if cfg.roles.ocr is not None:
+        checks.append((OCR_PROMPT, ocr_vars(1)))
     for prompt_id, variables in checks:
         try:
             prompts.render(prompt_id, **variables)
@@ -44,4 +47,6 @@ def run_prompt_ids(cfg: CoglossaConfig) -> list[str]:
         ids.append("judge")
     if cfg.roles.roundtrip is not None:
         ids.append("back_translate")
+    if cfg.roles.ocr is not None:
+        ids.append(OCR_PROMPT)
     return ids

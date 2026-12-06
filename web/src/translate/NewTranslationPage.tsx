@@ -29,6 +29,11 @@ export function uploadLimit(me: Me | undefined): number | null {
   return me?.max_upload_mb ?? null;
 }
 
+/** CGL-160: whether the server reads pictures of text; an older server never does. */
+export function readsPictures(me: Me | undefined): boolean {
+  return me?.reads_pictures ?? false;
+}
+
 type Mode = "files" | "paste";
 const MODES: Mode[] = ["files", "paste"];
 const MODE_LABELS: Record<Mode, string> = { files: "Files", paste: "Paste text" };
@@ -65,7 +70,8 @@ export function NewTranslationPage() {
   // CGL-96: translating a language into itself would only paraphrase it. Regional variants
   // (en-US to en-GB) are different codes, so they stay allowed; "Detect automatically" is empty.
   const sameLang = source !== "" && target !== "" && sameLanguage(source, target);
-  const usable = chosen.filter((file) => fileProblem(file, maxMb) === null);
+  const pictures = readsPictures(me.data);
+  const usable = chosen.filter((file) => fileProblem(file, maxMb, pictures) === null);
   // CGL-31: the team to send comes from /api/me, so wait for it.
   const ready =
     me.isSuccess &&
@@ -107,7 +113,13 @@ export function NewTranslationPage() {
         ))}
       </div>
       <div {...panelProps("files")}>
-        <DropArea files={files} onFiles={setFiles} maxMb={maxMb} active={mode === "files"} />
+        <DropArea
+          files={files}
+          onFiles={setFiles}
+          maxMb={maxMb}
+          active={mode === "files"}
+          pictures={pictures}
+        />
       </div>
       <div {...panelProps("paste")}>
         <div className="field">
