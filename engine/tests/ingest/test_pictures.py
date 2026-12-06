@@ -155,6 +155,8 @@ def test_a_broken_tiff_page_count_is_refused(tmp_path, monkeypatch):
     path.write_bytes(tiff_pages(RED))
 
     class Broken:
+        format = "TIFF"
+
         def __enter__(self):
             return self
 
@@ -495,3 +497,119 @@ def test_a_colour_space_given_by_reference_is_followed(tmp_path):
     path = tmp_path / "ref.pdf"
     path.write_bytes(_hand_pdf([profile, space, image], b"q 612 0 0 792 0 0 cm /Scan Do Q"))
     assert read_colour(render_pdf_page(path, 1)) == PAGE_TEXTS[RED]
+
+
+# ------------------------------------------------------------------ one page per photo
+
+
+def test_a_photo_with_pictures_inside_is_one_page(tmp_path):
+    # Ultra HDR phone photos and many camera JPEGs carry a gain map, a depth map or a preview
+    # after the photo: Pillow opens them as MPO, with a frame for each
+    path = tmp_path / "photo.jpg"
+    gain_map = Image.new("RGB", (30, 40), BLUE)
+    Image.new("RGB", (60, 80), RED).save(path, "MPO", save_all=True, append_images=[gain_map])
+    with Image.open(path) as image:
+        assert (image.format, image.n_frames) == ("MPO", 2)
+    assert picture_pages(path) == 1
+    assert read_colour(render_picture(path, 1)) == PAGE_TEXTS[RED]
+    with pytest.raises(PictureError, match="no page 2"):
+        render_picture(path, 2)
+
+
+def test_an_animated_png_is_one_page(tmp_path):
+    path = tmp_path / "anim.png"
+    frames = [Image.new("RGB", (60, 80), c) for c in (RED, BLUE, GREEN)]
+    frames[0].save(path, save_all=True, append_images=frames[1:])
+    with Image.open(path) as image:
+        assert image.n_frames == 3
+    assert picture_pages(path) == 1
+    assert read_colour(render_picture(path, 1)) == PAGE_TEXTS[RED]
+
+
+# ------------------------------------------------------------------ transparent pictures
+
+
+def _text_on_clear(mode: str) -> Image.Image:
+    """A 40 x 20 picture: black "text" on its left half, nothing on its right half; the clear
+    half's colour is black too, as most editors store it."""
+    if mode == "P":
+        image = Image.new("P", (40, 20), 1)
+        image.putpalette([0, 0, 0, 0, 0, 0])  # 0: the text, 1: clear
+        image.paste(0, (0, 0, 20, 20))
+        return image
+    image = Image.new(mode, (40, 20), (0,) * len(mode))  # black, and clear everywhere
+    alpha = Image.new("L", (40, 20), 0)
+    alpha.paste(255, (0, 0, 20, 20))
+    image.putalpha(alpha)
+    return image
+
+
+@pytest.mark.parametrize(
+    ("mode", "fmt"), [("RGBA", "PNG"), ("LA", "PNG"), ("P", "PNG"), ("RGBA", "TIFF")]
+)
+def test_a_transparent_picture_is_drawn_on_white(tmp_path, mode, fmt):
+    path = tmp_path / f"text.{fmt.lower()}"
+    image = _text_on_clear(mode)
+    image.save(path, fmt, **({"transparency": 1} if mode == "P" else {}))
+    png = render_picture(path, 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)  # the text stays black
+    assert _pixel(png, 0.75) == (255, 255, 255)  # what was clear is white paper
+
+
+def _image(width: int, height: int, space: bytes, data: bytes, extra: bytes = b"") -> bytes:
+    return (
+        b"<< /Type /XObject /Subtype /Image /Width %d /Height %d %s /BitsPerComponent %d "
+        % (width, height, space, 1 if b"ImageMask" in space else 8)
+        + extra
+        + b" /Length %d >>\nstream\n" % len(data)
+        + data
+        + b"\nendstream"
+    )
+
+
+def test_a_pdf_picture_with_a_soft_mask_is_drawn_on_the_white_page(tmp_path):
+    # black "text" whose soft mask shows only its left half: the right half is the page
+    smask = _image(2, 1, b"/ColorSpace /DeviceGray", b"\xff\x00")
+    image = _image(2, 1, b"/ColorSpace /DeviceRGB", b"\x00" * 6, b"/SMask 4 0 R")
+    path = tmp_path / "smask.pdf"
+    path.write_bytes(_hand_pdf([smask, image], b"q 612 0 0 792 0 0 cm /Scan Do Q"))
+    png = render_pdf_page(path, 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)
+    assert _pixel(png, 0.75) == (255, 255, 255)
+
+
+def test_a_pdf_picture_with_a_stencil_mask_shows_the_page_where_it_is_masked(tmp_path):
+    # a blue picture whose mask paints its top row (0) and masks its bottom row (1)
+    mask = _image(1, 2, b"/ImageMask true", b"\x00\x80")
+    image = _image(1, 2, b"/ColorSpace /DeviceRGB", bytes(BLUE) * 2, b"/Mask 4 0 R")
+    path = tmp_path / "mask.pdf"
+    path.write_bytes(_hand_pdf([mask, image], b"q 612 0 0 792 0 0 cm /Scan Do Q"))
+    png = render_pdf_page(path, 1)
+    assert _pixel(png, y=0.25) == BLUE
+    assert _pixel(png, y=0.75) == (255, 255, 255)
+
+
+def test_a_stencil_paints_only_its_marks_over_the_pictures_below(tmp_path):
+    # a scanned page's red background, then black "text" as a stencil over all of it: the
+    # stencil's top row is painted (0), its bottom row is not (1), so the red shows there
+    background = _image(1, 1, b"/ColorSpace /DeviceRGB", bytes(RED))
+    stencil = _image(1, 2, b"/ImageMask true", b"\x00\x80")
+    draw = b"/Bg Do /St Do"
+    form = (
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject "
+        b"<< /Bg 4 0 R /St 5 0 R >> >> /Length %d >>\nstream\n" % len(draw) + draw + b"\nendstream"
+    )
+    path = tmp_path / "stencil.pdf"
+    path.write_bytes(_hand_pdf([background, stencil, form], b"q 612 0 0 792 0 0 cm /Scan Do Q"))
+    png = render_pdf_page(path, 1)
+    assert _pixel(png, y=0.25) == (0, 0, 0)
+    assert _pixel(png, y=0.75) == RED
+
+
+def test_a_jpeg_2000_picture_with_transparency_is_drawn_on_the_white_page(tmp_path):
+    jp2 = io.BytesIO()
+    _text_on_clear("RGBA").save(jp2, "JPEG2000")
+    path = _pdf(tmp_path, Scan(jp2.getvalue(), 40, 20, "JPXDecode"))
+    png = render_pdf_page(path, 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)
+    assert _pixel(png, 0.75) == (255, 255, 255)

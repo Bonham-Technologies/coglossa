@@ -51,10 +51,16 @@ def is_picture(name: str) -> bool:
 
 
 def _png(image: Image.Image) -> bytes:
-    """`image` scaled down to MAX_SIDE at most, as a PNG."""
-    if image.mode not in ("L", "RGB"):
+    """`image` scaled down to MAX_SIDE at most, as a PNG; a transparent picture is drawn on
+    white, as on paper (its clear parts often hold black, which would hide black text)."""
+    if image.has_transparency_data:
+        image = image.convert("RGBA")
+    elif image.mode not in ("L", "RGB"):
         image = image.convert("RGB")
     image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+    if image.mode == "RGBA":
+        image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
+        image = image.convert("RGB")
     out = io.BytesIO()
     image.save(out, "PNG")
     return out.getvalue()
@@ -83,11 +89,18 @@ def _open_file(path: Path) -> Image.Image:
         raise PictureError("it is not a picture Coglossa can open (PNG, JPEG or TIFF)") from e
 
 
+def _page_count(image: Image.Image) -> int:
+    """A TIFF can hold several pages. Every other picture is one page, though a JPEG may carry
+    more pictures (a phone's gain map, depth map or preview, opened as MPO) and a PNG may be
+    animated: those are not pages."""
+    return getattr(image, "n_frames", 1) if image.format == "TIFF" else 1
+
+
 def picture_pages(path: Path) -> int:
-    """How many pages a picture file has: a TIFF can hold several, every other picture one."""
+    """How many pages a picture file has."""
     try:
         with _open_file(path) as image:
-            return getattr(image, "n_frames", 1)
+            return _page_count(image)
     except PictureError:
         raise
     except Exception as e:  # Pillow raises many unrelated types for damaged files
@@ -98,6 +111,8 @@ def render_picture(path: Path, number: int) -> bytes:
     """Page `number` (from 1) of a picture file, as a PNG for the model."""
     try:
         with _open_file(path) as image:
+            if not 1 <= number <= _page_count(image):
+                raise PictureError(f"the picture has no page {number}")
             image.seek(number - 1)
             _check_size(*image.size)
             if image.format in ("JPEG", "MPO"):
@@ -173,11 +188,31 @@ def _draw(page: LTPage) -> Image.Image:
         data = (w * ux, w * uy, w * u0, -h * vx, -h * vy, h * (1 - v0))
         rgb = image.convert("RGB")
         placed = rgb.transform(size, Image.Transform.AFFINE, data, Image.Resampling.BILINEAR)
-        mask = Image.new("L", image.size, 255).transform(
+        cover = _cover(picture, image, shown)
+        if cover is None:
+            cover = Image.new("L", image.size, 255)
+        mask = cover.transform(
             size, Image.Transform.AFFINE, data, Image.Resampling.NEAREST, fillcolor=0
         )
         canvas.paste(placed, (0, 0), mask)
     return canvas
+
+
+def _cover(picture: LTImage, image: Image.Image, shown: tuple[float, float]) -> Image.Image | None:
+    """How much of the page under each of the picture's pixels it covers (255: all of it, 0:
+    none, so the page shows), or None for a picture that covers all of its square."""
+    if picture.imagemask:  # a stencil: its dark samples are painted, the rest shows the page
+        return ImageOps.invert(image.convert("L"))
+    for key in ("SMask", "Mask"):  # a soft mask (how much), or a stencil (0: painted)
+        mask = resolve1(picture.stream.get(key))
+        if isinstance(mask, PDFStream):
+            cover = _decode(LTImage(key, mask, (0, 0, 1, 1)), shown).convert("L")
+            if key == "Mask":
+                cover = ImageOps.invert(cover)
+            return cover.resize(image.size, Image.Resampling.BILINEAR)
+    if image.has_transparency_data:  # a JPEG 2000 picture with its own transparency
+        return image.convert("RGBA").getchannel("A")
+    return None
 
 
 def _names(stream: PDFStream) -> list[str]:
