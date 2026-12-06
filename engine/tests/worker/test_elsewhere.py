@@ -158,6 +158,36 @@ async def test_the_review_screen_and_downloads_work_on_a_check(checker):
     assert len(rows) == 4 and rows[2].startswith("pairs.csv,en,p2,A number doesn't match")
 
 
+async def test_a_check_is_not_swept_even_where_the_profile_sweeps(db, fake_backend, tmp_path):
+    # the short profile's sweep is off by default; turned on, a check must still skip it
+    svc = make_services(
+        db,
+        fake_backend,
+        tmp_path,
+        models={
+            **BASE_CONFIG["models"],
+            "model-c": {"backend": "fake", "context_window": 32768},
+            "model-d": {"backend": "fake", "context_window": 32768},
+        },
+        roles={
+            **BASE_CONFIG["roles"],
+            "judge": {"model": "model-d"},
+            "roundtrip": {"model": "model-c"},
+        },
+        profiles={"sweep": {"short": True}},
+    )
+    svc.scorer = FakeScorer()
+    run_id = await _check(svc)
+    await drain(svc)
+    report = await service.build_report(svc.db, run_id)
+    assert report.status is RunStatus.COMPLETE and report.revisions == []
+    assert "sweep" not in {c.role for c in report.llm_calls}
+    assert "sweep" not in set(tasks_sent(fake_backend))
+    async with svc.db.session() as s:
+        stages = {(r.stage, r.chunk_id): r for r in await runs.stage_rows(s, run_id)}
+    assert stages[("sweep", "")].output == {"errors": [], "skipped": True}
+
+
 async def test_a_check_is_never_swept_or_given_another_language(checker):
     run_id = await _check(checker)
     await drain(checker)

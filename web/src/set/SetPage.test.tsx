@@ -116,6 +116,23 @@ it.each([
   expect(items[0]).toHaveAttribute("download");
 });
 
+it("offers no Excel file for a sheet of pairs checked here (CGL-145)", async () => {
+  server.use(
+    http.get("*/api/runs/r-9", () => {
+      const run = complete("r-9");
+      return HttpResponse.json({
+        ...run,
+        run: { ...run.run, filename: "contractor.xlsx", translated_elsewhere: true },
+      });
+    }),
+  );
+  const { user } = renderAt(<DownloadMenu runId="r-9" />);
+  await user.click(await screen.findByRole("button", { name: "Download" }));
+  const menu = screen.getByRole("menu", { name: "Download" });
+  expect(within(menu).queryByRole("menuitem", { name: "Excel file" })).toBeNull();
+  expect(within(menu).getAllByRole("menuitem")[0]).toHaveTextContent("Word document");
+});
+
 it("won't offer the checked-passages memory before a passage is checked (CGL-121)", async () => {
   let approved = 0;
   server.use(

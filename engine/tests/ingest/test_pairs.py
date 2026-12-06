@@ -160,6 +160,19 @@ def test_unreadable_tmx_is_refused_in_plain_words(tmp_path, body, message):
     assert str(e.value).startswith(message)
 
 
+def test_tmx_never_reads_an_external_dtd_or_its_entities(tmp_path):
+    secret = _write(tmp_path, "secret.txt", "SECRET")
+    dtd = _write(tmp_path, "evil.dtd", f'<!ENTITY e SYSTEM "{secret.as_uri()}">')
+    body = (
+        f'<?xml version="1.0"?><!DOCTYPE tmx SYSTEM "{dtd.as_uri()}"><tmx><body>'
+        '<tu><tuv xml:lang="en"><seg>One &e;.</seg></tuv><tuv xml:lang="fr"><seg>Un.</seg>'
+        "</tuv></tu></body></tmx>"
+    )
+    doc = _read(_write(tmp_path, "m.tmx", body))
+    assert "SECRET" not in repr(doc.model_dump())
+    assert _pairs(doc) == [("One .", "Un.")]
+
+
 def test_tmx_whose_units_all_lack_a_side_has_no_pairs(tmp_path):
     units = _tu(("en", "One."), ("fr", "")) + _tu(("en", ""), ("fr", "Deux."))
     with pytest.raises(PairsError, match="m.tmx has no pairs to check"):
@@ -262,6 +275,19 @@ def test_xlsx_pairs_come_from_the_first_sheet(tmp_path):
 def test_a_damaged_xlsx_is_refused(tmp_path):
     with pytest.raises(PairsError, match="pairs.xlsx is not a readable Excel file"):
         _read(_write(tmp_path, "pairs.xlsx", b"not a zip at all"))
+
+
+def test_a_password_protected_xlsx_is_refused_naming_the_upload(tmp_path):
+    path = _write(tmp_path, "stored.xlsx", bytes.fromhex("d0cf11e0a1b11ae1") + b"\0" * 512)
+    with pytest.raises(PairsError, match="^Budget.xlsx is password-protected"):
+        _read(path, name="Budget.xlsx")
+
+
+def test_an_xlsx_that_unpacks_too_large_is_refused(tmp_path, monkeypatch):
+    path = _xlsx(tmp_path, [["One.", "Un."]])
+    monkeypatch.setattr("coglossa.ingest.base.MAX_OFFICE_UNCOMPRESSED_BYTES", 1024)
+    with pytest.raises(PairsError, match="pairs.xlsx is too large to translate once unpacked"):
+        _read(path)
 
 
 def test_an_xlsx_that_opens_but_is_broken_is_refused(tmp_path):
