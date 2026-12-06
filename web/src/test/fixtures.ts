@@ -49,6 +49,7 @@ export const runSummary: RunSummary = {
   started_at: "2026-10-01T09:00:01Z",
   finished_at: "2026-10-01T09:05:00Z",
   error: null,
+  translated_elsewhere: false,
 };
 
 /** A run as the set's documents list shows it (CGL-73: with its passages to check). */

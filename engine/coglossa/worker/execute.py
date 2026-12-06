@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.config import CoglossaConfig, ConfigError, config_hash
 from coglossa.ingest.base import IngestError
+from coglossa.ingest.pairs import made_elsewhere, read_pairs
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
@@ -50,6 +51,7 @@ from coglossa.service import (
 )
 from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_chunk
 from coglossa.stages.context import StageContext, StageError
+from coglossa.stages.elsewhere import check_chunk, given_translations
 from coglossa.stages.guide import carry_over, guide_was_built, run_guide
 from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
@@ -233,7 +235,15 @@ async def _ingest(
     if fresh:
         with svc.storage.local_file(doc.storage_key) as path:
             try:
-                source = ingest_file(path)
+                if made_elsewhere(doc.format):  # pairs translated elsewhere (CGL-145)
+                    source = read_pairs(
+                        path,
+                        source_lang=run.source_lang or "",
+                        target_lang=run.target_lang,
+                        name=doc.filename,
+                    )
+                else:
+                    source = ingest_file(path)
             except IngestError as e:  # name the uploaded file, not its safe storage key
                 raise IngestError(str(e).replace(path.name, doc.filename)) from e
         blocks = [
@@ -483,16 +493,30 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
         # quadratic
         if blocks:
             ci = with_blocks(ci, {b.id: b for b in blocks})
-        outcome = await process_chunk(
-            svc.context(calls, target_lang),
-            svc.scorer,
-            profile,
-            guide,
-            ci,
-            tier=tier,
-            diverse=model_diversity(svc.cfg),
-            on_stage=on_stage,
-        )
+        given = given_translations(blocks, ci.segments)
+        if given:  # a translation made elsewhere is checked, not translated (CGL-145)
+            outcome = await check_chunk(
+                svc.context(calls, target_lang),
+                svc.scorer,
+                profile,
+                guide,
+                ci,
+                given,
+                tier=tier,
+                diverse=model_diversity(svc.cfg),
+                on_stage=on_stage,
+            )
+        else:
+            outcome = await process_chunk(
+                svc.context(calls, target_lang),
+                svc.scorer,
+                profile,
+                guide,
+                ci,
+                tier=tier,
+                diverse=model_diversity(svc.cfg),
+                on_stage=on_stage,
+            )
     except DB_ERRORS:
         raise
     except Exception as e:
@@ -642,7 +666,11 @@ async def _sweep_and_finish(svc: WorkerServices, run_id: uuid.UUID, passes: int 
         if needed:
             profile = DocumentProfile.model_validate(run.profile)
             snapshot = CoglossaConfig.model_validate(run.config_snapshot)
-            enabled = snapshot.profiles.sweep.get(profile.pipeline_profile, True)
+            doc = await runs.get_document(s, run.document_id)
+            # a translation made elsewhere is checked, never rewritten (CGL-145)
+            enabled = snapshot.profiles.sweep.get(
+                profile.pipeline_profile, True
+            ) and not made_elsewhere(doc.format)
             await runs.begin_stage(s, run_id, "sweep")
             target_lang = run.target_lang
             if enabled:

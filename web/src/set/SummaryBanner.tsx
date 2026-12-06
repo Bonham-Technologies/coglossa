@@ -88,7 +88,7 @@ export function SummaryBanner({ detail, onNext }: { detail: RunDetail; onNext?: 
               );
             }}
           >
-            Translate again
+            {run.translated_elsewhere ? "Check again" : "Translate again"}
           </button>
         ) : null}
         {banner.action === "again" && busy ? (
