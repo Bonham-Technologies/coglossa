@@ -253,10 +253,6 @@ def _apply_decode(picture: LTImage, image: Image.Image) -> Image.Image:
     decode = resolve1(picture.stream.get_any(("D", "Decode")))
     if not (isinstance(decode, list) and len(decode) >= 2 and resolve1(decode[0]) == 1):
         return image
-    if image.format == "JPEG" and image.mode == "CMYK" and "adobe" in image.info:
-        # Photoshop stores CMYK inverted and a PDF undoes that with Decode [1 0 ...]; Pillow has
-        # already undone it from the JPEG's Adobe marker
-        return image
     if image.mode in ("1", "P"):
         image = image.convert("L")
     elif image.mode not in ("L", "LA", "RGB", "RGBA", "CMYK"):
@@ -287,6 +283,11 @@ def _compressed(stream: PDFStream, names: list[str], shown: tuple[float, float])
         if jpeg:
             image.draft("RGB", (max(1, round(shown[0])), max(1, round(shown[1]))))
         image.load()
+    if jpeg and image.mode == "CMYK":
+        # Pillow turns every CMYK JPEG over as it loads it, assuming Photoshop's inverted
+        # samples; a PDF reader draws the stored samples as they are and leaves turning them
+        # over to the picture's /Decode array (Photoshop's come with [1 0 1 0 1 0 1 0])
+        image = image.point(lambda v: 255 - v)
     return image
 
 

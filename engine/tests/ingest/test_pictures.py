@@ -299,13 +299,54 @@ def test_a_decode_array_turns_fax_and_jpeg_pictures_over(tmp_path, scan):
 
 def test_an_adobe_cmyk_jpeg_is_not_turned_over_twice(tmp_path):
     # Photoshop stores CMYK JPEGs inverted, and a PDF carries them with /Decode [1 0 1 0 1 0 1 0];
-    # Pillow already undoes the inversion, so the Decode array must not undo it again
+    # Pillow inverts every CMYK JPEG as it loads it, so that is undone before the Decode array
     image = Image.new("CMYK", (16, 4), (0, 0, 0, 0))
     image.paste((0, 0, 0, 255), (0, 0, 8, 4))
     out = io.BytesIO()
     image.save(out, "JPEG", quality=95)
     decode = b"/Decode [1 0 1 0 1 0 1 0]"
     scan = Scan(out.getvalue(), 16, 4, "DCTDecode", b"/DeviceCMYK", 8, decode)
+    png = render_pdf_page(_pdf(tmp_path, scan), 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)
+    assert _pixel(png, 0.75) == (255, 255, 255)
+
+
+def _without_adobe_marker(jpeg: bytes) -> bytes:
+    """The JPEG with its Adobe (APP14) segments left out; the picture data is unchanged."""
+    out, i = bytearray(jpeg[:2]), 2
+    while i < len(jpeg):
+        if jpeg[i + 1] == 0xDA:  # start of scan: the rest is picture data
+            return bytes(out + jpeg[i:])
+        length = int.from_bytes(jpeg[i + 2 : i + 4], "big")
+        if jpeg[i + 1] != 0xEE:
+            out += jpeg[i : i + 2 + length]
+        i += 2 + length
+    return bytes(out)
+
+
+def _cmyk_text_jpeg(*, adobe: bool, inverted: bool) -> bytes:
+    """Black (K) text on the left half, white paper on the right, as CMYK JPEG samples; stored
+    turned over when `inverted`, as Photoshop stores them, else as they are."""
+    page = Image.new("CMYK", (16, 4), (0, 0, 0, 0))
+    page.paste((0, 0, 0, 255), (0, 0, 8, 4))
+    out = io.BytesIO()
+    # Pillow stores CMYK turned over, so a page saved turned over is stored as it is
+    (page if inverted else page.point(lambda v: 255 - v)).save(out, "JPEG", quality=95)
+    return out.getvalue() if adobe else _without_adobe_marker(out.getvalue())
+
+
+# A PDF reader draws a CMYK JPEG's stored samples as they are, with or without an Adobe marker,
+# and turns them over only for a /Decode array that says so: each is dark text on white
+@pytest.mark.parametrize(
+    ("adobe", "decode"),
+    [(True, False), (False, False), (True, True), (False, True)],
+    ids=["adobe", "no-adobe-marker", "adobe-decode-inverted", "no-adobe-marker-decode-inverted"],
+)
+def test_a_cmyk_jpeg_is_drawn_as_a_pdf_reader_draws_it(tmp_path, adobe, decode):
+    jpeg = _cmyk_text_jpeg(adobe=adobe, inverted=decode)
+    assert ("adobe" in Image.open(io.BytesIO(jpeg)).info) is adobe
+    extra = b"/Decode [1 0 1 0 1 0 1 0]" if decode else b""
+    scan = Scan(jpeg, 16, 4, "DCTDecode", b"/DeviceCMYK", 8, extra)
     png = render_pdf_page(_pdf(tmp_path, scan), 1)
     assert _pixel(png, 0.25) == (0, 0, 0)
     assert _pixel(png, 0.75) == (255, 255, 255)
