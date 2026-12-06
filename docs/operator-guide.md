@@ -518,7 +518,7 @@ That last figure says how often a flag points at something reviewers actually fi
 
 It is read from what reviewing already records; nothing is stored for it, and it changes no
 setting or threshold. **Download every passage as a spreadsheet (CSV)** gives one row per passage
-(its flags, whether it was checked and changed, the size of the change, and who reviewed it, by
+(its flags, by the plain names the review shows, such as "The meaning may have shifted (checked)", whether it was checked and changed, the size of the change, and who reviewed it, by
 the name the sign-in proxy passes), for the language or for one file. The CSV is UTF-8 with a
 byte order mark, so Excel opens accents correctly, and a cell that would start a formula begins
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
