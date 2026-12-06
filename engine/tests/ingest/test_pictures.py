@@ -118,6 +118,31 @@ def test_a_file_that_is_not_a_readable_picture_is_refused(tmp_path, content, mes
         render_picture(path, 1)
 
 
+@pytest.mark.parametrize(
+    "error",
+    [OSError("Truncated File Read"), TypeError("Missing dimensions"), KeyError(7)],
+    ids=["os", "type", "key"],
+)
+def test_any_error_pillow_raises_for_a_damaged_file_is_a_picture_error(
+    tmp_path, monkeypatch, error
+):
+    # found by mutating PNG, JPEG and TIFF files: Pillow raises many types, and none may stop
+    # the run instead of refusing the file or listing the page
+    path = tmp_path / "bad.tif"
+    path.write_bytes(tiff_pages(RED))
+
+    def broken(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(pictures.Image, "open", broken)
+    with pytest.raises(PictureError, match="not a picture Coglossa can open"):
+        picture_pages(path)
+    monkeypatch.undo()
+    monkeypatch.setattr(pictures.ImageOps, "exif_transpose", broken)
+    with pytest.raises(PictureError, match="damaged"):
+        render_picture(path, 1)
+
+
 def test_a_gif_renamed_png_is_not_opened(tmp_path):
     path = tmp_path / "anim.png"
     Image.new("RGB", (10, 10), RED).save(path, "GIF")
@@ -195,6 +220,20 @@ def test_a_rotated_page_is_drawn_turned(tmp_path):
 )
 def test_fax_pictures_are_decoded(tmp_path, scan, colour):
     assert _pixel(render_pdf_page(_pdf(tmp_path, scan), 1)) == colour
+
+
+# A 16 x 4 fax picture whose left half is black, as ImageMagick writes it into a PDF (the usual
+# /K -1 /BlackIs1 false). poppler draws its left half black: a libtiff-made test picture can't
+# tell a decoder that inverts every fax page from a right one.
+_HALF_BLACK_G4 = b"&\xa2\xff\xe0\x02\x00 "
+
+
+def test_a_fax_scan_keeps_black_text_black(tmp_path):
+    params = b"/DecodeParms << /K -1 /BlackIs1 false /Columns 16 /Rows 4 >>"
+    scan = Scan(_HALF_BLACK_G4, 16, 4, "CCITTFaxDecode", b"/DeviceGray", 1, params)
+    png = render_pdf_page(_pdf(tmp_path, scan), 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)
+    assert _pixel(png, 0.75) == (255, 255, 255)
 
 
 def _gray(value: int, size=(8, 8), **kwargs) -> Scan:
@@ -316,6 +355,33 @@ def test_a_flate_bomb_is_refused_before_it_is_unpacked(tmp_path):
     bomb = Scan(zlib.compress(b"\x00" * 5_000_000), 8, 8, "FlateDecode", b"/DeviceGray")
     with pytest.raises(PictureError, match="unpacks to more data than its size allows"):
         render_pdf_page(_pdf(tmp_path, bomb), 1)
+
+
+def test_a_flate_bomb_in_a_palette_is_refused_before_it_is_unpacked(tmp_path):
+    bomb = zlib.compress(b"\x00" * 5_000_000)
+    lookup = b"<< /Filter /FlateDecode /Length %d >>\nstream\n" % len(bomb) + bomb + b"\nendstream"
+    image = (
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 "
+        b"/ColorSpace [/Indexed /DeviceRGB 255 4 0 R] /BitsPerComponent 8 /Length 4 >>\n"
+        b"stream\n\x00\x00\x00\x00\nendstream"
+    )
+    path = tmp_path / "palette.pdf"
+    path.write_bytes(_hand_pdf([lookup, image], b"q 612 0 0 792 0 0 cm /Scan Do Q"))
+    with pytest.raises(PictureError, match="unpacks to more data than its size allows"):
+        render_pdf_page(path, 1)
+
+
+def test_a_palette_stored_in_another_way_is_refused(tmp_path):
+    lookup = b"<< /Filter /LZWDecode /Length 3 >>\nstream\nabc\nendstream"
+    image = (
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 "
+        b"/ColorSpace [/Indexed /DeviceRGB 0 4 0 R] /BitsPerComponent 8 /Length 1 >>\n"
+        b"stream\n\x00\nendstream"
+    )
+    path = tmp_path / "palette.pdf"
+    path.write_bytes(_hand_pdf([lookup, image], b"q 612 0 0 792 0 0 cm /Scan Do Q"))
+    with pytest.raises(PictureError, match="can't decode \\(LZWDecode\\)"):
+        render_pdf_page(path, 1)
 
 
 def test_a_damaged_flate_stream_is_refused(tmp_path):

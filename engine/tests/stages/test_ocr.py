@@ -1,5 +1,6 @@
 """CGL-160: scanned PDFs and pictures of text, read by the ocr role's model."""
 
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -16,6 +17,7 @@ from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import FlagCode, Report
 from coglossa.stages.context import StageContext
 from coglossa.stages.ocr import (
+    DRAWING_AT_ONCE,
     READ_FROM_PICTURE,
     UNREADABLE,
     page_paragraphs,
@@ -288,3 +290,27 @@ async def test_without_an_ocr_role_a_run_of_a_scanned_pdf_stops(tmp_path, fake_b
             path, build_config(), {"fake": fake_backend}, RunOptions(target_lang="en")
         )
     assert fake_backend.requests == []
+
+
+async def test_few_pages_are_drawn_at_once(tmp_path, make_runner, monkeypatch):
+    # drawing a page can take hundreds of MB, so a backend that takes many requests at once
+    # doesn't make the worker draw as many pages at once
+    cfg = ocr_config(backends={"fake": {"base_url": "http://127.0.0.1:9/v1", "max_concurrency": 8}})
+    ctx = StageContext(cfg=cfg, runner=make_runner(cfg), target_lang="en")
+    drawing, most = 0, 0
+    draw = picture_module.render_pdf_page
+
+    def counted(path, number):
+        nonlocal drawing, most
+        drawing += 1
+        most = max(most, drawing)
+        try:
+            time.sleep(0.02)
+            return draw(path, number)
+        finally:
+            drawing -= 1
+
+    monkeypatch.setattr("coglossa.stages.ocr.render_pdf_page", counted)
+    doc = await read_file(_pdf(tmp_path, *[jpeg_scan(RED)] * 8), ctx)
+    assert len(doc.blocks) == 8
+    assert most == DRAWING_AT_ONCE

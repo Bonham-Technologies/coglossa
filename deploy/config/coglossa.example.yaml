@@ -29,8 +29,6 @@ roles:
   # judge:     { model: second-model }   # scores errors; must differ from the reviewer's model
   # roundtrip: { model: second-model }   # back-translates; must differ from every translator's
   # Without a judge there is no style score, and spans keep a lower reliability tier.
-  # ocr: { model: vision-model }        # reads scanned PDF pages and pictures of text; a
-  #                                      # vision model (see the operator guide)
 
 scorer:
   url: http://scorer:8080                # the scorer container: MetricX-24 and LaBSE from models/

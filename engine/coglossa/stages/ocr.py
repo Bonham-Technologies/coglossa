@@ -40,6 +40,9 @@ _FENCE = re.compile(r"^\s*```[\w-]*\s*$")
 _MARKER = re.compile(r"[^A-Z]+")
 
 Render = Callable[[Path, int], bytes]
+# Pages drawn at once: drawing a page can take some hundreds of MB (a picture of up to MAX_PIXELS
+# decoded), so it is not done as many times at once as the backend takes requests
+DRAWING_AT_ONCE = 2
 
 
 def picture_flag() -> Flag:
@@ -143,12 +146,14 @@ async def _read_pages(
     backend takes requests, so few drawn pages wait in memory."""
     model = ctx.cfg.models[role.model]
     limit = asyncio.Semaphore(ctx.cfg.backends[model.backend].max_concurrency)
+    drawing = asyncio.Semaphore(DRAWING_AT_ONCE)
     read: dict[int, list[str] | str] = {}
 
     async def one(number: int) -> None:
         async with limit:
             try:
-                png = await asyncio.to_thread(render, path, number)
+                async with drawing:
+                    png = await asyncio.to_thread(render, path, number)
             except PictureError as e:
                 read[number] = str(e)
                 return

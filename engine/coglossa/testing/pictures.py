@@ -67,8 +67,10 @@ def flate_scan(colour: tuple[int, int, int], size: tuple[int, int] = (20, 28)) -
 
 
 def ccitt_scan(black: bool, *, k: int = -1, black_is_1: bool = False) -> Scan:
-    """A 1-bit fax picture, all black or all white, as Pillow's libtiff encodes it."""
-    image = Image.new("1", (64, 32), 0 if black else 1)
+    """A 1-bit fax picture, all black or all white, as Pillow's libtiff encodes it. libtiff codes
+    1 bits as black runs, whatever the TIFF's photometric says, so a black picture is all 1s
+    (white in Pillow's mode "1"); poppler draws these as scanners' fax PDFs, black as black."""
+    image = Image.new("1", (64, 32), 1 if black else 0)
     out = io.BytesIO()
     image.save(out, "TIFF", compression="group4" if k < 0 else "group3")
     with Image.open(io.BytesIO(out.getvalue())) as tiff:

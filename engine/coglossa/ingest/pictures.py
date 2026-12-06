@@ -85,11 +85,13 @@ def _open_file(path: Path) -> Image.Image:
 
 def picture_pages(path: Path) -> int:
     """How many pages a picture file has: a TIFF can hold several, every other picture one."""
-    with _open_file(path) as image:
-        try:
+    try:
+        with _open_file(path) as image:
             return getattr(image, "n_frames", 1)
-        except (OSError, ValueError, struct.error) as e:
-            raise PictureError("it is not a picture Coglossa can open (PNG, JPEG or TIFF)") from e
+    except PictureError:
+        raise
+    except Exception as e:  # Pillow raises many unrelated types for damaged files
+        raise PictureError("it is not a picture Coglossa can open (PNG, JPEG or TIFF)") from e
 
 
 def render_picture(path: Path, number: int) -> bytes:
@@ -105,7 +107,9 @@ def render_picture(path: Path, number: int) -> bytes:
                 image.load()
                 upright = ImageOps.exif_transpose(image)  # a phone photo taken sideways
             return _png(upright)
-    except (OSError, ValueError, EOFError, SyntaxError, struct.error) as e:
+    except PictureError:
+        raise
+    except Exception as e:  # Pillow raises many unrelated types for damaged files
         raise PictureError("its picture is damaged and can't be decoded") from e
 
 
@@ -244,9 +248,10 @@ def _ccitt(stream: PDFStream, width: int, height: int) -> Image.Image:
         (257, 4, rows),  # height
         (258, 3, 1),  # bits per sample
         (259, 3, compression),
-        # libtiff gives black runs as 0 with photometric 1: black, as PDF draws them when
-        # BlackIs1 is false; with BlackIs1 true, PDF draws black runs as 1, white
-        (262, 3, 0 if black_is_1 else 1),
+        # libtiff gives black runs as 1 bits; photometric 0 (WhiteIsZero) shows them black, as
+        # PDF draws them when BlackIs1 is false; with BlackIs1 true, PDF makes black runs 1 bits
+        # and DeviceGray shows 1 as white, so photometric 1 (BlackIsZero)
+        (262, 3, 1 if black_is_1 else 0),
         (273, 4, 0),  # strip offset, filled in below
         (277, 3, 1),  # samples per pixel
         (278, 4, rows),  # rows per strip
@@ -293,10 +298,31 @@ def _palette(base: Any, lookup: Any) -> Image.Image:
     base = resolve1(base)
     base_name = (resolve1(base[0]) if isinstance(base, list) else base).name
     n = {"DeviceGray": 1, "CalGray": 1, "G": 1, "DeviceCMYK": 4, "CMYK": 4}.get(base_name, 3)
-    table = lookup.get_data() if isinstance(lookup, PDFStream) else bytes(lookup)
+    if isinstance(lookup, PDFStream):
+        _refuse_bomb(lookup, 256 * 4 + 1024)  # at most 256 colours of 4 samples
+        table = lookup.get_data()
+    else:
+        table = bytes(lookup)
     count = len(table) // n
     mode = {1: "L", 3: "RGB", 4: "CMYK"}[n]
     return Image.frombytes(mode, (count, 1), table[: count * n]).convert("RGB")
+
+
+def _refuse_bomb(stream: PDFStream, limit: int) -> None:
+    """Inflate a Flate stream once with a limit, so one that unpacks to more than `limit` bytes
+    is refused before pdfminer unpacks all of it. A stream with no filter passes; one with any
+    other filter is refused."""
+    names = _names(stream)
+    if not names:
+        return
+    if len(names) != 1 or not _is(names[0], LITERALS_FLATE_DECODE):
+        raise PictureError(f"its picture is stored in a way Coglossa can't decode ({names[0]})")
+    try:
+        inflated = zlib.decompressobj().decompress(_raw(stream), limit + 1)
+    except zlib.error as e:
+        raise PictureError("its picture is damaged and can't be decoded") from e
+    if len(inflated) > limit:
+        raise PictureError("its picture unpacks to more data than its size allows")
 
 
 def _samples(picture: LTImage, width: int, height: int) -> Image.Image:
@@ -307,16 +333,7 @@ def _samples(picture: LTImage, width: int, height: int) -> Image.Image:
     if bits not in (1, 2, 4, 8) or (components > 1 and bits != 8):
         raise PictureError(f"its picture uses {bits}-bit colours, which Coglossa can't decode")
     expected = math.ceil(width * bits * components / 8) * height
-    if stream.get_filters():
-        # inflate it once with a limit, so a stream that unpacks to far more than its picture
-        # needs is refused before pdfminer unpacks all of it (row filter bytes allowed)
-        limit = expected + height + 1024
-        try:
-            inflated = zlib.decompressobj().decompress(_raw(stream), limit + 1)
-        except zlib.error as e:
-            raise PictureError("its picture is damaged and can't be decoded") from e
-        if len(inflated) > limit:
-            raise PictureError("its picture unpacks to more data than its size allows")
+    _refuse_bomb(stream, expected + height + 1024)  # row filter bytes allowed
     data = stream.get_data()
     if len(data) < expected:
         raise PictureError("its picture is damaged and can't be decoded")
