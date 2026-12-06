@@ -78,8 +78,10 @@ words and links come back on the translated words (or the passage is flagged
 objects, comments, page headers and footers (printed headers and footers of a spreadsheet
 too), a presentation's footer text, a spreadsheet's text boxes and shapes, tables of contents
 and indexes (update them in LibreOffice after downloading, and they take the translated
-headings), and a paragraph holding a field (a page number, a date, a cross-reference) or a
-link to another place in the document, which keeps its original text. Alt text, slide and
+headings), a paragraph holding a field (a page number, a date, a cross-reference) or a link
+to another place in the document, and a paragraph holding a tracked change (accept or reject
+the changes in LibreOffice before uploading to have it translated); these keep their original
+text. Alt text, slide and
 sheet names, validation messages, the document's properties and title, master pages and
 deleted text kept by tracked changes are not translated either. In a translated paragraph,
 pictures, comments and bookmarks move to its start and footnotes to its end; a paragraph keeps

@@ -8,7 +8,13 @@ from coglossa.ingest import registry
 from coglossa.ingest.base import MAX_OFFICE_MEMBERS, IngestError
 from coglossa.ingest.odf import OdtIngestor, column_letters
 from coglossa.schema import BlockKind, InlineMark, MarkKind, Region
-from tests.ingest.odf_files import package, presentation, spreadsheet, text_document
+from tests.ingest.odf_files import (
+    TRACKED_BODY,
+    package,
+    presentation,
+    spreadsheet,
+    text_document,
+)
 from tests.ingest.office_files import OLE_HEADER
 
 UNREAD = "Some parts of this file couldn't be read, so they aren't translated: "
@@ -240,6 +246,29 @@ def test_a_spreadsheet_cell_with_a_field_is_named(tmp_path):
     doc = registry.ingest_file(_write(tmp_path, "f.ods", package("ods", body, masters="")))
     assert [b.text for b in doc.blocks] == ["Oui"]
     assert doc.notices == [UNREAD + "1 paragraph with a field (such as a page number or date)."]
+
+
+def test_a_paragraph_with_tracked_changes_keeps_its_text_and_is_named(tmp_path):
+    """Moving a change's marks out of its words would change what accepting or rejecting it
+    does (rejecting the insertion could delete original text), so such a paragraph is left as it
+    is and the notices say so."""
+    doc = OdtIngestor().ingest(_write(tmp_path, "t.odt", package("odt", TRACKED_BODY)))
+    assert [b.text for b in doc.blocks] == ["Un paragraphe ajouté.", "Sans changement."]
+    assert doc.notices == [
+        UNREAD + "3 paragraphs with tracked changes (accept or reject them first)."
+    ]
+
+    cell = (
+        '<table:table table:name="F"><table:table-row><table:table-cell><text:p>Avec '
+        '<text:change-start text:change-id="ct1"/>ajout<text:change-end text:change-id="ct1"/>'
+        "</text:p></table:table-cell><table:table-cell><text:p>Oui</text:p></table:table-cell>"
+        "</table:table-row></table:table>"
+    )
+    doc = registry.ingest_file(_write(tmp_path, "t.ods", package("ods", cell)))
+    assert [b.text for b in doc.blocks] == ["Oui"]
+    assert doc.notices == [
+        UNREAD + "1 paragraph with tracked changes (accept or reject them first)."
+    ]
 
 
 def test_page_headers_of_used_master_pages(tmp_path):

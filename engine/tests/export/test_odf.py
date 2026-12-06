@@ -18,6 +18,7 @@ from tests.export.conftest import translated_report
 from tests.ingest.odf_files import (
     AUTOMATIC_STYLES,
     MIMETYPES,
+    TRACKED_BODY,
     package,
     presentation,
     spreadsheet,
@@ -322,6 +323,18 @@ def test_what_a_paragraph_holds_besides_text_stays_in_it(tmp_path):
     commented = by_text["[en] Texte commenté."]
     assert [etree.QName(c).localname for c in commented] == ["annotation", "annotation-end"]
     assert by_text["[en] Une note à côté."].getparent().getparent() is pictured[1]
+
+
+def test_a_paragraph_with_tracked_changes_is_left_as_it_was(tmp_path):
+    """The change's marks stay among the words they mark, so accepting or rejecting it in
+    LibreOffice does what it did in the original."""
+    original = package("odt", TRACKED_BODY)
+    data = translated_odf(_report_of(original, tmp_path, "odt"), original, "odt")
+    before = [etree.tostring(p) for p in _units(original, "odt")[0].content.iter(q("text:p"))]
+    after = [etree.tostring(p) for p in _units(data, "odt")[0].content.iter(q("text:p"))]
+    changed = [n for n, (a, b) in enumerate(zip(before, after, strict=True)) if a != b]
+    assert changed == [2, 5]  # the paragraph inside the insertion, and the one with no change
+    assert b"[en] Un paragraphe ajout" in after[2] and b"[en] Sans changement." in after[5]
 
 
 def test_a_paragraph_or_cell_translated_with_the_one_before_is_left_empty(tmp_path):

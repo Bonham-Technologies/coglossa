@@ -534,8 +534,8 @@ or `odp`), a copy of the uploaded file with only the translated text changed. Th
 like Word, PowerPoint and Excel files: a password-protected file is refused with a message
 saying how to remove the password, and so is a file that unpacks to more than 256 MB or holds
 more than 20,000 parts. What is not translated (charts, comments, page headers and footers,
-tables of contents, paragraphs with fields) is named in the file's notices and listed in the
-README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
+tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
+and listed in the README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
 
 ### Translators working in a CAT tool (XLIFF)

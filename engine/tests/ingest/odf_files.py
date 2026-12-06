@@ -331,3 +331,20 @@ def presentation(path: Path, name: str = "rapport.odp") -> Path:
     out = path / name
     out.write_bytes(package("odp", SLIDES_BODY, manifest=entry, files=files))
     return out
+
+
+# A tracked insertion running from one paragraph into the next, a tracked deletion and a
+# paragraph wholly inside the insertion, as LibreOffice records them
+TRACKED_BODY = (
+    "<text:tracked-changes>"
+    '<text:changed-region text:id="ct1"><text:insertion><office:change-info>'
+    "<dc:creator>A</dc:creator></office:change-info></text:insertion></text:changed-region>"
+    '<text:changed-region text:id="ct2"><text:deletion><office:change-info>'
+    "<dc:creator>A</dc:creator></office:change-info><text:p>retiré</text:p></text:deletion>"
+    "</text:changed-region></text:tracked-changes>"
+    '<text:p>Le début. <text:change-start text:change-id="ct1"/>Une phrase ajoutée.</text:p>'
+    "<text:p>Un paragraphe ajouté.</text:p>"
+    '<text:p>Encore ajouté.<text:change-end text:change-id="ct1"/> La fin.</text:p>'
+    '<text:p>Un mot <text:change text:change-id="ct2"/>en moins.</text:p>'
+    "<text:p>Sans changement.</text:p>"
+)

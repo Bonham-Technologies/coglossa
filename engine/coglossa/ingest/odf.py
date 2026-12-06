@@ -15,10 +15,12 @@ Bold, italic, underlined, superscript and subscript words (set by the span's sty
 it is based on) and links to web and mail addresses are the block's marks (CGL-108). A paragraph
 holding a field (a page number, a date, a cross-reference) or a link inside the document keeps
 its text, since the download could not put the field back among the translated words; the
-notices name it when it has words besides the field. Comments, charts, embedded objects, tables
-of contents and indexes (which the office program rebuilds), page headers and footers, a
-presentation's footer text, and a spreadsheet's text boxes and shapes are not read; the notices
-name them. Deleted text kept by tracked changes is not read either.
+notices name it when it has words besides the field. So does a paragraph holding a tracked
+change's mark (an insertion, a deletion or a format change), whose marks could not be put back
+among the translated words without changing what accepting or rejecting it does. Comments,
+charts, embedded objects, tables of contents and indexes (which the office program rebuilds),
+page headers and footers, a presentation's footer text, and a spreadsheet's text boxes and
+shapes are not read; the notices name them. Deleted text kept by tracked changes is not read either.
 
 The download (`coglossa.export.odf`) walks the file the same way (`walk`), so the n-th unit it
 finds is the one the n-th block was read from, and writes the translation in its place."""
@@ -146,6 +148,10 @@ _KEPT = (
 )
 # Between paragraphs: what holds no text to translate (deleted text kept by tracked changes,
 # declarations, forms, a spreadsheet's validation messages, a presentation's footer texts)
+# A tracked change's marks: a paragraph holding one keeps its text, since moving the marks out of
+# its words would change what accepting or rejecting the change does (rejecting an insertion
+# could delete original text)
+_CHANGES = {q("text:change"), q("text:change-start"), q("text:change-end")}
 _SKIPPED = (
     {
         q(name)
@@ -187,6 +193,11 @@ _UNREADABLE = (
         "field",
         "paragraph with a field (such as a page number or date)",
         "paragraphs with a field (such as a page number or date)",
+    ),
+    (
+        "tracked",
+        "paragraph with tracked changes (accept or reject them first)",
+        "paragraphs with tracked changes (accept or reject them first)",
     ),
 )
 
@@ -310,6 +321,7 @@ class Inline:
     field: bool  # it holds a field or an internal link: its text is left as it is
     base: str | None = None  # the style of the span its first character is in
     off: set[str] = dataclasses.field(default_factory=set)  # properties a span turned off
+    tracked: bool = False  # it holds a tracked change's mark: its text is left as it is
 
 
 def read_inline(p: Any, styles: Styles) -> Inline:
@@ -318,7 +330,7 @@ def read_inline(p: Any, styles: Styles) -> Inline:
     chars: list[tuple[str, frozenset[MarkKey]]] = []
     collapsible: list[bool] = []
     kept: list[Any] = []
-    state: dict[str, Any] = {"field": False, "base": None, "off": set()}
+    state: dict[str, Any] = {"field": False, "tracked": False, "base": None, "off": set()}
 
     def add(text: str | None, keys: frozenset[MarkKey], span: str | None, loose: bool) -> None:
         for c in text or "":
@@ -356,6 +368,7 @@ def read_inline(p: Any, styles: Styles) -> Inline:
                 add("\n", frozenset(keys), span, False)
             elif tag in _KEPT or _is_drawing(child):
                 kept.append(child)
+                state["tracked"] |= tag in _CHANGES
             elif isinstance(tag, str):  # a field, or something else that is not plain text
                 state["field"] = True
             add(child.tail, frozenset(keys), span, True)
@@ -365,7 +378,7 @@ def read_inline(p: Any, styles: Styles) -> Inline:
     keys = [k for _, k in chars]
     text, marks = strip_marked(text, marks_from_keys(text, keys) if any(keys) else [])
     base = state["base"] or None
-    return Inline(text, marks, kept, state["field"], base, state["off"])
+    return Inline(text, marks, kept, state["field"], base, state["off"], state["tracked"])
 
 
 @dataclasses.dataclass
@@ -478,9 +491,9 @@ class _Walker:
                 )
                 if mark:
                     refs.append(mark)
-        if inline.field:
+        if inline.tracked or inline.field:
             if has_letters(inline.text):
-                self.unread["field"] += 1
+                self.unread["tracked" if inline.tracked else "field"] += 1
         elif inline.text:
             kind, level = self._kind(p, ctx)
             self.units.append(
@@ -542,8 +555,8 @@ class _Walker:
             text, marks = strip_marked(*join_marked([(i.text, i.marks) for i in inlines], "\n"))
             if not has_letters(text):
                 continue
-            if any(i.field for i in inlines):
-                self.unread["field"] += 1
+            if any(i.tracked or i.field for i in inlines):
+                self.unread["tracked" if any(i.tracked for i in inlines) else "field"] += 1
                 continue
             inline = Inline(
                 text,
