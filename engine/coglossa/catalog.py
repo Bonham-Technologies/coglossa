@@ -23,6 +23,7 @@ from coglossa.glossary_import import (
     parse_glossary,
     plan_import,
 )
+from coglossa.ingest.pairs import made_elsewhere
 from coglossa.ingest.subtitles import SRT, VTT
 from coglossa.people import People, TeamFilter, nfc, team_key
 from coglossa.problems import run_problems
@@ -47,7 +48,7 @@ from coglossa.schema.views import (
     RunSummary,
     SetLanguage,
 )
-from coglossa.scoring.aggregate import document_notices, unread_notices
+from coglossa.scoring.aggregate import document_notices, elsewhere_notices, unread_notices
 from coglossa.store import outputs, runs
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
@@ -365,6 +366,7 @@ def run_summary(run: Run, doc: Document) -> RunSummary:
         started_at=run.started_at,
         finished_at=run.finished_at,
         error=run.error,
+        translated_elsewhere=made_elsewhere(doc.format),
     )
 
 
@@ -468,12 +470,18 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
     progress = await service.run_progress(db, run_id)
     profile = DocumentProfile.model_validate(run.profile) if run.profile else None
     tier = Reliability(run.language_tier) if run.language_tier else None
+    elsewhere = made_elsewhere(doc.format)
     notices = (
         document_notices(
-            tier, profile.source_lang, profile.target_lang, scored=scored, unread=unread
+            tier,
+            profile.source_lang,
+            profile.target_lang,
+            scored=scored,
+            unread=unread,
+            elsewhere=elsewhere,
         )
         if profile is not None and tier is not None and stats.spans
-        else unread_notices(unread)
+        else elsewhere_notices(elsewhere) + unread_notices(unread)
     ) + subtitles
     return RunDetail(
         run=run_summary(run, doc),
@@ -486,7 +494,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         guide_version=guide.version if guide else None,
         stats=stats,
         report_available=RunState(run.state) in _REPORTABLE,
-        sweep_enabled=service.sweep_enabled(run),
+        sweep_enabled=service.sweep_enabled(run) and not elsewhere,
     )
 
 

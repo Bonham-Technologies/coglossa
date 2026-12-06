@@ -265,6 +265,7 @@ Flag codes:
 - `low_reliability_language`
 - `empty_cues` (CGL-136): a document notice for an SRT or WebVTT run, naming the cues the subtitle download leaves empty because a translation shared over several cues was too short for all of them
 - `subtitles_as_utf8` (CGL-138): a document notice for an SRT run of a Windows-1252 file, naming the first cue whose translation Windows-1252 can't hold, so the subtitle download is UTF-8 (with a byte order mark) instead
+- `translated_elsewhere` (CGL-145): a document notice for a run that checked a translation made outside Coglossa (a TMX file, or a CSV or Excel sheet of pairs): no translator or reviewer ran, so there are no candidates and no agreement signal, and the sweep never changes the text
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
 
 ### 6.3 Aggregation (v1)

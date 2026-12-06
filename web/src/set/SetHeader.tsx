@@ -36,7 +36,9 @@ export function DownloadMenu({ runId }: { runId: string }) {
   const uncheckedId = useId();
   const [importing, setImporting] = useState(false);
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
-  const own = ownFormat(run.data.run.filename);
+  // CGL-145: a file of pairs checked here (say pairs.xlsx) is not translated in place, so it
+  // has no own-format download
+  const own = run.data.run.translated_elsewhere ? null : ownFormat(run.data.run.filename);
   // CGL-121: with nothing checked the memory would have no passages. A run detail without the
   // count (an older server) offers it as before.
   const unchecked = run.data.stats.approved_spans === 0;
@@ -173,7 +175,10 @@ function MoreMenu({
                   );
                 }}
               >
-                Translate again
+                {/* CGL-145: a translation made elsewhere is checked, not translated, again */}
+                {runsIn(picked.doc, lang)[0]?.translated_elsewhere
+                  ? "Check again"
+                  : "Translate again"}
               </button>
             ) : null}
             {picked && busy ? (
