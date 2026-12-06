@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import coglossa
-from coglossa.config import CoglossaConfig, ConfigError, config_hash
+from coglossa.config import CoglossaConfig, ConfigError, config_hash, report_roles
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AgentRunner, CallLog
@@ -256,7 +256,7 @@ def _assemble(
         usage=log.usage(),
         config=ConfigSnapshot(
             hash=config_hash(cfg),
-            roles=dict(cfg.roles.all_roles()),
+            roles=report_roles(cfg),
             prompt_versions=prompts.versions(prompt_ids),
             scorer=scorer_health,
         ),

@@ -621,6 +621,16 @@ def refine_role(cfg: CoglossaConfig) -> RoleConfig:
     return cfg.roles.refine or cfg.roles.reviewer
 
 
+def report_roles(cfg: CoglossaConfig) -> dict[str, str]:
+    """The model of each role a run's report names, by label. Refine (CGL-159) is named only when
+    a pipeline profile refines, with the model it uses, so a run without it names what it did
+    before."""
+    roles = {label: model for label, model in cfg.roles.all_roles() if label != "refine"}
+    if cfg.profiles.refine_on():
+        roles["refine"] = refine_role(cfg).model
+    return roles
+
+
 # The name of the earlier, reviewed text a kept refine fix leaves as a version to pick
 # (CGL-159); no translator may have it while refine is on.
 REFINE_ALTERNATIVE = "reviewer"

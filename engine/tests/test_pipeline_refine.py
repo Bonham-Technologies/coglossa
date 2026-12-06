@@ -125,3 +125,21 @@ async def test_refine_on_for_another_profile_leaves_this_documents_passages(tmp_
     assert after.spans == before.spans and after.candidates == before.candidates
     assert after.revisions == [] and "refine" not in after.usage.by_role
     assert after.config.prompt_versions["refine"] == 1  # the config may refine: its prompt
+
+
+async def test_the_report_names_the_refine_role_only_when_refine_is_on(tmp_path, make_config):
+    """The report's roles say what ran: roles.refine alone, with refine off, adds no role, and
+    refine on without roles.refine names the reviewer's model, which it then uses."""
+    plain, _ = await _run(tmp_path, make_config(models=MODELS, roles=ROLES))
+    unused = {**ROLES, "refine": {"model": "model-c"}}
+    off, _ = await _run(tmp_path, make_config(models=MODELS, roles=unused))
+    assert off.config.roles == plain.config.roles and "refine" not in off.config.roles
+    on = make_config(models=MODELS, roles=ROLES, profiles={"refine": {"short": True}})
+    report, _ = await _run(tmp_path, on)
+    assert report.config.roles == {**plain.config.roles, "refine": ROLES["reviewer"]["model"]}
+    assert {c.model for c in report.llm_calls if c.prompt_id == "refine"} == {
+        ROLES["reviewer"]["model"]
+    }
+    named = make_config(models=MODELS, roles=unused, profiles={"refine": {"short": True}})
+    report, _ = await _run(tmp_path, named)
+    assert report.config.roles["refine"] == "model-c"

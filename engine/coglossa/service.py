@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import coglossa
-from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash
+from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash, report_roles
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.registry import check_extension, check_supported
@@ -583,7 +583,7 @@ async def build_report(
         usage=usage,
         config=ConfigSnapshot(
             hash=run.config_hash,
-            roles=dict(snapshot.roles.all_roles()),
+            roles=report_roles(snapshot),
             prompt_versions=dict(run.prompt_versions),
             scorer=ScorerHealth.model_validate(run.scorer_health) if run.scorer_health else None,
         ),

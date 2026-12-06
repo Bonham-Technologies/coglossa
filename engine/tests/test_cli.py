@@ -501,3 +501,26 @@ def test_summary_counts_open_flags_and_sweep_revisions(tmp_path, server, doc, ca
     printed = capsys.readouterr().out
     assert "1 spans, 1 flags," in printed
     assert "(unscored), 1 revised by the sweep\n" in printed
+
+
+def test_summary_counts_refine_corrections_apart_from_the_sweeps(tmp_path, server, doc, capsys):
+    out = tmp_path / "out"
+    args = ["run", str(doc), "--config", str(_config(tmp_path, server.base_url))]
+    assert main([*args, "--target-lang", "fr", "--source-lang", "fr", "--out", str(out)]) == 0
+    base = Report.model_validate_json((out / "report.json").read_text(encoding="utf-8"))
+
+    def revision(source):
+        return Revision(span_id=base.spans[0].id, source=source, before="a", after="b", reason="r")
+
+    refined = [revision(RevisionSource.REFINE), revision(RevisionSource.REFINE)]
+    swept = [revision(RevisionSource.SWEEP)]
+    capsys.readouterr()
+    _write_report(base.model_copy(update={"revisions": refined + swept}), out)
+    printed = capsys.readouterr().out
+    assert "(unscored), 1 revised by the sweep, 2 corrected after a check\n" in printed
+    _write_report(base.model_copy(update={"revisions": refined}), out)
+    printed = capsys.readouterr().out
+    assert "(unscored), 2 corrected after a check\n" in printed and "sweep" not in printed
+    _write_report(base.model_copy(update={"revisions": []}), out)
+    printed = capsys.readouterr().out
+    assert "(unscored)\n" in printed and "revised" not in printed and "corrected" not in printed

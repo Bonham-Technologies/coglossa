@@ -1770,6 +1770,7 @@ async def test_a_refined_passage_is_stored_as_a_revision_with_the_reviewed_text_
     assert (revision.span_id, revision.source) == ("p2", RevisionSource.REFINE)
     assert (revision.before, revision.after) == (reviewed, "[en] Il pleut.")
     assert report.spans[1].judge_errors == [] and report.spans[1].flags == []
+    assert report.config.roles["refine"] == "a"  # no roles.refine: the reviewer's model ran
     async with svc.db.session() as s:
         stored = await outputs.load_spans(s, run_id)
     span_id = stored.row_ids["p2"]

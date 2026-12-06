@@ -33,6 +33,7 @@ from coglossa.schema import (
     Guide,
     PipelineProfile,
     Report,
+    RevisionSource,
     RunStatus,
     ScorerHealth,
 )
@@ -280,7 +281,11 @@ def _write_report(report: Report, out_dir: Path) -> int:
         print(f"notice: {notice.explanation}", file=sys.stderr)
     unscored = any(n.code is FlagCode.UNSCORED for n in report.notices)
     tier = "unscored" if unscored else f"tier {report.language_tier.value}"
-    revised = f", {len(report.revisions)} revised by the sweep" if report.revisions else ""
+    # CGL-159: the refine step's corrections are counted apart, and named only when there are any
+    refined = sum(1 for r in report.revisions if r.source is RevisionSource.REFINE)
+    swept = len(report.revisions) - refined
+    revised = f", {swept} revised by the sweep" if swept else ""
+    revised += f", {refined} corrected after a check" if refined else ""
     print(
         f"{report.status.value}: {len(report.spans)} spans, {flags} flags, "
         f"{len(report.errors)} errors, {tokens} tokens ({tier}){revised}\n"
