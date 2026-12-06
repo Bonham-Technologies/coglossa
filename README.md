@@ -388,7 +388,8 @@ file with no usable pairs, none in the two languages, a header that doesn't name
 or one over `api.max_upload_mb` is refused with a plain message (422, 413). Pairs missing a side
 are left out and counted in a notice. The upload is checked only until its first pair in the two
 languages, and the worker reads the file as a stream, so a large file is checked in little
-memory; a TMX file is held a translation unit at a time, whatever else it holds. A TMX file is
+memory; a TMX file is held a translation unit at a time, whatever else it holds, and a unit
+over 2 MB or 10,000 elements is refused, naming it (real units hold a few KB). A TMX file is
 read without its DTD: an HTML character name such as `&nbsp;` or `&eacute;` is read as its
 character, and any other entity in a pair's text refuses the file, naming it. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
 only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`)

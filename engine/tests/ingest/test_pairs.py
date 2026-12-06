@@ -530,6 +530,76 @@ def test_tmx_with_a_heavy_header_never_builds_a_tree(tmp_path, monkeypatch, read
     assert max(sizes) < 2_000
 
 
+_GOOD = _tu(("en", "One."), ("fr", "Un."))
+_HUGE = "<tu>" + "<x/>" * 200_000  # a unit of 200,000 elements, not yet closed
+_TOO_LARGE = "is too large to check (more than 10,000 elements): split it into smaller units"
+
+
+@pytest.mark.parametrize("read", [_read, _check])
+@pytest.mark.parametrize(
+    "units",
+    [_HUGE + "</tu>" + _GOOD + "</body></tmx>", _HUGE],
+    ids=["closed", "never closed"],
+)
+def test_a_huge_unit_is_refused_before_it_becomes_a_tree(tmp_path, monkeypatch, read, units):
+    # inside a unit the tree is kept whole until the unit ends: a unit past the limit is refused
+    # as soon as it is, closed or not, never built in full
+    sizes = _tree_sizes(monkeypatch)
+    path = _write(tmp_path, "m.tmx", "<tmx><header/><body>" + units)
+    with pytest.raises(PairsError) as e:
+        read(path)
+    assert str(e.value) == f"m.tmx: translation unit 1 {_TOO_LARGE}"
+    assert max(sizes) < 12_000
+
+
+def test_a_huge_unit_after_the_first_pair_is_refused_by_the_full_read(tmp_path, monkeypatch):
+    sizes = _tree_sizes(monkeypatch)
+    path = _write(tmp_path, "m.tmx", f"<tmx><header/><body>{_GOOD}{_HUGE}</tu></body></tmx>")
+    assert _check(path) is None  # the check stops at the first pair
+    with pytest.raises(PairsError) as e:
+        _read(path)
+    assert str(e.value) == f"m.tmx: translation unit 2 {_TOO_LARGE}"
+    assert max(sizes) < 12_000
+
+
+@pytest.mark.parametrize("read", [_read, _check])
+def test_character_names_count_towards_a_units_elements(tmp_path, monkeypatch, read):
+    sizes = _tree_sizes(monkeypatch)
+    seg = "a&nbsp;" * 200_000
+    body = DOCTYPE + f'<tmx><body><tu><tuv xml:lang="en"><seg>{seg}</seg></tuv></tu></body></tmx>'
+    with pytest.raises(PairsError) as e:
+        read(_write(tmp_path, "m.tmx", body))
+    assert str(e.value) == f"m.tmx: translation unit 1 {_TOO_LARGE}"
+    assert max(sizes) < 12_000
+
+
+@pytest.mark.parametrize("read", [_read, _check])
+@pytest.mark.parametrize("end", ["</seg></tuv></tu></body></tmx>", ""], ids=["closed", "open"])
+def test_a_unit_with_too_much_text_is_refused(tmp_path, monkeypatch, read, end):
+    monkeypatch.setattr(pairs_module, "_TMX_CHUNK", 4096)
+    monkeypatch.setattr(pairs_module, "_MAX_UNIT_BYTES", 64 * 1024)
+    seg = "word " * 100_000  # 500 KB in one text node
+    body = f'<tmx><body><tu><tuv xml:lang="en"><seg>{seg}{end}'
+    with pytest.raises(PairsError) as e:
+        read(_write(tmp_path, "m.tmx", body))
+    assert str(e.value) == (
+        "m.tmx: translation unit 1 is too large to check (more than 0.0625 MB): split it into "
+        "smaller units"
+    )
+
+
+def test_a_tmx_pair_as_long_as_the_longest_csv_cell_is_read(tmp_path):
+    # the csv module's limit for one cell is 131,072 characters: a TMX pair that long is read
+    # whatever its script (here 4 bytes a character in UTF-8), and so are many inline codes
+    assert pairs_module.csv.field_size_limit() == 131_072
+    original, translation = "\U0001f600" * 131_072, "\U0001f601" * 131_072
+    codes = "x<ph/>" * 5_000
+    units = _tu(("en", original), ("fr", translation)) + _tu(("en", codes), ("fr", "y"))
+    path = _write(tmp_path, "m.tmx", TMX.format(units=units))
+    assert _pairs(_read(path)) == [(original, translation), ("x" * 5_000, "y")]
+    assert _check(path) is None
+
+
 def test_excel_is_read_row_by_row_never_whole(tmp_path, monkeypatch):
     path = _xlsx(tmp_path, [["One.", "Un."], ["Two.", "Deux."]])
     opened = []

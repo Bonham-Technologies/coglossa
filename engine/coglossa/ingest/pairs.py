@@ -22,8 +22,9 @@ A pair with no original or no translation is left out, and the document's notice
 A file with no pair in the two languages is refused with a plain message.
 
 Every file is read as a stream, a translation unit or a row at a time, so memory stays small
-whatever its size. `check_pairs`, which the API runs before it stores an upload, reads only
-until it finds one pair in the two languages; the worker's `read_pairs` reads it all."""
+whatever its size; a TMX unit over 2 MB or 10,000 elements is refused. `check_pairs`, which
+the API runs before it stores an upload, reads only until it finds one pair in the two
+languages; the worker's `read_pairs` reads it all."""
 
 import codecs
 import contextlib
@@ -65,6 +66,13 @@ _TARGET_WORDS = _TRANSLATION_WORDS | {"translated text", "target language"}
 _LABELS = _SOURCE_WORDS | _TARGET_WORDS | _UNUSED_WORDS
 _CHUNK = 1 << 16  # bytes read at a time when a CSV file's bad character is looked for
 _TMX_CHUNK = 1 << 16  # bytes of a TMX file parsed at a time
+# A translation unit is held whole until it ends, so one past these is refused as soon as it is,
+# closed or not. Real units hold a few KB and a few dozen elements; 2 MB still takes a pair of
+# two cells as long as a CSV cell can be (the csv module's 131,072 characters) in any script,
+# 4 bytes a character, and 10,000 elements and character names (the costly part: about 150
+# bytes each in the tree) hold a unit to a few MB whatever it is made of.
+_MAX_UNIT_BYTES = 2 << 20
+_MAX_UNIT_NODES = 10_000
 
 
 class PairsError(IngestError):
@@ -182,6 +190,10 @@ def _cell(value: object) -> str:
 # TMX ---------------------------------------------------------------------------------------
 
 
+class _UnitTooLarge(Exception):
+    """The translation unit being read is past a limit; the message says which."""
+
+
 class _UnknownEntity(Exception):
     """An entity in a pair's text that is not an HTML character name."""
 
@@ -238,9 +250,11 @@ def _trim(open_elements: list[etree._Element]) -> None:
 
 def _tmx_root_and_units(f: io.BufferedReader) -> Iterator[etree._Element]:
     """The file's root element once it starts, then each unit once read (a unit inside a unit
-    is part of it), the tree trimmed after each chunk. The parser reads no DTD, entities or
-    network, and refuses very deep trees and huge text nodes; one per file, as files are read
-    in worker threads and a parser is not thread-safe."""
+    is part of it), the tree trimmed after each chunk. A unit is kept whole until it ends, so
+    after each chunk the one being read is measured, and refused (`_UnitTooLarge`) once more
+    than `_MAX_UNIT_BYTES` were read into it or it holds more than `_MAX_UNIT_NODES` nodes. The
+    parser reads no DTD, entities or network, and refuses very deep trees and huge text nodes;
+    one per file, as files are read in worker threads and a parser is not thread-safe."""
     etree.clear_error_log()  # this thread's: what is logged from here on is this file's
     parser = etree.XMLPullParser(
         events=("start", "end"),
@@ -254,6 +268,8 @@ def _tmx_root_and_units(f: io.BufferedReader) -> Iterator[etree._Element]:
     root = None
     open_elements: list[etree._Element] = []  # open outside a unit, the root first
     in_unit = 0  # how deep in a unit the parser is, 0 outside one
+    unit: etree._Element | None = None  # the unit being read
+    unit_bytes = 0  # bytes read into it, after the chunk it starts in
     chunks = iter(lambda: f.read(_TMX_CHUNK), b"")
     while True:
         chunk = next(chunks, None)
@@ -268,6 +284,9 @@ def _tmx_root_and_units(f: io.BufferedReader) -> Iterator[etree._Element]:
                     root = el
                     yield el
                 if in_unit or _is_unit(el.tag):
+                    if not in_unit:
+                        # the chunk it starts in is not all its own: not counted
+                        unit, unit_bytes = el, -len(chunk or b"")
                     in_unit += 1
                 else:
                     open_elements.append(el)
@@ -284,6 +303,13 @@ def _tmx_root_and_units(f: io.BufferedReader) -> Iterator[etree._Element]:
             raise error
         if chunk is None:
             return
+        if in_unit:
+            assert unit is not None  # set when the unit started
+            unit_bytes += len(chunk)
+            if unit_bytes > _MAX_UNIT_BYTES:
+                raise _UnitTooLarge(f"more than {_MAX_UNIT_BYTES / (1 << 20):g} MB")
+            if sum(1 for _ in unit.iter()) > _MAX_UNIT_NODES:
+                raise _UnitTooLarge(f"more than {_MAX_UNIT_NODES:,} elements")
         _trim(open_elements)
 
 
@@ -325,6 +351,11 @@ def _tmx_pairs(path: Path, name: str, source_lang: str, target_lang: str) -> Ite
                     if paired and all(texts)
                     else None
                 )
+        except _UnitTooLarge as e:
+            raise PairsError(
+                f"{name}: translation unit {units + 1} is too large to check ({e}): split it "
+                "into smaller units"
+            ) from None
         except etree.XMLSyntaxError as e:
             # the fatal error is the cause: lxml can raise with a generic "no element found"
             # (an entity no DOCTYPE could name) or an earlier error it went on from

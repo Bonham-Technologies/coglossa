@@ -541,6 +541,8 @@ Coglossa. A file with no usable pairs, in other languages, or over the upload li
 (`api.max_upload_mb`) is refused with a message saying why. In a TMX file, characters written
 as HTML names (`&nbsp;`, `&eacute;`) are read as those characters; any other named entity is
 refused with its name, so no text is ever dropped: replace it with the character itself.
+A TMX translation unit over 2 MB, or with more than 10,000 elements, is refused, naming
+the unit: a real unit holds a few KB, so such a file is damaged or not a translation memory.
 
 ### Translators working in a CAT tool (XLIFF)
 
