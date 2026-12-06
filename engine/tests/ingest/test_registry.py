@@ -14,12 +14,22 @@ def test_dispatches_by_extension_case_insensitively(tmp_path):
 
 
 def test_unsupported_extension(tmp_path):
-    path = tmp_path / "scan.odt"
+    path = tmp_path / "scan.rtf"
     path.write_bytes(b"x")
-    with pytest.raises(UnsupportedFormatError, match=r"unsupported file type '\.odt'") as e:
+    with pytest.raises(UnsupportedFormatError, match=r"unsupported file type '\.rtf'") as e:
         registry.ingest_file(path)
     assert ".pptx" in str(e.value) and ".xlsx" in str(e.value)  # CGL-110
     assert ".srt" in str(e.value) and ".vtt" in str(e.value)  # CGL-131
+    assert all(ext in str(e.value) for ext in (".odt", ".ods", ".odp"))  # CGL-146
+
+
+def test_opendocument_files_are_accepted():
+    """CGL-146: OpenDocument text, spreadsheets and presentations, not drawings or formulas."""
+    for name in ("Rapport.ODT", "ventes.ods", "slides.odp"):
+        registry.check_extension(name)
+    for name in ("dessin.odg", "formule.odf", "plat.fodt"):
+        with pytest.raises(UnsupportedFormatError):
+            registry.check_extension(name)
 
 
 def test_powerpoint_and_excel_files_are_accepted():
@@ -51,21 +61,21 @@ def test_document_without_text_is_rejected(tmp_path):
 
 
 def test_plugin_ingestors(tmp_path, monkeypatch):
-    class OdtIngestor:
-        format = "odt"
-        extensions = (".odt",)
+    class RtfIngestor:
+        format = "rtf"
+        extensions = (".rtf",)
 
         def ingest(self, path):
-            return SourceDocument(source_path=str(path), format="odt", sha256="0", blocks=[])
+            return SourceDocument(source_path=str(path), format="rtf", sha256="0", blocks=[])
 
     class EP:
-        name = "odt"
+        name = "rtf"
 
         def load(self):
-            return OdtIngestor
+            return RtfIngestor
 
     monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
-    path = tmp_path / "x.odt"
+    path = tmp_path / "x.rtf"
     path.write_bytes(b"")
     with pytest.raises(IngestError, match="no translatable text"):
         registry.ingest_file(path)
@@ -102,22 +112,22 @@ def test_nul_characters_are_removed_from_plugin_ingestor_blocks(tmp_path, monkey
     from coglossa.ingest.base import make_blocks
     from coglossa.schema import BlockKind
 
-    class OdtIngestor:
-        format = "odt"
-        extensions = (".odt",)
+    class RtfIngestor:
+        format = "rtf"
+        extensions = (".rtf",)
 
         def ingest(self, path):
             blocks = make_blocks(str(path), [(BlockKind.PARAGRAPH, "Bon\x00jour\x0c.", None)])
-            return SourceDocument(source_path=str(path), format="odt", sha256="0", blocks=blocks)
+            return SourceDocument(source_path=str(path), format="rtf", sha256="0", blocks=blocks)
 
     class EP:
-        name = "odt"
+        name = "rtf"
 
         def load(self):
-            return OdtIngestor
+            return RtfIngestor
 
     monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
-    path = tmp_path / "x.odt"
+    path = tmp_path / "x.rtf"
     path.write_bytes(b"")
     assert [b.text for b in registry.ingest_file(path).blocks] == ["Bonjour\n."]
 
@@ -127,24 +137,24 @@ def test_cleaning_a_blocks_text_keeps_its_marks_on_their_words(tmp_path, monkeyp
     from coglossa.ingest.base import make_blocks
     from coglossa.schema import BlockKind, InlineMark, MarkKind
 
-    class OdtIngestor:
-        format = "odt"
-        extensions = (".odt",)
+    class RtfIngestor:
+        format = "rtf"
+        extensions = (".rtf",)
 
         def ingest(self, path):
             text = "Bon\x00jour \x01chat."
             mark = InlineMark(start=10, end=14, kind=MarkKind.BOLD)
             blocks = make_blocks(str(path), [(BlockKind.PARAGRAPH, text, None)], [[mark]])
-            return SourceDocument(source_path=str(path), format="odt", sha256="0", blocks=blocks)
+            return SourceDocument(source_path=str(path), format="rtf", sha256="0", blocks=blocks)
 
     class EP:
-        name = "odt"
+        name = "rtf"
 
         def load(self):
-            return OdtIngestor
+            return RtfIngestor
 
     monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
-    path = tmp_path / "x.odt"
+    path = tmp_path / "x.rtf"
     path.write_bytes(b"")
     block = registry.ingest_file(path).blocks[0]
     assert block.text == "Bonjour chat."
@@ -157,9 +167,9 @@ def test_cleaning_a_blocks_text_cleans_its_literals_too(tmp_path, monkeypatch, m
     from coglossa.ingest.base import make_blocks
     from coglossa.schema import BlockKind, InlineMark, MarkKind
 
-    class OdtIngestor:
-        format = "odt"
-        extensions = (".odt",)
+    class RtfIngestor:
+        format = "rtf"
+        extensions = (".rtf",)
 
         def ingest(self, path):
             text = "Run make\x00 test."
@@ -170,16 +180,16 @@ def test_cleaning_a_blocks_text_cleans_its_literals_too(tmp_path, monkeypatch, m
                 marks,
                 [(None, ["make\x00 test"])],
             )
-            return SourceDocument(source_path=str(path), format="odt", sha256="0", blocks=blocks)
+            return SourceDocument(source_path=str(path), format="rtf", sha256="0", blocks=blocks)
 
     class EP:
-        name = "odt"
+        name = "rtf"
 
         def load(self):
-            return OdtIngestor
+            return RtfIngestor
 
     monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
-    path = tmp_path / "x.odt"
+    path = tmp_path / "x.rtf"
     path.write_bytes(b"")
     block = registry.ingest_file(path).blocks[0]
     assert block.text == "Run make test." and block.provenance.literals == ["make test"]

@@ -10,10 +10,8 @@ passage kept them (CGL-108) and the look of its first original run; shared texts
 any more are emptied, so the original text does not stay hidden in the file. A cell whose
 sentences were translated together with an earlier cell's is left empty."""
 
-import io
 import posixpath
 import re
-import zipfile
 from copy import deepcopy
 from typing import Any
 
@@ -22,6 +20,7 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 from coglossa.export.office import (
     ExportError,
+    ZipPackage,
     a_file,
     blocks_in_order,
     check_original,
@@ -29,7 +28,7 @@ from coglossa.export.office import (
     translations,
 )
 from coglossa.export.rows import source_name
-from coglossa.ingest.xlsx import APP, EXTENSION, parse_locator, xml_parser
+from coglossa.ingest.xlsx import APP, EXTENSION, parse_locator
 from coglossa.schema import InlineMark, MarkKind, Report
 from coglossa.segment.markup import char_keys
 from coglossa.text import clean_text
@@ -58,17 +57,7 @@ def _q(tag: str) -> str:
     return f"{{{_MAIN}}}{tag}"
 
 
-class _Package:
-    def __init__(self, data: bytes) -> None:
-        self.zip = zipfile.ZipFile(io.BytesIO(data))
-        self.changed: dict[str, bytes] = {}
-        self.trees: dict[str, Any] = {}
-
-    def xml(self, name: str) -> Any:
-        if name not in self.trees:
-            self.trees[name] = etree.fromstring(self.zip.read(name), xml_parser())
-        return self.trees[name]
-
+class _Package(ZipPackage):
     def rels(self, name: str) -> list[tuple[str, str, str]]:
         """(id, type, part name) of the internal relationships of part `name`."""
         folder, base = posixpath.split(name)
@@ -83,18 +72,6 @@ class _Package:
             path = target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target)
             out.append((rel.get("Id", ""), rel.get("Type", ""), posixpath.normpath(path)))
         return out
-
-    def save(self) -> bytes:
-        for name, tree in self.trees.items():
-            if name in self.changed:
-                self.changed[name] = etree.tostring(
-                    tree, xml_declaration=True, encoding="UTF-8", standalone=True
-                )
-        out = io.BytesIO()
-        with zipfile.ZipFile(out, "w") as z:
-            for info in self.zip.infolist():
-                z.writestr(info, self.changed.get(info.filename) or self.zip.read(info))
-        return out.getvalue()
 
 
 def _string_items(c: Any, shared: list[Any]) -> Any | None:

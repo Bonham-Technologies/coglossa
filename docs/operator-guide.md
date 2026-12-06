@@ -260,7 +260,7 @@ In `.env`: `COGLOSSA_HTTP_PORT` (default 8080) and `COGLOSSA_HTTP_BIND` (default
 
 ### Your own prompt templates
 
-`prompts_dir` in `config/coglossa.yaml` names a folder of your own prompt templates (`<prompt>/v<N>.j2`). For each prompt, a folder there with a template in it replaces every built-in version of that prompt, whatever their numbers. Since CGL-108, the built-in `contextual`, `literal` and `reconcile` prompts (version 2 and later) tell the models to keep the numbered markers (`<1>…</1>`) that stand for bold, italic, underlined, superscript and subscript words and links in Word, HTML and EPUB files (and, since CGL-110, PowerPoint and Excel files; since CGL-131, SRT and WebVTT subtitle files). If you override any of these three prompts, your templates get the same markers in the text without those instructions: expect many passages flagged "Formatting couldn't be kept" and plain text for them in the Word, PowerPoint, Excel and subtitle downloads. Add the built-in instruction line about markers (in the newest `engine/coglossa/prompts/templates/<prompt>/v<N>.j2`) to your templates. Since CGL-109 the built-in prompts that read the guide (version 3 of these three, version 2 of `judge` and `sweep`) also explain a guide entry's accepted forms; an override without that line still works, but its models may rewrite a correct inflected form.
+`prompts_dir` in `config/coglossa.yaml` names a folder of your own prompt templates (`<prompt>/v<N>.j2`). For each prompt, a folder there with a template in it replaces every built-in version of that prompt, whatever their numbers. Since CGL-108, the built-in `contextual`, `literal` and `reconcile` prompts (version 2 and later) tell the models to keep the numbered markers (`<1>…</1>`) that stand for bold, italic, underlined, superscript and subscript words and links in Word, HTML and EPUB files (and, since CGL-110, PowerPoint and Excel files; since CGL-131, SRT and WebVTT subtitle files; since CGL-146, OpenDocument files). If you override any of these three prompts, your templates get the same markers in the text without those instructions: expect many passages flagged "Formatting couldn't be kept" and plain text for them in the Word, PowerPoint, Excel, OpenDocument and subtitle downloads. Add the built-in instruction line about markers (in the newest `engine/coglossa/prompts/templates/<prompt>/v<N>.j2`) to your templates. Since CGL-109 the built-in prompts that read the guide (version 3 of these three, version 2 of `judge` and `sweep`) also explain a guide entry's accepted forms; an override without that line still works, but its models may rewrite a correct inflected form.
 
 ### Applying changes
 
@@ -523,6 +523,20 @@ the name the sign-in proxy passes), for the language or for one file. The CSV is
 byte order mark, so Excel opens accents correctly, and a cell that would start a formula begins
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
+
+### OpenDocument files (LibreOffice)
+
+Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,
+`.odp`, CGL-146) with the libraries it already ships, so nothing is added to the bundle, and
+nothing has to be installed on the host: LibreOffice is not needed to translate them. The
+Download menu offers each one back in its own format (`GET /api/runs/{id}/exports/odt`, `ods`
+or `odp`), a copy of the uploaded file with only the translated text changed. They are guarded
+like Word, PowerPoint and Excel files: a password-protected file is refused with a message
+saying how to remove the password, and so is a file that unpacks to more than 256 MB or holds
+more than 20,000 parts. What is not translated (charts, comments, page headers and footers,
+tables of contents, paragraphs with fields) is named in the file's notices and listed in the
+README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
+read: save them as `.odt`, `.ods` or `.odp` first.
 
 ### Translators working in a CAT tool (XLIFF)
 
