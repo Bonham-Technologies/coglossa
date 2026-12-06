@@ -201,9 +201,10 @@ def _draw(page: LTPage) -> Image.Image:
 def _cover(picture: LTImage, image: Image.Image, shown: tuple[float, float]) -> Image.Image | None:
     """How much of the page under each of the picture's pixels it covers (255: all of it, 0:
     none, so the page shows), or None for a picture that covers all of its square."""
+    # `image` is decoded, its /Decode array applied, so for a stencil 0 is always painted
     if picture.imagemask:  # a stencil: its dark samples are painted, the rest shows the page
         return ImageOps.invert(image.convert("L"))
-    for key in ("SMask", "Mask"):  # a soft mask (how much), or a stencil (0: painted)
+    for key in ("SMask", "Mask"):  # a soft mask (how much), or a stencil (0, decoded: painted)
         mask = resolve1(picture.stream.get(key))
         if isinstance(mask, PDFStream):
             cover = _decode(LTImage(key, mask, (0, 0, 1, 1)), shown).convert("L")
@@ -234,12 +235,36 @@ def _decode(picture: LTImage, shown: tuple[float, float]) -> Image.Image:
         raise PictureError("its picture is stored as JBIG2, which Coglossa can't decode")
     last = names[-1] if names else ""
     if _is(last, LITERALS_DCT_DECODE) or _is(last, LITERALS_JPX_DECODE):
-        return _compressed(stream, names, shown)
-    if names and _is(names[0], LITERALS_CCITTFAX_DECODE) and len(names) == 1:
-        return _ccitt(stream, width, height)
-    if names and not (len(names) == 1 and _is(names[0], LITERALS_FLATE_DECODE)):
+        image = _compressed(stream, names, shown)
+    elif names and _is(names[0], LITERALS_CCITTFAX_DECODE) and len(names) == 1:
+        image = _ccitt(stream, width, height)
+    elif names and not (len(names) == 1 and _is(names[0], LITERALS_FLATE_DECODE)):
         raise PictureError(f"its picture is stored in a way Coglossa can't decode ({names[0]})")
-    return _samples(picture, width, height)
+    else:
+        image = _samples(picture, width, height)
+    image = _apply_decode(picture, image)
+    return image.convert("RGB") if image.mode == "CMYK" else image
+
+
+def _apply_decode(picture: LTImage, image: Image.Image) -> Image.Image:
+    """The samples as the picture's /Decode array maps them: [1 0] turns them over, so a 1 reads
+    as 0 (for a stencil: its 1 samples are painted). This comes after the decoder's own reading,
+    such as a fax picture's BlackIs1, so the two compose as a PDF reader composes them."""
+    decode = resolve1(picture.stream.get_any(("D", "Decode")))
+    if not (isinstance(decode, list) and len(decode) >= 2 and resolve1(decode[0]) == 1):
+        return image
+    if image.format == "JPEG" and image.mode == "CMYK" and "adobe" in image.info:
+        # Photoshop stores CMYK inverted and a PDF undoes that with Decode [1 0 ...]; Pillow has
+        # already undone it from the JPEG's Adobe marker
+        return image
+    if image.mode in ("1", "P"):
+        image = image.convert("L")
+    elif image.mode not in ("L", "LA", "RGB", "RGBA", "CMYK"):
+        image = image.convert("RGBA" if image.has_transparency_data else "RGB")
+    # every colour channel turned over (CMYK in its own space); transparency is kept
+    return image.point(
+        [255 - v if band != "A" else v for band in image.getbands() for v in range(256)]
+    )
 
 
 def _raw(stream: PDFStream) -> bytes:
@@ -262,8 +287,6 @@ def _compressed(stream: PDFStream, names: list[str], shown: tuple[float, float])
         if jpeg:
             image.draft("RGB", (max(1, round(shown[0])), max(1, round(shown[1]))))
         image.load()
-    if image.mode == "CMYK":
-        image = image.convert("RGB")
     return image
 
 
@@ -378,11 +401,9 @@ def _samples(picture: LTImage, width: int, height: int) -> Image.Image:
     elif components == 1:
         raw = {1: "1", 2: "L;2", 4: "L;4", 8: "L"}[bits]
         image = Image.frombytes("1" if bits == 1 else "L", (width, height), data, "raw", raw)
-        if picture.imagemask:  # a stencil: 0 is painted (black), 1 shows the page (white)
+        if picture.imagemask:  # a stencil: 0 is painted (black), 1 shows the page (white),
+            # unless its Decode array turns them over (_apply_decode)
             image = image.convert("L")
     else:
         image = Image.frombytes({3: "RGB", 4: "CMYK"}[components], (width, height), data)
-    decode = resolve1(picture.stream.get_any(("D", "Decode")))
-    if isinstance(decode, list) and len(decode) >= 2 and resolve1(decode[0]) == 1:
-        image = ImageOps.invert(image.convert("RGB" if components > 1 else "L"))
     return image

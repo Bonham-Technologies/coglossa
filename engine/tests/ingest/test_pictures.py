@@ -238,6 +238,79 @@ def test_a_fax_scan_keeps_black_text_black(tmp_path):
     assert _pixel(png, 0.75) == (255, 255, 255)
 
 
+# The same picture the other way round: a white run on its left, a black run on its right. Its
+# text is dark only when /Decode [1 0] turns the samples over, as a scanner may write it.
+_HALF_WHITE_G4 = b"3\x17\xf0\x01\x00\x10"
+
+
+def _fax(data: bytes, extra: bytes = b"", *, black_is_1: bool = False, stencil: bool = False):
+    params = b"/DecodeParms << /K -1 /BlackIs1 %s /Columns 16 /Rows 4 >> " % (
+        b"true" if black_is_1 else b"false"
+    )
+    extra = params + (b"/ImageMask true " if stencil else b"") + extra
+    return Scan(data, 16, 4, "CCITTFaxDecode", b"/DeviceGray", 1, extra)
+
+
+def _half_black_jpeg(left: int, right: int) -> bytes:
+    image = Image.new("L", (16, 4), right)
+    image.paste(left, (0, 0, 8, 4))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+def _half_black_jpx16() -> bytes:
+    """A 16-bit gray JPEG 2000 picture, white on its left half: Pillow opens it as "I;16"."""
+    image = Image.new("I;16", (16, 4), 0)
+    image.paste(65535, (0, 0, 8, 4))
+    out = io.BytesIO()
+    image.save(out, "JPEG2000")
+    return out.getvalue()
+
+
+# Each draws dark text on its left half, white paper on its right half, as poppler draws them
+@pytest.mark.parametrize(
+    "scan",
+    [
+        _fax(_HALF_BLACK_G4),
+        _fax(_HALF_WHITE_G4, b"/Decode [1 0]"),
+        # BlackIs1 makes the black runs 1s, which DeviceGray shows white; Decode turns them back
+        _fax(_HALF_BLACK_G4, b"/Decode [1 0]", black_is_1=True),
+        _fax(_HALF_WHITE_G4, b"/Decode [1 0]", stencil=True),  # its 1 samples are painted
+        _fax(_HALF_BLACK_G4, b"/Decode [1 0]", black_is_1=True, stencil=True),
+        Scan(_half_black_jpeg(255, 0), 16, 4, "DCTDecode", b"/DeviceGray", 8, b"/Decode [1 0]"),
+        Scan(_half_black_jpx16(), 16, 4, "JPXDecode", b"/DeviceGray", 16, b"/Decode [1 0]"),
+    ],
+    ids=[
+        "fax",
+        "fax-decode-inverted",
+        "fax-black-is-1-decode-inverted",
+        "fax-stencil-decode-inverted",
+        "fax-stencil-black-is-1-decode-inverted",
+        "jpeg-gray-decode-inverted",
+        "jpeg-2000-16-bit-decode-inverted",
+    ],
+)
+def test_a_decode_array_turns_fax_and_jpeg_pictures_over(tmp_path, scan):
+    png = render_pdf_page(_pdf(tmp_path, scan), 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)
+    assert _pixel(png, 0.75) == (255, 255, 255)
+
+
+def test_an_adobe_cmyk_jpeg_is_not_turned_over_twice(tmp_path):
+    # Photoshop stores CMYK JPEGs inverted, and a PDF carries them with /Decode [1 0 1 0 1 0 1 0];
+    # Pillow already undoes the inversion, so the Decode array must not undo it again
+    image = Image.new("CMYK", (16, 4), (0, 0, 0, 0))
+    image.paste((0, 0, 0, 255), (0, 0, 8, 4))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=95)
+    decode = b"/Decode [1 0 1 0 1 0 1 0]"
+    scan = Scan(out.getvalue(), 16, 4, "DCTDecode", b"/DeviceCMYK", 8, decode)
+    png = render_pdf_page(_pdf(tmp_path, scan), 1)
+    assert _pixel(png, 0.25) == (0, 0, 0)
+    assert _pixel(png, 0.75) == (255, 255, 255)
+
+
 def _gray(value: int, size=(8, 8), **kwargs) -> Scan:
     return Scan(bytes([value]) * (size[0] * size[1]), *size, None, b"/DeviceGray", **kwargs)
 
@@ -250,6 +323,19 @@ def _gray(value: int, size=(8, 8), **kwargs) -> Scan:
         (Scan(b"\xff" * 32, 8, 8, None, b"/DeviceGray", 4), (255, 255, 255)),  # 4-bit
         (Scan(b"\x00" * 8, 8, 8, None, b"/DeviceGray", 1, b"/ImageMask true"), (0, 0, 0)),
         (Scan(bytes([0, 255, 0, 0]) * 64, 8, 8, None, b"/DeviceCMYK"), (255, 0, 255)),
+        # black ink (K) turned over is full C, M and Y with no K: still black, as poppler draws it
+        (
+            Scan(
+                bytes([0, 0, 0, 255]) * 64,
+                8,
+                8,
+                None,
+                b"/DeviceCMYK",
+                8,
+                b"/Decode [1 0 1 0 1 0 1 0]",
+            ),
+            (0, 0, 0),
+        ),
         (
             Scan(b"\x01" * 64, 8, 8, None, b"[/Indexed /DeviceRGB 1 <000000C81E1E>]"),
             RED,
@@ -266,6 +352,7 @@ def _gray(value: int, size=(8, 8), **kwargs) -> Scan:
         "gray-4-bit",
         "stencil",
         "cmyk",
+        "cmyk-decode-inverted",
         "indexed",
         "indexed-gray",
         "rgb",
