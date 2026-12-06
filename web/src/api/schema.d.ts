@@ -419,10 +419,11 @@ export interface paths {
          * Export
          * @description `comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies
          *     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
-         *     xlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text
-         *     translated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times
-         *     unchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags
-         *     as notes, to upload again with `POST /runs/{run_id}/imports/xliff`.
+         *     xlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or
+         *     OpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of
+         *     a subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a
+         *     CAT tool, one unit per passage with its open flags as notes, to upload again with
+         *     `POST /runs/{run_id}/imports/xliff`.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1283,7 +1284,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -3372,6 +3373,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/vnd.oasis.opendocument.presentation": unknown;
+                    "application/vnd.oasis.opendocument.spreadsheet": unknown;
+                    "application/vnd.oasis.opendocument.text": unknown;
                     "application/vnd.openxmlformats-officedocument.presentationml.presentation": unknown;
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
@@ -3382,7 +3386,7 @@ export interface operations {
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, srt or vtt of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;

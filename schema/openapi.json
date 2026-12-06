@@ -1070,7 +1070,10 @@
           "xlsx",
           "srt",
           "vtt",
-          "xliff"
+          "xliff",
+          "odt",
+          "ods",
+          "odp"
         ],
         "title": "ExportKind",
         "type": "string"
@@ -5388,7 +5391,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110) are for a run of a PowerPoint or Excel file: the original with its text\ntranslated; srt and vtt (CGL-131) for a run of a subtitle file: the same cues with their times\nunchanged; xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its open flags\nas notes, to upload again with `POST /runs/{run_id}/imports/xliff`.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a\nCAT tool, one unit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`.",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {
@@ -5434,6 +5437,9 @@
           "200": {
             "content": {
               "application/json": {},
+              "application/vnd.oasis.opendocument.presentation": {},
+              "application/vnd.oasis.opendocument.spreadsheet": {},
+              "application/vnd.oasis.opendocument.text": {},
               "application/vnd.openxmlformats-officedocument.presentationml.presentation": {},
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
@@ -5453,7 +5459,7 @@
                 }
               }
             },
-            "description": "pptx, xlsx, srt or vtt of a run of another format, or a file that can't be written back."
+            "description": "pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, or a file that can't be written back."
           }
         },
         "summary": "Export",

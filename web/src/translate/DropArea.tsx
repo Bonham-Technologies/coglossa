@@ -12,6 +12,9 @@ export const ACCEPTED = [
   ".pdf",
   ".pptx",
   ".xlsx",
+  ".odt",
+  ".ods",
+  ".odp",
   ".srt",
   ".vtt",
 ];
@@ -21,7 +24,7 @@ export const PICTURES = [".png", ".jpg", ".jpeg", ".tif", ".tiff"];
 
 /** The kinds of file Coglossa reads, in words. */
 export const FILE_KINDS =
-  "Word, PowerPoint, Excel, PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
+  "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)";
 
 /** The same, with pictures of text when the server reads them. */
 export function fileKinds(pictures: boolean): string {
