@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v67. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v68. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -26,7 +26,7 @@ Each run plays the roles named in its prompt, in the order given.
   Typefully drafts and starts that week's Post Log page. Writes no code; schedules, publishes and replies to nothing.
 
 Every steward, builder and dependabot run starts with **Main must stay green** and then
-**Reconcile**, below (a steward off its control-panel days stops first, unless catching up). The scout and social roles skip both. A run cut off by a usage limit follows **Resumed runs** (`control-panel.md`).
+**Reconcile**, below (a steward off its control-panel days stops first, unless catching up). The scout and social roles skip both. A run cut off by a usage limit follows **Resumed runs** (`control-panel.md`). **Open threads** (BORG-202): every run's or thread's Project thread is the owner's list of what to follow up, so it never resolves itself (`set_thread_resolved`) while anything it produced still waits on the owner: an open PR labelled `needs-owner`, an `ap-decision` ticket or a question it raised that is unanswered, or an owner step it named (a `db push`, a paste, a setting). Its last reply lists each one; it resolves only when each is merged, closed or answered (a later wake that shows this resolves it then) or when it produced none. Finished work is not a resolved thread, and nor is unsubscribing from a PR (**Woken threads**).
 
 ## Role files
 
