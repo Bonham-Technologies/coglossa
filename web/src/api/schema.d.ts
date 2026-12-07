@@ -916,7 +916,10 @@ export interface components {
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -927,7 +930,10 @@ export interface components {
         Body_import_glossary_api_projects__project_id__guide_import_post: {
             /** Base Version */
             base_version?: number | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Lock All
@@ -944,12 +950,18 @@ export interface components {
         };
         /** Body_import_xliff_api_runs__run_id__imports_xliff_post */
         Body_import_xliff_api_runs__run_id__imports_xliff_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post */
         Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -963,7 +975,10 @@ export interface components {
             all_languages: boolean;
             /** Checkpoint */
             checkpoint?: boolean | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             pipeline_profile?: components["schemas"]["PipelineProfile"] | null;
             /** Source Lang */
