@@ -2,8 +2,9 @@
 Translations are "[<target_lang>] <source>" so tests can see exactly what flowed where; a
 plain-text prompt with no INPUT_JSON (CGL-91) gets "[plain] <source>".
 A translation containing MISTRANSLATED gets a critical judge error, so demos and browser tests
-have a flag to resolve."""
+have a flag to resolve; the refine step (CGL-159) corrects it by taking the word out."""
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -114,6 +115,10 @@ def _sweep(p: Payload) -> Payload:
     return {"text": " ".join([text, *missing])}
 
 
+def _refine(p: Payload) -> Payload:
+    return {"text": re.sub(rf"\s*{MISTRANSLATED}", "", p["translation"])}
+
+
 def _inject(p: Payload) -> Payload:
     prefix = "NOT " if p.get("kind") == "negation" else "YO, "
     return {"text": prefix + str(p["text"])}
@@ -130,6 +135,7 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "translate": _translate,
     "reconcile": _reconcile,
     "sweep": _sweep,
+    "refine": _refine,
     "inject": _inject,
     "judge": _judge,
     "back_translate": _back_translate,

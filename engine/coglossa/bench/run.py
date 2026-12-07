@@ -23,10 +23,11 @@ from coglossa.bench.metrics import (
 )
 from coglossa.bench.systems import SystemOutput, run_baseline_system, run_pipeline_system
 from coglossa.bench.units import Unit
-from coglossa.config import CoglossaConfig, ConfigError, load_config
+from coglossa.config import CoglossaConfig, ConfigError, load_config, validate_config
 from coglossa.llm.registry import build_backends
 from coglossa.llm.types import Backend
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
+from coglossa.schema import PipelineProfile
 from coglossa.scoring.client import Scorer, ScorerUnavailableError, build_scorer
 
 MD_HEADER = (
@@ -80,7 +81,7 @@ def load_systems(cfg: BenchConfig) -> dict[str, CoglossaConfig]:
     configs: dict[str, CoglossaConfig] = {}
     for spec in cfg.systems:
         try:
-            configs[spec.name] = load_config(spec.config)[0]
+            configs[spec.name] = _with_refine(load_config(spec.config)[0], spec.refine)
         except ConfigError as e:
             raise ConfigError(f"system '{spec.name}': {e}") from e
         if spec.kind != "pipeline" and spec.model not in configs[spec.name].models:
@@ -94,6 +95,18 @@ def load_systems(cfg: BenchConfig) -> dict[str, CoglossaConfig]:
             except PromptNotFoundError as e:
                 raise ConfigError(f"system '{spec.name}': {e}") from e
     return configs
+
+
+def _with_refine(cfg: CoglossaConfig, refine: bool | None) -> CoglossaConfig:
+    """`cfg` with refine turned on or off for every profile (CGL-159); None leaves it."""
+    if refine is None:
+        return cfg
+    profiles = cfg.profiles.model_copy(update={"refine": dict.fromkeys(PipelineProfile, refine)})
+    cfg = cfg.model_copy(update={"profiles": profiles})
+    errors = [i.message for i in validate_config(cfg) if i.level == "error"]
+    if errors:
+        raise ConfigError(errors[0])
+    return cfg
 
 
 class _System:

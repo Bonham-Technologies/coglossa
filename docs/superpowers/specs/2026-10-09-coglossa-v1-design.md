@@ -35,7 +35,8 @@ A hosted SaaS version (accounts, billing, bundled or bring-your-own model keys, 
 ### 1.3 Out of scope for v1
 
 - User management, multi-tenancy, billing, cost estimation, bundled model keys (SaaS layer)
-- OCR and speech-to-text ingestion. This is the next sub-project; v1 defines the ingestion plugin interface it will implement.
+- Speech-to-text ingestion. This is a later sub-project; v1 defines the ingestion plugin interface it will implement.
+- ~~OCR ingestion~~. OCR input moved into scope: owner decision 2026-12-05, CGL-160. An optional `ocr` role names a vision model on one of the customer's own OpenAI-compatible backends; pictures of text (PNG, JPEG, TIFF) and the scanned pages of a PDF are drawn locally (Pillow, pdfminer: no network, no new model weights in the bundle) and read by that model. Each passage read this way carries the plain note "Read from a picture of the page; check it against the original."; a page the model can't read is listed by page number. Without the role, nothing changes: those files are refused as needing OCR.
 - Editing config in the UI; real-time multi-user collaboration; comments; per-user permissions
 - Kubernetes/Helm packaging. v1 is container-first, so Helm can be added later.
 - Learned score calibration. v1 records the feedback data this will need.
@@ -160,7 +161,7 @@ ingest → segment → profile → guide ─(checkpoint?)→ [translate → reco
 
 | Stage | Input → Output | Behavior |
 |---|---|---|
-| ingest | file → `SourceDocument` | Produces structured `Block`s (heading, paragraph, footnote, table cell, list item) with provenance (file offsets, page, or EPUB spine item). v1 ingestors: TXT, MD, HTML, DOCX, EPUB, and PDFs that contain text. Markdown fenced code, HTML `<pre>` and code-only blocks and HTML marked `translate="no"` are kept blocks (`Provenance.keep`, CGL-111): one segment each, never sent to any model (profile, guide, translators, reviewer, judge, sweep), and their passage is their own text, marked as left as written. If a PDF page has no text layer, ingest reports `needs_ocr` and stops; it does not attempt OCR. |
+| ingest | file → `SourceDocument` | Produces structured `Block`s (heading, paragraph, footnote, table cell, list item) with provenance (file offsets, page, or EPUB spine item). v1 ingestors: TXT, MD, HTML, DOCX, EPUB, and PDFs that contain text. Markdown fenced code, HTML `<pre>` and code-only blocks and HTML marked `translate="no"` are kept blocks (`Provenance.keep`, CGL-111): one segment each, never sent to any model (profile, guide, translators, reviewer, judge, sweep), and their passage is their own text, marked as left as written. If a PDF page has no text layer, ingest reports `needs_ocr` and stops, unless an `ocr` role is configured (CGL-160): then the page, and any PNG, JPEG or TIFF upload, is drawn as a picture and read by that role's vision model, and its blocks are marked `from_picture`. |
 | segment | blocks → `Segment[]`, `Chunk[]` | Sentence segmentation is language-aware: ICU/`pysbd`-style rules plus a fallback for scripts without sentence punctuation. Chunks are about 1–2k words, split at section or scene breaks, and sized to fit the **smallest context window in the agent roster** after reserving room for the prompt, guide and output. |
 | profile | document → `DocumentProfile` | Records the source language (with a per-block override for mixed-language text), genre, register, length class and chosen pipeline profile. The user can override any of these. |
 | guide | document (+ previous project guide) → `Guide` | Contents: summary, glossary (`term`, `rendering`, `notes`, `locked`), entities (name, gender, forms of address, speech style), style guide, cultural references. Terms and names may also list `forms` (other accepted forms of the rendering, such as plural or case forms) and `source_forms` (other forms of the source words); people list them, the model never does, and the guide check passes when any listed form is present (CGL-109). For `long-form`, the guide is built map-reduce: notes per chunk, then a merge. The merge never drops locked entries from an earlier guide. |
@@ -168,6 +169,7 @@ ingest → segment → profile → guide ─(checkpoint?)→ [translate → reco
 | translate | chunk + guide + neighboring source chunks → `Candidate[]` | Every translator role runs on the chunk. Translators run in parallel across chunks. |
 | reconcile | source + guide + candidates → `Span[]` | Produces the final translation for each span, an agreement level, a rationale for each divergence, notes on errors, and proposed new guide terms. |
 | score | spans → `SpanScore[]`, `Flag[]` | See §6. |
+| refine (optional) | flagged spans + judge errors → `Revision[]` | CGL-159, off by default (`profiles.refine` per pipeline profile). A span with a major or critical judge error, or flagged `low_meaning` with any judge error, gets one correction call (`roles.refine`, else the reviewer's model; `profiles.refine_attempts` caps the attempts). The correction is judged and scored again and kept only with fewer or less severe judge errors, no lower signal or score, and every exact check passing (numbers, literals, locked entries, untranslated); a span with inline formatting is not sent. A kept correction is a `refine` revision, its scores computed on it, and the reviewed text stays as the `reviewer` candidate. |
 | sweep | whole run → `Revision[]` | Enforces locked terms and checks names and forms of address for consistency across chunks. Resolves the proposed guide terms. Every change is stored as a revision with a reason. |
 | report | run → `Report` | The canonical JSON report, plus exports (§7.5). |
 
@@ -216,7 +218,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
                               ├─ candidate    (seg_start, seg_end, role, model, text, notes)
                               └─ span ─┬─ span_score   (signals JSONB, meaning, style, reliability)
                                        ├─ flag         (code, explanation, evidence JSONB, status open|accepted|dismissed, dismiss_reason)
-                                       ├─ revision     (append-only; source engine|sweep|user; before, after, reason)
+                                       ├─ revision     (append-only; source engine|sweep|refine|user; before, after, reason)
                                        └─ review_event (action, payload, at) — feedback log
 ```
 

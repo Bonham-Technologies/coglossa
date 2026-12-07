@@ -10,6 +10,9 @@ from coglossa.config import StructuredOutput
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str
+    # Pictures sent with the text, as data: URLs (CGL-160, the ocr role). Never in a dump: a
+    # backend adds them to the request itself, and call records keep the text alone.
+    images: list[str] = Field(default_factory=list, exclude=True)
 
 
 class ChatRequest(BaseModel):

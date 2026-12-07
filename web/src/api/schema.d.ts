@@ -916,7 +916,10 @@ export interface components {
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -927,7 +930,10 @@ export interface components {
         Body_import_glossary_api_projects__project_id__guide_import_post: {
             /** Base Version */
             base_version?: number | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Lock All
@@ -944,12 +950,18 @@ export interface components {
         };
         /** Body_import_xliff_api_runs__run_id__imports_xliff_post */
         Body_import_xliff_api_runs__run_id__imports_xliff_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post */
         Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -963,7 +975,10 @@ export interface components {
             all_languages: boolean;
             /** Checkpoint */
             checkpoint?: boolean | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             pipeline_profile?: components["schemas"]["PipelineProfile"] | null;
             /** Source Lang */
@@ -1303,7 +1318,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "translated_elsewhere";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1764,6 +1779,11 @@ export interface components {
             logout_url?: string | null;
             /** Max Upload Mb */
             max_upload_mb: number;
+            /**
+             * Reads Pictures
+             * @default false
+             */
+            reads_pictures: boolean;
             /** Teams */
             teams: string[];
             /** User */
@@ -1821,6 +1841,11 @@ export interface components {
             cell?: components["schemas"]["TableCellPosition"] | null;
             /** Encoding */
             encoding?: string | null;
+            /**
+             * From Picture
+             * @default false
+             */
+            from_picture: boolean;
             /** Index */
             index: number;
             keep?: components["schemas"]["KeepReason"] | null;
@@ -2018,7 +2043,7 @@ export interface components {
          * RevisionSource
          * @enum {string}
          */
-        RevisionSource: "engine" | "sweep" | "user";
+        RevisionSource: "engine" | "sweep" | "refine" | "user";
         /** RunDetail */
         RunDetail: {
             /** Guide Version */

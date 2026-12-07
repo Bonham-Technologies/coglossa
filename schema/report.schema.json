@@ -364,6 +364,7 @@
         "empty_cues",
         "inconsistent_repeat",
         "subtitles_as_utf8",
+        "read_from_picture",
         "translated_elsewhere"
       ],
       "title": "FlagCode",
@@ -712,6 +713,11 @@
           "default": null,
           "title": "Encoding"
         },
+        "from_picture": {
+          "default": false,
+          "title": "From Picture",
+          "type": "boolean"
+        },
         "index": {
           "title": "Index",
           "type": "integer"
@@ -896,6 +902,7 @@
       "enum": [
         "engine",
         "sweep",
+        "refine",
         "user"
       ],
       "title": "RevisionSource",
