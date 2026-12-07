@@ -2,13 +2,15 @@
 be used, such as the ones a termbase marks deprecated, superseded or obsolete. A passage whose
 source has the term, or one of its source forms, and whose translation has one of those renderings
 is flagged `avoided_term`. Words are found as locked terms are (`rules.term_in`): ignoring case,
-not inside other words, and as substrings in scripts written without spaces. It only flags:
-scores never change and nothing is rewritten. Pure functions; no I/O."""
+not inside other words, and as substrings in scripts written without spaces. A rendering to avoid
+found only inside the entry's own rendering or an accepted form ("Benutzer" in "Benutzerkonto",
+"user" in "end user") is not a use of it. It only flags: scores never change and nothing is
+rewritten. Pure functions; no I/O."""
 
 from dataclasses import dataclass
 
-from coglossa.schema import Guide
-from coglossa.scoring.rules import any_in, term_in
+from coglossa.schema import GlossaryEntry, Guide
+from coglossa.scoring.rules import any_in, term_in, without_terms
 
 
 @dataclass(frozen=True)
@@ -56,8 +58,15 @@ def avoided_check(source_text: str, final_text: str, guide: Guide) -> AvoidedUse
     for g in guide.glossary:
         if not g.avoid or not any_in(g.source_words, source_text):
             continue
-        if used := tuple(a for a in g.avoid if term_in(a, final_text)):
+        if used := tuple(a for a in g.avoid if _uses(g, a, final_text)):
             found.append(AvoidedTerm(g.term, g.rendering, used))
     if not found:
         return None
     return AvoidedUse(source=source_text, translation=final_text, terms=tuple(found))
+
+
+def _uses(entry: GlossaryEntry, avoided: str, text: str) -> bool:
+    """`text` has `avoided` other than inside the entry's rendering or an accepted form that
+    contains it."""
+    containing = [w for w in entry.target_words if term_in(avoided, w)]
+    return term_in(avoided, without_terms(containing, text) if containing else text)

@@ -49,13 +49,26 @@ def term_in(term: str, text: str) -> bool:
     needle = term.strip().casefold()
     if not needle:
         return False
-    haystack = text.casefold()
+    return re.search(_term_pattern(needle), text.casefold()) is not None
+
+
+def _term_pattern(needle: str) -> str:
+    """The pattern term_in searches for `needle`, a term trimmed and casefolded."""
     if SPACELESS.search(needle):
-        return needle in haystack
-    pattern = (
+        return re.escape(needle)
+    return (
         f"(?<!{_WORD_CHAR})" + re.escape(needle) + (f"(?!{_WORD_CHAR})" if len(needle) <= 3 else "")
     )
-    return re.search(pattern, haystack) is not None
+
+
+def without_terms(terms: Iterable[str], text: str) -> str:
+    """`text` casefolded, with each place term_in finds one of `terms` blanked out (longest
+    term first), so that a search of what is left skips those places (CGL-147)."""
+    folded = text.casefold()
+    needles = {t.strip().casefold() for t in terms} - {""}
+    for needle in sorted(needles, key=len, reverse=True):
+        folded = re.sub(_term_pattern(needle), lambda m: "\x00" * len(m.group()), folded)
+    return folded
 
 
 def any_in(terms: Iterable[str], text: str) -> bool:

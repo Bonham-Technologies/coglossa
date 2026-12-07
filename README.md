@@ -176,9 +176,10 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
   translations never to use (**Translations never to use** in the guide panel, `avoid` in the
   guide); where the source has the term, or one of its source forms, and the translation has one
   of them, the passage is flagged with both texts and the translation the guide asks for. Words
-  are matched as locked terms are (ignoring case, not inside other words). It only flags: it never
-  changes the scores, and the sweep never rewrites for it, though a sweep fix that takes the word
-  out resolves the flag. The translators and the reviewer are told the list, the judge is not; a
+  are matched as locked terms are (ignoring case, not inside other words), and a word to avoid
+  found only inside the translation the guide asks for ("user" in "end user") doesn't count. It
+  only flags: it never changes the scores, and the sweep never rewrites for it, though a sweep fix
+  that takes the word out resolves the flag. The translators and the reviewer are told the list, the judge is not; a
   translation can't be listed both as correct and as one to avoid. The rules are in
   `engine/coglossa/scoring/avoided.py`
 - `possible_omission`: length ratio outside 0.5-2.0 together with a judge omission

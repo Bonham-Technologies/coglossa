@@ -76,3 +76,22 @@ def test_names_and_entries_without_an_avoid_list_are_not_checked():
         entities=[Entity(name="Anna", rendering="Anna", kind="person")],
     )
     assert avoided_check("Anna's contract.", "Annas Kontrakt.", guide) is None
+
+
+def test_a_rendering_to_avoid_inside_an_accepted_one_is_not_a_use_of_it():
+    """A rendering to avoid matches from the start of a word, so it would be found in every
+    correct translation that contains it; only a use outside the accepted words is flagged."""
+    account = GlossaryEntry(
+        term="account", rendering="Benutzerkonto", forms=["Benutzerkonten"], avoid=["Benutzer"]
+    )
+    guide = _guide(account)
+    assert avoided_check("Open the account.", "Öffnen Sie das Benutzerkonto.", guide) is None
+    assert avoided_check("Both accounts.", "Beide Benutzerkonten.", guide) is None
+    found = avoided_check("The account.", "Der Benutzer und das Benutzerkonto.", guide)
+    assert found is not None and found.terms[0].used == ("Benutzer",)
+    end_user = GlossaryEntry(term="utilisateur final", rendering="end user", avoid=["user"])
+    assert avoided_check("L'utilisateur final.", "The END USER.", _guide(end_user)) is None
+    assert avoided_check("L'utilisateur final.", "The user.", _guide(end_user)) is not None
+    # an accepted word inside the rendering to avoid is not taken out of the search
+    user = GlossaryEntry(term="utilisateur", rendering="user", avoid=["end user"])
+    assert avoided_check("L'utilisateur.", "The end user.", _guide(user)) is not None
