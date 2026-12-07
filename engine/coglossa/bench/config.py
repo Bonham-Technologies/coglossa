@@ -85,6 +85,9 @@ class SystemConfig(_Strict):
     model: str | None = None  # the model key a baseline translates with
     prompt: str | None = None  # plain only; unset: the built-in plain prompt
     segments_per_call: int | None = Field(None, ge=1, le=MAX_SEGMENTS_PER_CALL)  # plain only
+    # pipeline only (CGL-159): refine on (true) or off (false) for every profile of the config;
+    # unset: as the config says. Two systems with one config compare refine on and off.
+    refine: bool | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "SystemConfig":
@@ -97,6 +100,8 @@ class SystemConfig(_Strict):
             raise ValueError(f"{what} needs model: the model key it translates with")
         if self.kind != "plain" and (self.prompt is not None or self.segments_per_call):
             raise ValueError("prompt and segments_per_call are for a plain system only")
+        if self.kind != "pipeline" and self.refine is not None:
+            raise ValueError("refine is for a pipeline system only")
         return self
 
     def translator(self) -> TranslatorConfig:

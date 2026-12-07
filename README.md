@@ -146,6 +146,21 @@ Sweep: after all chunks are done, the sweep rewrites passages that miss a locked
 records each change as a revision with a reason, and marks the fixed flag `resolved`. It is on for
 `standard` and `long-form` (`profiles.sweep`). Scores describe the reviewed draft.
 
+Refine (optional, off by default; CGL-159): with `profiles.refine` on for a pipeline profile, a
+passage the judge found a major or critical error in, or that is flagged `low_meaning` with any
+judge error, gets one correction call (`roles.refine`, else the reviewer's model) with its
+source, its translation, the guide and the judge's errors. The correction is judged,
+back-translated and scored again, and kept only when it has fewer or less severe judge errors, no
+signal, meaning or style score is lower, and it passes the exact checks (numbers, links and
+placeholders, locked guide entries, text left untranslated). A kept correction becomes the
+passage's text, with scores and flags computed on it; it is recorded as a `refine` revision
+with a plain reason, and the reviewed text stays as the `reviewer` candidate, a version a
+reviewer can pick. Otherwise the passage stays as it was, flags and all. A passage with inline
+formatting is never sent (the correction would come back plain), and refine needs a `judge`.
+`profiles.refine_attempts` (default 1, at most 5) caps the attempts per passage. Refine costs a
+correction call and a second judging, back-translation and scoring for each passage it tries;
+`coglossa bench run` measures that against the quality it buys (below).
+
 Flags (per span, each with a plain-language explanation and the evidence behind it):
 
 - `low_meaning`: meaning below the threshold (defaults A 86, B 84, C 70), or a critical
@@ -357,6 +372,9 @@ Config sections:
   startup, wait this long for a configured scorer to become healthy, then start without it;
   default 900, 0 does not wait); `burst_scorer_wait_s` is the same for `--burst` (default 0)
 - `profiles.sweep`: whether the sweep runs for each pipeline profile
+- `profiles.refine`: whether the refine step runs for each pipeline profile (default off for all),
+  and `profiles.refine_attempts` (default 1); `roles.refine` names its model (default: the
+  reviewer's). `doctor` warns when refine uses the judge's model
 
 Good to know:
 
@@ -488,6 +506,7 @@ dataset:
 systems:
   - { name: coglossa, kind: pipeline, config: coglossa.yaml }
   - { name: baseline, kind: baseline, config: coglossa.yaml, model: m1 }   # one model, one pass
+  - { name: refined, kind: pipeline, config: coglossa.yaml, refine: true }  # refine on (CGL-159)
 scorer_url: http://127.0.0.1:8080 # MetricX-24 reference mode; without it, chrF only
 injector: { config: coglossa.yaml, model: m1 }   # optional: negation and register errors for flags
 tiers: { a_max: 5.0, b_max: 10.0 }                # MetricX cut-offs for the suggested tiers

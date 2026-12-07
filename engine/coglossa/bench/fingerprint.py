@@ -64,6 +64,9 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
             "profiles": cfg.profiles.model_dump(mode="json"),
             "prompts": prompt_hashes(cfg),
         }
+        if not cfg.profiles.refine_on():
+            # CGL-159: a system that never refines keeps the hash it had before the prompt
+            shaping["prompts"].pop("refine", None)
     shaping["render_version"] = RENDER_VERSION
     shaping["source_version"] = SOURCE_VERSION
     blob = json.dumps(shaping, sort_keys=True, ensure_ascii=False, default=str)

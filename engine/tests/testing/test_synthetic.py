@@ -121,3 +121,11 @@ def test_judge_marks_the_mistranslated_marker():
         "MISTRANSLATED",
     )
     assert error.explanation == "Synthetic critical error: the text is marked MISTRANSLATED."
+
+
+def test_refine_takes_the_marked_word_out():
+    """CGL-159: the synthetic correction of what the synthetic judge marks as critical."""
+    out = synthetic_response({"task": "refine", "translation": "[en] Il pleut MISTRANSLATED."})
+    assert out == {"text": "[en] Il pleut."}
+    clean = synthetic_response({"task": "refine", "translation": "[en] Il pleut."})
+    assert clean == {"text": "[en] Il pleut."}
