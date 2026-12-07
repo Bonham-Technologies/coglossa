@@ -69,6 +69,7 @@ def test_flag_codes_match_spec():
         "empty_cues",
         "inconsistent_repeat",
         "subtitles_as_utf8",
+        "read_from_picture",
         "translated_elsewhere",
     }
 

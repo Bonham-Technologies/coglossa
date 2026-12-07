@@ -5,7 +5,7 @@ import { me, project, tiers } from "../test/fixtures";
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
 import { enqueueUploads } from "../upload/queue";
-import { NewTranslationPage, uploadLimit } from "./NewTranslationPage";
+import { NewTranslationPage, readsPictures, uploadLimit } from "./NewTranslationPage";
 
 vi.mock("../upload/queue", () => ({ enqueueUploads: vi.fn() }));
 
@@ -105,6 +105,27 @@ it("shows why the set could not be created", async () => {
   await user.click(screen.getByRole("button", { name: "Translate" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");
   expect(enqueueUploads).not.toHaveBeenCalled();
+});
+
+it("translates a picture of text when the server reads pictures (CGL-160)", async () => {
+  server.use(http.get("*/api/me", () => HttpResponse.json({ ...me, reads_pictures: true })));
+  const { user } = renderAt(<NewTranslationPage />);
+  await screen.findByText(/or pictures of text \(PNG, JPEG, TIFF\)/);
+  await user.upload(screen.getByLabelText("Choose files"), [new File(["x"], "scan.png")]);
+  await screen.findAllByRole("option", { name: "English" });
+  await user.selectOptions(screen.getByLabelText("To"), "en");
+  await user.click(screen.getByRole("button", { name: "Translate" }));
+  await vi.waitFor(() =>
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      "p-9",
+      [expect.objectContaining({ name: "scan.png" })],
+      expect.anything(),
+      expect.anything(),
+    ),
+  );
+  expect(readsPictures({ ...me, reads_pictures: true })).toBe(true);
+  expect(readsPictures(me)).toBe(false);
+  expect(readsPictures(undefined)).toBe(false);
 });
 
 it("reads the upload limit from who is signed in", () => {

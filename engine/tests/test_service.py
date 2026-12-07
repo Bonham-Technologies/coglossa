@@ -6,6 +6,7 @@ from sqlalchemy import event, select
 
 from coglossa import catalog, service
 from coglossa.ingest.base import IngestError, UnsupportedFormatError
+from coglossa.ingest.registry import PictureNeedsOCRError
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import (
     Agreement,
@@ -88,6 +89,8 @@ async def test_submit_stores_the_file_and_queues_the_run(env, tmp_path):
 async def test_submit_rejects_bad_input_before_storing_anything(env, tmp_path):
     db, storage, queue, cfg, prompts = env
     with pytest.raises(UnsupportedFormatError):
+        await _submit(env, tmp_path, name="image.gif")
+    with pytest.raises(PictureNeedsOCRError):  # CGL-160: a picture needs an ocr role
         await _submit(env, tmp_path, name="image.png")
     with pytest.raises(IngestError, match="not found"):
         await service.submit_run(

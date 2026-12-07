@@ -236,6 +236,7 @@ async def test_me_says_who_and_what(people, make_api):
         "teams": ["Delta", "pacific"],
         "max_upload_mb": 200,
         "logout_url": None,
+        "reads_pictures": False,
     }
 
 

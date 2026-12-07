@@ -6,7 +6,7 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
 import { flagExplanation, flagTitle } from "../lib/flags";
 import { AlwaysTranslate } from "./AlwaysTranslate";
-import { byTranslator } from "./byTranslator";
+import { byTranslator, type Choice } from "./byTranslator";
 import { keptLabel } from "./labels";
 import { useRunLanguages } from "./languages";
 import { MoreDetails } from "./MoreDetails";
@@ -50,6 +50,17 @@ function useClearOnOtherSuccess(
   }, [success, self]);
 }
 
+/** Each text once, in the order first offered, as a version that can be used if any can: the
+ * version before a correction (CGL-159) often reads as a translator's. */
+function sameTextOnce(choices: Choice[]): Choice[] {
+  const byText = new Map<string, Choice>();
+  for (const c of choices) {
+    const first = byText.get(c.text);
+    if (first === undefined || (!first.usable && c.usable)) byText.set(c.text, c);
+  }
+  return [...byText.values()];
+}
+
 function Versions({
   runId,
   detail,
@@ -68,8 +79,10 @@ function Versions({
   const { target } = useRunLanguages();
   const noteId = useId();
   // the text shown is the text Use would write (CGL-44); a version with no words is left out
-  const others = byTranslator(detail).filter(
-    (c) => c.text !== detail.text && (c.usable || c.text.trim() !== ""),
+  const others = sameTextOnce(
+    byTranslator(detail).filter(
+      (c) => c.text !== detail.text && (c.usable || c.text.trim() !== ""),
+    ),
   );
   if (others.length === 0) return null;
   return (

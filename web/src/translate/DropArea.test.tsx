@@ -2,10 +2,12 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import {
+  ACCEPTED,
   CHECK_ACCEPTED,
   CHECK_KINDS,
   DropArea,
   FILE_KINDS,
+  fileKinds,
   fileProblem,
   sizeText,
 } from "./DropArea";
@@ -156,12 +158,40 @@ it("announces only what is added to the chips", () => {
   );
 });
 
+it("takes pictures of text only when the server reads them (CGL-160)", () => {
+  const photo = new File(["x"], "Letter.JPG");
+  expect(fileProblem(photo, null)).toBe(
+    "Letter.JPG is a picture, and reading text in pictures isn't set up here.",
+  );
+  expect(fileProblem(photo, null, ACCEPTED, FILE_KINDS, true)).toBeNull();
+  expect(fileProblem(new File(["x"], "scan.tiff"), null, ACCEPTED, FILE_KINDS, true)).toBeNull();
+  expect(fileProblem(new File(["x"], "anim.gif"), null, ACCEPTED, FILE_KINDS, true)).toBe(
+    `anim.gif isn't a file type Coglossa reads (${fileKinds(true)}).`,
+  );
+  expect(fileKinds(false)).toBe(FILE_KINDS);
+  expect(fileKinds(true)).toMatch(/or pictures of text \(PNG, JPEG, TIFF\)$/);
+  render(<DropArea files={[photo]} onFiles={() => {}} maxMb={null} pictures />);
+  expect(screen.getByLabelText("Choose files").getAttribute("accept")).toMatch(
+    /\.vtt,\.png,\.jpg,\.jpeg,\.tif,\.tiff$/,
+  );
+  expect(screen.getByText(fileKinds(true))).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Chosen files" })).not.toHaveTextContent("picture");
+});
+
+it("marks a picture it can't take in plain words", () => {
+  render(<DropArea files={[new File(["x"], "page.png")]} onFiles={() => {}} maxMb={null} />);
+  expect(screen.getByRole("list", { name: "Chosen files" })).toHaveTextContent(
+    "page.png is a picture, and reading text in pictures isn't set up here.",
+  );
+});
+
 it("takes only files of translations to check when asked to (CGL-145)", () => {
   const problem = (name: string) =>
     fileProblem(new File(["x"], name), null, CHECK_ACCEPTED, CHECK_KINDS);
   expect(problem("memory.TMX")).toBeNull();
   expect(problem("pairs.csv")).toBeNull();
   expect(problem("pairs.xlsx")).toBeNull();
+  expect(problem("page.png")).toMatch(/^page\.png isn't a file type Coglossa reads \(TMX/);
   expect(problem("letter.docx")).toBe(
     "letter.docx isn't a file type Coglossa reads (TMX, or CSV or Excel with the original and its translation side by side).",
   );

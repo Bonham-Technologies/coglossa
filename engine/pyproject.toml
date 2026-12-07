@@ -13,6 +13,7 @@ dependencies = [
   "openpyxl>=3.1.5,<4",
   "lxml>=5.2,<7",
   "pdfminer.six>=20240706",
+  "pillow>=10.1",  # pictures of pages for the ocr role (CGL-160); python-pptx needs it too
   "sqlalchemy[asyncio]>=2.0.36,<3",
   "alembic>=1.14,<2",
   "psycopg[binary]>=3.2,<4",

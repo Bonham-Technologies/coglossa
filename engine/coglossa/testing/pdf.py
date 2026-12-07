@@ -1,6 +1,13 @@
 """Builds small PDFs for tests: text pages (Helvetica, WinAnsi encoding), image-only
-"scanned" pages and blank pages. Paragraphs are drawn 40 points apart, so pdfminer sees
-each one as its own text box; "\\n" inside a paragraph starts a new line 14 points down."""
+"scanned" pages and blank pages; a Scan page (coglossa.testing.pictures) shows a real picture
+for a model that reads pictures (CGL-160). Paragraphs are drawn 40 points apart, so pdfminer
+sees each one as its own text box; "\\n" inside a paragraph starts a new line 14 points down."""
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from coglossa.testing.pictures import Scan
 
 
 def _escape(text: str) -> bytes:
@@ -26,9 +33,12 @@ def _text_stream(paragraphs: list[str]) -> bytes:
 _IMAGE_PAGE = b"q 200 0 0 200 100 400 cm /Im1 Do Q"
 
 
-def make_pdf(pages: list[list[str] | str]) -> bytes:
-    """pages: per page, a list of paragraphs, [] for a blank page, or "image" for a page
-    that shows a picture and has no text (a scanned page)."""
+def make_pdf(pages: Sequence["list[str] | str | Scan"], *, rotate: int = 0) -> bytes:
+    """pages: per page, a list of paragraphs, [] for a blank page, "image" for a page that
+    shows a 1-pixel picture and has no text (a scanned page), or a Scan. `rotate`: every
+    page's /Rotate."""
+    from coglossa.testing.pictures import Scan, draw, image_object
+
     objects: list[bytes] = [b"", b""]  # 1: catalog, 2: page tree (filled in at the end)
     objects.append(
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -41,13 +51,19 @@ def make_pdf(pages: list[list[str] | str]) -> bytes:
     image = len(objects)
     kids = []
     for page in pages:
-        content = _IMAGE_PAGE if page == "image" else _text_stream(list(page))
+        scan = b""
+        if isinstance(page, Scan):
+            objects.append(image_object(page))
+            scan = b" /Scan %d 0 R" % len(objects)
+            content = draw(page)
+        else:
+            content = _IMAGE_PAGE if page == "image" else _text_stream(list(page))
         objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
         stream = len(objects)
         objects.append(
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
-            b"<< /F1 %d 0 R >> /XObject << /Im1 %d 0 R >> >> /Contents %d 0 R >>"
-            % (font, image, stream)
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate %d /Resources << "
+            b"/Font << /F1 %d 0 R >> /XObject << /Im1 %d 0 R%s >> >> /Contents %d 0 R >>"
+            % (rotate, font, image, scan, stream)
         )
         kids.append(len(objects))
     objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"

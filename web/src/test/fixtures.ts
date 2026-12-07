@@ -328,4 +328,11 @@ export const tiers: TierTable = {
 };
 
 /** /api/me without sign-in (auth.mode none): everyone is an admin (CGL-26). */
-export const me: Me = { user: null, admin: true, teams: [], max_upload_mb: 200, logout_url: null };
+export const me: Me = {
+  user: null,
+  admin: true,
+  teams: [],
+  max_upload_mb: 200,
+  logout_url: null,
+  reads_pictures: false,
+};

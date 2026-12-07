@@ -2,12 +2,14 @@
 wrong. Every check reports pass, warn or fail with a plain-language fix."""
 
 import asyncio
+import io
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 from jinja2 import TemplateError
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 
 from coglossa.config import (
@@ -16,6 +18,7 @@ from coglossa.config import (
     CoglossaConfig,
     ConfigError,
     ModelConfig,
+    RoleConfig,
     StructuredOutput,
     TranslatorConfig,
     is_loopback,
@@ -23,7 +26,7 @@ from coglossa.config import (
     proxy_bypass_warning,
     published_address,
 )
-from coglossa.llm.agent import extract_json, plain_request
+from coglossa.llm.agent import AgentRunner, CallLog, extract_json, plain_request
 from coglossa.llm.payload import render_input
 from coglossa.llm.registry import build_backends
 from coglossa.llm.types import (
@@ -40,6 +43,7 @@ from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
 from coglossa.schema import CheckStatus, DoctorCheck, DoctorReport
 from coglossa.scoring.client import build_scorer, probe_scorer
 from coglossa.scoring.tiers import LanguageTiers
+from coglossa.stages.ocr import OCR_PROMPT, OCR_ROLE, ocr_vars
 from coglossa.stages.plain import check_plain_answer, plain_vars
 from coglossa.storage import StorageError, build_storage, describe_storage
 from coglossa.store.db import Database, error_reason, redact
@@ -239,17 +243,23 @@ async def _backend(
     plain = [t for t in cfg.roles.translators() if t.plain]
     json_models = {
         role.model
-        for _, role in cfg.roles.configured()
-        if not (isinstance(role, TranslatorConfig) and role.plain)
+        for label, role in cfg.roles.configured()
+        if not (isinstance(role, TranslatorConfig) and role.plain) and label != "ocr"
     }
     plain_models = {t.model for t in plain}
+    ocr = cfg.roles.ocr
     working: set[str] = set()
     for key, model in cfg.models.items():
         if model.backend == name:
+            unchecked = None
+            if key in plain_models - json_models:
+                unchecked = "only plain-text translators"
+            elif ocr is not None and key == ocr.model and key not in json_models:
+                unchecked = "it only reads pictures"
             check = await _aguard(
                 f"model {key}",
-                lambda k=key, m=model: _model(
-                    k, m, backend, served, probe, plain_only=k in plain_models - json_models
+                lambda k=key, m=model, u=unchecked: _model(
+                    k, m, backend, served, probe, unchecked=u
                 ),
             )
             checks.append(check)
@@ -264,6 +274,8 @@ async def _backend(
                     lambda t=t: _plain_translator(cfg, t, backend, prompts),
                 )
             )
+    if ocr is not None and ocr.model in working:
+        checks.append(await _aguard("ocr", lambda: _picture_reader(cfg, ocr, backend, prompts)))
     return checks
 
 
@@ -292,10 +304,11 @@ async def _model(
     served: list[str],
     probe: bool,
     *,
-    plain_only: bool = False,
+    unchecked: str | None = None,
 ) -> DoctorCheck:
-    """`plain_only`: only translators with `output: plain` use the model, so its JSON output is
-    not checked (CGL-91); each such translator gets its own check."""
+    """`unchecked`: why the model's JSON output is not checked, when no role needs it: only
+    translators with `output: plain` use it (CGL-91), each with its own check, or only the
+    ocr role, which has its own check too (CGL-160)."""
     label = f"model {key}"
     model_id = model.name or key
     if model_id not in served:
@@ -320,10 +333,8 @@ async def _model(
                 "check the model id and server logs",
             )
         )
-    if plain_only:
-        parts.append(
-            _check(label, CheckStatus.PASS, "JSON output not checked: only plain-text translators")
-        )
+    if unchecked is not None:
+        parts.append(_check(label, CheckStatus.PASS, f"JSON output not checked: {unchecked}"))
     elif (
         model.structured_output is not StructuredOutput.NONE and parts[0].status is CheckStatus.PASS
     ):
@@ -408,6 +419,68 @@ async def _plain_translator(
             f"check that prompt '{t.prompt}' passes the target language to the model",
         )
     return _check(label, CheckStatus.PASS, f"translates one sentence in plain text: '{quoted}'")
+
+
+# CGL-160: the words drawn on the test picture the ocr role's model is asked to read
+PICTURE_WORDS = ("LANTERN", "52")
+_READS_PICTURES_FIX = (
+    "give roles.ocr a model that reads pictures (a vision model, such as Qwen2.5-VL or olmOCR) "
+    "on a server that accepts pictures"
+)
+
+
+def sample_picture() -> bytes:
+    """A PNG with PICTURE_WORDS in large black letters on white."""
+    image = Image.new("L", (640, 200), 255)
+    font = ImageFont.load_default(size=72)
+    ImageDraw.Draw(image).text((40, 50), " ".join(PICTURE_WORDS), fill=0, font=font)
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
+async def _picture_reader(
+    cfg: CoglossaConfig, role: RoleConfig, backend: Backend, prompts: PromptLibrary
+) -> DoctorCheck:
+    """The ocr role's model is sent a test picture and must read the words on it (CGL-160)."""
+    model = cfg.models[role.model]
+    runner = AgentRunner(cfg, {model.backend: backend}, prompts, CallLog(store_io=False))
+    expected = " ".join(PICTURE_WORDS)
+    try:
+        answer = await runner.run_picture(
+            role=OCR_ROLE,
+            model_key=role.model,
+            prompt_id=OCR_PROMPT,
+            prompt_vars=ocr_vars(1),
+            png=sample_picture(),
+            max_output_tokens=200,
+        )
+    except (PromptNotFoundError, TemplateError, OSError, UnicodeDecodeError):
+        return _check(
+            "ocr",
+            CheckStatus.FAIL,
+            f"its prompt '{OCR_PROMPT}' cannot be used (see the prompts check)",
+            "fix the prompt template",
+        )
+    except BackendError as e:
+        return _check(
+            "ocr",
+            CheckStatus.FAIL,
+            f"model '{role.model}' was sent a test picture and couldn't take it, so it probably "
+            f"can't read pictures: {e}",
+            _READS_PICTURES_FIX,
+        )
+    said = " ".join(answer.split())
+    quoted = said if len(said) <= 120 else said[:117] + "..."
+    if not all(word in said.upper() for word in PICTURE_WORDS):
+        return _check(
+            "ocr",
+            CheckStatus.FAIL,
+            f"model '{role.model}' was asked to read the words '{expected}' in a test picture "
+            f"and answered '{quoted}', so it probably can't read pictures",
+            _READS_PICTURES_FIX,
+        )
+    return _check("ocr", CheckStatus.PASS, f"model '{role.model}' read a test picture: '{quoted}'")
 
 
 async def _context(
