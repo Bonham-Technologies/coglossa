@@ -6,6 +6,7 @@ validator) -> on failure, one repair turn -> else
 StructuredOutputError. Every backend attempt is recorded in the CallLog."""
 
 import asyncio
+import base64
 import itertools
 import json
 import random
@@ -215,6 +216,27 @@ class AgentRunner:
             raise StructuredOutputError(f"{role}: {'; '.join(errors[:5])}", raw=content)
         return content.strip()
 
+    async def run_picture(
+        self,
+        *,
+        role: str,
+        model_key: str,
+        prompt_id: str,
+        prompt_vars: dict[str, Any],
+        png: bytes,
+        max_output_tokens: int | None = None,
+    ) -> str:
+        """One call to a model that reads pictures (CGL-160, the ocr role): the rendered prompt
+        and one PNG in a single message; its answer in plain text, unchanged."""
+        model = self.cfg.models[model_key]
+        prompt = self.prompts.render(prompt_id, **prompt_vars)
+        url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+        request = plain_request(model.name or model_key, model, prompt.text, max_output_tokens)
+        request.messages[0].images.append(url)
+        backend = self._backends[model.backend]
+        content, _ = await self._call(role, backend, request, prompt, itertools.count(1))
+        return content
+
     async def _call(
         self,
         role: str,
@@ -278,11 +300,21 @@ class AgentRunner:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             error=error,
-            request={"messages": [m.model_dump() for m in request.messages]} if store else None,
+            request=_request_record(request) if store else None,
             response=response if store else None,
         )
         self.log.add(record)
         return record
+
+
+def _request_record(request: ChatRequest) -> dict[str, Any]:
+    """What a call record keeps of a request: its messages' text, and how many pictures went
+    with them (a picture's bytes are not kept)."""
+    record: dict[str, Any] = {"messages": [m.model_dump() for m in request.messages]}
+    pictures = sum(len(m.images) for m in request.messages)
+    if pictures:
+        record["pictures"] = pictures
+    return record
 
 
 def _parse[M: BaseModel](
