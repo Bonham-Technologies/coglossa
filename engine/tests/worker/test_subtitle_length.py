@@ -91,6 +91,41 @@ async def test_a_reviewers_edit_brings_the_flags_up_to_date(services, tmp_path):
     )
 
 
+async def _too_long(svc, run_id, span_id) -> list[str]:
+    detail = await review.span_detail(svc.db, run_id, span_id)
+    return [
+        o["limit"] for f in detail.flags if f.code is CODE for o in f.evidence["cues"][0]["over"]
+    ]
+
+
+async def test_an_xliff_upload_use_everywhere_and_a_translators_version_bring_them_up_to_date(
+    services, tmp_path
+):
+    from coglossa.export.xliff import read_xliff
+    from tests.test_review_xliff import _download, _edit
+
+    a = await submit(services, tmp_path, TEXT, name="a.srt")
+    b = await submit(services, tmp_path, TEXT, name="b.srt")
+    await drain(services)
+    _, a2 = await _spans(services, a)
+    _, b2 = await _spans(services, b)
+    fast = "No, no, no, never, no way!"  # 26 characters in cue 2's one second
+    # an XLIFF upload that makes a's cue 2 too fast to read flags it
+    result = await review.import_xliff(
+        services.db, a, read_xliff(_edit(await _download(services.db, a), p2=fast))
+    )
+    assert result.changed == 1
+    assert await _too_long(services, a, a2.id) == ["chars_per_second"]
+    # "use this version everywhere" writes it into b.srt too, which is flagged as well
+    used = await review.use_everywhere(services.db, a, a2.id)
+    assert used.changed == 1
+    assert await _too_long(services, b, b2.id) == ["chars_per_second"]
+    # a translator's version that fits takes the open flag off again
+    candidates = (await review.span_detail(services.db, b, b2.id)).candidates
+    await review.use_candidate(services.db, b, b2.id, sorted(c.translator for c in candidates)[0])
+    assert await _too_long(services, b, b2.id) == []
+
+
 async def _state(svc, run_id) -> RunState:
     async with svc.db.session() as s:
         return RunState((await runs.get_run(s, run_id)).state)

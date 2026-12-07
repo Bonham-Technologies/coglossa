@@ -11,12 +11,13 @@ checked.
 What counts (the operator guide says the same): every character a viewer sees, spaces and
 punctuation included. Tags never count: bold, italic and underline, a voice (`<v Name>`), a class,
 a karaoke time or an SRT position (`{\\an8}`); nor do line breaks, the cue's number, times and cue
-settings, marks written over a letter (an accent typed apart, a Thai or Hindi vowel sign) or
-invisible characters. A wide character (Chinese, Japanese, Korean: Unicode East Asian Width W or
-F) counts as `subtitles.wide_char_width` characters. Characters per line are the longest line's;
-lines are those with something to read; characters per second are all of them over the seconds
-from the cue's start time to its end time (cues read before CGL-148 noted no times: they are
-checked for lines and their length only).
+settings, marks written above or below a letter (Unicode Mn and Me: an accent typed apart, a Thai
+tone mark, a Hindi vowel sign below its letter) or invisible characters (Cf); a vowel sign written
+beside its letter (Mc) takes room and counts. A wide character (Chinese, Japanese, Korean:
+Unicode East Asian Width W or F) counts as `subtitles.wide_char_width` characters. Characters per
+line are the longest line's; lines are those with something to read; characters per second are
+all of them over the seconds from the cue's start time to its end time (cues read before CGL-148
+noted no times: they are checked for lines and their length only).
 
 A cue whose original was already over a limit is flagged for that limit only when the
 translation is further over it."""
