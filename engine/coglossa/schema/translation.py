@@ -193,6 +193,7 @@ def kept_formatting(span: Span) -> SpanFormatting | None:
 class RevisionSource(StrEnum):
     ENGINE = "engine"  # the reviewer's reconciled text
     SWEEP = "sweep"  # consistency fixes after all chunks (spec §4.1)
+    REFINE = "refine"  # a correction that checked out better than the reviewed text (CGL-159)
     USER = "user"  # edits in the review view (M4)
 
 

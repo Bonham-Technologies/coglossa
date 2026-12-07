@@ -22,6 +22,8 @@ roles:
   profiler_guide:        { model: fake-model }
   # judge:     { model: third-model }   # scores errors; must differ from the reviewer's model
   # roundtrip: { model: third-model }   # back-translates; must differ from every translator's model
+  # refine:    { model: second-model }  # corrects what the judge found (profiles.refine);
+  #                                      # unset: the reviewer's model; best not the judge's
   # Scores keep their full reliability tier only when neither the judge nor the roundtrip model
   # is used by a translator (and the judge is not the reviewer's model); otherwise one tier lower.
   # extra_translators:
@@ -57,3 +59,6 @@ roles:
 #                        # that authenticates users and sets that header
 # profiles:
 #   sweep: { short: false, standard: true, long-form: true }  # enforce locked guide entries
+#   refine: { short: false, standard: false, long-form: false }  # correct what the judge found;
+#                                # keep a fix only when it checks out better (needs a judge)
+#   refine_attempts: 1           # per passage, at most 5

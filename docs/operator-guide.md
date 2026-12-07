@@ -174,6 +174,29 @@ roles:
     max_output_tokens: 16384   # the default is 8192; no higher than the model's max_output_tokens
 ```
 
+### Correcting what the checker found (refine)
+
+Reviewers open every flagged passage. The optional refine step (CGL-159) lets Coglossa try to correct a flagged passage first, and keeps the correction only when it checks out better. It is off by default. Turn it on per pipeline profile:
+
+```yaml
+profiles:
+  refine: { standard: true, long-form: true }   # short stays off
+  refine_attempts: 1                            # tries per passage, at most 5
+roles:
+  judge:  { model: gemma-judge }                # refine needs a judge
+  refine: { model: qwen-editor }                # optional; without it, the reviewer's model
+```
+
+A passage is sent when the judge found a major or critical error in it, or when it is flagged for its meaning score and the judge found any error. One request gets the source, the translation, the guide and the judge's errors, and returns a corrected passage. The correction is then judged, back-translated and scored like the first version, and it replaces the passage only when:
+
+- the judge finds fewer or less severe errors in it (one major error replaced by two minor ones does not count);
+- no score or signal is lower than the first version's, and none is missing;
+- it passes the exact checks: numbers, web and email addresses, placeholders and code, locked guide entries, and text left in the wrong language.
+
+A kept correction shows in the passage's History as "Corrected after a check", with the checker's reason. The first version stays under "Pick a better version", so a reviewer can go back to it. A correction that does not check out better is dropped, and the passage keeps its text and flags. Passages with bold, italic or linked words are not sent: the correction would come back without that formatting.
+
+Each passage refine tries costs a request, a second judging and a second back-translation. Measure it before you turn it on: `coglossa bench run` with a second `pipeline` system that sets `refine: true` (section 12). Use a model for `refine` other than the judge's: a judge checking its own model's corrections may keep ones it should not, and `doctor` warns about it.
+
 ### Dedicated translation models
 
 Every translator normally answers in JSON: a list of passages keyed by sentence, with the translation guide in its prompt. A model built only for translation cannot do that. It takes a fixed one-line instruction and answers with the translation alone, and some read only about 2,000 tokens. Give such a model a translator seat with `output: plain`:
@@ -792,6 +815,14 @@ To test a change before you make it live (another model as the judge, say), put 
 systems:
   - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml }
   - { name: candidate, kind: pipeline, config: /etc/coglossa/coglossa.candidate.yaml }
+```
+
+To measure the refine step (section 5), one configuration is enough: `refine: true` or `refine: false` on a `pipeline` system turns it on or off for every pipeline profile of that file, and `summary.md` shows the quality, tokens and time of each:
+
+```yaml
+systems:
+  - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml, refine: false }
+  - { name: refined, kind: pipeline, config: /etc/coglossa/coglossa.yaml, refine: true }
 ```
 
 Bench never touches the database, so the candidate does not affect your users' runs. Both systems translate the same sentences, and `summary.md` shows them side by side.

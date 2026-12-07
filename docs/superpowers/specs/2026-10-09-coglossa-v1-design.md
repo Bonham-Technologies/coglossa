@@ -169,6 +169,7 @@ ingest → segment → profile → guide ─(checkpoint?)→ [translate → reco
 | translate | chunk + guide + neighboring source chunks → `Candidate[]` | Every translator role runs on the chunk. Translators run in parallel across chunks. |
 | reconcile | source + guide + candidates → `Span[]` | Produces the final translation for each span, an agreement level, a rationale for each divergence, notes on errors, and proposed new guide terms. |
 | score | spans → `SpanScore[]`, `Flag[]` | See §6. |
+| refine (optional) | flagged spans + judge errors → `Revision[]` | CGL-159, off by default (`profiles.refine` per pipeline profile). A span with a major or critical judge error, or flagged `low_meaning` with any judge error, gets one correction call (`roles.refine`, else the reviewer's model; `profiles.refine_attempts` caps the attempts). The correction is judged and scored again and kept only with fewer or less severe judge errors, no lower signal or score, and every exact check passing (numbers, literals, locked entries, untranslated); a span with inline formatting is not sent. A kept correction is a `refine` revision, its scores computed on it, and the reviewed text stays as the `reviewer` candidate. |
 | sweep | whole run → `Revision[]` | Enforces locked terms and checks names and forms of address for consistency across chunks. Resolves the proposed guide terms. Every change is stored as a revision with a reason. |
 | report | run → `Report` | The canonical JSON report, plus exports (§7.5). |
 
@@ -217,7 +218,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
                               ├─ candidate    (seg_start, seg_end, role, model, text, notes)
                               └─ span ─┬─ span_score   (signals JSONB, meaning, style, reliability)
                                        ├─ flag         (code, explanation, evidence JSONB, status open|accepted|dismissed, dismiss_reason)
-                                       ├─ revision     (append-only; source engine|sweep|user; before, after, reason)
+                                       ├─ revision     (append-only; source engine|sweep|refine|user; before, after, reason)
                                        └─ review_event (action, payload, at) — feedback log
 ```
 

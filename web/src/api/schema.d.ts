@@ -2028,7 +2028,7 @@ export interface components {
          * RevisionSource
          * @enum {string}
          */
-        RevisionSource: "engine" | "sweep" | "user";
+        RevisionSource: "engine" | "sweep" | "refine" | "user";
         /** RunDetail */
         RunDetail: {
             /** Guide Version */

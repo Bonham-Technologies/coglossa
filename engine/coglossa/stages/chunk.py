@@ -25,6 +25,7 @@ from coglossa.schema import (
     Guide,
     ReconciledSpan,
     Reliability,
+    Revision,
     RunError,
     Segment,
     Span,
@@ -35,6 +36,7 @@ from coglossa.segment.markup import Unmarked, formatting_flag, strip_markers, un
 from coglossa.stages.context import StageContext
 from coglossa.stages.ocr import picture_flag
 from coglossa.stages.reconcile import ReconcileResult, reconcile_chunk
+from coglossa.stages.refine import refine_spans
 from coglossa.stages.score import (
     ChunkScores,
     competing_candidates,
@@ -57,9 +59,50 @@ class ChunkOutcome(BaseModel):
     proposed_terms: list[list[GlossaryEntry]] = Field(default_factory=list)
     errors: list[RunError] = Field(default_factory=list)
     engine_error: bool = False
+    # CGL-159: the refine step's kept corrections, by chunk-local span id. Left out of dumps
+    # when there are none, so a chunk's stored result is what it was without refine.
+    revisions: list[Revision] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 async def process_chunk(
+    ctx: StageContext,
+    scorer: Scorer | None,
+    profile: DocumentProfile,
+    guide: Guide,
+    ci: ChunkInput,
+    *,
+    tier: Reliability,
+    diverse: bool,
+    on_stage: StageHook | None = None,
+) -> ChunkOutcome:
+    """The chunk's passages, refined when the pipeline profile turns refine on (CGL-159)."""
+    outcome = await _process(
+        ctx, scorer, profile, guide, ci, tier=tier, diverse=diverse, on_stage=on_stage
+    )
+    if not ctx.cfg.profiles.refines(profile.pipeline_profile):
+        return outcome
+    refined = await refine_spans(
+        ctx,
+        scorer,
+        profile,
+        guide,
+        ci,
+        outcome.spans,
+        outcome.candidates,
+        tier=tier,
+        diverse=diverse,
+    )
+    return outcome.model_copy(
+        update={
+            "spans": refined.spans,
+            "candidates": outcome.candidates + refined.alternatives,
+            "revisions": outcome.revisions + refined.revisions,
+            "errors": outcome.errors + refined.errors,
+        }
+    )
+
+
+async def _process(
     ctx: StageContext,
     scorer: Scorer | None,
     profile: DocumentProfile,
@@ -74,7 +117,7 @@ async def process_chunk(
         rest = [s for s in ci.segments if s.id not in ci.keep.kept]
         outcome = ChunkOutcome(chunk_id=ci.chunk.id)
         if rest:
-            outcome = await process_chunk(
+            outcome = await _process(
                 ctx,
                 scorer,
                 profile,
@@ -94,7 +137,7 @@ async def process_chunk(
             return _too_large(ci, str(e))
         parts = await asyncio.gather(
             *(
-                process_chunk(
+                _process(
                     ctx, scorer, profile, guide, half, tier=tier, diverse=diverse, on_stage=on_stage
                 )
                 for half in split_chunk_input(ci)

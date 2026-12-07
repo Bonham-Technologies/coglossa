@@ -32,6 +32,8 @@ def validate_prompts(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         checks.append(("back_translate", {"from_lang": "yy", "to_lang": "xx"}))
     if cfg.roles.ocr is not None:
         checks.append((OCR_PROMPT, ocr_vars(1)))
+    if cfg.profiles.refine_on():
+        checks.append(("refine", dict(_LANGS)))
     for prompt_id, variables in checks:
         try:
             prompts.render(prompt_id, **variables)
@@ -49,4 +51,6 @@ def run_prompt_ids(cfg: CoglossaConfig) -> list[str]:
         ids.append("back_translate")
     if cfg.roles.ocr is not None:
         ids.append(OCR_PROMPT)
+    if cfg.profiles.refine_on():  # CGL-159; a run without it names the prompts it did before
+        ids.append("refine")
     return ids
