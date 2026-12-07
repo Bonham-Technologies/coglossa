@@ -49,6 +49,9 @@ function PreviewSummary({ preview }: { preview: GlossaryImportPreview }) {
   if (preview.duplicates > 0) {
     lines.push(`${plural(preview.duplicates, "term")} listed twice in the file: the first is used`);
   }
+  if (preview.to_avoid > 0) {
+    lines.push(`${plural(preview.to_avoid, "translation")} never to use`);
+  }
   if (preview.skipped_entries > 0) {
     const n = preview.skipped_entries;
     lines.push(`${n} ${n === 1 ? "entry" : "entries"} left out: no term in both languages`);

@@ -172,6 +172,15 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
 - `style_drift`: style below the threshold (default 100: any style error the judge finds), or a
   critical style error
 - `terminology_violation`: a locked glossary term was not rendered as written
+- `avoided_term`: "This passage uses a term the guide says to avoid". A guide term may list
+  translations never to use (**Translations never to use** in the guide panel, `avoid` in the
+  guide); where the source has the term, or one of its source forms, and the translation has one
+  of them, the passage is flagged with both texts and the translation the guide asks for. Words
+  are matched as locked terms are (ignoring case, not inside other words). It only flags: it never
+  changes the scores, and the sweep never rewrites for it, though a sweep fix that takes the word
+  out resolves the flag. The translators and the reviewer are told the list, the judge is not; a
+  translation can't be listed both as correct and as one to avoid. The rules are in
+  `engine/coglossa/scoring/avoided.py`
 - `possible_omission`: length ratio outside 0.5-2.0 together with a judge omission
 - `number_mismatch`: the numbers written in digits differ between the source and the
   translation (one changed, dropped or added); the evidence lists the unmatched values on each
@@ -323,7 +332,10 @@ nothing is written until the import, which adds a guide version by the user, all
 term the guide has with another translation keeps it unless you choose to replace it
 (`--overwrite-conflicts`, `overwrite_conflicts`), locked ones too, and
 **Always use the translations of the imported terms** (`--lock-all`, `lock_all`) locks every imported term, so the sweep enforces it like one locked by
-hand. A file that cannot be read is refused with the line at fault, and so is a term,
+hand. Terms a TBX file marks deprecated, superseded or obsolete become the entry's translations
+never to use, and so does a spreadsheet column headed "avoid" or "do not use" (several to a cell,
+separated by commas, semicolons or `|`); the preview counts them. A file that cannot be read is
+refused with the line at fault, and so is a term,
 translation or note over 2,000 characters, the most a guide entry may hold. TBX languages match
 case-insensitively, with `-` and `_` alike: a guide in `pt-BR` takes `pt-BR`, else plain `pt`; a
 guide in `pt` takes `pt`, else a regional `pt-…`; `pt-PT` never serves `pt-BR`. The terms are

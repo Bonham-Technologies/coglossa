@@ -523,3 +523,22 @@ async def test_an_unexpected_error_in_refine_is_not_swallowed(
     fake_backend.script("refine", RuntimeError("bug"))
     with pytest.raises(RuntimeError, match="bug"):
         await _run(make_runner, _cfg(make_config))
+
+
+async def test_a_fix_that_uses_a_rendering_to_avoid_is_rejected(
+    make_config, make_runner, fake_backend
+):
+    """CGL-147: the avoided-terms check is one of the exact checks a correction must pass."""
+    ci = _ci(f"Il pleut ce soir {MISTRANSLATED}.")
+    entry = GlossaryEntry(term="pleut", rendering="rains")
+    plain = Guide(summary="", style_guide="", glossary=[entry])
+    avoiding = Guide(
+        summary="", style_guide="", glossary=[entry.model_copy(update={"avoid": ["drizzles"]})]
+    )
+    fake_backend.script("refine", _fix("[en] It drizzles tonight."))
+    accepted, _ = await _run(make_runner, _cfg(make_config), ci, guide=plain)
+    assert accepted.spans[0].text == "[en] It drizzles tonight."  # fine without the avoid list
+    before = await _unrefined(make_config, make_runner, ci, guide=avoiding)
+    fake_backend.script("refine", _fix("[en] It drizzles tonight."))
+    outcome, _ = await _run(make_runner, _cfg(make_config), ci, guide=avoiding)
+    assert outcome.spans == before.spans and outcome.revisions == []

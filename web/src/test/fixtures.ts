@@ -119,7 +119,15 @@ export const guide: Guide = {
   summary: "Une ville sous la pluie ; un chat endormi.",
   style_guide: "Plain, past tense.",
   glossary: [
-    { term: "chat", rendering: "cat", notes: "", locked: false, forms: [], source_forms: [] },
+    {
+      term: "chat",
+      rendering: "cat",
+      notes: "",
+      locked: false,
+      forms: [],
+      source_forms: [],
+      avoid: [],
+    },
   ],
   entities: [
     {

@@ -80,6 +80,7 @@ class FlagCode(StrEnum):
     READ_FROM_PICTURE = "read_from_picture"
     # a document notice: the translation was made outside Coglossa, which checked it (CGL-145)
     TRANSLATED_ELSEWHERE = "translated_elsewhere"
+    AVOIDED_TERM = "avoided_term"  # uses a rendering the guide says to avoid (CGL-147)
 
 
 class FlagStatus(StrEnum):

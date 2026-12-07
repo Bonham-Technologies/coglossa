@@ -39,6 +39,7 @@ TABLE_ROWS = [
     "register",
     "locked_term",
     "untranslated",
+    "avoided_term",
     "clean (false positives)",
 ]
 
@@ -147,6 +148,7 @@ async def test_every_kind_is_scored_by_the_real_scoring_stage(tmp_path, mini_flo
         "negation": 8,
         "register": 8,
         "untranslated": 8,
+        "avoided_term": 2,
     }
     assert {r.tier for r in records} == {"A"}
     assert {r.pair for r in records} == {"en>es"}
@@ -179,8 +181,8 @@ async def test_every_judge_call_scores_every_sentence_with_kinds_mixed(tmp_path,
     _, out, backend = await run(tmp_path, mini_flores)
     payloads = [parse_input([m.model_dump() for m in r.messages]) for r in backend.requests]
     judged = [p for p in payloads if p["task"] == "judge"]
-    # one chunk and eight slots (clean + seven kinds): eight rounds, each covering all 8 sentences
-    assert [len(p["spans"]) for p in judged] == [8] * 8
+    # one chunk and nine slots (clean + eight kinds): nine rounds, each covering all 8 sentences
+    assert [len(p["spans"]) for p in judged] == [8] * 9
     for p in judged:
         marked = [MISTRANSLATED in s["text"] for s in p["spans"]]
         assert any(marked) and not all(marked)  # model-injected spans beside other kinds
@@ -231,6 +233,11 @@ async def test_a_locked_term_shared_with_another_sentence_is_left_out(tmp_path):
         "flags: en>es: 2 locked-term test(s) left out: the term is also in another sentence "
         "of the chunk"
     ) in logs
+    assert [r.unit for r in records if r.kind == "avoided_term"] == [2]
+    assert (
+        "flags: en>es: 2 avoided-term test(s) left out: the term is also in another sentence "
+        "of the chunk"
+    ) in logs
 
 
 async def test_locked_term_violations_are_always_caught(tmp_path, mini_flores):
@@ -268,7 +275,7 @@ async def test_passages_left_untranslated_are_caught_by_the_untranslated_check(
     assert tier.false_positive_rate == 0.0
     md = (out / "flag-summary.md").read_text(encoding="utf-8")
     assert "| untranslated | 8 | 8 | 1.00 |" in md
-    assert "untranslated or literal_mismatch for meaning errors" in md
+    assert "untranslated, literal_mismatch or avoided_term for meaning errors" in md
     assert "   - injected: Marie arrived in Paris on 14 July 1998." in md
 
 
@@ -344,6 +351,7 @@ async def test_flag_summary_markdown(tmp_path, mini_flores):
     saved = json.loads((out / "flag-summary.json").read_text(encoding="utf-8"))
     assert list(saved["samples"]) == [
         "omission", "number", "name", "negation", "register", "locked_term", "untranslated",
+        "avoided_term",
     ]  # fmt: skip
 
 
@@ -743,3 +751,19 @@ async def test_a_failed_pair_keeps_the_pairs_that_finished(tmp_path, mini_flores
 def test_pairs_must_be_at_least_one():
     with pytest.raises(ConfigError, match="--pairs must be at least 1"):
         asyncio.run(run_flag_test(None, None, None, pairs=0))
+
+
+async def test_renderings_to_avoid_are_always_caught(tmp_path, mini_flores):
+    """CGL-147: a name swapped for one the guide says to avoid is caught by its own flag."""
+    summary, out, _ = await run(tmp_path, mini_flores)
+    records = read_records(out)
+    avoided = [r for r in records if r.kind == "avoided_term"]
+    assert len(avoided) == 2
+    assert all("avoided_term" in r.flags for r in avoided)
+    # the entry is not locked: the terminology check does not catch it
+    assert not any("terminology_violation" in r.flags for r in avoided)
+    assert not any("avoided_term" in r.flags for r in records if r.kind != "avoided_term")
+    [tier] = summary.tiers
+    assert tier.kinds["avoided_term"].recall == 1.0 and tier.false_positive_rate == 0.0
+    md = (out / "flag-summary.md").read_text(encoding="utf-8")
+    assert "| avoided_term | 2 | 2 | 1.00 |" in md

@@ -453,8 +453,9 @@ def _trimmed[E: GlossaryEntry | Entity](entry: E, key: str) -> E:
     cleaned: dict[str, Any] = {
         name: clean_text(value) for name, value in entry if isinstance(value, str)
     }
-    for name in ("forms", "source_forms"):  # CGL-109
-        cleaned[name] = tidy_forms([clean_text(f) for f in getattr(entry, name)])
+    for name in ("forms", "source_forms", "avoid"):  # CGL-109, CGL-147
+        if hasattr(entry, name):
+            cleaned[name] = tidy_forms([clean_text(f) for f in getattr(entry, name)])
     cleaned[key], cleaned["rendering"] = cleaned[key].strip(), cleaned["rendering"].strip()
     return entry.model_copy(update=cleaned)
 
@@ -495,6 +496,7 @@ async def add_guide_entry(
             guide = current.model_copy(
                 update={"entities": _with_entry(current.entities, entry, "name")}
             )
+        service.check_avoid(guide)
         row = await _add_version(s, run, project_id, guide)
         kind = "glossary" if glossary else "entity"
         await review_store.add_event(
@@ -591,6 +593,7 @@ async def accept_form(
             guide = None if glossary is None else current.model_copy(update={"glossary": glossary})
         if guide is None:
             raise service.InvalidRequestError(f"the translation guide no longer has “{term}”")
+        service.check_avoid(guide)
         version = None
         if guide != current:
             version = (await _add_version(s, run, project_id, guide)).version

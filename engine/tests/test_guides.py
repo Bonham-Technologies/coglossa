@@ -395,3 +395,50 @@ async def test_a_glossary_is_read_off_the_event_loop_and_outside_the_sets_lock(d
         await catalog.import_glossary(db, seeded.project_id, GLOSSARY, base_version=1)
     assert seen == [False]
     assert [v.version for v in await catalog.guide_versions(db, seeded.project_id)] == [2, 1]
+
+
+async def test_a_glossary_preview_counts_the_translations_to_avoid(db):
+    """CGL-147: the preview shows how many translations to avoid the file brings; the import
+    adds them to the guide."""
+    seeded = await seed_run(db)  # guide v1: chat → cat
+    file = catalog.GlossaryFile(
+        b"term,translation,avoid\nchat,cat,moggy|kitty\npluie,rain,drizzle\npluie,rainfall,x\n",
+        "t.csv",
+    )
+    preview = await catalog.preview_glossary_import(db, seeded.project_id, file)
+    assert preview.to_avoid == 3  # the repeated line's is not used
+    done = await catalog.import_glossary(db, seeded.project_id, file, base_version=1)
+    assert [(g.term, g.avoid) for g in done.view.guide.glossary] == [
+        ("chat", ["moggy", "kitty"]),
+        ("pluie", ["drizzle"]),
+    ]
+
+
+async def test_a_translation_both_correct_and_to_avoid_is_refused_at_save(db):
+    """CGL-147: a rendering an entry accepts can't also be one it avoids."""
+    seeded = await seed_run(db)
+    clash = GlossaryEntry(term="Fin", rendering="The End", forms=["Ends"], avoid=["ends"])
+    guide = LOCKED.model_copy(update={"glossary": [clash]})
+    with pytest.raises(service.InvalidRequestError, match="“ends” is both a correct translation"):
+        await catalog.save_project_guide(db, seeded.project_id, guide, base_version=1)
+    assert [v.version for v in await catalog.guide_versions(db, seeded.project_id)] == [1]
+    fine = clash.model_copy(update={"avoid": ["Finish"]})
+    saved = await catalog.save_project_guide(
+        db, seeded.project_id, LOCKED.model_copy(update={"glossary": [fine]}), base_version=1
+    )
+    assert saved.guide.glossary[0].avoid == ["Finish"]
+
+
+async def test_an_old_guide_loads_unchanged(db):
+    """CGL-147: a guide saved before entries had renderings to avoid reads as it was."""
+    seeded = await seed_run(db)
+    old = {
+        "summary": "s",
+        "style_guide": "g",
+        "glossary": [{"term": "chat", "rendering": "cat", "notes": "", "locked": True}],
+    }
+    guide = Guide.model_validate(old)
+    assert guide.glossary[0].avoid == []
+    assert guide.prompt_dump()["glossary"] == old["glossary"]
+    saved = await catalog.save_project_guide(db, seeded.project_id, guide, base_version=1)
+    assert saved.guide == guide
