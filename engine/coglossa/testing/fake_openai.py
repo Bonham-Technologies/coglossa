@@ -7,12 +7,14 @@ answers every request whole, and `streaming="reject"` refuses streamed requests 
 the two ways a server that cannot stream behaves. `loop="phrase"` plays a model stuck in a
 repetition loop: every answer is that phrase, one event per token, until the output limit.
 A request without INPUT_JSON is a plain-text prompt (CGL-91), answered as a dedicated translation
-model would (synthetic.synthetic_plain)."""
+model would (synthetic.synthetic_plain). A request with a picture (CGL-160) is read by `pictures`;
+without it the server refuses pictures with HTTP 400, as a text-only model's server does."""
 
+import base64
 import json
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal
 
@@ -33,6 +35,7 @@ class _Server(ThreadingHTTPServer):
     streaming: Streaming
     loop: str | None
     loop_events: int
+    pictures: Callable[[bytes], str] | None
     lock: threading.Lock
     in_flight: int
     max_in_flight: int
@@ -71,7 +74,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _reply(self, body: dict[str, Any]) -> None:
         window = self.server.context_window
-        chars = sum(len(m.get("content") or "") for m in body.get("messages", []))
+        chars = sum(len(_text(m.get("content"))) for m in body.get("messages", []))
         if window is not None and chars / 2 > window:
             self._send(
                 400,
@@ -94,7 +97,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, chat_completion(self.server.loop * limit, finish_reason="length"))
             return
         try:
-            content = _answer(body["messages"])
+            pictures, reader = _pictures(body["messages"]), self.server.pictures
+            if pictures and reader is None:
+                raise ValueError("this model does not accept image input")
+            content = reader(pictures[0]) if pictures and reader else _answer(body["messages"])
         except (ValueError, KeyError) as e:
             self._send(400, {"error": {"message": str(e)}})
             return
@@ -143,6 +149,25 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def _text(content: Any) -> str:
+    """A message's text: its content, or the text parts of a content list."""
+    if isinstance(content, list):
+        return "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return content or ""
+
+
+def _pictures(messages: list[dict[str, Any]]) -> list[bytes]:
+    """The pictures sent as data: URLs in content lists (CGL-160)."""
+    found = []
+    for message in messages:
+        content = message.get("content")
+        for part in content if isinstance(content, list) else []:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                url = part["image_url"]["url"]
+                found.append(base64.b64decode(url.split(",", 1)[1]))
+    return found
+
+
 def _answer(messages: list[dict[str, Any]]) -> str:
     if not has_input(messages):  # a plain-text prompt, as a dedicated translation model gets
         return synthetic_plain(messages[-1]["content"])
@@ -164,6 +189,7 @@ class FakeOpenAIServer:
         keep_requests: bool = True,
         streaming: Streaming = "sse",
         loop: str | None = None,
+        pictures: Callable[[bytes], str] | None = None,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
@@ -174,6 +200,7 @@ class FakeOpenAIServer:
         self._server.streaming = streaming
         self._server.loop = loop
         self._server.loop_events = 0
+        self._server.pictures = pictures
         self._server.lock = threading.Lock()
         self._server.in_flight = 0
         self._server.max_in_flight = 0

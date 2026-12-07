@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import coglossa
-from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash
+from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash, report_roles
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
@@ -200,7 +200,7 @@ async def submit_bytes(
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
-    check_extension(name)
+    check_extension(name, pictures=cfg.roles.ocr is not None)  # CGL-160
     return await _store_and_queue(
         db,
         storage,
@@ -339,7 +339,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path)
+    check_supported(path, pictures=cfg.roles.ocr is not None)  # CGL-160
     try:
         data = path.read_bytes()
     except OSError as e:
@@ -695,7 +695,7 @@ async def build_report(
         usage=usage,
         config=ConfigSnapshot(
             hash=run.config_hash,
-            roles=dict(snapshot.roles.all_roles()),
+            roles=report_roles(snapshot),
             prompt_versions=dict(run.prompt_versions),
             scorer=ScorerHealth.model_validate(run.scorer_health) if run.scorer_health else None,
         ),
