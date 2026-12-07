@@ -209,12 +209,13 @@ def _dump(guide: Guide | None) -> dict[str, Any] | None:
     return guide.prompt_dump() if guide is not None else None
 
 
-# Only people lock entries and list their forms (CGL-109): a model's guide has neither.
+# Only people lock entries and list their forms (CGL-109) and the renderings to avoid (CGL-147):
+# a model's guide has none of them.
 _ENGINE_ENTRY = {"locked": False, "forms": [], "source_forms": []}
 
 
 def _unlocked(guide: Guide) -> Guide:
-    glossary = [g.model_copy(update=_ENGINE_ENTRY) for g in guide.glossary]
+    glossary = [g.model_copy(update={**_ENGINE_ENTRY, "avoid": []}) for g in guide.glossary]
     entities = [e.model_copy(update=_ENGINE_ENTRY) for e in guide.entities]
     return guide.model_copy(update={"glossary": glossary, "entities": entities})
 

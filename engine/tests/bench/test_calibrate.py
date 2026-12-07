@@ -199,7 +199,7 @@ def test_critical_errors_and_unscored_spans():
     assert any("1 span" in n and "no meaning score" in n for n in result.notes)
 
 
-@pytest.mark.parametrize("kind", ["locked_term", "untranslated"])
+@pytest.mark.parametrize("kind", ["locked_term", "untranslated", "avoided_term"])
 def test_kinds_only_rules_catch_do_not_count(kind):
     clean = [span("clean", 90.0) for _ in range(30)]
     locked = [span(kind, 10.0) for _ in range(30)]

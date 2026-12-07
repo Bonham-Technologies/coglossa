@@ -71,6 +71,7 @@ def test_flag_codes_match_spec():
         "subtitles_as_utf8",
         "read_from_picture",
         "translated_elsewhere",
+        "avoided_term",
         "subtitle_too_long",
     }
 

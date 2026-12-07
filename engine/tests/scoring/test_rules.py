@@ -8,6 +8,7 @@ from coglossa.scoring.rules import (
     judge_penalties,
     length_ratio,
     term_in,
+    without_terms,
 )
 
 PENALTIES = {ErrorSeverity.MINOR: 1.0, ErrorSeverity.MAJOR: 5.0, ErrorSeverity.CRITICAL: 10.0}
@@ -200,3 +201,13 @@ def test_entries_without_forms_check_as_before():
 def test_forms_are_tidied():
     entry = GlossaryEntry(term="t", rendering="r", forms=[" Verträge ", "", "verträge", "Vertrags"])
     assert entry.forms == ["Verträge", "Vertrags"]
+
+
+def test_without_terms_blanks_out_what_term_in_finds():
+    """CGL-147: the places term_in finds a term, blanked out, longest term first."""
+    assert without_terms(["End User"], "The end user, the END USERS.") == (
+        "the \x00\x00\x00\x00\x00\x00\x00\x00, the \x00\x00\x00\x00\x00\x00\x00\x00s."
+    )
+    assert without_terms(["rat"], "Pirat, rat.") == "pirat, \x00\x00\x00."
+    assert without_terms(["契约"], "这份契约") == "这份\x00\x00"
+    assert without_terms(["", " "], "Kept AS is") == "kept as is"

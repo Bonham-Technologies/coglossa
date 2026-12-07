@@ -347,3 +347,37 @@ async def test_progress_reports_checkpoint(doc_path, make_config, fake_backend):
     )
     assert isinstance(result, GuideCheckpoint)
     assert lines[-1] == "guide: ready for review"
+
+
+async def test_renderings_to_avoid_reach_the_translators_and_the_reviewer_and_are_flagged(
+    doc_path, make_config, fake_backend
+):
+    """CGL-147: the agents that write the translation are told an entry's renderings to avoid;
+    a passage that uses one is flagged with both texts, and its scores do not change."""
+    entry = GlossaryEntry(term="chat", rendering="cat", avoid=["chat"])  # the fake copies it
+    approved = Guide(summary="s", style_guide="g", glossary=[entry])
+    report = await _run(doc_path, make_config(), fake_backend, guide=approved, guide_approved=True)
+    payloads = [
+        json.loads(r.messages[1].content.split("INPUT_JSON:", 1)[1]) for r in fake_backend.requests
+    ]
+    told = {"term": "chat", "rendering": "cat", "notes": "", "locked": False, "avoid": ["chat"]}
+    agents = [p for p in payloads if p["task"] in ("translate", "reconcile")]
+    assert {p["task"] for p in agents} == {"translate", "reconcile"}
+    assert all(p["guide"]["glossary"] == [told] for p in agents)
+    flagged = [(s.id, f) for s in report.spans for f in s.flags if f.code is FlagCode.AVOIDED_TERM]
+    [(span_id, flag)] = flagged
+    assert span_id == "p2"
+    assert flag.evidence == {
+        "source": "Le chat dort.",
+        "translation": "[en] Le chat dort.",
+        "terms": [{"term": "chat", "rendering": "cat", "avoid": ["chat"]}],
+    }
+    assert "“chat” for “chat”, where the guide asks for “cat”" in flag.explanation
+    plain = await _run(
+        doc_path,
+        make_config(),
+        fake_backend,
+        guide=approved.model_copy(update={"glossary": [entry.model_copy(update={"avoid": []})]}),
+        guide_approved=True,
+    )
+    assert [s.score for s in plain.spans] == [s.score for s in report.spans]
