@@ -24,6 +24,7 @@ from coglossa.schema import (
     kept_formatting,
 )
 from coglossa.schema.guide import prompt_entry
+from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.rules import GuideViolation, guide_check
 from coglossa.segment.markup import formatting_flag
 from coglossa.segment.sentences import join_sentences
@@ -131,7 +132,11 @@ async def run_sweep(
             raise result
         # validation guarantees the text changed: it now contains a rendering it lacked
         rules = "; ".join(f"'{v.term}' → '{v.expected}'" for v in violations)
-        flags = _resolve_terminology(span)
+        resolved: tuple[FlagCode, ...] = (FlagCode.TERMINOLOGY_VIOLATION,)
+        # CGL-147: a fix that took out every rendering to avoid resolves that flag too
+        if _open(span, FlagCode.AVOIDED_TERM) and avoided_check(sources[i], result, guide) is None:
+            resolved += (FlagCode.AVOIDED_TERM,)
+        flags = _resolve(span, resolved)
         # the rewrite leaves the passage plain in the downloads, so say so (CGL-108)
         raised: tuple[Flag, ...] = ()
         if kept_formatting(span) is not None and not any(
@@ -145,7 +150,7 @@ async def run_sweep(
                 before=span.text,
                 after=result,
                 reason=f"Applied locked guide entries: {rules}.",
-                resolved=(FlagCode.TERMINOLOGY_VIOLATION,),
+                resolved=resolved,
                 raised=raised,
             )
         )
@@ -154,15 +159,21 @@ async def run_sweep(
 
 
 def _open_terminology(span: Span) -> bool:
-    return any(
-        f.code is FlagCode.TERMINOLOGY_VIOLATION and f.status is FlagStatus.OPEN for f in span.flags
-    )
+    return _open(span, FlagCode.TERMINOLOGY_VIOLATION)
+
+
+def _open(span: Span, code: FlagCode) -> bool:
+    return any(f.code is code and f.status is FlagStatus.OPEN for f in span.flags)
 
 
 def _resolve_terminology(span: Span) -> list[Flag]:
+    return _resolve(span, (FlagCode.TERMINOLOGY_VIOLATION,))
+
+
+def _resolve(span: Span, codes: tuple[FlagCode, ...]) -> list[Flag]:
     return [
         f.model_copy(update={"status": FlagStatus.RESOLVED})
-        if f.code is FlagCode.TERMINOLOGY_VIOLATION and f.status is FlagStatus.OPEN
+        if f.code in codes and f.status is FlagStatus.OPEN
         else f
         for f in span.flags
     ]
@@ -256,6 +267,7 @@ def resolve_proposals(guide: Guide, proposals: list[GlossaryEntry]) -> list[Glos
                     "locked": False,
                     "forms": [],  # people list forms (CGL-109)
                     "source_forms": [],
+                    "avoid": [],  # and the renderings to avoid (CGL-147)
                 }
             )
         )

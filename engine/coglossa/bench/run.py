@@ -418,6 +418,7 @@ async def _run_one(
         metricx_pending=metricx_by is None and bool(units),
         markers_kept=output.markers_kept,
         markers_total=output.markers_total,
+        scorecard=output.scorecard,
     )
 
 
@@ -492,3 +493,37 @@ def _markdown(cfg: BenchConfig, rows: list[SummaryRow]) -> str:
             "scores them without translating again."
         )
     return "\n".join([*lines, "", footer, ""])
+
+
+SCORECARD_HEAD = (
+    "Quality scorecard: errors found by the checking model, not by a human evaluation "
+    "(penalty: minor 1, major 5, critical 25)"
+)
+
+
+def scorecard_lines(rows: list[SummaryRow]) -> list[str]:
+    """The quality scorecard of each system and pair (CGL-149), as `coglossa bench run`
+    prints it: the penalty, the errors by severity and by category, and the passages the
+    checking model never saw."""
+    lines = [SCORECARD_HEAD]
+    for r in rows:
+        card = r.scorecard
+        name = f"{r.system} {r.pair}"
+        if card is None:
+            lines.append(f"{name}: no scorecard")
+            continue
+        unchecked = f"{card.not_checked} of {card.passages} passages not checked"
+        if card.penalty_total is None:
+            lines.append(f"{name}: no penalty, {unchecked}")
+            continue
+        lines.append(
+            f"{name}: penalty {card.penalty_total} "
+            f"({_fmt(card.penalty_per_1000_words)} per 1,000 source words); "
+            f"{card.minor} minor, {card.major} major, {card.critical} critical; {unchecked}"
+        )
+        lines.extend(
+            f"  {e.category.value}: {e.minor} minor, {e.major} major, {e.critical} critical"
+            for e in card.errors
+            if e.minor or e.major or e.critical
+        )
+    return lines

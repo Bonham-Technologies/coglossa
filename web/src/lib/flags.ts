@@ -9,6 +9,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   number_mismatch: "A number doesn't match the original",
   untranslated: "This passage may not have been translated",
   literal_mismatch: "A link, email or placeholder was changed",
+  avoided_term: "This passage uses a term the guide says to avoid",
   inconsistent_repeat: "Translated differently elsewhere",
   agent_disagreement: "The translators disagreed",
   cultural_or_wordplay: "Wordplay or a cultural reference",
@@ -21,6 +22,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   subtitles_as_utf8: "Subtitles saved as UTF-8",
   read_from_picture: "Read from a picture of the page",
   translated_elsewhere: "Translated outside Coglossa",
+  subtitle_too_long: "This subtitle may be too long to read",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */

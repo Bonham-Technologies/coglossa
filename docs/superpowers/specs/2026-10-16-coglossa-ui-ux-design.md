@@ -244,6 +244,7 @@ The panel opens on the right, about 380 px wide. Between 1024 and 1280 px it ove
    | `empty_cues` | Some subtitles came back empty |
    | `subtitles_as_utf8` | Subtitles saved as UTF-8 |
    | `translated_elsewhere` | Translated outside Coglossa |
+   | `subtitle_too_long` | This subtitle may be too long to read |
 
    A code missing from this table shows its explanation with the title "Worth a look". That way a new engine code never breaks the panel.
 

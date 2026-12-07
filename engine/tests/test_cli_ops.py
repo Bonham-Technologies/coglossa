@@ -378,6 +378,11 @@ def test_import_glossary(setup, capsys, tmp_path):
     code, out, _ = _cli(capsys, *base[:1], str(tbx), *base[2:], "--source-lang", "fr", "--dry-run")
     assert "base.tbx (en guide): 1 new" in out
     assert "entries left out, without a term in both languages: 1" in out
+    assert "translations to avoid" not in out
+    avoid = tmp_path / "avoid.csv"  # CGL-147
+    avoid.write_text("term,translation,avoid\nvent,wind,breeze|gale\n", encoding="utf-8")
+    code, out, _ = _cli(capsys, *base[:1], str(avoid), *base[2:], "--dry-run")
+    assert "  translations to avoid: 2" in out
     terms.write_text("chat,kitty\n", encoding="utf-8")
     code, out, _ = _cli(capsys, *base)
     assert "line 1: chat → kitty (the guide has cat, locked)" in out

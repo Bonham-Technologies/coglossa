@@ -37,6 +37,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.NUMBER_MISMATCH: "A number doesn't match the original",
     FlagCode.UNTRANSLATED: "This passage may not have been translated",
     FlagCode.LITERAL_MISMATCH: "A link, email or placeholder was changed",
+    FlagCode.AVOIDED_TERM: "This passage uses a term the guide says to avoid",
     FlagCode.INCONSISTENT_REPEAT: "Translated differently elsewhere",
     FlagCode.AGENT_DISAGREEMENT: "The translators disagreed",
     FlagCode.CULTURAL_OR_WORDPLAY: "Wordplay or a cultural reference",
@@ -49,6 +50,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.SUBTITLES_AS_UTF8: "Subtitles saved as UTF-8",
     FlagCode.READ_FROM_PICTURE: "Read from a picture of the page",
     FlagCode.TRANSLATED_ELSEWHERE: "Translated outside Coglossa",
+    FlagCode.SUBTITLE_TOO_LONG: "This subtitle may be too long to read",
 }
 
 

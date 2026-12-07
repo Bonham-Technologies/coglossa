@@ -42,6 +42,7 @@ from coglossa.schema import (
     RunStatus,
     ScorerHealth,
 )
+from coglossa.schema.guide import avoid_problem
 from coglossa.scoring.aggregate import any_scored, document_notices
 from coglossa.stages.sweep import resolve_proposals
 from coglossa.storage import Storage, StorageError, display_name, safe_filename
@@ -102,6 +103,12 @@ class PassageChangedError(ConflictError):
 
 class InvalidRequestError(ValueError):
     """The request itself is invalid; the message says why (HTTP 422)."""
+
+
+def check_avoid(guide: Guide) -> None:
+    """CGL-147: a translation a guide entry says to avoid can't also be one it accepts."""
+    if (problem := avoid_problem(guide)) is not None:
+        raise InvalidRequestError(problem)
 
 
 # CGL-145: the sweep rewrites passages to follow the guide; a translation made elsewhere is
@@ -467,6 +474,7 @@ async def approve_guide(
         draft = await runs.get_guide_version(s, run.guide_version_id)
         generated = Guide.model_validate(draft.content)
         content = clean_guide(guide) if guide is not None else generated
+        check_avoid(content)
         doc = await runs.get_document(s, run.document_id)
         await runs.lock_project(s, doc.project_id)  # lock order: run, then project
         project = await runs.prior_guide(s, doc.project_id, run.target_lang)

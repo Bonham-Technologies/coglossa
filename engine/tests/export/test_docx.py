@@ -17,12 +17,15 @@ from coglossa.schema import (
     Chunk,
     Flag,
     FlagCode,
+    GlossaryEntry,
+    Guide,
     Provenance,
     Region,
     Report,
     Segment,
     TableCellPosition,
 )
+from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
 from tests.export.conftest import make_cjk_report, make_report, make_span
@@ -547,3 +550,24 @@ def test_word_downloads_join_chinese_and_japanese_sentences_with_nothing():
     ]
     table = _open(bilingual_docx(make_cjk_report(spans=spans), comments=False)).tables[0]
     assert "猫が寝ている。雨が降っている。" in [row.cells[1].text for row in table.rows]
+
+
+def test_a_term_the_guide_says_to_avoid_is_a_comment():
+    """CGL-147."""
+    entry = GlossaryEntry(term="chat", rendering="cat", avoid=["kitty"])
+    found = avoided_check(
+        "Le chat dort.", "The kitty sleeps.", Guide(summary="", style_guide="", glossary=[entry])
+    )
+    flag = Flag(
+        code=FlagCode.AVOIDED_TERM, explanation=found.explanation(), evidence=found.as_evidence()
+    )
+    report = make_report(
+        spans=[
+            make_span("p1", "s1", "s1", "Chapter One"),
+            make_span("p2", "s2", "s3", "The kitty sleeps.", flags=[flag]),
+            make_span("p3", "s4", "s4", "The end."),
+        ]
+    )
+    [comment] = _open(bilingual_docx(report)).comments
+    assert comment.text == found.explanation()
+    assert "“kitty” for “chat”" in comment.text and "“cat”" in comment.text

@@ -110,6 +110,9 @@ class GlossaryEntryEdit(GlossaryEntry):
     source_forms: list[_limited(SHORT_MAX, "A form of a term is")] = Field(
         default=[], description=GlossaryEntry.model_fields["source_forms"].description
     )
+    avoid: list[_limited(SHORT_MAX, "A translation to avoid is")] = Field(
+        default=[], description=GlossaryEntry.model_fields["avoid"].description
+    )
 
 
 class EntityEdit(Entity):

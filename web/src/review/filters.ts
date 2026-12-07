@@ -8,6 +8,7 @@ export const FLAG_CODES: FlagCode[] = [
   "number_mismatch",
   "untranslated",
   "literal_mismatch",
+  "avoided_term",
   "inconsistent_repeat",
   "possible_omission",
   "cultural_or_wordplay",
@@ -20,6 +21,7 @@ export const FLAG_CODES: FlagCode[] = [
   "subtitles_as_utf8",
   "read_from_picture",
   "translated_elsewhere",
+  "subtitle_too_long",
 ];
 
 export function score(text: string | null): number | null {

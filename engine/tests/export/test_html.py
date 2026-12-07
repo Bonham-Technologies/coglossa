@@ -2,7 +2,8 @@ import re
 
 from coglossa.export.html import render_html
 from coglossa.export.rows import FLAG_TITLES
-from coglossa.schema import Flag, FlagCode, KeepReason
+from coglossa.schema import Flag, FlagCode, GlossaryEntry, Guide, KeepReason
+from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
 from tests.export.conftest import make_cjk_report, make_report, make_span
@@ -139,3 +140,27 @@ def test_html_shows_japanese_source_sentences_without_a_space_between_them():
     ]
     page = render_html(make_cjk_report(spans=spans))
     assert '<td dir="auto" lang="ja">猫が寝ている。雨が降っている。</td>' in page
+
+
+def test_html_names_a_term_the_guide_says_to_avoid():
+    """CGL-147: the flag's plain title and its explanation, with what to use instead."""
+    entry = GlossaryEntry(term="chat", rendering="cat", avoid=["kitty"])
+    found = avoided_check(
+        "Le chat dort.", "The kitty sleeps.", Guide(summary="", style_guide="", glossary=[entry])
+    )
+    flag = Flag(
+        code=FlagCode.AVOIDED_TERM, explanation=found.explanation(), evidence=found.as_evidence()
+    )
+    report = make_report(
+        spans=[
+            make_span("p1", "s1", "s1", "Chapter One"),
+            make_span("p2", "s2", "s3", "The kitty sleeps.", flags=[flag]),
+            make_span("p3", "s4", "s4", "The end."),
+        ]
+    )
+    page = render_html(report)
+    assert (
+        "<b>This passage uses a term the guide says to avoid</b>: This passage uses a term the "
+        "guide says to avoid: “kitty” for “chat”, where the guide asks for “cat”." in page
+    )
+    assert "avoided_term" not in page

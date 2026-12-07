@@ -9,15 +9,17 @@ guide's languages, else "term" and "translation" or their like) are used, in wha
 and a column of ids or notes never is. A header may also name a column of other accepted forms
 of the translation ("forms", "other forms", "accepted forms"…) and one of other forms of the
 term ("source forms"), several forms to a cell separated by commas, semicolons or "|"
-(CGL-109). At most 20,000 terms, read until the limit is passed,
+(CGL-109), and one of translations never to use ("avoid", "do not use"…), written the same way
+(CGL-147). At most 20,000 terms, read until the limit is passed,
 and each term, translation and note at most 2,000 characters, as the guide editor saves them;
 the delimiter is guessed from the first lines. UTF-8 with or without a byte-order mark,
 or UTF-16 with one (Excel's "Unicode text"). A .tsv file is split on tabs; any other file on
 commas, semicolons or tabs, whichever the file uses.
 
 TBX: each entry (termEntry, or conceptEntry in TBX v3) gives its source-language terms the
-target-language term (the first one not marked deprecated or superseded); its other target
-terms not so marked become the entry's accepted forms (CGL-109). Language codes
+target-language term (the first one not marked deprecated, superseded or obsolete); its other
+target terms not so marked become the entry's accepted forms (CGL-109), and the ones so marked
+its renderings to avoid (CGL-147). Language codes
 match case-insensitively with - and _ alike; failing an exact match, a file's bare language
 ("pt") serves a regional guide ("pt-BR"), and a regional one serves a bare guide, but sibling
 regions ("pt-PT" for "pt-BR") never do. Without a known source language, the file's one other
@@ -41,7 +43,7 @@ from lxml import etree
 from coglossa.ingest.base import IngestError, error_reason
 from coglossa.languages import LANGUAGE_NAMES, label
 from coglossa.schema import Entity, GlossaryEntry, Guide
-from coglossa.schema.guide import tidy_forms
+from coglossa.schema.guide import tidy_forms, without_accepted
 from coglossa.text import clean_text, entry_key
 
 MAX_GLOSSARY_MB = 20  # a termbase of a hundred thousand entries is a few MB
@@ -81,6 +83,21 @@ _FORM_WORDS = frozenset(
     }
 )
 _SOURCE_FORM_WORDS = frozenset({"source forms", "term forms", "other source forms"})
+# CGL-147: a column of translations never to use.
+_AVOID_WORDS = frozenset(
+    {
+        "avoid",
+        "avoided",
+        "do not use",
+        "don't use",
+        "not to use",
+        "forbidden",
+        "prohibited",
+        "deprecated",
+        "translations to avoid",
+        "terms to avoid",
+    }
+)
 _FORM_SEPARATORS = re.compile(r"[,;|]")
 _SNIFF_LINES = 20  # csv.Sniffer takes seconds on some text: it sees a few lines only
 _SNIFF_CHARS = 4096
@@ -98,6 +115,7 @@ class ImportedTerm:
     notes: str = ""
     forms: tuple[str, ...] = ()  # other accepted forms of the rendering (CGL-109)
     source_forms: tuple[str, ...] = ()  # other forms of the term
+    avoid: tuple[str, ...] = ()  # translations never to use (CGL-147)
 
 
 @dataclass(frozen=True)
@@ -153,6 +171,7 @@ def _check_lengths(terms: list[ImportedTerm]) -> None:
     for t in terms:
         fields = [(t.term, "term"), (t.rendering, "translation"), (t.notes, "note")]
         fields += [(f, "form") for f in (*t.forms, *t.source_forms)]
+        fields += [(f, "translation to avoid") for f in t.avoid]
         for value, what in fields:
             if len(value) > MAX_FIELD_CHARS:
                 raise GlossaryFileError(
@@ -245,12 +264,20 @@ class _Columns:
     translation: int
     forms: int | None = None  # CGL-109: only a header names these
     source_forms: int | None = None
+    avoid: int | None = None  # CGL-147
 
 
 def _forms(cells: list[str], column: int | None) -> tuple[str, ...]:
     if column is None or column >= len(cells):
         return ()
     return tuple(tidy_forms(_FORM_SEPARATORS.split(cells[column])))
+
+
+def _avoided(avoid: tuple[str, ...], rendering: str, forms: tuple[str, ...]) -> tuple[str, ...]:
+    """`avoid` without the translation and its accepted forms: a file that lists one in both
+    keeps it as a correct translation (CGL-147)."""
+    accepted = {entry_key(w) for w in (rendering, *forms)}
+    return tuple(a for a in avoid if entry_key(a) not in accepted)
 
 
 def _header_columns(cells: list[str], target_lang: str, source_lang: str | None) -> _Columns | None:
@@ -273,7 +300,8 @@ def _header_columns(cells: list[str], target_lang: str, source_lang: str | None)
 
     forms = column(lambda c: c in _FORM_WORDS)
     source_forms = column(lambda c: c in _SOURCE_FORM_WORDS)
-    unused = _UNUSED_WORDS | _FORM_WORDS | _SOURCE_FORM_WORDS
+    avoid = column(lambda c: c in _AVOID_WORDS)
+    unused = _UNUSED_WORDS | _FORM_WORDS | _SOURCE_FORM_WORDS | _AVOID_WORDS
 
     # The translation: the guide's language, else a word for it; the term: the source
     # language, else a word for it. A column of ids or notes is neither.
@@ -289,7 +317,7 @@ def _header_columns(cells: list[str], target_lang: str, source_lang: str | None)
     if target is None:
         after = [i for i in free if i > source] or free
         target = after[0] if after else source + 1  # an unnamed column after the term
-    return _Columns(source, target, forms, source_forms)
+    return _Columns(source, target, forms, source_forms, avoid)
 
 
 def _parse_table(
@@ -337,13 +365,15 @@ def _parse_table(
             raise GlossaryFileError(f"line {start} has a translation but no term")
         if not rendering:
             raise GlossaryFileError(f"line {start} has the term “{term}” but no translation")
+        forms = _forms(cells, columns.forms)
         terms.append(
             ImportedTerm(
                 term=term,
                 rendering=rendering,
                 line=start,
-                forms=_forms(cells, columns.forms),
+                forms=forms,
                 source_forms=_forms(cells, columns.source_forms),
+                avoid=_avoided(_forms(cells, columns.avoid), rendering, forms),
             )
         )
         _check_count(terms)
@@ -481,7 +511,12 @@ def _parse_tbx(
             continue
         notes = _definition(entry)
         forms = tuple(tidy_forms([t.text for t in accepted[1:] if t.text != rendering.text]))
-        terms.extend(ImportedTerm(t.text, rendering.text, t.line, notes, forms) for t in sources)
+        avoid = _avoided(
+            tuple(tidy_forms([t.text for t in renderings if t.retired])), rendering.text, forms
+        )
+        terms.extend(
+            ImportedTerm(t.text, rendering.text, t.line, notes, forms, avoid=avoid) for t in sources
+        )
         _check_count(terms)
     if not terms:
         raise GlossaryFileError(
@@ -564,13 +599,16 @@ def merge_import(
             continue
         if p.status is ImportStatus.NEW:
             glossary.append(
-                GlossaryEntry(
-                    term=t.term,
-                    rendering=t.rendering,
-                    notes=t.notes,
-                    locked=lock_all,
-                    forms=list(t.forms),
-                    source_forms=list(t.source_forms),
+                without_accepted(
+                    GlossaryEntry(
+                        term=t.term,
+                        rendering=t.rendering,
+                        notes=t.notes,
+                        locked=lock_all,
+                        forms=list(t.forms),
+                        source_forms=list(t.source_forms),
+                        avoid=list(t.avoid),
+                    )
                 )
             )
             added += 1
@@ -589,6 +627,10 @@ def merge_import(
         # CGL-109: the file's forms join the entry's (an identical one's, or a replaced one's)
         entry.forms = tidy_forms([*entry.forms, *t.forms])
         entry.source_forms = tidy_forms([*entry.source_forms, *t.source_forms])
+        if isinstance(entry, GlossaryEntry):  # names have no renderings to avoid (CGL-147)
+            entry.avoid = without_accepted(
+                entry.model_copy(update={"avoid": tidy_forms([*entry.avoid, *t.avoid])})
+            ).avoid
         if lock_all and not entry.locked:
             entry.locked = True
             locked += 1

@@ -136,6 +136,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -187,6 +188,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -224,6 +226,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -238,6 +241,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -281,6 +285,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -373,6 +378,34 @@
           "text"
         ],
         "title": "Candidate",
+        "type": "object"
+      },
+      "CategoryErrors": {
+        "description": "The errors of one category, by severity.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ErrorCategory"
+          },
+          "critical": {
+            "title": "Critical",
+            "type": "integer"
+          },
+          "major": {
+            "title": "Major",
+            "type": "integer"
+          },
+          "minor": {
+            "title": "Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "minor",
+          "major",
+          "critical"
+        ],
+        "title": "CategoryErrors",
         "type": "object"
       },
       "CheckStatus": {
@@ -1135,7 +1168,9 @@
           "inconsistent_repeat",
           "subtitles_as_utf8",
           "read_from_picture",
-          "translated_elsewhere"
+          "translated_elsewhere",
+          "avoided_term",
+          "subtitle_too_long"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -1270,6 +1305,15 @@
       },
       "GlossaryEntry": {
         "properties": {
+          "avoid": {
+            "default": [],
+            "description": "Renderings of the term that must never be used, such as retired or wrong translations",
+            "items": {
+              "type": "string"
+            },
+            "title": "Avoid",
+            "type": "array"
+          },
           "forms": {
             "default": [],
             "description": "Other accepted forms of the rendering, such as its plural or case forms",
@@ -1319,6 +1363,16 @@
       "GlossaryEntryEdit": {
         "description": "A term as a reviewer saves it: each field at most 2,000 characters.",
         "properties": {
+          "avoid": {
+            "default": [],
+            "description": "Renderings of the term that must never be used, such as retired or wrong translations",
+            "items": {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "title": "Avoid",
+            "type": "array"
+          },
           "forms": {
             "default": [],
             "description": "Other accepted forms of the rendering, such as its plural or case forms",
@@ -1438,6 +1492,11 @@
             },
             "title": "Terms",
             "type": "array"
+          },
+          "to_avoid": {
+            "default": 0,
+            "title": "To Avoid",
+            "type": "integer"
           }
         },
         "required": [
@@ -2019,6 +2078,112 @@
         "title": "LanguageReviewSummary",
         "type": "object"
       },
+      "LanguageScorecard": {
+        "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them, together and file by file.",
+        "properties": {
+          "critical": {
+            "description": "Critical errors counted, all categories.",
+            "title": "Critical",
+            "type": "integer"
+          },
+          "dismissed": {
+            "description": "Errors left out because a reviewer marked the flag that showed them \"not a problem\" (dismissed).",
+            "title": "Dismissed",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "One entry per error category, in a fixed order, with the errors still counted.",
+            "items": {
+              "$ref": "#/components/schemas/CategoryErrors"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "files": {
+            "description": "Each file's newest run in the language.",
+            "items": {
+              "$ref": "#/components/schemas/RunScorecard"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "judged": {
+            "description": "Passages the checking model checked.",
+            "title": "Judged",
+            "type": "integer"
+          },
+          "judged_words": {
+            "description": "Source words of the passages the checking model checked: the evaluation word count the penalty is divided by.",
+            "title": "Judged Words",
+            "type": "integer"
+          },
+          "major": {
+            "description": "Major errors counted, all categories.",
+            "title": "Major",
+            "type": "integer"
+          },
+          "minor": {
+            "description": "Minor errors counted, all categories.",
+            "title": "Minor",
+            "type": "integer"
+          },
+          "not_checked": {
+            "description": "Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.",
+            "title": "Not Checked",
+            "type": "integer"
+          },
+          "passages": {
+            "description": "Passages in the translation.",
+            "title": "Passages",
+            "type": "integer"
+          },
+          "penalty_per_1000_words": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`penalty_total / judged_words * 1000`. Null when `penalty_total` is null or `judged_words` is 0.",
+            "title": "Penalty Per 1000 Words"
+          },
+          "penalty_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sum of the counted errors' severity multipliers: minor 1, major 5, critical 25. Null when no passage was checked: never 0 for a translation nobody checked.",
+            "title": "Penalty Total"
+          },
+          "target_lang": {
+            "title": "Target Lang",
+            "type": "string"
+          }
+        },
+        "required": [
+          "passages",
+          "judged",
+          "not_checked",
+          "judged_words",
+          "errors",
+          "minor",
+          "major",
+          "critical",
+          "dismissed",
+          "penalty_total",
+          "penalty_per_1000_words",
+          "target_lang",
+          "files"
+        ],
+        "title": "LanguageScorecard",
+        "type": "object"
+      },
       "MarkKind": {
         "description": "Inline formatting an export can put back on the translated words (CGL-108).",
         "enum": [
@@ -2245,6 +2410,17 @@
                 "type": "null"
               }
             ]
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
           },
           "encoding": {
             "anyOf": [
@@ -3163,6 +3339,112 @@
         "title": "RunReviewSummary",
         "type": "object"
       },
+      "RunScorecard": {
+        "properties": {
+          "critical": {
+            "description": "Critical errors counted, all categories.",
+            "title": "Critical",
+            "type": "integer"
+          },
+          "dismissed": {
+            "description": "Errors left out because a reviewer marked the flag that showed them \"not a problem\" (dismissed).",
+            "title": "Dismissed",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "One entry per error category, in a fixed order, with the errors still counted.",
+            "items": {
+              "$ref": "#/components/schemas/CategoryErrors"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "judged": {
+            "description": "Passages the checking model checked.",
+            "title": "Judged",
+            "type": "integer"
+          },
+          "judged_words": {
+            "description": "Source words of the passages the checking model checked: the evaluation word count the penalty is divided by.",
+            "title": "Judged Words",
+            "type": "integer"
+          },
+          "major": {
+            "description": "Major errors counted, all categories.",
+            "title": "Major",
+            "type": "integer"
+          },
+          "minor": {
+            "description": "Minor errors counted, all categories.",
+            "title": "Minor",
+            "type": "integer"
+          },
+          "not_checked": {
+            "description": "Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.",
+            "title": "Not Checked",
+            "type": "integer"
+          },
+          "passages": {
+            "description": "Passages in the translation.",
+            "title": "Passages",
+            "type": "integer"
+          },
+          "penalty_per_1000_words": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`penalty_total / judged_words * 1000`. Null when `penalty_total` is null or `judged_words` is 0.",
+            "title": "Penalty Per 1000 Words"
+          },
+          "penalty_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sum of the counted errors' severity multipliers: minor 1, major 5, critical 25. Null when no passage was checked: never 0 for a translation nobody checked.",
+            "title": "Penalty Total"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "target_lang": {
+            "title": "Target Lang",
+            "type": "string"
+          }
+        },
+        "required": [
+          "passages",
+          "judged",
+          "not_checked",
+          "judged_words",
+          "errors",
+          "minor",
+          "major",
+          "critical",
+          "dismissed",
+          "penalty_total",
+          "penalty_per_1000_words",
+          "run_id",
+          "filename",
+          "target_lang"
+        ],
+        "title": "RunScorecard",
+        "type": "object"
+      },
       "RunState": {
         "enum": [
           "created",
@@ -3441,6 +3723,28 @@
           "languages"
         ],
         "title": "SetReviewSummary",
+        "type": "object"
+      },
+      "SetScorecard": {
+        "properties": {
+          "languages": {
+            "description": "One entry per language of the set, in the set's order.",
+            "items": {
+              "$ref": "#/components/schemas/LanguageScorecard"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "languages"
+        ],
+        "title": "SetScorecard",
         "type": "object"
       },
       "Span": {
@@ -5180,6 +5484,106 @@
         ]
       }
     },
+    "/api/projects/{project_id}/scorecard": {
+      "get": {
+        "description": "Each language of the set, over the newest run of each file in it, and file by file.",
+        "operationId": "set_scorecard_api_projects__project_id__scorecard_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetScorecard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Scorecard",
+        "tags": [
+          "review summary"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/scorecard.csv": {
+      "get": {
+        "description": "A row per file and one for all files, language by language; `target_lang` keeps one\nlanguage.",
+        "operationId": "set_scorecard_csv_api_projects__project_id__scorecard_csv_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Scorecard Csv",
+        "tags": [
+          "review summary"
+        ]
+      }
+    },
     "/api/runs": {
       "get": {
         "description": "The runs of the sets the person may see (CGL-26).",
@@ -5981,6 +6385,90 @@
           }
         },
         "summary": "Run Summary Csv",
+        "tags": [
+          "review summary"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/scorecard": {
+      "get": {
+        "description": "The checking model's errors on the run's passages, by category and severity, and the\npenalty per 1,000 source words; no penalty when no passage was checked.",
+        "operationId": "run_scorecard_api_runs__run_id__scorecard_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunScorecard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Scorecard",
+        "tags": [
+          "review summary"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/scorecard.csv": {
+      "get": {
+        "description": "The run's scorecard as one row. UTF-8 with a byte order mark; no cell starts a formula.",
+        "operationId": "run_scorecard_csv_api_runs__run_id__scorecard_csv_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Scorecard Csv",
         "tags": [
           "review summary"
         ]

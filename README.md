@@ -107,7 +107,10 @@ translate together over several cues is shared out between them by the length of
 original text, at spaces. A file whose times cannot be read (a missing or broken timing line)
 is refused with the line named. A subtitle download is written in the original's encoding;
 when a Windows-1252 file's translation has letters Windows-1252 can't hold, the download is
-UTF-8 with a byte order mark instead, and the run says so (`subtitles_as_utf8`). Subtitle files
+UTF-8 with a byte order mark instead, and the run says so (`subtitles_as_utf8`). A cue whose
+translation is over 42 characters a line, 2 lines or 20 characters a second (the config file's
+`subtitles` section sets or turns off each limit) is flagged "This subtitle may be too long to
+read", unless its original was already as far over (`subtitle_too_long`, CGL-148). Subtitle files
 are read as text: audio and video are not.
 
 Code and text marked not to translate are left as written (CGL-111): a Markdown fenced code
@@ -172,6 +175,16 @@ Flags (per span, each with a plain-language explanation and the evidence behind 
 - `style_drift`: style below the threshold (default 100: any style error the judge finds), or a
   critical style error
 - `terminology_violation`: a locked glossary term was not rendered as written
+- `avoided_term`: "This passage uses a term the guide says to avoid". A guide term may list
+  translations never to use (**Translations never to use** in the guide panel, `avoid` in the
+  guide); where the source has the term, or one of its source forms, and the translation has one
+  of them, the passage is flagged with both texts and the translation the guide asks for. Words
+  are matched as locked terms are (ignoring case, not inside other words), and a word to avoid
+  found only inside the translation the guide asks for ("user" in "end user") doesn't count. It
+  only flags: it never changes the scores, and the sweep never rewrites for it, though a sweep fix
+  that takes the word out resolves the flag. The translators and the reviewer are told the list, the judge is not; a
+  translation can't be listed both as correct and as one to avoid. The rules are in
+  `engine/coglossa/scoring/avoided.py`
 - `possible_omission`: length ratio outside 0.5-2.0 together with a judge omission
 - `number_mismatch`: the numbers written in digits differ between the source and the
   translation (one changed, dropped or added); the evidence lists the unmatched values on each
@@ -323,7 +336,10 @@ nothing is written until the import, which adds a guide version by the user, all
 term the guide has with another translation keeps it unless you choose to replace it
 (`--overwrite-conflicts`, `overwrite_conflicts`), locked ones too, and
 **Always use the translations of the imported terms** (`--lock-all`, `lock_all`) locks every imported term, so the sweep enforces it like one locked by
-hand. A file that cannot be read is refused with the line at fault, and so is a term,
+hand. Terms a TBX file marks deprecated, superseded or obsolete become the entry's translations
+never to use, and so does a spreadsheet column headed "avoid" or "do not use" (several to a cell,
+separated by commas, semicolons or `|`); the preview counts them. A file that cannot be read is
+refused with the line at fault, and so is a term,
 translation or note over 2,000 characters, the most a guide entry may hold. TBX languages match
 case-insensitively, with `-` and `_` alike: a guide in `pt-BR` takes `pt-BR`, else plain `pt`; a
 guide in `pt` takes `pt`, else a regional `pt-…`; `pt-PT` never serves `pt-BR`. The terms are
@@ -413,7 +429,7 @@ air-gapped network cannot reach.
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart) |
 | Review | `GET /runs/{id}/spans` (filters), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `POST /runs/{id}/flags/{flag}` |
 | Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged) |
-| Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`) |
+| Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`); the quality scorecard: `GET /runs/{id}/scorecard`, `GET /projects/{id}/scorecard`, and the same with `.csv` |
 | System | `GET /health`, `GET /me`, `GET /system/doctor`, `GET /system/config`, `GET /system/tiers` |
 
 The API also serves the web app when `api.web_dir` points at the built files (`web/dist`); every
@@ -463,7 +479,7 @@ The web app (`web/`, React + Vite) is how reviewers use Coglossa:
 - **Review:** open any passage to see why it was flagged, edit it, choose a better version, mark it checked, or fix a name or term everywhere.
 - **Translation guide:** the names, terms and style a translation follows; edit it, and update the translations to match.
 - **Download:** the translation as a web page, Word file or side-by-side Word file, a PowerPoint, Excel, OpenDocument or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
-- **Review summary (admins):** under Technical details on a translation's page, how much reviewing each language took: passages checked and changed, how much was changed, and what became of each kind of flag, with a CSV of every passage.
+- **Review summary (admins):** under Technical details on a translation's page, how much reviewing each language took: passages checked and changed, how much was changed, and what became of each kind of flag, with a CSV of every passage; and a quality scorecard: the checking model's errors by type and severity, with a penalty per 1,000 words, per file and for the set, as a CSV too.
 - **Settings:** installation checks and, under Technical details, the scores and settings behind the results.
 
 It comes in a light and a dark theme (it follows the system setting, and can be switched by hand).

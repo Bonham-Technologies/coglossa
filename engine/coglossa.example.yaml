@@ -62,3 +62,10 @@ roles:
 #   refine: { short: false, standard: false, long-form: false }  # correct what the judge found;
 #                                # keep a fix only when it checks out better (needs a judge)
 #   refine_attempts: 1           # per passage, at most 5
+# Subtitle files (SRT, WebVTT): flag a cue whose translation may be too long to read
+# (operator guide, "Subtitles too long to read"); false turns a limit off.
+# subtitles:
+#   max_chars_per_line: 42       # tags, line breaks and cue settings don't count
+#   max_lines: 2
+#   max_chars_per_second: 20     # over the cue's time on screen
+#   wide_char_width: 2           # what one Chinese, Japanese or Korean character counts as (1-4)

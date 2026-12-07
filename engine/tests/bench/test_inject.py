@@ -11,6 +11,7 @@ from coglossa.bench.inject import (
     omit,
     swap_name,
     swap_number,
+    use_avoided_term,
     violate_locked_term,
 )
 
@@ -70,6 +71,24 @@ def test_locked_term_carries_the_guide_entry():
     assert inj.locked_term.term == "Okafor" and inj.locked_term.rendering == "Okafor"
     assert inj.locked_term.locked is True
     assert "Okafor" not in inj.text
+
+
+def test_an_avoided_term_carries_an_unlocked_entry_that_avoids_the_new_name():
+    """CGL-147."""
+    src = "Yesterday Okafor said the vaccine is safe."
+    ref = "Ayer Okafor dijo que la vacuna es segura."
+    inj = use_avoided_term(src, ref, ["Ayer llegó Marie."], random.Random(1))
+    assert inj.kind is InjectionKind.AVOIDED_TERM
+    assert inj.text == "Ayer Marie dijo que la vacuna es segura."
+    assert inj.detail == "Okafor → Marie" and inj.locked_term is None
+    entry = inj.avoid_term
+    assert (entry.term, entry.rendering, entry.avoid, entry.locked) == (
+        "Okafor",
+        "Okafor",
+        ["Marie"],
+        False,
+    )
+    assert use_avoided_term(src, ref, [], random.Random(1)) is None
 
 
 async def test_model_injector_negates(fake_runner):
