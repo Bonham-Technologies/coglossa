@@ -1,4 +1,5 @@
-"""CGL-112: the review summary routes are read-only and for admins only."""
+"""CGL-112: the review summary routes are read-only and for admins only, and so are the quality
+scorecard's (CGL-149)."""
 
 import codecs
 
@@ -13,6 +14,10 @@ ROUTES = [
     "/api/runs/{run_id}/review-summary.csv",
     "/api/projects/{project_id}/review-summary",
     "/api/projects/{project_id}/review-summary.csv",
+    "/api/runs/{run_id}/scorecard",
+    "/api/runs/{run_id}/scorecard.csv",
+    "/api/projects/{project_id}/scorecard",
+    "/api/projects/{project_id}/scorecard.csv",
 ]
 
 
@@ -106,3 +111,47 @@ async def test_the_summary_has_no_write_path(make_api, db, path):
         for method in ("POST", "PUT", "PATCH", "DELETE"):
             response = await api.client.request(method, _url(path, seeded))
             assert response.status_code == 405, (method, path)
+
+
+async def test_a_run_scorecard(make_api, db):
+    seeded = await seed_run(db)
+    async with make_api() as api:
+        response = await api.client.get(f"/api/runs/{seeded.run_id}/scorecard")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["run_id"], body["passages"], body["judged"], body["not_checked"]) == (
+        str(seeded.run_id),
+        3,
+        2,
+        1,
+    )
+    assert (body["major"], body["penalty_total"], body["judged_words"]) == (1, 5, 7)
+    [mistranslation] = [e for e in body["errors"] if e["major"]]
+    assert mistranslation["category"] == "accuracy/mistranslation"
+
+
+async def test_a_set_scorecard_and_its_csv(make_api, db):
+    seeded = await seed_run(db, project="desk")
+    await seed_run(db, project="desk", filename="other.txt", target_lang="de")
+    async with make_api() as api:
+        card = await api.client.get(f"/api/projects/{seeded.project_id}/scorecard")
+        run = await api.client.get(f"/api/runs/{seeded.run_id}/scorecard.csv")
+        lang = await api.client.get(
+            f"/api/projects/{seeded.project_id}/scorecard.csv?target_lang=de"
+        )
+    assert card.status_code == run.status_code == lang.status_code == 200
+    languages = card.json()["languages"]
+    assert [(x["target_lang"], [f["filename"] for f in x["files"]]) for x in languages] == [
+        ("en", ["story.txt"]),
+        ("de", ["other.txt"]),
+    ]
+    assert run.headers["content-type"] == "text/csv; charset=utf-8"
+    assert run.headers["content-disposition"].startswith(
+        'attachment; filename="story.en.scorecard.csv"'
+    )
+    assert lang.headers["content-disposition"].startswith(
+        'attachment; filename="desk.de.scorecard.csv"'
+    )
+    lines = lang.content.decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("file,language,passages,checked_by_model,not_checked")
+    assert [x.split(",")[0] for x in lines[1:]] == ["other.txt", "(all files)"]

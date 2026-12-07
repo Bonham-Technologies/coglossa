@@ -26,6 +26,7 @@ from coglossa.bench.inject import (
     omit,
     swap_name,
     swap_number,
+    use_avoided_term,
     violate_locked_term,
 )
 from coglossa.bench.run import load_pair, pick_indexes, write_atomic
@@ -75,6 +76,7 @@ MEANING_FLAGS = frozenset(
         "number_mismatch",
         "untranslated",
         "literal_mismatch",
+        "avoided_term",
     }
 )
 STYLE_FLAGS = frozenset({"style_drift"})
@@ -83,8 +85,8 @@ NO_INJECTOR = "no injector configured: negation and register are not tested"
 MODEL_KINDS = (InjectionKind.NEGATION, InjectionKind.REGISTER)
 MD_FOOTER = (
     "Recall counts low_meaning, possible_omission, terminology_violation, number_mismatch, "
-    "untranslated or literal_mismatch for meaning errors and style_drift for register; a clean "
-    "span with any of them is a false positive.\n\n"
+    "untranslated, literal_mismatch or avoided_term for meaning errors and style_drift for "
+    "register; a clean span with any of them is a false positive.\n\n"
     "The clean false-positive rate (flagged clean spans over clean spans) is the number that "
     "transfers to real use. This rate counts every flag; `bench calibrate` fits each threshold "
     "to the rate of its own flag, so this one is higher. "
@@ -108,8 +110,8 @@ SAMPLES_PER_KIND = 3
 # (inject.py), the scoring stage or the flags it raises change, or the built-in tiers do.
 # 2: the numbers check (number_mismatch, CGL-86); 3: by language (CGL-114); 4: the untranslated
 # check and its injected kind (CGL-107); 5: the literals check (literal_mismatch, CGL-111); 6: fewer
-# untranslated false positives (CGL-128)
-RECORDS_VERSION = 6
+# untranslated false positives (CGL-128); 7: the avoided-terms check and its injected kind (CGL-147)
+RECORDS_VERSION = 7
 # Settings that never change a pair's records: how fast, how often and how many calls are made,
 # credentials, and where the deployment keeps its data. Raising a timeout so that a shared CPU
 # scorer keeps up must not cost the pairs already finished. The prompts and the tiers file are
@@ -277,6 +279,12 @@ class _Variant:
     text: str
     detail: str
     locked_term: GlossaryEntry | None = None
+    avoid_term: GlossaryEntry | None = None  # CGL-147
+
+    @property
+    def entry(self) -> GlossaryEntry | None:
+        """The guide entry the variant is tested against."""
+        return self.locked_term or self.avoid_term
 
 
 @dataclass(frozen=True)
@@ -486,7 +494,7 @@ async def _variants(
     def add(unit: int, inj: Injection | None) -> None:
         if inj is not None:
             variants.setdefault(inj.kind.value, []).append(
-                _Variant(unit, inj.text, inj.detail, inj.locked_term)
+                _Variant(unit, inj.text, inj.detail, inj.locked_term, inj.avoid_term)
             )
 
     for i, (src, ref) in enumerate(zip(sources, references, strict=True)):
@@ -495,6 +503,7 @@ async def _variants(
         add(i, swap_number(ref, rng))
         add(i, swap_name(src, ref, others, rng))
         add(i, violate_locked_term(src, ref, others, rng))
+        add(i, use_avoided_term(src, ref, others, rng))
         add(i, leave_untranslated(src))
     if injector is None:
         return variants
@@ -570,7 +579,7 @@ async def _score_pair(
     slots = [CLEAN, *(k for k in KINDS if variants.get(k))]
     by_unit = {(kind, v.unit): v for kind, vs in variants.items() for v in vs}
     records: list[SpanRecord] = []
-    skipped_locked = 0
+    skipped: dict[str, int] = {}  # guide-entry tests left out, by kind
     for ci in build_chunk_inputs(chunks, segments):
         ids = {s.id for s in ci.segments}
         here = sorted(k for k, (first, _) in bounds.items() if first in ids)
@@ -580,12 +589,12 @@ async def _score_pair(
             for i in here:
                 kind = slots[(i + r) % len(slots)]
                 variant = by_unit.get((kind, i))
-                if variant is not None and variant.locked_term is not None:
-                    # Its locked entry would also judge any other sentence of the chunk that
+                if variant is not None and variant.entry is not None:
+                    # Its guide entry would also judge any other sentence of the chunk that
                     # has the term; such a test is not clean, so the sentence stays clean here.
-                    term = variant.locked_term.term
+                    term = variant.entry.term
                     if any(term_in(term, sources[j]) for j in here if j != i):
-                        skipped_locked += 1
+                        skipped[kind] = skipped.get(kind, 0) + 1
                         variant = None
                 carried.append(
                     (kind, variant) if variant is not None else (None, by_unit[(CLEAN, i)])
@@ -622,9 +631,9 @@ async def _score_pair(
                 )
                 if kind is not None
             ]
-    if skipped_locked:
+    for kind, n in skipped.items():
         log(
-            f"flags: {pair.label}: {skipped_locked} locked-term test(s) left out: the term is "
+            f"flags: {pair.label}: {n} {kind.replace('_', '-')} test(s) left out: the term is "
             "also in another sentence of the chunk"
         )
     order = {kind: n for n, kind in enumerate((CLEAN, *KINDS))}
@@ -646,8 +655,8 @@ async def _score_round(
     diverse: bool,
 ) -> ChunkScores:
     """Score one round: each sentence of the chunk carrying its variant, as one real chunk."""
-    locked = {v.locked_term.term: v.locked_term for _, v in carried if v.locked_term}
-    guide = Guide(summary="", style_guide="", glossary=list(locked.values()))
+    entries = {v.entry.term: v.entry for _, v in carried if v.entry}
+    guide = Guide(summary="", style_guide="", glossary=list(entries.values()))
     spans = [
         ReconciledSpan(
             start=bounds[v.unit][0],

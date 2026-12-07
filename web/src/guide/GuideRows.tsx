@@ -478,6 +478,12 @@ function TermForm({
           forms={term.source_forms}
           onChange={(source_forms) => onChange({ source_forms })}
         />
+        <FormsField
+          id={`${id}-avoid`}
+          label="Translations never to use, one per line"
+          forms={term.avoid}
+          onChange={(avoid) => onChange({ avoid })}
+        />
       </details>
       <div className="row between">
         <button type="button" className="danger" onClick={onRemove}>

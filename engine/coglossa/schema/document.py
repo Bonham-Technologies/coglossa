@@ -92,6 +92,9 @@ class Provenance(BaseModel):
     # CGL-145: the translation of this block made outside Coglossa, from a file of pairs (TMX,
     # CSV or Excel); a run of it checks this text instead of translating. None everywhere else.
     translation: str | None = None
+    # CGL-148: how long a subtitle cue is on screen, in milliseconds, from its times; None for
+    # every other block and for cues read before it was kept, and left out of dumps then
+    duration_ms: int | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class Block(BaseModel):

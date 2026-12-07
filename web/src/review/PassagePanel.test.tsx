@@ -200,6 +200,36 @@ it("explains a changed web address in plain words", async () => {
   expect(why).not.toHaveTextContent("literal_mismatch");
 });
 
+it("names a term the guide says to avoid in plain words", async () => {
+  // CGL-147
+  const explanation =
+    "This passage uses a term the guide says to avoid: “kitty” for “chat”, where the guide " +
+    "asks for “cat”.";
+  const flagged: SpanDetail = {
+    ...spanDetail,
+    flags: [
+      {
+        id: 25,
+        code: "avoided_term",
+        status: "open",
+        explanation,
+        evidence: {
+          source: "Le chat dort.",
+          translation: "The kitty sleeps.",
+          terms: [{ term: "chat", rendering: "cat", avoid: ["kitty"] }],
+        },
+        dismiss_reason: null,
+      },
+    ],
+  };
+  server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(flagged)));
+  renderPanel();
+  const why = await screen.findByRole("region", { name: "Why it's flagged" });
+  expect(why).toHaveTextContent("This passage uses a term the guide says to avoid");
+  expect(why).toHaveTextContent(explanation);
+  expect(why).not.toHaveTextContent("avoided_term");
+});
+
 it("says why a passage marked not to translate was left as written", async () => {
   const kept: SpanDetail = { ...spanDetail, flags: [], kept: "no_translate" };
   server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(kept)));

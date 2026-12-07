@@ -333,6 +333,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Set Scorecard
+         * @description Each language of the set, over the newest run of each file in it, and file by file.
+         */
+        get: operations["set_scorecard_api_projects__project_id__scorecard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/scorecard.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Set Scorecard Csv
+         * @description A row per file and one for all files, language by language; `target_lang` keeps one
+         *     language.
+         */
+        get: operations["set_scorecard_csv_api_projects__project_id__scorecard_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -634,6 +675,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run Scorecard
+         * @description The checking model's errors on the run's passages, by category and severity, and the
+         *     penalty per 1,000 source words; no penalty when no passage was checked.
+         */
+        get: operations["run_scorecard_api_runs__run_id__scorecard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/scorecard.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run Scorecard Csv
+         * @description The run's scorecard as one row. UTF-8 with a byte order mark; no cell starts a formula.
+         */
+        get: operations["run_scorecard_csv_api_runs__run_id__scorecard_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/spans": {
         parameters: {
             query?: never;
@@ -916,7 +998,10 @@ export interface components {
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -927,7 +1012,10 @@ export interface components {
         Body_import_glossary_api_projects__project_id__guide_import_post: {
             /** Base Version */
             base_version?: number | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Lock All
@@ -944,12 +1032,18 @@ export interface components {
         };
         /** Body_import_xliff_api_runs__run_id__imports_xliff_post */
         Body_import_xliff_api_runs__run_id__imports_xliff_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post */
         Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -963,7 +1057,10 @@ export interface components {
             all_languages: boolean;
             /** Checkpoint */
             checkpoint?: boolean | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             pipeline_profile?: components["schemas"]["PipelineProfile"] | null;
             /** Source Lang */
@@ -995,6 +1092,19 @@ export interface components {
             text: string;
             /** Translator */
             translator: string;
+        };
+        /**
+         * CategoryErrors
+         * @description The errors of one category, by severity.
+         */
+        CategoryErrors: {
+            category: components["schemas"]["ErrorCategory"];
+            /** Critical */
+            critical: number;
+            /** Major */
+            major: number;
+            /** Minor */
+            minor: number;
         };
         /**
          * CheckStatus
@@ -1303,7 +1413,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1383,6 +1493,12 @@ export interface components {
         /** GlossaryEntry */
         GlossaryEntry: {
             /**
+             * Avoid
+             * @description Renderings of the term that must never be used, such as retired or wrong translations
+             * @default []
+             */
+            avoid: string[];
+            /**
              * Forms
              * @description Other accepted forms of the rendering, such as its plural or case forms
              * @default []
@@ -1420,6 +1536,12 @@ export interface components {
          * @description A term as a reviewer saves it: each field at most 2,000 characters.
          */
         GlossaryEntryEdit: {
+            /**
+             * Avoid
+             * @description Renderings of the term that must never be used, such as retired or wrong translations
+             * @default []
+             */
+            avoid: string[];
             /**
              * Forms
              * @description Other accepted forms of the rendering, such as its plural or case forms
@@ -1483,6 +1605,11 @@ export interface components {
             target_lang: string;
             /** Terms */
             terms: components["schemas"]["GlossaryImportTerm"][];
+            /**
+             * To Avoid
+             * @default 0
+             */
+            to_avoid: number;
         };
         /**
          * GlossaryImportResult
@@ -1751,6 +1878,75 @@ export interface components {
             target_lang: string;
         };
         /**
+         * LanguageScorecard
+         * @description One language of a set: the newest run of each file in that language, as the set page
+         *     shows them, together and file by file.
+         */
+        LanguageScorecard: {
+            /**
+             * Critical
+             * @description Critical errors counted, all categories.
+             */
+            critical: number;
+            /**
+             * Dismissed
+             * @description Errors left out because a reviewer marked the flag that showed them "not a problem" (dismissed).
+             */
+            dismissed: number;
+            /**
+             * Errors
+             * @description One entry per error category, in a fixed order, with the errors still counted.
+             */
+            errors: components["schemas"]["CategoryErrors"][];
+            /**
+             * Files
+             * @description Each file's newest run in the language.
+             */
+            files: components["schemas"]["RunScorecard"][];
+            /**
+             * Judged
+             * @description Passages the checking model checked.
+             */
+            judged: number;
+            /**
+             * Judged Words
+             * @description Source words of the passages the checking model checked: the evaluation word count the penalty is divided by.
+             */
+            judged_words: number;
+            /**
+             * Major
+             * @description Major errors counted, all categories.
+             */
+            major: number;
+            /**
+             * Minor
+             * @description Minor errors counted, all categories.
+             */
+            minor: number;
+            /**
+             * Not Checked
+             * @description Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.
+             */
+            not_checked: number;
+            /**
+             * Passages
+             * @description Passages in the translation.
+             */
+            passages: number;
+            /**
+             * Penalty Per 1000 Words
+             * @description `penalty_total / judged_words * 1000`. Null when `penalty_total` is null or `judged_words` is 0.
+             */
+            penalty_per_1000_words: number | null;
+            /**
+             * Penalty Total
+             * @description The sum of the counted errors' severity multipliers: minor 1, major 5, critical 25. Null when no passage was checked: never 0 for a translation nobody checked.
+             */
+            penalty_total: number | null;
+            /** Target Lang */
+            target_lang: string;
+        };
+        /**
          * MarkKind
          * @description Inline formatting an export can put back on the translated words (CGL-108).
          * @enum {string}
@@ -1824,6 +2020,8 @@ export interface components {
         /** Provenance */
         Provenance: {
             cell?: components["schemas"]["TableCellPosition"] | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
             /** Encoding */
             encoding?: string | null;
             /**
@@ -2174,6 +2372,70 @@ export interface components {
             /** Target Lang */
             target_lang: string;
         };
+        /** RunScorecard */
+        RunScorecard: {
+            /**
+             * Critical
+             * @description Critical errors counted, all categories.
+             */
+            critical: number;
+            /**
+             * Dismissed
+             * @description Errors left out because a reviewer marked the flag that showed them "not a problem" (dismissed).
+             */
+            dismissed: number;
+            /**
+             * Errors
+             * @description One entry per error category, in a fixed order, with the errors still counted.
+             */
+            errors: components["schemas"]["CategoryErrors"][];
+            /** Filename */
+            filename: string;
+            /**
+             * Judged
+             * @description Passages the checking model checked.
+             */
+            judged: number;
+            /**
+             * Judged Words
+             * @description Source words of the passages the checking model checked: the evaluation word count the penalty is divided by.
+             */
+            judged_words: number;
+            /**
+             * Major
+             * @description Major errors counted, all categories.
+             */
+            major: number;
+            /**
+             * Minor
+             * @description Minor errors counted, all categories.
+             */
+            minor: number;
+            /**
+             * Not Checked
+             * @description Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.
+             */
+            not_checked: number;
+            /**
+             * Passages
+             * @description Passages in the translation.
+             */
+            passages: number;
+            /**
+             * Penalty Per 1000 Words
+             * @description `penalty_total / judged_words * 1000`. Null when `penalty_total` is null or `judged_words` is 0.
+             */
+            penalty_per_1000_words: number | null;
+            /**
+             * Penalty Total
+             * @description The sum of the counted errors' severity multipliers: minor 1, major 5, critical 25. Null when no passage was checked: never 0 for a translation nobody checked.
+             */
+            penalty_total: number | null;
+            /** Run Id */
+            run_id: string;
+            /** Target Lang */
+            target_lang: string;
+        };
         /**
          * RunState
          * @enum {string}
@@ -2268,6 +2530,16 @@ export interface components {
              * @description One entry per language of the set, in the set's order.
              */
             languages: components["schemas"]["LanguageReviewSummary"][];
+            /** Project Id */
+            project_id: string;
+        };
+        /** SetScorecard */
+        SetScorecard: {
+            /**
+             * Languages
+             * @description One entry per language of the set, in the set's order.
+             */
+            languages: components["schemas"]["LanguageScorecard"][];
             /** Project Id */
             project_id: string;
         };
@@ -3225,6 +3497,70 @@ export interface operations {
             };
         };
     };
+    set_scorecard_api_projects__project_id__scorecard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetScorecard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_scorecard_csv_api_projects__project_id__scorecard_csv_get: {
+        parameters: {
+            query?: {
+                target_lang?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_api_runs_get: {
         parameters: {
             query?: {
@@ -3713,6 +4049,68 @@ export interface operations {
         };
     };
     run_summary_csv_api_runs__run_id__review_summary_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_scorecard_api_runs__run_id__scorecard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunScorecard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_scorecard_csv_api_runs__run_id__scorecard_csv_get: {
         parameters: {
             query?: never;
             header?: never;

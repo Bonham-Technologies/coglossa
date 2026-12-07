@@ -57,7 +57,7 @@ from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs, with_blocks
 from coglossa.storage import Storage, StorageError
-from coglossa.store import outputs, repeats, runs
+from coglossa.store import outputs, repeats, runs, subtitles
 from coglossa.store.db import Database
 from coglossa.store.models import Run, StageResult, utcnow
 from coglossa.text import entry_key
@@ -726,6 +726,8 @@ async def _sweep_and_finish(svc: WorkerServices, run_id: uuid.UUID, passes: int 
         problems = await runs.total_error_count(s, run_id)
         run.state = RunState.COMPLETE_WITH_ERRORS if problems else RunState.COMPLETE
         run.finished_at = utcnow()
+        # CGL-148: subtitles too long to read, from the swept text
+        await subtitles.refresh(s, run)
         # CGL-113: the same original translated two ways, in this file or a finished one of its
         # set; whether or not the sweep ran
         await repeats.refresh(s, run)

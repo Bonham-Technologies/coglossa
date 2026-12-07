@@ -49,6 +49,7 @@ def test_clean_guide_cleans_every_text_field():
         "locked": True,
         "forms": ["cats"],
         "source_forms": ["chats"],
+        "avoid": [],  # CGL-147
     }
     assert (clean.entities[0].name, clean.entities[0].rendering) == ("Marie", "Marie\n")
     assert clean.entities[0].gender is None

@@ -14,6 +14,7 @@ DATABASE_MODULES = (
     "coglossa.access",  # who sees which sets: queries the store (CGL-26)
     "coglossa.review",
     "coglossa.review_summary",  # reads the review view's stored data (CGL-112)
+    "coglossa.scorecard",  # reads the judge's stored errors and flags (CGL-149)
     "coglossa.worker",
     "coglossa.doctor",
     "coglossa.cli_ops",

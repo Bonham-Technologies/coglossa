@@ -18,6 +18,7 @@ from coglossa.schema import (
     Span,
     SpanScore,
 )
+from coglossa.scoring.avoided import AvoidedUse
 from coglossa.scoring.literals import LiteralMismatch
 from coglossa.scoring.numbers import NumberMismatch
 from coglossa.scoring.rules import GuideViolation, judge_penalties
@@ -46,6 +47,7 @@ class SpanEvidence:
     number_mismatch: NumberMismatch | None = None
     untranslated: Untranslated | None = None
     literal_mismatch: LiteralMismatch | None = None
+    avoided: AvoidedUse | None = None  # CGL-147
 
 
 def _clamp01(x: float) -> float:
@@ -201,6 +203,15 @@ def _flags(ev: SpanEvidence, score: SpanScore, tier: Reliability, cfg: ScoringCo
                 code=FlagCode.LITERAL_MISMATCH,
                 explanation=ev.literal_mismatch.explanation(),
                 evidence=ev.literal_mismatch.as_evidence(),
+            )
+        )
+
+    if ev.avoided is not None:  # a hard trigger: it never changes the scores (CGL-147)
+        flags.append(
+            Flag(
+                code=FlagCode.AVOIDED_TERM,
+                explanation=ev.avoided.explanation(),
+                evidence=ev.avoided.as_evidence(),
             )
         )
 

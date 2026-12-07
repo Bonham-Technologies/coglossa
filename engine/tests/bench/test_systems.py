@@ -9,7 +9,7 @@ from coglossa.bench.units import joiner
 from coglossa.config import ConfigError
 from coglossa.llm.types import PermanentBackendError
 from coglossa.testing.fake_backend import FakeBackend
-from tests.conftest import build_config
+from tests.conftest import BASE_CONFIG, build_config
 
 SENTENCES = ["It is not raining in Lagos today.", "Please speak slowly.", "We will meet again."]
 
@@ -163,3 +163,58 @@ async def test_each_system_counts_the_passages_that_kept_their_formatting(tmp_pa
     )
     assert [u.text for u in out.units][0] == "No llueve hoy en Lagos."
     assert (out.markers_kept, out.markers_total) == (1, 2)
+
+
+async def test_a_pipeline_system_keeps_the_checking_models_scorecard(tmp_path, fake_backend):
+    """CGL-149: the judge's errors per system, by category and severity, with the penalty."""
+    out = await run_pipeline_system(
+        build_config(),
+        parse_pair("en>es"),
+        SENTENCES,
+        tmp_path / "unjudged",
+        backends={"fake": fake_backend},
+        scorer=None,
+    )
+    assert out.scorecard is not None
+    assert (out.scorecard.passages, out.scorecard.not_checked) == (3, 3)
+    assert out.scorecard.penalty_total is None  # no judge: no penalty, never 0
+
+    judge = {
+        "spans": [
+            {
+                "start": "s1",
+                "end": "s1",
+                "errors": [
+                    {
+                        "category": "terminology",
+                        "severity": "major",
+                        "excerpt": "Lagos",
+                        "explanation": "x",
+                    },
+                    {"category": "accuracy/omission", "severity": "minor", "explanation": "y"},
+                ],
+            },
+            {"start": "s2", "end": "s2", "errors": []},
+            {"start": "s3", "end": "s3", "errors": []},
+        ]
+    }
+    fake_backend.script("judge", json.dumps(judge))
+    roles = {**BASE_CONFIG["roles"], "judge": {"model": "model-c"}}
+    models = {**BASE_CONFIG["models"], "model-c": {"backend": "fake", "context_window": 32768}}
+    out = await run_pipeline_system(
+        build_config(roles=roles, models=models),
+        parse_pair("en>es"),
+        SENTENCES,
+        tmp_path / "judged",
+        backends={"fake": fake_backend},
+        scorer=None,
+    )
+    card = out.scorecard
+    assert card is not None
+    assert (card.judged, card.not_checked, card.judged_words) == (
+        3,
+        0,
+        14,
+    )  # 7 + 3 + 4 source words
+    assert (card.minor, card.major, card.critical, card.penalty_total) == (1, 1, 0, 6)
+    assert card.penalty_per_1000_words == pytest.approx(6 / 14 * 1000)

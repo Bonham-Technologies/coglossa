@@ -6,9 +6,10 @@ gets one model call with its source, its translation, the guide and the judge's 
 returns a corrected passage. The correction is judged, back-translated and scored again, like the
 reviewed text was, and kept only when it checks out better: fewer or less severe judge errors, no
 available signal or score lower, and no exact check failing (numbers, links and placeholders,
-locked guide entries, text left untranslated). A kept correction becomes the passage's text
-with the scores and flags computed on it, and a revision with a plain reason; the reviewed text
-stays as a version a reviewer can pick. Otherwise the passage stays as it was, flags and all.
+locked guide entries, renderings the guide says to avoid, text left untranslated). A kept
+correction becomes the passage's text with the scores and flags computed on it, and a revision
+with a plain reason; the reviewed text stays as a version a reviewer can pick. Otherwise the
+passage stays as it was, flags and all.
 
 A passage with inline formatting is never sent: the correction comes back as plain text, so it
 would fail the formatting check (CGL-108) whatever it said."""
@@ -50,6 +51,7 @@ EXACT_CHECKS = frozenset(
         FlagCode.LITERAL_MISMATCH,
         FlagCode.TERMINOLOGY_VIOLATION,
         FlagCode.UNTRANSLATED,
+        FlagCode.AVOIDED_TERM,  # CGL-147
     }
 )
 # Flags about how the reviewer chose the passage, not about its wording: a kept correction keeps

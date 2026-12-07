@@ -211,6 +211,22 @@ def _cue_texts(
     return out
 
 
+def downloaded_cues(
+    blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
+) -> dict[str, Marked]:
+    """Each translated cue's text and formatting as the subtitle download writes it, line breaks
+    and all, by block id (CGL-148 measures them)."""
+    by_block = {b.id: b for b in blocks}
+    out: dict[str, Marked] = {}
+    for block_id, got in _cue_texts(blocks, segments, spans).items():
+        block = by_block[block_id]
+        text, marks = _tidy(*got)
+        # tidied again: a break at one of two spaces in a row would leave a space at a line's
+        # end, and breaks at both a blank line, which would end the cue
+        out[block_id] = _tidy(_rebreak(text, block.text, block.provenance.literals), marks)
+    return out
+
+
 def _source(block: Block, start: int, end: int) -> Marked:
     """The block's own text from `start` to `end`, trimmed, with its formatting."""
     return strip_marked(block.text[start:end], clip_marks(block.provenance.marks, start, end))
@@ -304,6 +320,15 @@ def _protected(text: str, literals: Sequence[str]) -> list[bool]:
         for m in re.finditer(re.escape(literal), text):
             out[m.start() : m.end()] = [True] * (m.end() - m.start())
     return out
+
+
+def shown_lines(text: str, literals: Sequence[str]) -> list[str]:
+    """The lines of a cue's text as a viewer sees them (CGL-148): without the tags kept as
+    written (a voice `<v Name>`, a class, a karaoke time, `{\\an8}`), each trimmed, and only
+    those with something left to read."""
+    tag = _protected(text, literals)
+    shown = "".join(c for c, t in zip(text, tag, strict=True) if not t)
+    return [line.strip() for line in shown.split("\n") if line.strip()]
 
 
 def render(text: str, marks: list[InlineMark], cue: Cue, fmt: str) -> str:
@@ -417,18 +442,14 @@ def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
     blocks: list[Block] = blocks_in_order(report)
     if [c.locator for c in cues] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, "subtitle")
-    texts = cue_texts(report)
+    texts = downloaded_cues(report.blocks, report.segments, report.spans)
     out: list[str] = []
     pos = 0
     for cue, block in zip(cues, blocks, strict=True):
         got = texts.get(block.id)
         if got is None:
             continue  # nothing of it was translated: it keeps its text
-        text, marks = _tidy(*got)
-        # tidied again: a break at one of two spaces in a row would leave a space at a line's
-        # end, and breaks at both a blank line, which would end the cue
-        text, marks = _tidy(_rebreak(text, block.text, cue.literals), marks)
-        out += [decoded[pos : cue.start], render(text, marks, cue, fmt)]
+        out += [decoded[pos : cue.start], render(*got, cue, fmt)]
         pos = cue.end
     out.append(decoded[pos:])
     text = "".join(out)

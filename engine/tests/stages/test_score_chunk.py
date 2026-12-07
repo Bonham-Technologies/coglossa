@@ -587,3 +587,41 @@ async def test_empty_back_translation_is_reported_as_none(scored_config, make_ru
     assert result.back_translations == [None, None, "Demain."]
     assert result.scores[1].signals["roundtrip"] is None
     assert result.scores[2].signals["roundtrip"] is not None
+
+
+async def test_a_rendering_the_guide_says_to_avoid_is_flagged_with_both_texts(
+    make_config, make_runner
+):
+    """CGL-147: an unlocked entry's renderings to avoid are flagged; scores don't change."""
+    plain = Guide(
+        summary="s", style_guide="g", glossary=[GlossaryEntry(term="chat", rendering="cat")]
+    )
+    avoiding = Guide(
+        summary="s",
+        style_guide="g",
+        glossary=[GlossaryEntry(term="chat", rendering="cat", avoid=["puss", "kitty"])],
+    )
+
+    async def scored(guide):
+        return await score_chunk(
+            _ctx(make_runner(make_config())),
+            FakeScorer(),
+            PROFILE,
+            guide,
+            _ci(),
+            _cands(),
+            _reconciled(("It rains. The kitty sleeps.", "Tomorrow.")),
+            tier=Reliability.A,
+            diverse=False,
+        )
+
+    before, after = await scored(plain), await scored(avoiding)
+    [flag] = [f for f in after.flags[0] if f.code is FlagCode.AVOIDED_TERM]
+    assert flag.evidence == {
+        "source": "Il pleut. Le chat dort.",
+        "translation": "It rains. The kitty sleeps.",
+        "terms": [{"term": "chat", "rendering": "cat", "avoid": ["kitty"]}],
+    }
+    assert "“kitty” for “chat”" in flag.explanation
+    assert after.flags[1] == []
+    assert after.scores == before.scores
