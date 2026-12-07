@@ -137,14 +137,20 @@ async def refresh(s: AsyncSession, run: Run) -> SetPassages:
     found = await load(s, await members(s, run))  # nothing for a superseded run
     wanted = repeat_flags(found.passages)
     for span_id in found.span_ids:
-        await _update(s, span_id, wanted.get(span_id), found.flags.get(span_id, []))
+        await sync_flag(s, span_id, wanted.get(span_id), found.flags.get(span_id, []))
     await s.flush()
     return found
 
 
-async def _update(
-    s: AsyncSession, span_id: uuid.UUID, wanted: Flag | None, rows: list[FlagRow]
+async def sync_flag(
+    s: AsyncSession,
+    span_id: uuid.UUID,
+    wanted: Flag | None,
+    rows: list[FlagRow],
+    code: str = CODE,
 ) -> None:
+    """Brings a passage's flag of `code` to `wanted` (None: no flag), given its `rows` of that
+    code; also for the subtitle length check (CGL-148, store/subtitles.py)."""
     if any(row.status != FlagStatus.OPEN.value for row in rows):
         return  # a person decided about this passage's flag
     # A file finishing locks only its own run, so a person may decide about another file's flag
@@ -161,7 +167,7 @@ async def _update(
         s.add(
             FlagRow(
                 span_id=span_id,
-                code=CODE,
+                code=code,
                 explanation=wanted.explanation,
                 evidence=evidence,
                 status=FlagStatus.OPEN.value,

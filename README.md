@@ -107,7 +107,10 @@ translate together over several cues is shared out between them by the length of
 original text, at spaces. A file whose times cannot be read (a missing or broken timing line)
 is refused with the line named. A subtitle download is written in the original's encoding;
 when a Windows-1252 file's translation has letters Windows-1252 can't hold, the download is
-UTF-8 with a byte order mark instead, and the run says so (`subtitles_as_utf8`). Subtitle files
+UTF-8 with a byte order mark instead, and the run says so (`subtitles_as_utf8`). A cue whose
+translation is over 42 characters a line, 2 lines or 20 characters a second (the config file's
+`subtitles` section sets or turns off each limit) is flagged "This subtitle may be too long to
+read", unless its original was already as far over (`subtitle_too_long`, CGL-148). Subtitle files
 are read as text: audio and video are not.
 
 Code and text marked not to translate are left as written (CGL-111): a Markdown fenced code

@@ -14,6 +14,9 @@ stay outside the block; tags inside its text stay in the block's text, protected
 translation must keep (CGL-111). In a WebVTT file, `&amp;`, `&lt;` and the other character
 references in a cue are read as the characters they stand for.
 
+Each block notes how long its cue is on screen (`duration_ms`, CGL-148), for the check of
+subtitles too long to read (`coglossa.stages.subtitle_length`).
+
 A cue whose times cannot be read (a timing line such as `00:00:01,000 --> 00:00:04,000` that is
 missing or broken) makes the whole file unreadable, with the line named: a guess could move
 text into the wrong cue.
@@ -147,6 +150,7 @@ class Cue:
     marks: list[InlineMark] = field(default_factory=list)
     literals: list[str] = field(default_factory=list)  # tags inside the text, kept as written
     newline: str = "\n"  # the line break the cue's lines are written with
+    duration_ms: int | None = None  # how long it is on screen; None when it ends before it starts
 
     @property
     def locator(self) -> str:
@@ -296,10 +300,29 @@ class _Reader:
         if found is None:
             return
         a, b, text, marks, literals = found
-        time = self.timing.match(timing.text).group(1)  # type: ignore[union-attr]
+        time, until = self.timing.match(timing.text).groups()  # type: ignore[union-attr]
+        duration = _ms(until) - _ms(time)
         self.cues.append(
-            Cue(self.count, time, start + a, start + b, text, marks, literals, newline)
+            Cue(
+                self.count,
+                time,
+                start + a,
+                start + b,
+                text,
+                marks,
+                literals,
+                newline,
+                duration if duration > 0 else None,
+            )
         )
+
+
+def _ms(time: str) -> int:
+    """A cue time as written (`01:02:03,5`, `02:03.500`) in milliseconds: its digits after the
+    comma or dot are a fraction of a second."""
+    clock, _, fraction = time.replace(",", ".").rpartition(".")
+    hours, minutes, seconds = ([0, 0] + [int(p) for p in clock.split(":")])[-3:]
+    return ((hours * 60 + minutes) * 60 + seconds) * 1000 + int(fraction.ljust(3, "0")[:3])
 
 
 def _tokens(raw: str, fmt: str) -> list[tuple[str, int, int, MarkKind | None]]:
@@ -397,12 +420,19 @@ class _SubtitleIngestor:
         items = [(BlockKind.PARAGRAPH, c.text, c.locator) for c in cues]
         protect = [(None, c.literals) for c in cues]
         blocks = make_blocks(str(path), items, [c.marks for c in cues], protect)
-        if encoding.codec != UTF8:  # CGL-138: the run's notices need to know it
-            update = {"encoding": encoding.codec}
-            blocks = [
-                b.model_copy(update={"provenance": b.provenance.model_copy(update=update)})
-                for b in blocks
-            ]
+        # CGL-138: the run's notices need to know a file's encoding; CGL-148: the reading-speed
+        # check, how long each cue is on screen
+        codec = {"encoding": encoding.codec} if encoding.codec != UTF8 else {}
+        blocks = [
+            b.model_copy(
+                update={
+                    "provenance": b.provenance.model_copy(
+                        update={**codec, "duration_ms": c.duration_ms}
+                    )
+                }
+            )
+            for b, c in zip(blocks, cues, strict=True)
+        ]
         return SourceDocument(
             source_path=str(path), format=self.format, sha256=file_sha256(path), blocks=blocks
         )

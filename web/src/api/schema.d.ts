@@ -1303,7 +1303,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "subtitle_too_long";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1824,6 +1824,8 @@ export interface components {
         /** Provenance */
         Provenance: {
             cell?: components["schemas"]["TableCellPosition"] | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
             /** Encoding */
             encoding?: string | null;
             /**

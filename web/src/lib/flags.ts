@@ -21,6 +21,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   subtitles_as_utf8: "Subtitles saved as UTF-8",
   read_from_picture: "Read from a picture of the page",
   translated_elsewhere: "Translated outside Coglossa",
+  subtitle_too_long: "This subtitle may be too long to read",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */
