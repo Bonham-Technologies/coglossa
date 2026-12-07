@@ -19,6 +19,7 @@ class InjectionKind(StrEnum):
     REGISTER = "register"
     LOCKED_TERM = "locked_term"
     UNTRANSLATED = "untranslated"
+    AVOIDED_TERM = "avoided_term"  # CGL-147
 
 
 MEANING_KINDS = {
@@ -28,6 +29,7 @@ MEANING_KINDS = {
     InjectionKind.NEGATION,
     InjectionKind.LOCKED_TERM,
     InjectionKind.UNTRANSLATED,
+    InjectionKind.AVOIDED_TERM,
 }
 STYLE_KINDS = {InjectionKind.REGISTER}
 
@@ -46,6 +48,7 @@ class Injection:
     text: str
     detail: str
     locked_term: GlossaryEntry | None = None
+    avoid_term: GlossaryEntry | None = None  # the entry whose rendering to avoid was put in
 
 
 def _size(text: str) -> int:
@@ -152,6 +155,23 @@ def violate_locked_term(
         text,
         f"{name} → {other}",
         locked_term=GlossaryEntry(term=name, rendering=name, locked=True),
+    )
+
+
+def use_avoided_term(
+    source: str, reference: str, others: list[str], rng: random.Random
+) -> Injection | None:
+    """A name swapped for another, with an unlocked guide entry that keeps the name and lists the
+    other as a rendering to avoid (CGL-147): only the avoided-terms check can catch it."""
+    swapped = _swap_name(source, reference, others, rng)
+    if swapped is None:
+        return None
+    name, other, text = swapped
+    return Injection(
+        InjectionKind.AVOIDED_TERM,
+        text,
+        f"{name} → {other}",
+        avoid_term=GlossaryEntry(term=name, rendering=name, avoid=[other]),
     )
 
 

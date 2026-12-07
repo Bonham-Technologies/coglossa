@@ -24,7 +24,7 @@ MAX_FALSE_POSITIVE_RATE = 0.10  # default share of clean spans a threshold may f
 TIER_NAMES = ("A", "B", "C")
 # Kinds only rules are meant to catch: their detection does not depend on the threshold, and
 # would inflate recall.
-_RULE_ONLY = (InjectionKind.LOCKED_TERM, InjectionKind.UNTRANSLATED)
+_RULE_ONLY = (InjectionKind.LOCKED_TERM, InjectionKind.UNTRANSLATED, InjectionKind.AVOIDED_TERM)
 _FITTED_MEANING = [k.value for k in InjectionKind if k in MEANING_KINDS and k not in _RULE_ONLY]
 _STYLE = [k.value for k in InjectionKind if k in STYLE_KINDS]
 

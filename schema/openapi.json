@@ -1140,7 +1140,8 @@
           "inconsistent_repeat",
           "subtitles_as_utf8",
           "read_from_picture",
-          "translated_elsewhere"
+          "translated_elsewhere",
+          "avoided_term"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -1275,6 +1276,15 @@
       },
       "GlossaryEntry": {
         "properties": {
+          "avoid": {
+            "default": [],
+            "description": "Renderings of the term that must never be used, such as retired or wrong translations",
+            "items": {
+              "type": "string"
+            },
+            "title": "Avoid",
+            "type": "array"
+          },
           "forms": {
             "default": [],
             "description": "Other accepted forms of the rendering, such as its plural or case forms",
@@ -1324,6 +1334,16 @@
       "GlossaryEntryEdit": {
         "description": "A term as a reviewer saves it: each field at most 2,000 characters.",
         "properties": {
+          "avoid": {
+            "default": [],
+            "description": "Renderings of the term that must never be used, such as retired or wrong translations",
+            "items": {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "title": "Avoid",
+            "type": "array"
+          },
           "forms": {
             "default": [],
             "description": "Other accepted forms of the rendering, such as its plural or case forms",
@@ -1443,6 +1463,11 @@
             },
             "title": "Terms",
             "type": "array"
+          },
+          "to_avoid": {
+            "default": 0,
+            "title": "To Avoid",
+            "type": "integer"
           }
         },
         "required": [

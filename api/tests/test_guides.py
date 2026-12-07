@@ -273,3 +273,48 @@ async def test_glossary_uploads_keep_to_the_upload_limit(make_api, db, monkeypat
     assert response.json()["detail"] == (
         "big.csv is larger than the 1 MB upload limit (the limit for glossary files)"
     )
+
+
+# CGL-147: renderings to avoid ----------------------------------------------------------------
+
+
+async def test_a_guide_saves_renderings_to_avoid_but_not_one_it_accepts(api, db):
+    seeded = await seed_run(db)
+    base = f"/api/projects/{seeded.project_id}/guide"
+    entry = {"term": "Fin", "rendering": "The End", "forms": ["End"], "avoid": [" Finish "]}
+    saved = await api.client.put(
+        base, json={"guide": {**LOCKED, "glossary": [entry]}, "base_version": 1}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["guide"]["glossary"][0]["avoid"] == ["Finish"]
+    clash = {**entry, "avoid": ["Finish", "end"]}
+    refused = await api.client.put(
+        base, json={"guide": {**LOCKED, "glossary": [clash]}, "base_version": 2}
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == (
+        "“end” is both a correct translation of “Fin” and one to avoid: keep it in only one of "
+        "the two lists"
+    )
+    long = {**entry, "avoid": ["x" * (SHORT_MAX + 1)]}
+    too_long = await api.client.put(
+        base, json={"guide": {**LOCKED, "glossary": [long]}, "base_version": 2}
+    )
+    assert too_long.status_code == 422
+    assert "A translation to avoid is too long" in too_long.text
+    old = (await api.client.get(base, params={"version": 1})).json()
+    assert old["guide"]["glossary"][0]["avoid"] == []  # a guide saved before reads as empty
+
+
+async def test_the_glossary_preview_counts_translations_to_avoid(api, db):
+    seeded = await seed_run(db)
+    file = (
+        "terms.csv",
+        b"term,translation,do not use\npluie,rain,drizzle; shower\n",
+        "text/csv",
+    )
+    url = f"/api/projects/{seeded.project_id}/guide/import"
+    preview = (await api.client.post(f"{url}/preview", files={"file": file})).json()
+    assert preview["to_avoid"] == 2
+    done = await api.client.post(url, files={"file": file}, data={"base_version": "1"})
+    assert done.json()["view"]["guide"]["glossary"][-1]["avoid"] == ["drizzle", "shower"]

@@ -9,6 +9,7 @@ from coglossa.schema import (
     DocumentProfile,
     ErrorCategory,
     Genre,
+    GlossaryEntry,
     Guide,
     JudgeOutput,
     PipelineProfile,
@@ -381,3 +382,21 @@ async def test_a_failed_batch_costs_only_its_own_spans(make_config, make_runner,
     assert all(e is not None for e in result.errors_by_span[JUDGE_BATCH_SPANS:])
     assert len(result.run_errors) == 1
     assert result.run_errors[0].message.startswith(f"spans s1..s{JUDGE_BATCH_SPANS}: ")
+
+
+async def test_the_judge_is_not_told_the_renderings_to_avoid(
+    make_config, make_runner, fake_backend
+):
+    """CGL-147: the renderings to avoid only flag; they never change the scores."""
+    guide = Guide(
+        summary="s",
+        style_guide="g",
+        glossary=[GlossaryEntry(term="Phrase", rendering="Sentence", avoid=["Clause"])],
+    )
+    await judge_chunk(
+        _ctx(make_runner(_judge_cfg(make_config))), PROFILE, guide, _ci(1), _spans("Clause 0.")
+    )
+    payload = json.loads(fake_backend.requests[0].messages[1].content.split("INPUT_JSON:", 1)[1])
+    assert payload["guide"]["glossary"] == [
+        {"term": "Phrase", "rendering": "Sentence", "notes": "", "locked": False}
+    ]

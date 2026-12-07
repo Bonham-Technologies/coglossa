@@ -1318,7 +1318,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "avoided_term";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1398,6 +1398,12 @@ export interface components {
         /** GlossaryEntry */
         GlossaryEntry: {
             /**
+             * Avoid
+             * @description Renderings of the term that must never be used, such as retired or wrong translations
+             * @default []
+             */
+            avoid: string[];
+            /**
              * Forms
              * @description Other accepted forms of the rendering, such as its plural or case forms
              * @default []
@@ -1435,6 +1441,12 @@ export interface components {
          * @description A term as a reviewer saves it: each field at most 2,000 characters.
          */
         GlossaryEntryEdit: {
+            /**
+             * Avoid
+             * @description Renderings of the term that must never be used, such as retired or wrong translations
+             * @default []
+             */
+            avoid: string[];
             /**
              * Forms
              * @description Other accepted forms of the rendering, such as its plural or case forms
@@ -1498,6 +1510,11 @@ export interface components {
             target_lang: string;
             /** Terms */
             terms: components["schemas"]["GlossaryImportTerm"][];
+            /**
+             * To Avoid
+             * @default 0
+             */
+            to_avoid: number;
         };
         /**
          * GlossaryImportResult

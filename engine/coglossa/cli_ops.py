@@ -287,6 +287,8 @@ def _preview_lines(name: str, p: GlossaryImportPreview) -> list[str]:
     ]
     if p.skipped_entries:
         lines.append(f"  entries left out, without a term in both languages: {p.skipped_entries}")
+    if p.to_avoid:
+        lines.append(f"  translations to avoid: {p.to_avoid}")
     for t in p.terms:
         if t.status == "conflict":
             lock = ", locked" if t.current_locked else ""

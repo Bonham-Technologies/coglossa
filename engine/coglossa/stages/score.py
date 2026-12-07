@@ -22,6 +22,7 @@ from coglossa.schema import (
     SpanScore,
 )
 from coglossa.scoring.aggregate import SpanEvidence, normalize_sim, score_span
+from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.client import Scorer, ScorerUnavailableError
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.numbers import number_check
@@ -256,6 +257,7 @@ async def score_chunk(
             literal_mismatch=literal_check(
                 sources[i], rs.text, ci.keep.literals_of(span_segment_ids(ci, rs.start, rs.end))
             ),
+            avoided=avoided_check(sources[i], rs.text, guide),
         )
         score, span_flags = score_span(evidence, tier=tier, cfg=cfg, diverse=diverse)
         scores.append(score)

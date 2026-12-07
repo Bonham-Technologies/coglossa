@@ -612,6 +612,7 @@ async def save_project_guide(
     """A person's edit of the project guide: a new approved version. `base_version` is the
     version the edit started from; a newer save in between refuses this one."""
     guide = clean_guide(guide)
+    service.check_avoid(guide)
     async with db.session() as s, s.begin():
         _, lang, latest = await _guide_to_edit(s, project_id, target_lang)
         _check_base(latest, base_version)
@@ -694,6 +695,7 @@ async def preview_glossary_import(
         locked_conflicts=sum(p.status is ImportStatus.CONFLICT and p.current_locked for p in plan),
         duplicates=counts[ImportStatus.DUPLICATE],
         skipped_entries=parsed.skipped_entries,
+        to_avoid=sum(len(p.term.avoid) for p in plan if p.status is not ImportStatus.DUPLICATE),
         terms=[
             GlossaryImportTerm(
                 line=p.term.line,

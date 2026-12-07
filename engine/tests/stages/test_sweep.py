@@ -342,3 +342,54 @@ def test_proposed_terms_carry_no_forms():
     proposed = [GlossaryEntry(term="pluie", rendering="rain", forms=["rains"])]
     (entry,) = resolve_proposals(Guide(summary="", style_guide=""), proposed)
     assert entry.forms == [] and entry.source_forms == []
+
+
+def _avoided_flag():
+    return Flag(code=FlagCode.AVOIDED_TERM, explanation="“feline” for “chat”")
+
+
+AVOIDING = LOCKED.model_copy(
+    update={
+        "glossary": [GlossaryEntry(term="chat", rendering="cat", locked=True, avoid=["feline"])]
+    }
+)
+
+
+async def test_a_fix_that_drops_the_rendering_to_avoid_resolves_that_flag(
+    make_runner, fake_backend
+):
+    """CGL-147: the sweep never rewrites for a rendering to avoid, but a fix for a locked entry
+    that takes it out resolves its flag too."""
+    fake_backend.script("sweep", json.dumps({"text": "The cat sleeps."}))
+    flags = [_violation_flag(), _avoided_flag()]
+    spans = [_span("p1", "s1", "The feline sleeps.", flags)]
+    result = await run_sweep(_ctx(make_runner), PROFILE, AVOIDING, spans, SEGMENTS)
+    (change,) = result.changes
+    assert change.resolved == (FlagCode.TERMINOLOGY_VIOLATION, FlagCode.AVOIDED_TERM)
+    assert [f.status for f in result.spans[0].flags] == [FlagStatus.RESOLVED] * 2
+
+
+async def test_a_fix_that_keeps_the_rendering_to_avoid_leaves_its_flag_open(
+    make_runner, fake_backend
+):
+    flags = [_violation_flag(), _avoided_flag()]
+    spans = [_span("p1", "s1", "The feline sleeps.", flags)]
+    result = await run_sweep(_ctx(make_runner), PROFILE, AVOIDING, spans, SEGMENTS)
+    (change,) = result.changes
+    assert change.after == "The feline sleeps. cat"
+    assert change.resolved == (FlagCode.TERMINOLOGY_VIOLATION,)
+    assert [f.status for f in result.spans[0].flags] == [FlagStatus.RESOLVED, FlagStatus.OPEN]
+
+
+async def test_a_passage_with_only_a_rendering_to_avoid_is_not_rewritten(make_runner, fake_backend):
+    entry = GlossaryEntry(term="chat", rendering="cat", avoid=["feline"])  # unlocked
+    guide = LOCKED.model_copy(update={"glossary": [entry]})
+    spans = [_span("p1", "s1", "The feline cat sleeps.", [_avoided_flag()])]
+    result = await run_sweep(_ctx(make_runner), PROFILE, guide, spans, SEGMENTS)
+    assert result.spans == spans and result.changes == [] and fake_backend.requests == []
+
+
+def test_proposed_terms_carry_no_renderings_to_avoid():
+    proposal = GlossaryEntry(term="pluie", rendering="rain", avoid=["drizzle"])
+    (entry,) = resolve_proposals(Guide(summary="", style_guide=""), [proposal])
+    assert entry.avoid == []

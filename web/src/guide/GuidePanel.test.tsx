@@ -86,8 +86,27 @@ it("adds a term and will not save it without a translation", async () => {
       locked: true,
       forms: [],
       source_forms: [],
+      avoid: [],
     }),
   );
+});
+
+it("will not save a translation listed both as correct and as one never to use", async () => {
+  // CGL-147
+  const { user } = renderPanel();
+  await screen.findByRole("list", { name: "Names" });
+  await user.click(screen.getByRole("tab", { name: "Terms" }));
+  await user.click(screen.getByRole("button", { name: /^Edit chat\b/ }));
+  const form = screen.getByRole("group", { name: "Term 1" });
+  const avoid = within(form).getByLabelText("Translations never to use, one per line");
+  await user.type(avoid, "kitty{Enter} CAT");
+  expect(
+    screen.getByText("A translation to avoid can't also be listed as a correct one."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.type(avoid, "{Backspace}{Backspace}{Backspace}{Backspace}");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(saved?.guide.glossary[0]?.avoid).toEqual(["kitty", ""]));
 });
 
 it("removes a name", async () => {

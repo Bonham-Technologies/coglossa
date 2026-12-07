@@ -82,10 +82,15 @@ it("lists other forms of a term and a name, one per line (CGL-109)", async () =>
     screen.getByLabelText("Other forms of the term in the original, one per line"),
     "contracts",
   );
+  await user.type(
+    screen.getByLabelText("Translations never to use, one per line"),
+    "Kontrakt{Enter}Pakt",
+  );
   expect(forms).toHaveValue("Vertrags\nVerträge");
   expect(seen.at(-1)![0]).toMatchObject({
     forms: ["Vertrags", "Verträge"],
     source_forms: ["contracts"],
+    avoid: ["Kontrakt", "Pakt"], // CGL-147
   });
 
   unmount();
@@ -97,6 +102,7 @@ it("lists other forms of a term and a name, one per line (CGL-109)", async () =>
   expect(
     screen.getByLabelText("Other forms of the name in the original, one per line"),
   ).toHaveValue("");
+  expect(screen.queryByLabelText("Translations never to use, one per line")).toBeNull();
 });
 
 it("names an empty term by its number", () => {
