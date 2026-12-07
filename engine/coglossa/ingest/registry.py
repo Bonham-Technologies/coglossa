@@ -1,6 +1,8 @@
 """Pick an ingestor by file extension; third parties add formats via coglossa.ingestors
-(entry point value: an Ingestor class). OCR and speech-to-text arrive this way later; subtitle
-files (CGL-131) are text, read by their own ingestor, not speech."""
+(entry point value: an Ingestor class). Speech-to-text may arrive this way later; subtitle
+files (CGL-131) are text, read by their own ingestor, not speech. Pictures of text (CGL-160)
+are read by a model, with an ocr role only (coglossa.stages.ocr): without one they are refused
+as needing OCR."""
 
 from importlib.metadata import entry_points
 from pathlib import Path, PurePosixPath
@@ -12,6 +14,7 @@ from coglossa.ingest.html import HtmlIngestor
 from coglossa.ingest.markdown import MarkdownIngestor
 from coglossa.ingest.odf import OdpIngestor, OdsIngestor, OdtIngestor
 from coglossa.ingest.pdf import PdfIngestor
+from coglossa.ingest.pictures import PICTURE_EXTENSIONS, is_picture
 from coglossa.ingest.pptx import PptxIngestor
 from coglossa.ingest.subtitles import SrtIngestor, VttIngestor
 from coglossa.ingest.txt import TextIngestor
@@ -41,22 +44,40 @@ def available_ingestors() -> list[Ingestor]:
     return ingestors
 
 
-def check_extension(name: str) -> None:
-    """Fail fast on a file name no ingestor handles (uploads have no path to check)."""
+class PictureNeedsOCRError(IngestError):
+    """A picture of text, and no model to read it (CGL-160)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name} is a picture, and reading text in pictures needs OCR (needs_ocr), which is "
+            "not set up here; use a file with text in it, or ask your administrator to add a "
+            "model that reads pictures"
+        )
+
+
+def check_extension(name: str, *, pictures: bool = False) -> None:
+    """Fail fast on a file name no ingestor handles (uploads have no path to check).
+    `pictures`: an ocr role reads pictures of text (CGL-160); without one they are refused."""
     ext = PurePosixPath(name).suffix.lower()
+    if is_picture(name):
+        if not pictures:
+            raise PictureNeedsOCRError(PurePosixPath(name).name)
+        return
     ingestors = available_ingestors()
     if not any(ext in i.extensions for i in ingestors):
         supported = sorted({e for i in ingestors for e in i.extensions})
+        if pictures:
+            supported = sorted({*supported, *PICTURE_EXTENSIONS})
         raise UnsupportedFormatError(
             f"unsupported file type '{ext or name}'; supported: {', '.join(supported)}"
         )
 
 
-def check_supported(path: Path) -> None:
+def check_supported(path: Path, *, pictures: bool = False) -> None:
     """Fail fast on a missing file or an extension no ingestor handles."""
     if not path.is_file():
         raise IngestError(f"input file not found: {path}")
-    check_extension(path.name)
+    check_extension(path.name, pictures=pictures)
 
 
 def _cleaned(block: Block) -> Block:
@@ -82,16 +103,21 @@ def ingest_file(path: Path) -> SourceDocument:
                 doc = ingestor.ingest(path)
             except OSError as e:
                 raise IngestError(f"{path.name} cannot be read: {e.strerror or e}") from e
-            if any(clean_text(b.text) != b.text for b in doc.blocks):  # NUL, form feeds, ...
-                blocks = [_cleaned(b) for b in doc.blocks]
-                doc = doc.model_copy(update={"blocks": blocks})
-            texts = [b for b in doc.blocks if b.kind is not BlockKind.BREAK and b.text.strip()]
-            if not texts:
-                raise IngestError(f"{path.name} contains no translatable text")
-            if all(b.provenance.keep is not None for b in texts):
-                raise IngestError(
-                    f"{path.name} contains no translatable text: all of it is code or marked "
-                    "not to translate"
-                )
-            return doc
+            return finish_document(path, doc)
     raise AssertionError("unreachable")  # pragma: no cover - check_supported guarantees a match
+
+
+def finish_document(path: Path, doc: SourceDocument) -> SourceDocument:
+    """An ingested document with clean text; refused when it has nothing to translate."""
+    if any(clean_text(b.text) != b.text for b in doc.blocks):  # NUL, form feeds, ...
+        blocks = [_cleaned(b) for b in doc.blocks]
+        doc = doc.model_copy(update={"blocks": blocks})
+    texts = [b for b in doc.blocks if b.kind is not BlockKind.BREAK and b.text.strip()]
+    if not texts:
+        raise IngestError(f"{path.name} contains no translatable text")
+    if all(b.provenance.keep is not None for b in texts):
+        raise IngestError(
+            f"{path.name} contains no translatable text: all of it is code or marked "
+            "not to translate"
+        )
+    return doc

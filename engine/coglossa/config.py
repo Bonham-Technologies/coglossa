@@ -148,7 +148,7 @@ class TranslatorConfig(_Strict):
 
 
 # The roles that are not translators: they always answer in JSON.
-_JSON_ROLES = ("reviewer", "profiler_guide", "judge", "roundtrip")
+_JSON_ROLES = ("reviewer", "profiler_guide", "judge", "roundtrip", "refine")
 
 
 class RolesConfig(_Strict):
@@ -159,6 +159,13 @@ class RolesConfig(_Strict):
     profiler_guide: RoleConfig
     judge: RoleConfig | None = None  # used from M2
     roundtrip: RoleConfig | None = None  # used from M2
+    # CGL-160: a model that reads pictures (a vision model): pictures of text and the scanned
+    # pages of a PDF are read by it. Unset: those files are refused as needing OCR. Left out of
+    # dumps when unset, so a config without it keeps its hash and snapshot.
+    ocr: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
+    # CGL-159: corrects what the judge found when profiles.refine is on; unset: the reviewer's
+    # model. Left out of dumps when unset, so a config without it keeps its hash and snapshot.
+    refine: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
 
     def translators(self) -> list[TranslatorConfig]:
         seats = [
@@ -188,6 +195,10 @@ class RolesConfig(_Strict):
             roles.append(("judge", self.judge))
         if self.roundtrip is not None:
             roles.append(("roundtrip", self.roundtrip))
+        if self.ocr is not None:
+            roles.append(("ocr", self.ocr))
+        if self.refine is not None:
+            roles.append(("refine", self.refine))
         return roles
 
     def all_roles(self) -> list[tuple[str, str]]:
@@ -437,16 +448,43 @@ def _default_checkpoints() -> dict[PipelineProfile, bool]:
     }
 
 
+def _default_refine() -> dict[PipelineProfile, bool]:
+    return dict.fromkeys(PipelineProfile, False)
+
+
+MAX_REFINE_ATTEMPTS = 5
+
+
 class ProfilesConfig(_Strict):
     short_max_words: int = Field(1500, ge=1)
     standard_max_words: int = Field(20000, ge=1)
     checkpoint: dict[PipelineProfile, bool] = Field(default_factory=_default_checkpoints)
     sweep: dict[PipelineProfile, bool] = Field(default_factory=_default_sweep)
+    # CGL-159: correct the passages the judge found a major or critical error in, or that score
+    # low on meaning, and keep a fix only when it checks out better. Off for every profile by
+    # default; both settings are left out of dumps while off, so a config keeps its hash.
+    refine: dict[PipelineProfile, bool] = Field(
+        default_factory=_default_refine, exclude_if=lambda v: not any(v.values())
+    )
+    # at most this many refine attempts per passage
+    refine_attempts: int = Field(1, ge=1, le=MAX_REFINE_ATTEMPTS, exclude_if=lambda v: v == 1)
 
     @field_validator("sweep")
     @classmethod
     def _merge_sweep(cls, value: dict[PipelineProfile, bool]) -> dict[PipelineProfile, bool]:
         return {**_default_sweep(), **value}
+
+    @field_validator("refine")
+    @classmethod
+    def _merge_refine(cls, value: dict[PipelineProfile, bool]) -> dict[PipelineProfile, bool]:
+        return {**_default_refine(), **value}
+
+    def refines(self, profile: PipelineProfile) -> bool:
+        return self.refine.get(profile, False)
+
+    def refine_on(self) -> bool:
+        """Whether any pipeline profile refines."""
+        return any(self.refine.values())
 
 
 class AuditConfig(_Strict):
@@ -584,6 +622,26 @@ class CoglossaConfig(_Strict):
         return min(limits) if limits else None
 
 
+def refine_role(cfg: CoglossaConfig) -> RoleConfig:
+    """The role that refines (CGL-159): roles.refine, else the reviewer, as the sweep."""
+    return cfg.roles.refine or cfg.roles.reviewer
+
+
+def report_roles(cfg: CoglossaConfig) -> dict[str, str]:
+    """The model of each role a run's report names, by label. Refine (CGL-159) is named only when
+    a pipeline profile refines, with the model it uses, so a run without it names what it did
+    before."""
+    roles = {label: model for label, model in cfg.roles.all_roles() if label != "refine"}
+    if cfg.profiles.refine_on():
+        roles["refine"] = refine_role(cfg).model
+    return roles
+
+
+# The name of the earlier, reviewed text a kept refine fix leaves as a version to pick
+# (CGL-159); no translator may have it while refine is on.
+REFINE_ALTERNATIVE = "reviewer"
+
+
 class ConfigIssue(BaseModel):
     level: Literal["error", "warning"]
     message: str
@@ -634,6 +692,8 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
             "roundtrip must use a model that no translator uses "
             "(scores are less reliable otherwise)",
         )
+    add_all("error", _refine_errors(cfg))
+    add_all("warning", _refine_warnings(cfg))
 
     for name, backend in cfg.backends.items():
         if backend.api_key_env and os.environ.get(backend.api_key_env) is None:
@@ -710,6 +770,38 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _refine_errors(cfg: CoglossaConfig) -> list[str]:
+    """CGL-159: a fix is kept only when the judge finds it better, so refine needs a judge."""
+    if not cfg.profiles.refine_on():
+        return []
+    problems = []
+    if cfg.roles.judge is None:
+        problems.append(
+            "profiles.refine needs roles.judge: a fix is kept only when the judge finds fewer "
+            "or milder errors in it; set roles.judge or turn refine off"
+        )
+    if any(t.name == REFINE_ALTERNATIVE for t in cfg.roles.translators()):
+        problems.append(
+            f"translator name '{REFINE_ALTERNATIVE}' is kept for the earlier version of a "
+            "refined passage while profiles.refine is on; rename the translator"
+        )
+    return problems
+
+
+def _refine_warnings(cfg: CoglossaConfig) -> list[str]:
+    """CGL-159: `coglossa doctor` warns when the judge would check its own model's fixes."""
+    judge = cfg.roles.judge
+    if judge is None or not (cfg.profiles.refine_on() or cfg.roles.refine is not None):
+        return []
+    model = refine_role(cfg).model
+    if model != judge.model:
+        return []
+    return [
+        f"refine uses the judge's model '{model}': the judge would check fixes its own model "
+        "made, so it may keep fixes it should not; give roles.refine another model"
+    ]
+
+
 def _plain_issues(roles: RolesConfig) -> list[str]:
     """CGL-91: only translators may answer in plain text, and the plain-text settings apply only
     to a translator that does."""
@@ -728,6 +820,16 @@ def _plain_issues(roles: RolesConfig) -> list[str]:
                 f"roles.{name}: prompt and segments_per_call are settings of a translator with "
                 "output: plain; remove them"
             )
+    ocr = roles.ocr
+    if ocr is not None and (
+        ocr.output != TranslatorOutput.JSON
+        or ocr.prompt is not None
+        or ocr.segments_per_call is not None
+    ):
+        problems.append(
+            "roles.ocr: output, prompt and segments_per_call are settings of a translator; the "
+            "ocr role takes only model and max_output_tokens"
+        )
     for name in ("literal_translator", "contextual_translator"):
         role = getattr(roles, name)
         if role.output == TranslatorOutput.JSON and role.prompt is not None:

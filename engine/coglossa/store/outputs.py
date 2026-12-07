@@ -77,6 +77,9 @@ async def save_chunk_outcome(
         s.add(row)
     # The span rows must exist before the rows that reference them (no relationship() orders it).
     await s.flush()
+    refined: dict[str, list[Revision]] = defaultdict(list)
+    for r in outcome.revisions:  # CGL-159: kept refine corrections, oldest first
+        refined[r.span_id].append(r)
     for row, span in zip(rows, outcome.spans, strict=True):
         s.add(
             SpanScoreRow(
@@ -98,15 +101,28 @@ async def save_chunk_outcome(
                     dismiss_reason=f.dismiss_reason,
                 )
             )
+        corrections = refined[span.id]
         s.add(
             RevisionRow(
                 span_id=row.id,
                 source=RevisionSource.ENGINE.value,
                 before=None,
-                after=span.text,
+                # the reviewed text stays the baseline; a refine correction is a revision on it
+                after=corrections[0].before if corrections else span.text,
                 reason="reconciled translation",
             )
         )
+        # added in order, so they get higher ids: a span's latest revision is its newest
+        for r in corrections:
+            s.add(
+                RevisionRow(
+                    span_id=row.id,
+                    source=r.source.value,
+                    before=r.before,
+                    after=r.after,
+                    reason=r.reason,
+                )
+            )
     await s.flush()
 
 

@@ -94,3 +94,25 @@ def test_validate_prompts_renders_sweep(make_config, tmp_path):
     (tmp_path / "sweep" / "v9.j2").write_text("{{ missing_variable }}", encoding="utf-8")
     with pytest.raises(ConfigError, match="sweep"):
         validate_prompts(make_config(), PromptLibrary(tmp_path))
+
+
+def test_the_refine_prompt_is_checked_and_named_only_when_refine_is_on(make_config):
+    """CGL-159: a run without refine names the prompts it did before."""
+    from coglossa.prompts.check import run_prompt_ids, validate_prompts
+    from coglossa.prompts.library import PromptLibrary
+
+    off = make_config()
+    on = make_config(profiles={"refine": {"long-form": True}})
+    assert "refine" not in run_prompt_ids(off)
+    assert run_prompt_ids(on)[-1] == "refine"
+    rendered: list[str] = []
+
+    class Recording(PromptLibrary):
+        def render(self, prompt_id, **variables):
+            rendered.append(prompt_id)
+            return super().render(prompt_id, **variables)
+
+    validate_prompts(off, Recording())
+    assert "refine" not in rendered
+    validate_prompts(on, Recording())
+    assert rendered.count("refine") == 1

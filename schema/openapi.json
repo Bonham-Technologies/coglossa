@@ -1134,6 +1134,7 @@
           "empty_cues",
           "inconsistent_repeat",
           "subtitles_as_utf8",
+          "read_from_picture",
           "translated_elsewhere"
         ],
         "title": "FlagCode",
@@ -2052,6 +2053,11 @@
             "title": "Max Upload Mb",
             "type": "integer"
           },
+          "reads_pictures": {
+            "default": false,
+            "title": "Reads Pictures",
+            "type": "boolean"
+          },
           "teams": {
             "items": {
               "type": "string"
@@ -2250,6 +2256,11 @@
               }
             ],
             "title": "Encoding"
+          },
+          "from_picture": {
+            "default": false,
+            "title": "From Picture",
+            "type": "boolean"
           },
           "index": {
             "title": "Index",
@@ -2798,6 +2809,7 @@
         "enum": [
           "engine",
           "sweep",
+          "refine",
           "user"
         ],
         "title": "RevisionSource",

@@ -18,6 +18,7 @@ export const FLAG_CODES: FlagCode[] = [
   "formatting_lost",
   "empty_cues",
   "subtitles_as_utf8",
+  "read_from_picture",
   "translated_elsewhere",
 ];
 

@@ -13,7 +13,15 @@ import { languageName, lessPractised, rememberLanguage } from "../lib/languages"
 import { pastedFile, setNameFor } from "../lib/names";
 import { rememberedTeam, rememberTeam } from "../lib/teams";
 import { enqueueUploads } from "../upload/queue";
-import { CHECK_ACCEPTED, CHECK_KINDS, DropArea, fileProblem, MB } from "./DropArea";
+import {
+  ACCEPTED,
+  CHECK_ACCEPTED,
+  CHECK_KINDS,
+  DropArea,
+  FILE_KINDS,
+  fileProblem,
+  MB,
+} from "./DropArea";
 import { LanguagePicker } from "./LanguagePicker";
 
 /** Spec §3.3: the length setting in plain words. */
@@ -27,6 +35,11 @@ export const LENGTHS: { value: PipelineProfile | ""; label: string }[] = [
 /** api.max_upload_mb, when the server's settings could be read. */
 export function uploadLimit(me: Me | undefined): number | null {
   return me?.max_upload_mb ?? null;
+}
+
+/** CGL-160: whether the server reads pictures of text; an older server never does. */
+export function readsPictures(me: Me | undefined): boolean {
+  return me?.reads_pictures ?? false;
 }
 
 type Mode = "files" | "paste" | "check";
@@ -77,10 +90,11 @@ export function NewTranslationPage() {
   // CGL-96: translating a language into itself would only paraphrase it. Regional variants
   // (en-US to en-GB) are different codes, so they stay allowed; "Detect automatically" is empty.
   const sameLang = source !== "" && target !== "" && sameLanguage(source, target);
+  const pictures = readsPictures(me.data);
   const usable = chosen.filter((file) =>
     checking
       ? fileProblem(file, maxMb, CHECK_ACCEPTED, CHECK_KINDS) === null
-      : fileProblem(file, maxMb) === null,
+      : fileProblem(file, maxMb, ACCEPTED, FILE_KINDS, pictures) === null,
   );
   // CGL-31: the team to send comes from /api/me, so wait for it.
   const ready =
@@ -129,7 +143,13 @@ export function NewTranslationPage() {
         ))}
       </div>
       <div {...panelProps("files")}>
-        <DropArea files={files} onFiles={setFiles} maxMb={maxMb} active={mode === "files"} />
+        <DropArea
+          files={files}
+          onFiles={setFiles}
+          maxMb={maxMb}
+          active={mode === "files"}
+          pictures={pictures}
+        />
       </div>
       <div {...panelProps("check")}>
         <p className="muted">{CHECK_INTRO}</p>
