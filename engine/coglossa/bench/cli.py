@@ -11,7 +11,7 @@ from coglossa.bench.config import load_bench_config
 from coglossa.bench.flagtest import run_flag_test
 from coglossa.bench.flores import fetch_flores
 from coglossa.bench.metrics import SummaryRow, SystemPairResult
-from coglossa.bench.run import run_bench
+from coglossa.bench.run import run_bench, scorecard_lines
 from coglossa.config import ConfigError
 from coglossa.scoring.client import HttpScorer
 
@@ -168,5 +168,7 @@ def _run(args: argparse.Namespace) -> int:
     for row in rows:
         if row.status == "failed":
             print(f"error: {row.system} {row.pair}: {_failure(args.out, row)}", file=sys.stderr)
+    for line in scorecard_lines(rows):
+        print(line)
     print(f"wrote {args.out / 'summary.md'}")
     return 1 if any(r.status == "failed" for r in rows) else 0
