@@ -1303,7 +1303,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "translated_elsewhere";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1764,6 +1764,11 @@ export interface components {
             logout_url?: string | null;
             /** Max Upload Mb */
             max_upload_mb: number;
+            /**
+             * Reads Pictures
+             * @default false
+             */
+            reads_pictures: boolean;
             /** Teams */
             teams: string[];
             /** User */
@@ -1821,6 +1826,11 @@ export interface components {
             cell?: components["schemas"]["TableCellPosition"] | null;
             /** Encoding */
             encoding?: string | null;
+            /**
+             * From Picture
+             * @default false
+             */
+            from_picture: boolean;
             /** Index */
             index: number;
             keep?: components["schemas"]["KeepReason"] | null;

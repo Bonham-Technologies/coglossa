@@ -159,6 +159,10 @@ class RolesConfig(_Strict):
     profiler_guide: RoleConfig
     judge: RoleConfig | None = None  # used from M2
     roundtrip: RoleConfig | None = None  # used from M2
+    # CGL-160: a model that reads pictures (a vision model): pictures of text and the scanned
+    # pages of a PDF are read by it. Unset: those files are refused as needing OCR. Left out of
+    # dumps when unset, so a config without it keeps its hash and snapshot.
+    ocr: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
     # CGL-159: corrects what the judge found when profiles.refine is on; unset: the reviewer's
     # model. Left out of dumps when unset, so a config without it keeps its hash and snapshot.
     refine: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
@@ -191,6 +195,8 @@ class RolesConfig(_Strict):
             roles.append(("judge", self.judge))
         if self.roundtrip is not None:
             roles.append(("roundtrip", self.roundtrip))
+        if self.ocr is not None:
+            roles.append(("ocr", self.ocr))
         if self.refine is not None:
             roles.append(("refine", self.refine))
         return roles
@@ -814,6 +820,16 @@ def _plain_issues(roles: RolesConfig) -> list[str]:
                 f"roles.{name}: prompt and segments_per_call are settings of a translator with "
                 "output: plain; remove them"
             )
+    ocr = roles.ocr
+    if ocr is not None and (
+        ocr.output != TranslatorOutput.JSON
+        or ocr.prompt is not None
+        or ocr.segments_per_call is not None
+    ):
+        problems.append(
+            "roles.ocr: output, prompt and segments_per_call are settings of a translator; the "
+            "ocr role takes only model and max_output_tokens"
+        )
     for name in ("literal_translator", "contextual_translator"):
         role = getattr(roles, name)
         if role.output == TranslatorOutput.JSON and role.prompt is not None:

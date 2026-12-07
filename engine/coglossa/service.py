@@ -200,7 +200,7 @@ async def submit_bytes(
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
-    check_extension(name)
+    check_extension(name, pictures=cfg.roles.ocr is not None)  # CGL-160
     return await _store_and_queue(
         db,
         storage,
@@ -339,7 +339,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path)
+    check_supported(path, pictures=cfg.roles.ocr is not None)  # CGL-160
     try:
         data = path.read_bytes()
     except OSError as e:

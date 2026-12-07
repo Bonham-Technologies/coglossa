@@ -47,8 +47,12 @@ Supported input formats: plain text and Markdown (`.txt`, `.md`, `.markdown`), W
 PowerPoint (`.pptx`), Excel (`.xlsx`), OpenDocument text, spreadsheets and presentations
 (`.odt`, `.ods`, `.odp`, as LibreOffice saves them), HTML (`.html`, `.htm`, `.xhtml`), EPUB, PDF
 with a text layer, and SRT and WebVTT subtitles (`.srt`, `.vtt`). A scanned PDF stops with
-`needs_ocr` and the pages that have no text. A password-protected Word, PowerPoint, Excel or
-OpenDocument file is refused with a message saying so. So is one that unpacks to more than 256 MB or holds more than 20,000
+`needs_ocr` and the pages that have no text, unless an optional `ocr` role names a vision model
+on one of your own model servers: then scanned pages, and pictures of text (`.png`, `.jpg`,
+`.jpeg`, `.tif`, `.tiff`), are read by that model, and every passage read this way says so (see
+"Reading scanned pages and pictures" in the operator guide). A password-protected Word,
+PowerPoint, Excel or OpenDocument file is refused with a message saying so. So is one that
+unpacks to more than 256 MB or holds more than 20,000
 parts, which keeps a small file built to fill the worker's memory (a "zip bomb") out.
 
 PowerPoint: slide text (titles, text boxes, body text), table cells and speaker notes are

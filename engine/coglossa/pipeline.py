@@ -11,7 +11,6 @@ from pathlib import Path
 import coglossa
 from coglossa.config import CoglossaConfig, ConfigError, config_hash, report_roles
 from coglossa.export.subtitles import subtitle_notices
-from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
 from coglossa.prompts.check import run_prompt_ids, validate_prompts
@@ -44,6 +43,7 @@ from coglossa.segment.segmenter import segment_document
 from coglossa.stages.chunk import ChunkOutcome, process_chunk
 from coglossa.stages.context import StageContext
 from coglossa.stages.guide import guide_was_built, run_guide
+from coglossa.stages.ocr import read_file
 from coglossa.stages.profile import run_profile
 from coglossa.stages.repeats import flag_repeats
 from coglossa.stages.sweep import resolve_proposals, run_sweep
@@ -101,14 +101,14 @@ async def run_document(
     prompts = prompts or PromptLibrary(cfg.prompts_dir)
     validate_prompts(cfg, prompts)
     tiers = LanguageTiers.load(cfg.scoring.language_tiers_file)
-    doc = ingest_file(path)
+    log = CallLog(store_io=cfg.audit.store_llm_io)
+    runner = AgentRunner(cfg, backends, prompts, log, sleep=sleep)
+    ctx = StageContext(cfg=cfg, runner=runner, target_lang=opts.target_lang)
+    doc = await read_file(path, ctx)  # pictures of text too, with an ocr role (CGL-160)
     segments = segment_document(doc)
     chunks = chunk_segments(doc, segments, budget)
     # the profile and the guide never see text left as written (CGL-111)
     readable, readable_chunks = translatable(segments, chunks, doc.blocks)
-    log = CallLog(store_io=cfg.audit.store_llm_io)
-    runner = AgentRunner(cfg, backends, prompts, log, sleep=sleep)
-    ctx = StageContext(cfg=cfg, runner=runner, target_lang=opts.target_lang)
 
     if opts.profile is not None:
         if opts.profile.target_lang != opts.target_lang:

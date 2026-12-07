@@ -28,6 +28,7 @@ roles:
   # is used by a translator (and the judge is not the reviewer's model); otherwise one tier lower.
   # extra_translators:
   #   - { name: second-opinion, prompt: contextual, model: other-model }
+  # ocr: { model: vision-model }   # reads scanned PDF pages and pictures of text (a vision model)
 
 # Scoring (spec §6). Without a scorer, qe/xsim/roundtrip signals are empty (null), never guessed.
 # scorer:

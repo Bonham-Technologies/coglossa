@@ -227,6 +227,19 @@ def test_a_pipeline_that_never_refines_keeps_the_hash_it_had_before_refine():
     assert output_hash(off, PIPELINE) == "b0a398873195b071"
 
 
+def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):
+    # CGL-160: without the role the ocr prompt is left out (the hash above stays); with it, the
+    # role and an edit to its prompt both count
+    on = variant(["roles", "ocr"], {"model": "model-a"})
+    assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)
+    prompts = write_prompts(tmp_path / "a", ocr="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    edited = edited.model_copy(update={"roles": on.roles})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "ocr" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before
+
+
 def test_turning_refine_on_changes_the_pipeline_hash(tmp_path):
     on = variant(["profiles", "refine"], {"standard": True})
     assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)

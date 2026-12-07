@@ -14,6 +14,7 @@ import httpx
 from coglossa.config import RESERVED_BODY_KEYS, StructuredOutput
 from coglossa.llm.loops import LoopContext, Repetition, RepetitionGuard
 from coglossa.llm.types import (
+    ChatMessage,
     ChatRequest,
     ChatResponse,
     ContextOverflowError,
@@ -235,7 +236,7 @@ def _payload(request: ChatRequest) -> dict[str, Any]:
         # reserved keys never come from extra_body, even for a request built outside config
         **{k: v for k, v in request.extra_body.items() if k not in RESERVED_BODY_KEYS},
         "model": request.model,
-        "messages": [m.model_dump() for m in request.messages],
+        "messages": [_message(m) for m in request.messages],
         "temperature": request.temperature,
     }
     if request.max_tokens is not None:
@@ -248,6 +249,16 @@ def _payload(request: ChatRequest) -> dict[str, Any]:
     elif request.structured_output is StructuredOutput.JSON_OBJECT:
         payload["response_format"] = {"type": "json_object"}
     return payload
+
+
+def _message(message: ChatMessage) -> dict[str, Any]:
+    """A message as the server takes it; with pictures, its content is a list of parts, the
+    text first (CGL-160)."""
+    data = message.model_dump()
+    if message.images:
+        pictures = [{"type": "image_url", "image_url": {"url": url}} for url in message.images]
+        data["content"] = [{"type": "text", "text": message.content}, *pictures]
+    return data
 
 
 def _raise_for_status(name: str, resp: httpx.Response) -> None:

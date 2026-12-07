@@ -58,7 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
         "input",
         type=Path,
         help="TXT, MD, DOCX, PPTX, XLSX, ODT, ODS, ODP, HTML, EPUB, PDF (with a text layer), "
-        "SRT or VTT file",
+        "SRT or VTT file; with an ocr role, also a scanned PDF or a PNG, JPEG or TIFF picture "
+        "of text",
     )
     run.add_argument("--config", type=Path, default=default_config_path())
     run.add_argument("--target-lang", required=True, help="BCP-47 code, e.g. en, pt-BR")

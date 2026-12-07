@@ -86,6 +86,7 @@ async def test_me_without_auth(api):
         "teams": [],
         "max_upload_mb": 200,
         "logout_url": None,
+        "reads_pictures": False,
     }
 
 
@@ -104,6 +105,7 @@ async def test_trusted_header_auth(make_api):
         "teams": [],
         "max_upload_mb": 200,
         "logout_url": None,
+        "reads_pictures": False,
     }
 
 

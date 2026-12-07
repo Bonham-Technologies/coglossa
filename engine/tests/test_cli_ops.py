@@ -292,8 +292,8 @@ def test_db_upgrade_unreachable_database(setup, capsys, monkeypatch):
 
 def test_unsupported_input(setup, capsys, tmp_path):
     config, _ = setup
-    bad = tmp_path / "x.png"
-    bad.write_bytes(b"\x89PNG")
+    bad = tmp_path / "x.gif"
+    bad.write_bytes(b"GIF89a")
     code, _, err = _cli(capsys, "submit", str(bad), "--target-lang", "en", "--config", str(config))
     assert code == 1 and "unsupported file type" in err
 

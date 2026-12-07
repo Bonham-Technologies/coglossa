@@ -24,6 +24,8 @@ class Me(BaseModel):
     teams: list[str]  # the teams whose sets this person sees
     max_upload_mb: int  # the upload limit (here, since /system/config is for admins)
     logout_url: str | None = None  # the proxy's sign-out address, or None
+    # CGL-160: an ocr role is set, so pictures of text (PNG, JPEG, TIFF) can be uploaded
+    reads_pictures: bool = False
 
 
 class ConfigView(BaseModel):
@@ -40,6 +42,7 @@ async def get_me(viewer: ViewerDep, ctx: Ctx) -> Me:
         teams=list(viewer.team_names),
         max_upload_mb=ctx.cfg.api.max_upload_mb,
         logout_url=ctx.cfg.auth.logout_url,
+        reads_pictures=ctx.cfg.roles.ocr is not None,
     )
 
 

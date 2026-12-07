@@ -1,7 +1,8 @@
 """PDF ingestion for PDFs with a text layer (spec §4.1). Each text box pdfminer finds becomes
 a paragraph with its page number. A page that shows an image but has no text is a scanned
-page: ingest stops with needs_ocr, since OCR is a later sub-project. Bare page numbers are
-dropped; blank pages are skipped."""
+page: ingest stops with needs_ocr. With an ocr role, a model reads those pages from their
+pictures instead (CGL-160, coglossa.stages.ocr), using the text the error carries for the other
+pages. Bare page numbers are dropped; blank pages are skipped."""
 
 import re
 from collections.abc import Iterator
@@ -21,8 +22,11 @@ _PAGE_NUMBER = re.compile(r"^\d{1,4}$")
 
 
 class NeedsOCRError(IngestError):
-    def __init__(self, filename: str, pages: list[int]) -> None:
+    """`pages`: the scanned pages; `blocks`: the text of every other page (CGL-160)."""
+
+    def __init__(self, filename: str, pages: list[int], blocks: list[Block] | None = None) -> None:
         self.pages = pages
+        self.blocks = blocks or []
         super().__init__(
             f"{filename} needs OCR (needs_ocr): page(s) {', '.join(map(str, pages))} have no "
             "text layer; scanned pages are not supported yet, use a PDF with a text layer"
@@ -34,7 +38,8 @@ def _join_hyphenated(match: re.Match[str]) -> str:
     return before + after if after.islower() else match.group(0)
 
 
-def _clean(raw: str) -> str:
+def clean_paragraph(raw: str) -> str:
+    """A paragraph on one line: hyphenated line breaks joined, whitespace collapsed."""
     text = _HYPHENATED.sub(_join_hyphenated, strip_nul(raw))
     return _WHITESPACE.sub(" ", text).strip()
 
@@ -51,7 +56,7 @@ def _page_content(page: Any) -> tuple[list[str], bool]:
     has_image = False
     for element in _walk(page):
         if isinstance(element, LTTextContainer):
-            text = _clean(element.get_text())
+            text = clean_paragraph(element.get_text())
             if text and not _PAGE_NUMBER.match(text):
                 texts.append(text)
         elif isinstance(element, LTImage):
@@ -103,7 +108,7 @@ class PdfIngestor:
         if not pages:
             raise IngestError(f"{path.name} is not a readable PDF file (it has no pages)")
         if scanned:
-            raise NeedsOCRError(path.name, scanned)
+            raise NeedsOCRError(path.name, scanned, blocks)
         return SourceDocument(
             source_path=str(path), format=self.format, sha256=file_sha256(path), blocks=blocks
         )
