@@ -72,6 +72,7 @@ def test_flag_codes_match_spec():
         "read_from_picture",
         "translated_elsewhere",
         "avoided_term",
+        "subtitle_too_long",
     }
 
 

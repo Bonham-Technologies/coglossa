@@ -366,7 +366,8 @@
         "subtitles_as_utf8",
         "read_from_picture",
         "translated_elsewhere",
-        "avoided_term"
+        "avoided_term",
+        "subtitle_too_long"
       ],
       "title": "FlagCode",
       "type": "string"
@@ -710,6 +711,18 @@
             }
           ],
           "default": null
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
         },
         "encoding": {
           "anyOf": [

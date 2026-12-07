@@ -81,6 +81,9 @@ class FlagCode(StrEnum):
     # a document notice: the translation was made outside Coglossa, which checked it (CGL-145)
     TRANSLATED_ELSEWHERE = "translated_elsewhere"
     AVOIDED_TERM = "avoided_term"  # uses a rendering the guide says to avoid (CGL-147)
+    # a subtitle cue over the configured characters per line, lines or characters per second
+    # (CGL-148)
+    SUBTITLE_TOO_LONG = "subtitle_too_long"
 
 
 class FlagStatus(StrEnum):

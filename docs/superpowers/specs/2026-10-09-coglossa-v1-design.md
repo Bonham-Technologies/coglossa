@@ -268,6 +268,7 @@ Flag codes:
 - `empty_cues` (CGL-136): a document notice for an SRT or WebVTT run, naming the cues the subtitle download leaves empty because a translation shared over several cues was too short for all of them
 - `subtitles_as_utf8` (CGL-138): a document notice for an SRT run of a Windows-1252 file, naming the first cue whose translation Windows-1252 can't hold, so the subtitle download is UTF-8 (with a byte order mark) instead
 - `translated_elsewhere` (CGL-145): a document notice for a run that checked a translation made outside Coglossa (a TMX file, or a CSV or Excel sheet of pairs): no translator or reviewer ran, so there are no candidates and no agreement signal, and the sweep never changes the text
+- `subtitle_too_long` (CGL-148): in an SRT or WebVTT run, a passage whose translation is in a cue, as the subtitle download writes it, over the configured characters per line, lines or characters per second (`subtitles` in the config: 42, 2 and 20 by default, each can be turned off; tags, line breaks and cue settings don't count, a wide character counts as `wide_char_width`); a cue whose original was already over a limit is flagged for it only when the translation is further over. An exact check after the sweep, brought up to date by a reviewer's change, that never changes the scores (`coglossa/stages/subtitle_length.py`, `coglossa/store/subtitles.py`)
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
 
 ### 6.3 Aggregation (v1)

@@ -44,7 +44,7 @@ from coglossa.schema.views import (
 from coglossa.scoring.aggregate import terminology_explanation
 from coglossa.scoring.rules import guide_check, term_in
 from coglossa.stages.repeats import compared, normalise, same_ending_as
-from coglossa.store import repeats, runs
+from coglossa.store import repeats, runs, subtitles
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, Run, SpanRow
@@ -261,6 +261,7 @@ async def edit_span(
             await _record_edit(
                 s, run_id, span_id, before=current, after=text, reason=note, user=user
             )
+            await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
         return await _detail(s, run_id, span_id)
 
@@ -310,6 +311,7 @@ async def use_candidate(
             await review_store.add_revision(
                 s, span_id, before=current, after=text, reason=f"used the {translator} candidate"
             )
+            await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
         await review_store.add_event(
             s,
@@ -395,6 +397,8 @@ async def use_everywhere(
                 ReviewAction.EDIT,
                 _payload(user, before=p.text, after=after, reason=note),
             )
+        for origin in dict.fromkeys(p.origin for p in same):  # CGL-148: each file changed
+            await subtitles.refresh(s, await runs.get_run(s, origin))
         await repeats.refresh(s, run)
         return UsedEverywhere(
             span=await _detail(s, run_id, span_id),
@@ -709,5 +713,6 @@ async def import_xliff(
             )
             changed += 1
         if changed:
+            await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
     return XliffImport(changed=changed, unchanged=unchanged, refused=refused)
