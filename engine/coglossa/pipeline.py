@@ -9,9 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import coglossa
-from coglossa.config import CoglossaConfig, ConfigError, config_hash
+from coglossa.config import CoglossaConfig, ConfigError, config_hash, report_roles
 from coglossa.export.subtitles import subtitle_notices
-from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
 from coglossa.prompts.check import run_prompt_ids, validate_prompts
@@ -44,6 +43,7 @@ from coglossa.segment.segmenter import segment_document
 from coglossa.stages.chunk import ChunkOutcome, process_chunk
 from coglossa.stages.context import StageContext
 from coglossa.stages.guide import guide_was_built, run_guide
+from coglossa.stages.ocr import read_file
 from coglossa.stages.profile import run_profile
 from coglossa.stages.repeats import flag_repeats
 from coglossa.stages.sweep import resolve_proposals, run_sweep
@@ -70,6 +70,7 @@ class _Collected:
     proposals: list[GlossaryEntry]
     errors: list[RunError]
     engine_error: bool
+    revisions: list[Revision]  # the refine step's (CGL-159), by report span id
 
 
 @dataclass
@@ -100,14 +101,14 @@ async def run_document(
     prompts = prompts or PromptLibrary(cfg.prompts_dir)
     validate_prompts(cfg, prompts)
     tiers = LanguageTiers.load(cfg.scoring.language_tiers_file)
-    doc = ingest_file(path)
+    log = CallLog(store_io=cfg.audit.store_llm_io)
+    runner = AgentRunner(cfg, backends, prompts, log, sleep=sleep)
+    ctx = StageContext(cfg=cfg, runner=runner, target_lang=opts.target_lang)
+    doc = await read_file(path, ctx)  # pictures of text too, with an ocr role (CGL-160)
     segments = segment_document(doc)
     chunks = chunk_segments(doc, segments, budget)
     # the profile and the guide never see text left as written (CGL-111)
     readable, readable_chunks = translatable(segments, chunks, doc.blocks)
-    log = CallLog(store_io=cfg.audit.store_llm_io)
-    runner = AgentRunner(cfg, backends, prompts, log, sleep=sleep)
-    ctx = StageContext(cfg=cfg, runner=runner, target_lang=opts.target_lang)
 
     if opts.profile is not None:
         if opts.profile.target_lang != opts.target_lang:
@@ -161,10 +162,11 @@ async def run_document(
     collected = _collect(list(outcomes))
     errors.extend(collected.errors)
     spans = collected.spans
-    revisions: list[Revision] = []
+    revisions = list(collected.revisions)
     if cfg.profiles.sweep.get(profile.pipeline_profile, True):
         swept = await run_sweep(ctx, profile, guide, spans, segments)
-        spans, revisions = swept.spans, swept.revisions
+        spans = swept.spans
+        revisions += swept.revisions
         errors.extend(swept.errors)
         say(f"sweep: {len(swept.changes)} passage(s) revised")
     else:
@@ -200,14 +202,19 @@ async def run_document(
 
 
 def _collect(outcomes: list[ChunkOutcome]) -> _Collected:
-    collected = _Collected([], [], [], [], False)
+    collected = _Collected([], [], [], [], False, [])
     for outcome in outcomes:
         collected.candidates.extend(outcome.candidates)
         collected.errors.extend(outcome.errors)
         collected.engine_error = collected.engine_error or outcome.engine_error
+        report_ids: dict[str, str] = {}
         for span, terms in zip(outcome.spans, outcome.proposed_terms, strict=True):
-            collected.spans.append(span.model_copy(update={"id": f"p{len(collected.spans) + 1}"}))
+            report_ids[span.id] = f"p{len(collected.spans) + 1}"
+            collected.spans.append(span.model_copy(update={"id": report_ids[span.id]}))
             collected.proposals.extend(terms)
+        collected.revisions += [
+            r.model_copy(update={"span_id": report_ids[r.span_id]}) for r in outcome.revisions
+        ]
     return collected
 
 
@@ -249,7 +256,7 @@ def _assemble(
         usage=log.usage(),
         config=ConfigSnapshot(
             hash=config_hash(cfg),
-            roles=dict(cfg.roles.all_roles()),
+            roles=report_roles(cfg),
             prompt_versions=prompts.versions(prompt_ids),
             scorer=scorer_health,
         ),

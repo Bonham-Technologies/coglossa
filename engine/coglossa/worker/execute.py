@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from coglossa.config import CoglossaConfig, ConfigError, config_hash
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import made_elsewhere, read_pairs
-from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
 from coglossa.problems import GUIDE_CHANGED_AGAIN
@@ -53,6 +52,7 @@ from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_ch
 from coglossa.stages.context import StageContext, StageError
 from coglossa.stages.elsewhere import check_chunk, given_translations
 from coglossa.stages.guide import carry_over, guide_was_built, run_guide
+from coglossa.stages.ocr import read_file
 from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs, with_blocks
@@ -242,8 +242,8 @@ async def _ingest(
                         target_lang=run.target_lang,
                         name=doc.filename,
                     )
-                else:
-                    source = ingest_file(path)
+                else:  # with an ocr role, pictures of text are read by its model (CGL-160)
+                    source = await read_file(path, svc.context(calls, run.target_lang))
             except IngestError as e:  # name the uploaded file, not its safe storage key
                 raise IngestError(str(e).replace(path.name, doc.filename)) from e
         blocks = [

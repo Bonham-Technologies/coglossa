@@ -77,4 +77,5 @@ async def test_me_offers_the_proxy_sign_out_address(make_api):
         "teams": [],
         "max_upload_mb": 200,
         "logout_url": "/logout",
+        "reads_pictures": False,
     }

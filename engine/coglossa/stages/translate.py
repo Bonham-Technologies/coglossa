@@ -112,12 +112,23 @@ class ChunkInput:
     keep: ChunkKeep = field(default_factory=ChunkKeep)  # text left as written (CGL-111)
     # segments right after kept text the models do not see; no span may join across it
     gaps: frozenset[str] = frozenset()
+    # segments a model read from a picture of their page (CGL-160); their passages say so
+    pictured: frozenset[str] = frozenset()
 
 
 def with_blocks(ci: ChunkInput, blocks: Mapping[str, Block]) -> ChunkInput:
-    """`ci` with its segments' inline formatting and the text they keep as written."""
+    """`ci` with its segments' inline formatting, the text they keep as written and the ones
+    read from a picture."""
+    pictured = frozenset(
+        s.id
+        for s in ci.segments
+        if s.block_id in blocks and blocks[s.block_id].provenance.from_picture
+    )
     return replace(
-        ci, markup=chunk_markup(ci.segments, blocks), keep=chunk_keep(ci.segments, blocks)
+        ci,
+        markup=chunk_markup(ci.segments, blocks),
+        keep=chunk_keep(ci.segments, blocks),
+        pictured=pictured,
     )
 
 
