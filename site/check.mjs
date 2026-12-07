@@ -6,7 +6,8 @@
 // Organization and the SoftwareApplication with their fields (CGL-85); vercel.json sends the
 // security headers and a CSP that allows no inline or eval'd script, and no X-Robots-Tag;
 // robots.txt and sitemap.xml agree with the canonical URL and robots.txt does not shut crawlers
-// out; the site is under its size budget; nothing links to the source repository yet (CGL-78).
+// out; the site is under its size budget; GitHub links go only to the repository and its latest
+// release, and the page names the release version the packages carry (CGL-167).
 // In Chromium: public/ is served the way Vercel serves it (clean URLs and vercel.json's headers),
 // and each page runs axe-core at 1280 px and 360 px, in the light and the dark theme, with no
 // violations, no horizontal scrolling at 360 px, no failed request and no CSP violation.
@@ -23,6 +24,7 @@ const SITE = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC = join(SITE, "public");
 const ORIGIN = "https://coglossa.tech";
 const REPO_URL = "https://github.com/Bonham-Technologies/coglossa";
+const RELEASE_URL = `${REPO_URL}/releases/latest`;
 const BUDGET_BYTES = 3 * 1024 * 1024;
 const LAUNCH = process.argv.includes("--launch");
 const PAGES = ["index.html", "404.html"]; // the site's own pages; sample/export.html is the app's
@@ -90,9 +92,10 @@ async function reference(from, ref, what) {
   if (!ref || ref.startsWith("mailto:")) return;
   if (/^https?:\/\//.test(ref)) {
     const url = new URL(ref);
-    // The only GitHub link the site may carry is the public repository itself (CGL-78).
-    if (/github\.com$/i.test(url.hostname) && url.href.replace(/\/$/, "") !== REPO_URL)
-      fail(`${from}: links to ${ref}, a GitHub page other than the repository`);
+    // The only GitHub pages the site may link are the public repository and its latest release
+    // (CGL-78, CGL-167).
+    if (/github\.com$/i.test(url.hostname) && ![REPO_URL, RELEASE_URL].includes(url.href.replace(/\/$/, "")))
+      fail(`${from}: links to ${ref}, a GitHub page other than the repository or its latest release`);
     if (url.origin === ORIGIN) return reference(from, url.pathname + url.hash, what);
     notes.push(`${from}: external ${what} ${ref}`);
     return;
@@ -229,6 +232,24 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
   for (const m of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) {
     if (!m[1].startsWith("data:")) await reference(rel(css), m[1], "url()");
   }
+}
+
+// ---------------------------------------------------------------- the release (CGL-167)
+
+// A visitor gets and checks the current release from the home page without emailing anyone: it
+// links the latest GitHub release and names its version. The release workflow tags the version
+// in engine/pyproject.toml, so a version bump that the page doesn't follow fails here.
+{
+  const page = await html("index.html");
+  const pyproject = await readFile(join(SITE, "..", "engine", "pyproject.toml"), "utf-8");
+  const version = pyproject.match(/^version = "([^"]+)"$/m)?.[1];
+  if (!tags(page, "a").some((a) => a.href === RELEASE_URL))
+    fail(`index.html: does not link the latest release, ${RELEASE_URL}`);
+  const shown = page.match(/id="release-version">v([^<]+)</)?.[1];
+  if (shown !== version)
+    fail(`index.html: names release v${shown ?? "?"}, not v${version} (engine/pyproject.toml)`);
+  for (const m of page.matchAll(/coglossa-(\d+\.\d+\.\d+[^-\s]*)-source/g))
+    if (m[1] !== version) fail(`index.html: names the file of release ${m[1]}, not ${version}`);
 }
 
 // ---------------------------------------------------------------- the sample matches the report
