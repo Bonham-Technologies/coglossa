@@ -1893,7 +1893,7 @@ export interface components {
             minor: number;
             /**
              * Not Checked
-             * @description Passages the checking model never saw (no judge, or it failed on them); their errors are unknown, so they take no part in the penalty.
+             * @description Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.
              */
             not_checked: number;
             /**
@@ -2379,7 +2379,7 @@ export interface components {
             minor: number;
             /**
              * Not Checked
-             * @description Passages the checking model never saw (no judge, or it failed on them); their errors are unknown, so they take no part in the penalty.
+             * @description Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.
              */
             not_checked: number;
             /**

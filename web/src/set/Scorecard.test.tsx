@@ -113,7 +113,7 @@ it("counts the checking model's errors by type and severity, with the penalty", 
     await screen.findByText(/found by the checking model, not by a human evaluation/),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(/Penalty: 77\.5 per 1,000 words of the original \(31 in all\)/),
+    screen.getByText(/Penalty: 77\.5 per 1,000 checked words of the original \(31 in all\)/),
   ).toHaveTextContent("A minor error counts 1, a major one 5 and a critical one 25.");
   expect(screen.getByText(/12 of 40 passages not checked by the checking model/)).toBeVisible();
   expect(
@@ -136,7 +136,7 @@ it("counts the checking model's errors by type and severity, with the penalty", 
   ).toEqual(["1", "0", "1"]);
   const files = screen.getByRole("table", { name: "Scorecard by file" });
   const first = within(files).getByRole("row", { name: /story\.docx/ });
-  expect(first).toHaveTextContent("77.5 per 1,000 words");
+  expect(first).toHaveTextContent("77.5 per 1,000 checked words");
   // a file nobody checked has no penalty figure, never 0
   const second = within(files).getByRole("row", { name: /notes\.txt/ });
   expect(

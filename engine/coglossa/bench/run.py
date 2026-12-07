@@ -510,7 +510,7 @@ def scorecard_lines(rows: list[SummaryRow]) -> list[str]:
         card = r.scorecard
         name = f"{r.system} {r.pair}"
         if card is None:
-            lines.append(f"{name}: no scorecard (not checked by a checking model)")
+            lines.append(f"{name}: no scorecard")
             continue
         unchecked = f"{card.not_checked} of {card.passages} passages not checked"
         if card.penalty_total is None:

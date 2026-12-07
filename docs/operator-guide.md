@@ -576,8 +576,10 @@ each file and file by file. The errors were found by the checking model, not by 
 evaluation. The penalty follows the MQM Linear Calibrated Scoring Model (Lommel, Gladkoff et al.
 2024): a minor error counts 1, a major one 5 and a critical one 25, and the penalty per 1,000
 words is that total over the source words of the passages the judge checked. Passages the judge
-never saw (no judge configured, or it failed on them) are counted as "not checked" and take no
-part; when it checked none there is no penalty at all, never 0. Errors shown by a flag a reviewer
+never saw (no judge configured, it failed on them, or the passage was left as written) are
+counted as "not checked" and take no part; when it checked none there is no penalty at all, never
+0. The errors are those in the translation as Coglossa made it: a reviewer's later edits do not
+remove them. Errors shown by a flag a reviewer
 marked "not a problem" are left out, and their number is shown. There is no pass mark: the
 scorecard changes no score, flag or threshold. **Download the scorecard as a spreadsheet (CSV)**
 gives a row per file and one for all files, with the counts of every type and severity; the API

@@ -2097,7 +2097,7 @@
             "type": "integer"
           },
           "not_checked": {
-            "description": "Passages the checking model never saw (no judge, or it failed on them); their errors are unknown, so they take no part in the penalty.",
+            "description": "Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.",
             "title": "Not Checked",
             "type": "integer"
           },
@@ -3342,7 +3342,7 @@
             "type": "integer"
           },
           "not_checked": {
-            "description": "Passages the checking model never saw (no judge, or it failed on them); their errors are unknown, so they take no part in the penalty.",
+            "description": "Passages the checking model never saw (no judge, it failed on them, or the passage was left as written); their errors are unknown, so they take no part in the penalty.",
             "title": "Not Checked",
             "type": "integer"
           },

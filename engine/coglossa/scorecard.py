@@ -33,13 +33,16 @@ async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUI
         return by_run
     async with db.session() as s:
         in_runs = SpanRow.run_id.in_(run_ids)
+        # each document's source words once, however many languages its runs are in
         words: dict[tuple[uuid.UUID, str], int] = {}
-        for run_id, segment_id, text in await s.execute(
-            select(Run.id, SegmentRow.segment_id, SegmentRow.text)
-            .join(SegmentRow, SegmentRow.document_id == Run.document_id)
-            .where(Run.id.in_(run_ids))
+        for document_id, segment_id, text in await s.execute(
+            select(SegmentRow.document_id, SegmentRow.segment_id, SegmentRow.text).where(
+                SegmentRow.document_id.in_(
+                    select(Run.document_id).where(Run.id.in_(run_ids)).distinct()
+                )
+            )
         ):
-            words[run_id, segment_id] = count_words(text)
+            words[document_id, segment_id] = count_words(text)
         codes: dict[uuid.UUID, list[str]] = defaultdict(list)
         for span_id, code in await s.execute(
             select(FlagRow.span_id, FlagRow.code)
@@ -51,14 +54,23 @@ async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUI
             )
         ):
             codes[span_id].append(code)
-        for span_id, run_id, start, end, errors in await s.execute(
+        for span_id, run_id, document_id, start, end, errors in await s.execute(
             select(
-                SpanRow.id, SpanRow.run_id, SpanRow.seg_start, SpanRow.seg_end, SpanRow.judge_errors
-            ).where(in_runs)
+                SpanRow.id,
+                SpanRow.run_id,
+                Run.document_id,
+                SpanRow.seg_start,
+                SpanRow.seg_end,
+                SpanRow.judge_errors,
+            )
+            .join(Run, Run.id == SpanRow.run_id)
+            .where(in_runs)
         ):
             by_run[run_id].append(
                 Passage(
-                    words=sum(words.get((run_id, seg), 0) for seg in segment_range(start, end)),
+                    words=sum(
+                        words.get((document_id, seg), 0) for seg in segment_range(start, end)
+                    ),
                     errors=None
                     if errors is None
                     else [JudgeError.model_validate(e) for e in errors],

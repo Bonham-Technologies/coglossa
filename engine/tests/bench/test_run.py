@@ -880,7 +880,7 @@ def test_the_scorecard_lines_of_each_system():
     assert scorecard_lines(rows) == [
         "Quality scorecard: errors found by the checking model, not by a human evaluation "
         "(penalty: minor 1, major 5, critical 25)",
-        "baseline en>es: no scorecard (not checked by a checking model)",
+        "baseline en>es: no scorecard",
         # 25 + 1 = 26 over 400 source words: 65 per 1,000
         "pipeline en>es: penalty 26 (65.0 per 1,000 source words); 1 minor, 0 major, "
         "1 critical; 1 of 3 passages not checked",

@@ -5,8 +5,9 @@ major 5, critical 25), and the per-word penalty that total divided by the evalua
 here the source words of the passages the judge checked; the scorecard shows it per 1,000 words.
 There is no pass mark, and nothing here changes a threshold, a score or a flag.
 
-- not checked: a passage the judge never saw (its errors are None: no judge, or it failed). It
-  takes no part in the penalty; with no passage checked there is no penalty at all, never 0.
+- not checked: a passage the judge never saw (its errors are None: no judge, it failed, or the
+  passage was left as written). It takes no part in the penalty; with no passage checked there is
+  no penalty at all, never 0.
 - dismissed: the judge's errors reach a reviewer through the flags that cite them
   (`scoring.aggregate`): low meaning cites the accuracy errors, style drift the others, possible
   omission the omissions. An error whose category a dismissed ("not a problem") flag of its

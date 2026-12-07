@@ -26,7 +26,7 @@ function errorCount(card: Figures): number {
 function penalty(card: Figures): string | null {
   if (card.penalty_total === null) return null;
   if (card.penalty_per_1000_words === null) return `${card.penalty_total}`;
-  return `${oneDecimal(card.penalty_per_1000_words)} per 1,000 words of the original (${card.penalty_total} in all)`;
+  return `${oneDecimal(card.penalty_per_1000_words)} per 1,000 checked words of the original (${card.penalty_total} in all)`;
 }
 
 function Totals({ card }: { card: LanguageScorecard }) {
@@ -41,7 +41,7 @@ function Totals({ card }: { card: LanguageScorecard }) {
       {card.not_checked > 0 ? (
         <li>
           {card.not_checked} of {plural(card.passages, "passage")} not checked by the checking
-          model; they count in no figure here.
+          model; they are left out of every figure here.
         </li>
       ) : null}
       {card.dismissed > 0 ? (
@@ -124,8 +124,9 @@ export function Scorecard({
     <>
       <p className="muted">
         The errors in the {languageName(lang)} translation, over the latest version of each file.
-        They were found by the checking model, not by a human evaluation. There is no pass mark, and
-        nothing here changes how passages are translated or flagged.
+        They were found by the checking model, not by a human evaluation, in the translation as
+        Coglossa made it: a reviewer&apos;s later changes don&apos;t remove them. There is no pass
+        mark, and nothing here changes how passages are translated or flagged.
       </p>
       {card && card.passages > 0 ? (
         <>

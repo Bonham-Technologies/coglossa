@@ -24,8 +24,9 @@ class QualityScorecard(BaseModel):
     passages: int = Field(description="Passages in the translation.")
     judged: int = Field(description="Passages the checking model checked.")
     not_checked: int = Field(
-        description="Passages the checking model never saw (no judge, or it failed on them); "
-        "their errors are unknown, so they take no part in the penalty."
+        description="Passages the checking model never saw (no judge, it failed on them, or the "
+        "passage was left as written); their errors are unknown, so they take no part in the "
+        "penalty."
     )
     judged_words: int = Field(
         description="Source words of the passages the checking model checked: the evaluation "

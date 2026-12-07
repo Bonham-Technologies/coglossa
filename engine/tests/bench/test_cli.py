@@ -54,7 +54,7 @@ def test_bench_run_end_to_end(tmp_path, mini_flores, capsys):
     # CGL-149: the scorecard of each system; neither has a checking model here
     out_lines = captured.out.splitlines()
     assert out_lines[0].startswith("Quality scorecard: errors found by the checking model")
-    assert "baseline en>es: no scorecard (not checked by a checking model)" in out_lines
+    assert "baseline en>es: no scorecard" in out_lines
     assert any(x.startswith("pipeline en>es: no penalty, ") for x in out_lines)
     pipeline = next(r for r in rows if r["system"] == "pipeline")
     assert pipeline["scorecard"]["penalty_total"] is None
