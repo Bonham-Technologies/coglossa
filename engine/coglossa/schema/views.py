@@ -167,6 +167,8 @@ class GlossaryImportPreview(BaseModel):
     duplicates: int
     skipped_entries: int  # TBX entries without a term in one of the two languages
     terms: list[GlossaryImportTerm]
+    # CGL-147: the translations never to use that the file lists, on the terms it adds or has
+    to_avoid: int = 0
 
 
 class GlossaryImportResult(BaseModel):

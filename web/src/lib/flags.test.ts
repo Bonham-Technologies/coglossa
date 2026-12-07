@@ -60,6 +60,7 @@ it("has a plain title for every engine flag code", () => {
   expect(flagTitle("untranslated")).toBe("This passage may not have been translated");
   expect(flagTitle("literal_mismatch")).toBe("A link, email or placeholder was changed");
   expect(flagTitle("inconsistent_repeat")).toBe("Translated differently elsewhere");
+  expect(flagTitle("avoided_term")).toBe("This passage uses a term the guide says to avoid");
 });
 
 it("keeps the engine's plain wording for a number that doesn't match", () => {
@@ -86,4 +87,14 @@ it("words flag statuses and counts", () => {
   });
   expect(plural(1, "passage")).toBe("1 passage");
   expect(plural(3, "file")).toBe("3 files");
+});
+
+it("names a subtitle too long to read in plain words and keeps the engine's measurements", () => {
+  expect(flagTitle("subtitle_too_long")).toBe("This subtitle may be too long to read");
+  const explanation =
+    "In cue 1 at 00:00:01,000 the translation has a line of 44 characters (42 at most).";
+  expect(flagExplanation({ code: "subtitle_too_long", explanation, evidence: {} })).toEqual({
+    text: explanation,
+    note: null,
+  });
 });

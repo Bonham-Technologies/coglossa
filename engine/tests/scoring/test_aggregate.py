@@ -3,7 +3,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from coglossa.config import ScoringConfig
-from coglossa.schema import FlagCode, Genre, JudgeError, Reliability
+from coglossa.schema import FlagCode, Genre, GlossaryEntry, Guide, JudgeError, Reliability
 from coglossa.scoring.aggregate import (
     SIGNALS,
     SpanEvidence,
@@ -13,6 +13,7 @@ from coglossa.scoring.aggregate import (
     normalize_sim,
     score_span,
 )
+from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.numbers import NumberMismatch
 from coglossa.scoring.rules import GuideViolation
@@ -388,3 +389,18 @@ def test_scores_bounded_and_critical_error_never_helps(qe, cos, rq, rc, agree, e
         )
         worse_score, _ = score_span(worse, tier=tier, cfg=CFG, diverse=True)
         assert worse_score.meaning <= score.meaning
+
+
+def test_an_avoided_term_is_a_hard_trigger_that_leaves_the_scores_alone():
+    """CGL-147: only flagged; the scores never change."""
+    entry = GlossaryEntry(term="pluie", rendering="rain", avoid=["drizzle"])
+    found = avoided_check(
+        "La pluie.", "The drizzle.", Guide(summary="", style_guide="", glossary=[entry])
+    )
+    clean_score, clean_flags = score_span(_ev(), tier=A, cfg=CFG, diverse=True)
+    score, flags = score_span(_ev(avoided=found), tier=A, cfg=CFG, diverse=True)
+    assert score == clean_score and clean_flags == []
+    [flag] = flags
+    assert flag.code is FlagCode.AVOIDED_TERM
+    assert flag.explanation == found.explanation()
+    assert flag.evidence == found.as_evidence()

@@ -998,7 +998,10 @@ export interface components {
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -1009,7 +1012,10 @@ export interface components {
         Body_import_glossary_api_projects__project_id__guide_import_post: {
             /** Base Version */
             base_version?: number | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Lock All
@@ -1026,12 +1032,18 @@ export interface components {
         };
         /** Body_import_xliff_api_runs__run_id__imports_xliff_post */
         Body_import_xliff_api_runs__run_id__imports_xliff_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post */
         Body_preview_glossary_import_api_projects__project_id__guide_import_preview_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Source Lang */
             source_lang?: string | null;
@@ -1045,7 +1057,10 @@ export interface components {
             all_languages: boolean;
             /** Checkpoint */
             checkpoint?: boolean | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             pipeline_profile?: components["schemas"]["PipelineProfile"] | null;
             /** Source Lang */
@@ -1398,7 +1413,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -1478,6 +1493,12 @@ export interface components {
         /** GlossaryEntry */
         GlossaryEntry: {
             /**
+             * Avoid
+             * @description Renderings of the term that must never be used, such as retired or wrong translations
+             * @default []
+             */
+            avoid: string[];
+            /**
              * Forms
              * @description Other accepted forms of the rendering, such as its plural or case forms
              * @default []
@@ -1515,6 +1536,12 @@ export interface components {
          * @description A term as a reviewer saves it: each field at most 2,000 characters.
          */
         GlossaryEntryEdit: {
+            /**
+             * Avoid
+             * @description Renderings of the term that must never be used, such as retired or wrong translations
+             * @default []
+             */
+            avoid: string[];
             /**
              * Forms
              * @description Other accepted forms of the rendering, such as its plural or case forms
@@ -1578,6 +1605,11 @@ export interface components {
             target_lang: string;
             /** Terms */
             terms: components["schemas"]["GlossaryImportTerm"][];
+            /**
+             * To Avoid
+             * @default 0
+             */
+            to_avoid: number;
         };
         /**
          * GlossaryImportResult
@@ -1988,6 +2020,8 @@ export interface components {
         /** Provenance */
         Provenance: {
             cell?: components["schemas"]["TableCellPosition"] | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
             /** Encoding */
             encoding?: string | null;
             /**

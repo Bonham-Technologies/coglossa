@@ -259,6 +259,28 @@ Then a picture upload (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`; each page of a 
 
 `coglossa doctor` sends the `ocr` model a small test picture with two words on it and checks that it reads them. When the server refuses pictures, or the model answers without reading them, the check fails and says that the model probably can't read pictures. The ocr model's JSON output is not checked unless another role uses the same model.
 
+### Subtitles too long to read
+
+A translation usually runs longer than its original, and a subtitle file keeps its times, so a translated cue can hold more than fits on a line or more than a viewer can read while it is shown. In an SRT or WebVTT run, every passage whose translation is in such a cue is flagged "This subtitle may be too long to read" (CGL-148), naming the cue and what was measured against what is allowed, for example "In cue 4 at 00:00:12,000 the translation has a line of 51 characters (42 at most) and 24.5 characters a second to read (20 at most)." The flag shows in the review, the report and the HTML download; it never changes a score, and files of other formats never get it. Each cue is measured as the subtitle download writes it, and a reviewer's change of a passage brings the flags up to date. The limits are set in the config file, not in the web app; the defaults follow Netflix's style guides for adult programmes:
+
+```yaml
+subtitles:
+  max_chars_per_line: 42      # characters on one line; false: not checked
+  max_lines: 2                # lines in one cue; false: not checked
+  max_chars_per_second: 20    # reading speed; false: not checked
+  wide_char_width: 2          # what one Chinese, Japanese or Korean character counts as (1 to 4)
+```
+
+How the characters are counted:
+
+- Every character a viewer sees counts, spaces and punctuation included.
+- Tags never count: bold, italic and underline, a voice (`<v Name>`), a class (`<c.loud>`), a karaoke time, an SRT position (`{\an8}`). Neither do line breaks, the cue's number, its times and cue settings, marks written above or below a letter rather than beside it (an accent typed apart, a Thai tone mark, a Hindi vowel sign such as ु) or invisible characters; a vowel sign written beside its letter takes room and counts.
+- A wide character (Chinese, Japanese, Korean: Unicode East Asian Width "wide" or "full-width") counts as `wide_char_width` characters, 2 by default, since it takes about the room of two Latin letters. For Chinese, Japanese or Korean subtitles you may prefer their own limits (Netflix's are 16 characters a line for Chinese and Korean, 13 for Japanese): with `wide_char_width: 2`, set `max_chars_per_line` to twice that.
+- Characters per line are the longest line's; lines are those with something to read; characters per second are all of a cue's characters over the seconds from its start time to its end time. A cue that ends when it starts has no reading speed. Files uploaded before CGL-148 noted no times, so their later translations are checked for length and lines only; upload the file again to check the reading speed too.
+- A cue that was already over a limit in the original is flagged for that limit only when the translation is further over it.
+
+Changing a limit changes the configuration's hash (the run snapshot), as any setting that shapes the output does; a run keeps the limits it was translated with. `coglossa doctor` refuses a limit that is not a number above 0 (or a whole number, for characters per line and lines), or a `wide_char_width` outside 1 to 4, and says which setting and why.
+
 ### API keys
 
 If a model server needs a key, add it to `.env`:
@@ -804,7 +826,7 @@ docker compose run --rm -T -v "$PWD/bench-results:/out" --user "$(id -u):$(id -g
   worker coglossa bench calibrate --out /out --scoring-config /etc/coglossa/coglossa.yaml
 ```
 
-`bench flags` writes omissions, changed numbers, swapped names and ignored locked terms into the reference translations. With an `injector` in `config/bench.yaml` (a model that writes errors on request) it also tests negation and register shifts. It then scores the clean and the damaged references with the judge and scorer of `--scoring-config`, your live configuration, every sentence of a passage at once, as a real translation is scored. `bench-results/flag-summary.md` has one table per language tier: for each kind of error, how many were caught out of how many (recall), how many clean sentences were flagged anyway (the clean false-positive rate for all flags together), the precision, and how many sentences lost a signal because a judge, back-translation or scorer call failed. The model's negations and register shifts are not checked, and some may not be errors at all, so their recall is a lower bound; the end of `flag-summary.md` shows three examples of each kind of error, the reference and its damaged version, so you can check them by eye.
+`bench flags` writes omissions, changed numbers, swapped names, ignored locked terms and terms the guide says to avoid into the reference translations. With an `injector` in `config/bench.yaml` (a model that writes errors on request) it also tests negation and register shifts. It then scores the clean and the damaged references with the judge and scorer of `--scoring-config`, your live configuration, every sentence of a passage at once, as a real translation is scored. `bench-results/flag-summary.md` has one table per language tier: for each kind of error, how many were caught out of how many (recall), how many clean sentences were flagged anyway (the clean false-positive rate for all flags together), the precision, and how many sentences lost a signal because a judge, back-translation or scorer call failed. The model's negations and register shifts are not checked, and some may not be errors at all, so their recall is a lower bound; the end of `flag-summary.md` shows three examples of each kind of error, the reference and its damaged version, so you can check them by eye.
 
 `bench flags` takes about 40 to 60 minutes a language pair with a CPU scorer. Add `--pairs 3` to score three pairs at the same time (default one); each pair's results are saved in `bench-results/flags/` as soon as it finishes, and a later run keeps every pair whose settings have not changed, so after a crash or a stop, run the same command again and only the unfinished pairs are scored. Changing the judge, the models, the prompts, the thresholds, the language tiers or a server's address scores a pair again; timeouts, concurrency and retries do not. `--force` scores every pair again: use it after loading another MetricX model into the scorer, which the saved results cannot tell, and after raising a timeout when the log says a kept pair's sentences lost a signal. Use `--pairs` rather than several bench processes: two processes writing to the same `bench-results` would score the same pairs twice. The pairs share one scorer, and on a CPU its requests queue behind each other: raise `timeout_s` under `scorer:` in the scoring config (900 s, say) before you start, since the default 300 s can run out while a request waits.
 

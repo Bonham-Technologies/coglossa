@@ -548,3 +548,84 @@ def test_a_form_over_the_limit_is_refused():
     long = "x" * (MAX_FIELD_CHARS + 1)
     with pytest.raises(GlossaryFileError, match="has a form of"):
         _parse(f"term,translation,forms\nchat,cat,{long}\n".encode())
+
+
+# Renderings to avoid (CGL-147) -------------------------------------------------------------
+
+
+def test_tbx_retired_target_terms_become_renderings_to_avoid():
+    data = """<martif><termEntry>
+<langSet xml:lang="en"><tig><term>contract</term></tig><tig><term>contracts</term></tig></langSet>
+<langSet xml:lang="de">
+  <tig><term>Kontrakt</term>
+    <termNote type="administrativeStatus">deprecatedTerm-admn-sts</termNote></tig>
+  <tig><term>Vertrag</term></tig>
+  <tig><term>Pakt</term>
+    <termNote type="administrativeStatus">supersededTerm-admn-sts</termNote></tig>
+  <tig><term>Abmachung</term>
+    <termNote type="administrativeStatus">obsolete</termNote></tig>
+  <tig><term>Verträge</term></tig>
+</langSet>
+</termEntry></martif>""".encode()
+    parsed = _parse(data, "a.tbx", target="de", source="en")
+    assert _pairs(parsed) == [("contract", "Vertrag", 2), ("contracts", "Vertrag", 2)]
+    assert [(t.forms, t.avoid) for t in parsed.terms] == [
+        (("Verträge",), ("Kontrakt", "Pakt", "Abmachung")),
+    ] * 2
+
+
+def test_tbx_without_retired_terms_has_nothing_to_avoid():
+    assert {t.avoid for t in _parse(TBX, "base.tbx").terms} == {(), ("moggy",)}
+
+
+def test_a_header_can_name_a_column_of_translations_to_avoid():
+    data = (
+        "term,translation,forms,avoid,notes\n"
+        'contract,Vertrag,Verträge,"Kontrakt; Pakt | vertrag",law\n'
+        "seal,Siegel\n"
+    ).encode()
+    parsed = _parse(data, target="de", source="en")
+    assert _pairs(parsed) == [("contract", "Vertrag", 2), ("seal", "Siegel", 3)]
+    # a translation listed as both correct and to avoid stays correct
+    assert [t.avoid for t in parsed.terms] == [("Kontrakt", "Pakt"), ()]
+    for header in ("do not use", "Don't use", "translations to avoid", "Deprecated"):
+        found = _parse(f"term,translation,{header}\nchat,cat,moggy\n".encode())
+        assert found.terms[0].avoid == ("moggy",)
+
+
+def test_without_a_header_no_column_is_to_avoid():
+    assert _parse(b"contract,Vertrag,Kontrakt\n", target="de", source="en").terms[0].avoid == ()
+
+
+def test_renderings_to_avoid_are_merged_into_the_guide():
+    guide = Guide(
+        summary="",
+        style_guide="",
+        glossary=[
+            GlossaryEntry(term="contract", rendering="Vertrag", avoid=["Pakt"]),
+            GlossaryEntry(term="deed", rendering="Akte", avoid=["Urkunde"]),
+        ],
+        entities=[Entity(name="Anna", rendering="Anna", kind="person")],
+    )
+    terms = [
+        ImportedTerm("contract", "Vertrag", 2, avoid=("Kontrakt", "pakt")),
+        ImportedTerm("deed", "Urkunde", 3, avoid=("Akte",)),
+        ImportedTerm("seal", "Siegel", 4, avoid=("Stempel",)),
+        ImportedTerm("anna", "Anna", 5, avoid=("Anne",)),
+    ]
+    merged, _ = merge_import(
+        guide, plan_import(guide, terms), lock_all=False, overwrite_conflicts=True
+    )
+    assert [(g.term, g.rendering, g.avoid) for g in merged.glossary] == [
+        ("contract", "Vertrag", ["Pakt", "Kontrakt"]),
+        # replaced: the new translation is no longer one to avoid
+        ("deed", "Urkunde", ["Akte"]),
+        ("seal", "Siegel", ["Stempel"]),
+    ]
+    assert merged.entities == guide.entities  # names have no renderings to avoid
+
+
+def test_a_translation_to_avoid_over_the_limit_is_refused():
+    long = "x" * (MAX_FIELD_CHARS + 1)
+    with pytest.raises(GlossaryFileError, match="has a translation to avoid of"):
+        _parse(f"term,translation,avoid\nchat,cat,{long}\n".encode())

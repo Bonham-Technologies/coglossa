@@ -20,6 +20,7 @@ const preview: GlossaryImportPreview = {
   locked_conflicts: 1,
   duplicates: 1,
   skipped_entries: 0,
+  to_avoid: 0,
   terms: [
     {
       line: 2,
@@ -117,6 +118,7 @@ it("previews a glossary file in plain words, then imports it locked", async () =
     "1 term with a different translation in the guide (1 of them always used)",
   );
   expect(summary).toHaveTextContent("1 term listed twice in the file: the first is used");
+  expect(summary).not.toHaveTextContent("never to use");
   expect(within(area).getByRole("list", { name: "Different translations" })).toHaveTextContent(
     "chat: the guide says “cat” (always used), the file says “kitty”",
   );
@@ -164,6 +166,7 @@ it("imports a file without conflicts, chosen with the button", async () => {
         locked_conflicts: 0,
         duplicates: 0,
         skipped_entries: 1,
+        to_avoid: 3,
         terms: preview.terms.slice(1, 3),
       }),
     ),
@@ -174,6 +177,7 @@ it("imports a file without conflicts, chosen with the button", async () => {
   await user.upload(screen.getByLabelText("Choose a glossary file"), csv());
   const summary = await within(area).findByRole("list", { name: "What the file adds" });
   expect(summary).toHaveTextContent("1 entry left out: no term in both languages");
+  expect(summary).toHaveTextContent("3 translations never to use"); // CGL-147
   expect(within(area).queryByRole("list", { name: "Different translations" })).toBeNull();
   expect(within(area).queryByLabelText(/Use the file’s translation/)).toBeNull();
   await user.click(within(area).getByRole("button", { name: "Add the terms" }));

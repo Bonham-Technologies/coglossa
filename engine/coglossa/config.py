@@ -2,6 +2,7 @@
 
 import hashlib
 import ipaddress
+import math
 import os
 import re
 from enum import StrEnum
@@ -18,6 +19,7 @@ from pydantic import (
     ValidationError,
     field_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from coglossa.people import (
     TEAM_NAME_PATTERN,
@@ -583,6 +585,72 @@ class ScoringConfig(_Strict):
         return {**_default_mqm(), **value}
 
 
+_OFF = "or false to turn this check off"
+
+
+def _limit(
+    value: Any, what: str, *, whole: bool, off: bool = True, low: float = 0, top: float = math.inf
+) -> Any:
+    """A subtitle setting checked in plain words (CGL-148): false or null turns a limit off
+    (unless not `off`); anything else must be a number above 0 (a whole one for `whole`), from
+    `low` (when above 0) to `top`."""
+    if value is None or value is False:
+        if off:
+            return None
+        raise PydanticCustomError("subtitle_setting", f"must be {what}; it can't be turned off")
+    number = isinstance(value, int | float) and not isinstance(value, bool)
+    fine = number and math.isfinite(value) and value > 0 and low <= value <= top
+    if fine and whole and value != int(value):
+        fine = False
+    if not fine:
+        raise PydanticCustomError(
+            "subtitle_setting",
+            f"must be {what}{', ' + _OFF if off else ''}; it is {{value}}",
+            {"value": repr(value)},
+        )
+    return int(value) if whole else float(value)
+
+
+class SubtitlesConfig(_Strict):
+    """CGL-148: when a subtitle cue's translation may be too long to read. A limit set to false
+    (or null) is not checked. Wide characters (Chinese, Japanese, Korean) count as
+    `wide_char_width` characters each."""
+
+    max_chars_per_line: int | None = 42
+    max_lines: int | None = 2
+    max_chars_per_second: float | None = 20.0
+    wide_char_width: float = 2.0
+
+    @field_validator("max_chars_per_line", mode="before")
+    @classmethod
+    def _chars_per_line(cls, value: Any) -> Any:
+        return _limit(value, "a whole number of characters, 1 or more", whole=True)
+
+    @field_validator("max_lines", mode="before")
+    @classmethod
+    def _lines(cls, value: Any) -> Any:
+        return _limit(value, "a whole number of lines, 1 or more", whole=True)
+
+    @field_validator("max_chars_per_second", mode="before")
+    @classmethod
+    def _chars_per_second(cls, value: Any) -> Any:
+        return _limit(
+            value, "a number of characters a second above 0, such as 17 or 20", whole=False
+        )
+
+    @field_validator("wide_char_width", mode="before")
+    @classmethod
+    def _wide(cls, value: Any) -> Any:
+        return _limit(
+            value,
+            "how many characters one wide character counts as, from 1 to 4, such as 2",
+            whole=False,
+            off=False,
+            low=1,
+            top=4,
+        )
+
+
 class CoglossaConfig(_Strict):
     backends: dict[str, BackendConfig]
     models: dict[str, ModelConfig]
@@ -599,8 +667,14 @@ class CoglossaConfig(_Strict):
     worker: WorkerConfig = Field(default_factory=WorkerConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
+    # CGL-148: left out of dumps at its defaults, so a config without it keeps its hash
+    subtitles: SubtitlesConfig = Field(
+        default_factory=SubtitlesConfig, exclude_if=lambda v: v == SubtitlesConfig()
+    )
 
-    @field_validator("scoring", "database", "storage", "worker", "api", "auth", mode="before")
+    @field_validator(
+        "scoring", "database", "storage", "worker", "api", "auth", "subtitles", mode="before"
+    )
     @classmethod
     def _null_section(cls, value: Any) -> Any:
         return {} if value is None else value

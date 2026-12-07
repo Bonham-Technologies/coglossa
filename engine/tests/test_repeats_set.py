@@ -218,7 +218,7 @@ async def test_a_flag_decided_while_another_file_finishes_is_left_as_decided(db)
         stale = await repeats.load(s, await repeats.members(s, await runs.get_run(s, b.run_id)))
         await review.set_flag_status(db, a.run_id, flag.id, FlagStatus.DISMISSED, reason="fine")
         # the check, having read the flag open, finds the conflict gone (an edit since, CGL-153)
-        await repeats._update(s, a.span_ids[0], None, stale.flags[a.span_ids[0]])
+        await repeats.sync_flag(s, a.span_ids[0], None, stale.flags[a.span_ids[0]])
     [kept] = await _repeats(db, a.run_id, a.span_ids[0])
     assert (kept.id, kept.status) == (flag.id, FlagStatus.DISMISSED)
     # and an open flag's evidence is not rewritten onto a decided one either
@@ -227,7 +227,7 @@ async def test_a_flag_decided_while_another_file_finishes_is_left_as_decided(db)
         stale = await repeats.load(s, await repeats.members(s, await runs.get_run(s, b.run_id)))
         [row] = stale.flags[b.span_ids[0]]
         await review.set_flag_status(db, b.run_id, row.id, FlagStatus.ACCEPTED)
-        await repeats._update(s, b.span_ids[0], wanted, [row])
+        await repeats.sync_flag(s, b.span_ids[0], wanted, [row])
     [accepted] = await _repeats(db, b.run_id, b.span_ids[0])
     assert accepted.status is FlagStatus.ACCEPTED and accepted.explanation != "changed"
 

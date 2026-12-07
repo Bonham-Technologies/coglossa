@@ -392,6 +392,7 @@ async def test_add_glossary_entry_and_entity(db):
         "locked": True,
         "forms": [],
         "source_forms": [],
+        "avoid": [],  # CGL-147
     }
 
 
@@ -448,6 +449,13 @@ async def test_add_guide_entry_refusals(db):
     ):
         with pytest.raises(service.InvalidRequestError, match="needs a term or name"):
             await review.add_guide_entry(db, seeded.run_id, p3, entry)
+    clash = GlossaryEntry(term="Fin", rendering="The End", avoid=[" the end\x00"])  # CGL-147
+    with pytest.raises(service.InvalidRequestError, match="both a correct translation"):
+        await review.add_guide_entry(db, seeded.run_id, p3, clash)
+    view = await review.add_guide_entry(
+        db, seeded.run_id, p3, clash.model_copy(update={"avoid": [" Finish\x00 "]})
+    )
+    assert view.guide.glossary[-1].avoid == ["Finish"]
     async with db.session() as s, s.begin():
         await s.execute(delete(GuideVersion).where(GuideVersion.project_id == seeded.project_id))
     with pytest.raises(service.InvalidRunStateError, match="has no guide yet"):
@@ -620,3 +628,17 @@ async def test_this_form_is_fine_keeps_a_flag_naming_another_broken_entry(db):
     assert [(f.status, f.dismiss_reason) for f in detail.flags] == [
         (FlagStatus.DISMISSED, "This form is fine: “End”")
     ]
+
+
+async def test_this_form_is_fine_refuses_a_translation_the_guide_says_to_avoid(db):
+    """CGL-147: a form can't be accepted while the entry lists it as one to avoid."""
+    seeded = await seed_run(db)
+    p3 = seeded.span_ids[2]
+    entry = GlossaryEntry(term="Fin", rendering="The End", locked=True, avoid=["End"])
+    await review.add_guide_entry(db, seeded.run_id, p3, entry)
+    flag = await _term_flag(db, seeded)
+    with pytest.raises(service.InvalidRequestError, match="“End” is both a correct translation"):
+        await review.accept_form(db, seeded.run_id, flag, "Fin", "End")
+    async with db.session() as s:
+        latest = await runs.prior_guide(s, seeded.project_id, "en")
+    assert latest.version == 2  # nothing saved

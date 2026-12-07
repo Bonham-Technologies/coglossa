@@ -579,3 +579,32 @@ def test_apply_locked_keeps_locked_entities_from_the_prior_guide():
         ("Ana", "Anna", True),
         ("Lisboa", "Lisbon", False),
     ]
+
+
+def test_the_agents_see_renderings_to_avoid_only_where_an_entry_has_them():
+    """CGL-147: translators and the reviewer are told them; the judge, which scores, is not."""
+    guide = Guide(
+        summary="",
+        style_guide="",
+        glossary=[
+            GlossaryEntry(term="chat", rendering="cat"),
+            GlossaryEntry(term="contract", rendering="Vertrag", avoid=["Kontrakt"]),
+        ],
+    )
+    plain = {"term": "chat", "rendering": "cat", "notes": "", "locked": False}
+    avoiding = {"term": "contract", "rendering": "Vertrag", "notes": "", "locked": False}
+    assert guide.prompt_dump()["glossary"] == [plain, {**avoiding, "avoid": ["Kontrakt"]}]
+    assert guide.prompt_dump(avoid=False)["glossary"] == [plain, avoiding]
+
+
+async def test_a_models_guide_lists_no_renderings_to_avoid(make_runner, fake_backend):
+    """CGL-147: people and imported termbases list them; a model never does."""
+    term = {"term": "pluie", "rendering": "rain", "avoid": ["drizzle"]}
+    fake_backend.script(
+        "guide", json.dumps({"summary": "s", "style_guide": "g", "glossary": [term]})
+    )
+    segs, chunks = _chunks(1)
+    guide, _ = await run_guide(
+        _ctx(make_runner()), _profile(PipelineProfile.SHORT), segs, chunks, prior=None
+    )
+    assert guide.glossary == [GlossaryEntry(term="pluie", rendering="rain")]
