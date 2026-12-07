@@ -568,6 +568,23 @@ byte order mark, so Excel opens accents correctly, and a cell that would start a
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
 
+### Quality scorecard
+
+Under the review summary, admins see a **quality scorecard** (CGL-149): the errors the checking
+model (the judge) found in the language shown, by type and severity, over the latest version of
+each file and file by file. The errors were found by the checking model, not by a human
+evaluation. The penalty follows the MQM Linear Calibrated Scoring Model (Lommel, Gladkoff et al.
+2024): a minor error counts 1, a major one 5 and a critical one 25, and the penalty per 1,000
+words is that total over the source words of the passages the judge checked. Passages the judge
+never saw (no judge configured, or it failed on them) are counted as "not checked" and take no
+part; when it checked none there is no penalty at all, never 0. Errors shown by a flag a reviewer
+marked "not a problem" are left out, and their number is shown. There is no pass mark: the
+scorecard changes no score, flag or threshold. **Download the scorecard as a spreadsheet (CSV)**
+gives a row per file and one for all files, with the counts of every type and severity; the API
+serves the same (`GET /api/runs/{id}/scorecard`, `GET /api/projects/{id}/scorecard`, and `.csv`
+after either), for admins only. `coglossa bench run` prints the same figures for each system and
+pair, and keeps them in `summary.json`.
+
 ### OpenDocument files (LibreOffice)
 
 Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,

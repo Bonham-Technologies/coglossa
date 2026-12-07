@@ -11,6 +11,7 @@ import { Loading } from "../components/Loading";
 import { FLAG_STATUS_WORDS, flagTitle, plural } from "../lib/flags";
 import { languageName } from "../lib/languages";
 import { sameLanguage } from "./languages";
+import { Scorecard } from "./Scorecard";
 
 function percent(share: number): string {
   return `${Math.round(share * 100)}%`;
@@ -140,7 +141,7 @@ function Summary({
 }
 
 /** CGL-112: the review summary of the language shown, for administrators, folded away under
- * Technical details. Fetched each time it is unfolded. */
+ * Technical details, with the quality scorecard (CGL-149). Fetched each time it is unfolded. */
 export function ReviewSummary({
   projectId,
   lang,
@@ -156,6 +157,8 @@ export function ReviewSummary({
       <summary>Technical details</summary>
       <h3>Review summary</h3>
       {open ? <Summary projectId={projectId} lang={lang} runId={runId} /> : null}
+      <h3>Quality scorecard</h3>
+      {open ? <Scorecard projectId={projectId} lang={lang} runId={runId} /> : null}
     </details>
   );
 }

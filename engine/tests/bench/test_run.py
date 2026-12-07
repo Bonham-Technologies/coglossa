@@ -6,12 +6,13 @@ import yaml
 from coglossa.bench.config import BenchConfig, parse_pair
 from coglossa.bench.flores import ATTRIBUTION_TEXT, LICENSE_TEXT
 from coglossa.bench.metrics import SystemPairResult, UnitResult, shared_metricx, summarise
-from coglossa.bench.run import pick_indexes, run_bench
+from coglossa.bench.run import pick_indexes, run_bench, scorecard_lines
 from coglossa.config import ConfigError
 from coglossa.llm.payload import parse_input
 from coglossa.llm.types import PermanentBackendError
-from coglossa.schema import ScorerHealth
+from coglossa.schema import ErrorCategory, ErrorSeverity, JudgeError, ScorerHealth
 from coglossa.scoring.client import ScorerUnavailableError
+from coglossa.scoring.scorecard import Passage, tally
 from coglossa.testing.fake_backend import FakeBackend
 from tests.conftest import BASE_CONFIG
 
@@ -853,3 +854,37 @@ def test_an_old_result_with_units_loads_as_pending():
     assert summarise(result).metricx_pending
     empty = SystemPairResult.model_validate({**old, "units": []})
     assert not empty.metricx_pending
+
+
+def test_the_scorecard_lines_of_each_system():
+    """CGL-149: what `coglossa bench run` prints per system and pair."""
+    errors = [
+        JudgeError(category=category, severity=severity, explanation="")
+        for category, severity in [
+            (ErrorCategory.OMISSION, ErrorSeverity.CRITICAL),
+            (ErrorCategory.FLUENCY, ErrorSeverity.MINOR),
+        ]
+    ]
+    judged = SystemPairResult(
+        system="pipeline",
+        pair="en>es",
+        status="complete",
+        scorecard=tally([Passage(300, errors), Passage(100, []), Passage(20, None)]),
+    )
+    unjudged = judged.model_copy(
+        update={"system": "plain", "scorecard": tally([Passage(10, None)])}
+    )
+    baseline = SystemPairResult(system="baseline", pair="en>es", status="complete")
+    rows = [summarise(r) for r in (baseline, judged, unjudged)]
+    assert rows[1].scorecard == judged.scorecard
+    assert scorecard_lines(rows) == [
+        "Quality scorecard: errors found by the checking model, not by a human evaluation "
+        "(penalty: minor 1, major 5, critical 25)",
+        "baseline en>es: no scorecard (not checked by a checking model)",
+        # 25 + 1 = 26 over 400 source words: 65 per 1,000
+        "pipeline en>es: penalty 26 (65.0 per 1,000 source words); 1 minor, 0 major, "
+        "1 critical; 1 of 3 passages not checked",
+        "  accuracy/omission: 0 minor, 0 major, 1 critical",
+        "  fluency: 1 minor, 0 major, 0 critical",
+        "plain en>es: no penalty, 1 of 1 passages not checked",
+    ]

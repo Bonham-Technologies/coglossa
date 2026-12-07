@@ -31,7 +31,9 @@ from coglossa.schema import (
     PipelineProfile,
     kept_formatting,
 )
+from coglossa.schema.scorecard import QualityScorecard
 from coglossa.scoring.client import Scorer
+from coglossa.scoring.scorecard import report_scorecard
 from coglossa.segment.chunking import chunk_segments, compute_budget
 from coglossa.segment.segmenter import segment_document
 from coglossa.stages.chunk import unmark_spans
@@ -48,6 +50,8 @@ class SystemOutput:
     errors: list[str]
     markers_kept: int = 0  # passages whose formatting came back whole
     markers_total: int = 0  # passages whose source has formatting
+    # CGL-149: the checking model's errors and penalty; None for a system with no judge step
+    scorecard: QualityScorecard | None = None
 
 
 async def run_pipeline_system(
@@ -84,6 +88,7 @@ async def run_pipeline_system(
         errors=[f"{e.stage}: {e.message}" for e in report.errors],
         markers_kept=sum(kept_formatting(s) is not None for s in formatted),
         markers_total=len(formatted),
+        scorecard=report_scorecard(report),
     )
 
 

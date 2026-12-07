@@ -6,4 +6,8 @@ import { me } from "./fixtures";
 export const server = setupServer(
   http.get("*/api/me", () => HttpResponse.json(me)),
   http.get("*/api/projects", () => HttpResponse.json([])),
+  // Technical details (CGL-149): a set's quality scorecard, empty unless a test serves one
+  http.get("*/api/projects/:projectId/scorecard", ({ params }) =>
+    HttpResponse.json({ project_id: params.projectId, languages: [] }),
+  ),
 );

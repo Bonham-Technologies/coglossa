@@ -10,6 +10,7 @@ from coglossa.bench.chrf import corpus_chrf, sentence_chrf
 from coglossa.bench.config import Pair, SystemKind
 from coglossa.bench.units import Unit, joiner
 from coglossa.schema import QEItem
+from coglossa.schema.scorecard import QualityScorecard
 from coglossa.scoring.client import Scorer, ScorerUnavailableError
 
 
@@ -64,6 +65,9 @@ class SystemPairResult(BaseModel):
     # came back with their markers whole. 0 and 0 in results written before.
     markers_kept: int = 0
     markers_total: int = 0
+    # CGL-149: the checking model's errors and penalty; None for a baseline, a failed pair or a
+    # result written before
+    scorecard: QualityScorecard | None = None
 
     @field_validator("fingerprint", mode="before")
     @classmethod
@@ -104,6 +108,7 @@ class SummaryRow(BaseModel):
     errors: int
     markers_kept: int = 0  # passages that kept their formatting markers (CGL-108)
     markers_total: int = 0  # passages whose source has formatting
+    scorecard: QualityScorecard | None = None  # the checking model's errors (CGL-149)
 
 
 async def score_units(
@@ -178,6 +183,7 @@ def summarise(result: SystemPairResult, kind: SystemKind = "pipeline") -> Summar
         metricx_pending=result.metricx_pending,
         markers_kept=result.markers_kept,
         markers_total=result.markers_total,
+        scorecard=result.scorecard,
     )
 
 
