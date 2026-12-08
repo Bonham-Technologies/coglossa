@@ -17,7 +17,15 @@ GEMMA = {"name": "gemma", "prompt": "translategemma", "model": "model-b", "outpu
 
 @pytest.mark.parametrize(
     ("tag", "base"),
-    [("zh-Hans", "zh"), ("pt-BR", "pt"), ("en", "en"), ("sr-Latn-RS", "sr"), ("FIL", "fil")],
+    [
+        ("zh-Hans", "zh"),
+        ("pt-BR", "pt"),
+        ("en", "en"),
+        ("sr-Latn-RS", "sr"),
+        ("FIL", "fil"),
+        ("pt_BR", "pt"),  # the API takes either separator (LANGUAGE_CODE_PATTERN)
+        ("zh_Hant_TW", "zh"),
+    ],
 )
 def test_the_base_code_is_the_language_subtag(tag, base):
     assert base_code(tag) == base

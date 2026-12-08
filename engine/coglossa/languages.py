@@ -274,6 +274,6 @@ def language_name(tag: str) -> str:
 
 
 def base_code(tag: str) -> str:
-    """The language subtag alone, lower case: 'zh' for 'zh-Hans', 'pt' for 'pt-BR' (CGL-161),
-    for a model that knows languages but not scripts or regions."""
-    return tag.split("-")[0].lower()
+    """The language subtag alone, lower case: 'zh' for 'zh-Hans', 'pt' for 'pt-BR' or 'pt_BR'
+    (CGL-161), for a model that knows languages but not scripts or regions."""
+    return tag.replace("_", "-").split("-")[0].lower()
