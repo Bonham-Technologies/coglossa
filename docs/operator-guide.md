@@ -230,13 +230,51 @@ Translate the following segment into {{ target_language }}, without additional e
 {{ text }}
 ```
 
-A plain translator sees only that one message: no system message, no guide, no surrounding text and no formatting marks. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. An entry under `extra_translators` names its template with `prompt` (`prompt: plain` for the built-in one, which asks for a translation into the target language with no explanation); on `literal_translator` and `contextual_translator`, `prompt` is optional and defaults to `plain`. A template can use `{{ text }}` (the sentences to translate), `{{ source_language }}` and `{{ target_language }}` (names such as `Hausa`), and `{{ source_lang }}` and `{{ target_lang }}` (with the code: `Hausa (ha)`). `literal_translator` and `contextual_translator` can take `output: plain` (and `prompt`, `segments_per_call`) too.
+A plain translator sees only that one message: no system message, no guide, no surrounding text and no formatting marks. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. An entry under `extra_translators` names its template with `prompt` (`prompt: plain` for the built-in one, which asks for a translation into the target language with no explanation); on `literal_translator` and `contextual_translator`, `prompt` is optional and defaults to `plain`. A template can use these variables:
+
+| Variable | For `de` into `zh-Hans` |
+|---|---|
+| `{{ text }}` | the sentences to translate |
+| `{{ source_language }}`, `{{ target_language }}` | `German`, `Chinese, in Simplified Chinese characters` |
+| `{{ source_lang }}`, `{{ target_lang }}` | `German (de)`, `Chinese, in Simplified Chinese characters (zh-Hans)` |
+| `{{ source_code }}`, `{{ target_code }}` | `de`, `zh-Hans`: the language codes exactly as the run has them |
+| `{{ source_base_code }}`, `{{ target_base_code }}` | `de`, `zh`: the language code alone, without script or region, in lower case |
+
+`literal_translator` and `contextual_translator` can take `output: plain` (and `prompt`, `segments_per_call`) too.
 
 Coglossa sends one sentence per request. With `segments_per_call`, it sends up to that many sentences in one request, one per line, and expects as many lines back. If the answer has another number of lines, Coglossa does not guess which part belongs to which sentence: it asks again one sentence at a time. A sentence that runs over several lines always goes alone. The number of lines is the only check: a model that moved words from one line to the next while keeping the count would go unnoticed, so keep one sentence per request unless `coglossa bench` shows that grouping does not lower the model's scores. A sentence whose answer is still not a plain translation (empty, JSON, or with an explanation added), or that is too long for the model, leaves that translator out of that passage, and the run's problems list it; the other translators and the reviewer carry on. A group is never larger than the model can read: the sentences, the prompt and an answer one and a half times as long fit its `context_window` (and the translator's output limit). Since each request holds only a few sentences, a small window does not make the passages shorter for the other translators and the reviewer.
 
-`output: plain` is for translators only: the `reviewer`, `profiler_guide`, `judge` and `roundtrip` must answer in JSON, so `doctor` and the services refuse `output: plain`, `prompt` and `segments_per_call` on them. `doctor` asks each plain translator to translate one English sentence into French and says what is wrong if the answer is not a translation alone: an explanation or notes added, JSON instead of plain text, an empty answer, or the sentence given back unchanged. It does not check the JSON output of a model that only plain translators use.
+`output: plain` is for translators only: the `reviewer`, `profiler_guide`, `judge` and `roundtrip` must answer in JSON, so `doctor` and the services refuse `output: plain`, `prompt` and `segments_per_call` on them. `doctor` asks each plain translator to translate one English sentence into French and says what is wrong if the answer is not a translation alone: an explanation or notes added, JSON instead of plain text, an empty answer, or the sentence given back unchanged. A model that only plain translators use gets no other test request, since a model such as TranslateGemma refuses any message but its own format: that translation is its test, and its JSON output is not checked. Its context probe may then be reported as inconclusive.
 
 Coglossa ships no translation model. Before you install one, read its licence yourself: some limit who may use the model, where, or for what. Measure it on your languages with `coglossa bench` before you rely on it (section 12, "Benchmark your models").
+
+#### TranslateGemma
+
+Coglossa ships a built-in `translategemma` template for TranslateGemma served by vLLM as vLLM's TranslateGemma recipe describes (the `Infomaniak-AI/vllm-translategemma-*` checkpoints). That recipe takes the whole request as one message in a fixed format with bare language codes, and the template sends exactly that:
+
+```
+<<<source>>>{{ source_base_code }}<<<target>>>{{ target_base_code }}<<<text>>>{{ text }}
+```
+
+A seat that uses it:
+
+```yaml
+models:
+  translategemma:
+    backend: gpu-b
+    name: translategemma-27b-it         # the --served-model-name of your vLLM server
+    context_window: 2048                # the model is tuned for about 2,000 tokens
+    structured_output: none
+    temperature: 0
+roles:
+  extra_translators:
+    - name: gemma
+      model: translategemma
+      output: plain
+      prompt: translategemma
+```
+
+The template sends the language code without its script or region (`zh` for `zh-Hans`, `pt` for `pt-BR`), because the model refuses a code it does not know, and it does not know script codes such as `Hans`. If you translate into a regional variant the model knows, such as `pt-BR`, copy the template into your `prompts_dir` under a name of your own and use `{{ target_code }}` there. In a language the model does not support, its server refuses every request: that translator is left out, the run's problems list it, and the other translators carry on. `coglossa doctor` checks it with English into French only.
 
 ### Reading scanned pages and pictures
 
@@ -796,6 +834,7 @@ systems:
   - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml }
   - { name: with-mt, kind: pipeline, config: /etc/coglossa/coglossa.mt.yaml }   # mt as a translator
   - { name: mt-alone, kind: plain, config: /etc/coglossa/coglossa.mt.yaml, model: mt-7b, prompt: my_mt }
+  - { name: gemma-alone, kind: plain, config: /etc/coglossa/coglossa.mt.yaml, model: translategemma, prompt: translategemma }
 ```
 
 A plain model gets no formatting marks, so its "markers kept" is 0.
