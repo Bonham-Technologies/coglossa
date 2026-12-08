@@ -16,6 +16,8 @@ from coglossa.prompts.library import (
 )
 from coglossa.segment.chunking import compute_budget
 
+GEMMA_PROMPT = "translategemma"  # a built-in prompt only a seat that names it uses (CGL-161)
+
 
 def _backend(cfg: CoglossaConfig, key: str) -> dict:
     b = cfg.backends[key]
@@ -70,6 +72,9 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if cfg.roles.ocr is None:
             # CGL-160: likewise for a system that reads no pictures and the ocr prompt
             shaping["prompts"].pop("ocr", None)
+        if all(t.prompt != GEMMA_PROMPT for t in cfg.roles.translators()):
+            # CGL-161: likewise for a system with no seat that uses the translategemma prompt
+            shaping["prompts"].pop(GEMMA_PROMPT, None)
     shaping["render_version"] = RENDER_VERSION
     shaping["source_version"] = SOURCE_VERSION
     blob = json.dumps(shaping, sort_keys=True, ensure_ascii=False, default=str)

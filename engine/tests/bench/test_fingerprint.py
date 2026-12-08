@@ -249,3 +249,18 @@ def test_turning_refine_on_changes_the_pipeline_hash(tmp_path):
     before = output_hash(edited, PIPELINE)
     (prompts / "refine" / "v1.j2").write_text("two", encoding="utf-8")
     assert output_hash(edited, PIPELINE) != before
+
+
+def test_a_translategemma_seat_puts_its_prompt_in_the_pipeline_hash(tmp_path):
+    # CGL-161: without such a seat the built-in template is left out (the hash above stays);
+    # with one, an edit to its template counts
+    seat = {"name": "gemma", "prompt": "translategemma", "model": "model-b", "output": "plain"}
+    on = variant(["roles", "extra_translators"], [seat])
+    assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)
+    prompts = write_prompts(tmp_path / "a", translategemma="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    assert output_hash(edited, PIPELINE) == output_hash(base(), PIPELINE)
+    edited = edited.model_copy(update={"roles": on.roles})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "translategemma" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before
