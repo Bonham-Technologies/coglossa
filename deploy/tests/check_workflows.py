@@ -9,6 +9,10 @@ self-hosted runner) only for a push or a pull request whose head is this repo, s
 any other event fall back to `ubuntu-24.04`; and every `actions/checkout` step sets
 `persist-credentials: false` under its `with:` (CGL-102). In a workflow with a `ci-status`
 job, every other job is in its `needs:`, so no failing check leaves `ci-status` green (CGL-123).
+The release workflow (CGL-166) builds its SBOM in the `build` job, from the tagged checkout,
+with syft pinned by version and image digest, never from the dependency graph (which describes
+main's head when the job runs, not the tag); and that job runs the gate that every package's
+version is the tag's (deploy/check_release_version.py).
 A self-test feeds the checks bad and good fixtures first, so a check that stops catching anything
 fails too.
 Usage: python3 deploy/tests/check_workflows.py [workflow ...]"""
@@ -170,6 +174,54 @@ def gate_problems(name: str, jobs: dict[str, list[str]]) -> list[str]:
     ]
 
 
+RELEASE = "release.yml"
+SYFT_PINNED = re.compile(
+    r"(?:ghcr\.io/|docker\.io/)?anchore/syft:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}(?![0-9a-f])"
+)
+SYFT_ANY = re.compile(r"anchore/syft\S*", re.I)
+SBOM_OUT = re.compile(r"\bspdx-json=\S*\.spdx\.json")
+SYFT_DIR = re.compile(r"\bscan\s+[\"']?dir:")
+VERSION_GATE = re.compile(
+    r"""python3\s+deploy/check_release_version\.py\s+["']?\$\{?GITHUB_REF_NAME\b"""
+)
+
+
+def release_problems(name: str, lines: list[str], jobs: dict[str, list[str]]) -> list[str]:
+    """The release workflow builds the SBOM in its `build` job from the tagged checkout with a
+    pinned syft, never reads the dependency graph, and gates every package version on the tag."""
+    code = [COMMENT.sub("", line).rstrip() for line in lines]
+    found = []
+    if any("dependency-graph" in line for line in code):
+        found.append(f"{name}: reads the dependency graph's SBOM, which describes main's head")
+    for number, line in enumerate(code, 1):
+        for image in SYFT_ANY.findall(line):
+            if not SYFT_PINNED.fullmatch(image.strip("'\"")):
+                found.append(
+                    f"{name}:{number}: syft must be pinned as anchore/syft:vX.Y.Z@sha256:<digest>:"
+                    f" {image}"
+                )
+    build = jobs.get("build")
+    if build is None:
+        return found + [f"{name}: no build job"]
+    if not any(SYFT_PINNED.search(line) for line in build):
+        found.append(f"{name}: the build job does not run syft pinned by version and digest")
+    if not any(SBOM_OUT.search(line) for line in build):
+        found.append(f"{name}: the build job does not write the SPDX SBOM (spdx-json=*.spdx.json)")
+    if not any(SYFT_DIR.search(line) for line in build):
+        found.append(f"{name}: the build job's syft does not scan the checkout (scan dir:...)")
+    if any(line.strip().startswith("ref:") for line in build):
+        found.append(f"{name}: the build job must check out the tag itself, with no ref:")
+    if not any(VERSION_GATE.search(line) for line in build):
+        found.append(
+            f"{name}: the build job does not gate every package version on the tag"
+            ' (python3 deploy/check_release_version.py "$GITHUB_REF_NAME")'
+        )
+    for job, body in jobs.items():
+        if job != "build" and any(SBOM_OUT.search(line) or SYFT_ANY.search(line) for line in body):
+            found.append(f"{name}: job {job} builds an SBOM; only the build job, from the tag, may")
+    return found
+
+
 def problems(path: Path, text: str | None = None) -> list[str]:
     lines = (path.read_text() if text is None else text).splitlines()
     found = runner_problems(path.name, lines) + checkout_problems(path.name, lines)
@@ -190,6 +242,8 @@ def problems(path: Path, text: str | None = None) -> list[str]:
             found.append(f"{path.name}:{number}: not pinned as owner/repo@<sha> # vX.Y.Z: {action}")
     triggers, jobs = sections(lines)
     found += gate_problems(path.name, jobs)
+    if path.name == RELEASE:
+        found += release_problems(path.name, lines, jobs)
     dispatch = any(DISPATCH.search(line) for line in triggers)
     for name, code in jobs.items():
         if not any("secrets." in line for line in code):
@@ -244,6 +298,53 @@ GATE_MISSING = GATE_JOBS + "  ci-status:\n    runs-on: ubuntu-latest\n    needs:
 GATE_ALL = GATE_JOBS + "  ci-status:\n    runs-on: ubuntu-latest\n    needs: [a, b]\n"
 
 
+SYFT_IMAGE = "ghcr.io/anchore/syft:v1.57.2@sha256:" + "e9" * 32
+RELEASE_GOOD = f"""permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: {CO}
+        with:
+          persist-credentials: false
+      - run: python3 deploy/check_release_version.py "$GITHUB_REF_NAME"
+      - env:
+          SYFT_IMAGE: {SYFT_IMAGE} # v1.57.2
+        run: |
+          git archive -o release/src.tar.gz "$GITHUB_SHA"
+          docker run "$SYFT_IMAGE" scan dir:/src -o spdx-json=/out/coglossa.spdx.json
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - run: gh release create "$GITHUB_REF_NAME" release/*.spdx.json
+"""
+PUBLISH_RUN = '      - run: gh release create "$GITHUB_REF_NAME" release/*.spdx.json'
+SYFT_RUN = 'docker run "$SYFT_IMAGE" scan dir:/src -o spdx-json=/out/coglossa.spdx.json'
+BAD_RELEASES = [
+    RELEASE_GOOD.replace(
+        PUBLISH_RUN,
+        PUBLISH_RUN + "\n      - run: gh api repos/o/r/dependency-graph/sbom >x.spdx.json",
+    ),
+    RELEASE_GOOD.replace(SYFT_IMAGE, "ghcr.io/anchore/syft:v1.57.2"),
+    RELEASE_GOOD.replace(SYFT_IMAGE, "anchore/syft:latest"),
+    RELEASE_GOOD.replace(SYFT_IMAGE, SYFT_IMAGE[:-2]),
+    RELEASE_GOOD.replace(SYFT_RUN, "true").replace(
+        PUBLISH_RUN, PUBLISH_RUN + "\n      - run: |\n          " + SYFT_RUN
+    ),
+    RELEASE_GOOD.replace("scan dir:/src", "scan registry:coglossa/app"),
+    RELEASE_GOOD.replace(
+        "persist-credentials: false", "persist-credentials: false\n          ref: main"
+    ),
+    RELEASE_GOOD.replace('python3 deploy/check_release_version.py "$GITHUB_REF_NAME"', "true"),
+    RELEASE_GOOD.replace(
+        'python3 deploy/check_release_version.py "$GITHUB_REF_NAME"',
+        "sed -n 's/^version = //p' engine/pyproject.toml",
+    ),
+]
+
+
 def fixture(runners: list[str], steps: list[str]) -> str:
     jobs = "".join(f"  j{n}:\n    runs-on: {r}\n    steps: []\n" for n, r in enumerate(runners))
     body = "".join("\n".join("      " + s for s in step.split("\n")) + "\n" for step in steps)
@@ -264,6 +365,13 @@ def self_test() -> list[str]:
     for case, want in ((GATE_MISSING, True), (GATE_ALL, False)):
         if bool(problems(Path("fixture.yml"), case)) != want:
             found.append(f"self-test: ci-status needs {'not ' if want else ''}reported: {case!r}")
+    release = Path(RELEASE)
+    found += [
+        f"self-test: bad release workflow not reported: {case!r}"
+        for case in BAD_RELEASES
+        if not problems(release, case)
+    ]
+    good += problems(release, RELEASE_GOOD)
     return found + [f"self-test: good fixture reported: {problem}" for problem in good]
 
 

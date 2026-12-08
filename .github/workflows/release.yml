@@ -1,7 +1,9 @@
 name: release
 # A tag v<version> publishes a GitHub release (CGL-141): a source archive of the tagged commit,
-# the repository SBOM, SHA256SUMS over every asset and a build provenance attestation for each
-# (bonham-ops checklist SC-2, SC-3, SC-4). The notes are the version's CHANGELOG.md section.
+# an SPDX SBOM of that commit's dependencies, SHA256SUMS over every asset and a build provenance
+# attestation for each (bonham-ops checklist SC-2, SC-3, SC-4). The notes are the version's
+# CHANGELOG.md section. The SBOM is built from the tagged source with a pinned syft (CGL-166),
+# not read from the dependency graph, which describes main's head when the job runs.
 # The offline bundle is not attached: with the scorer weights it is far over GitHub's 2 GB asset
 # limit, so operators build it with `make bundle` from the tagged source.
 #
@@ -27,34 +29,50 @@ jobs:
         with:
           fetch-depth: 0 # the gate reads origin/main
           persist-credentials: false
-      # The tag must name the package version and a commit on main whose ci-status passed (the
-      # air-gap test among its jobs), so a release is only ever cut from code the full suite ran
-      # on. Tagged before main's CI finished: re-run this workflow once it passes.
-      - name: the tag names the package version, on a main commit whose ci-status passed
+      # The tag must name the version of every package the release ships (the engine, API,
+      # scorer and web app, and the versions they report at run time: CGL-166) and a commit on
+      # main whose ci-status passed (the air-gap test among its jobs), so a release is only ever
+      # cut from code the full suite ran on. Tagged before main's CI finished: re-run this
+      # workflow once it passes.
+      - name: every package names the tag's version
+        run: python3 deploy/check_release_version.py "$GITHUB_REF_NAME"
+      - name: the tag is on a main commit whose ci-status passed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=${GITHUB_REF_NAME#v}
-          pkg=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine/pyproject.toml | head -n1)
-          [ "$v" = "$pkg" ] || { echo "::error::tag $GITHUB_REF_NAME does not match engine/pyproject.toml version $pkg"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$GITHUB_SHA is not on main"; exit 1; }
           ci=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-status" \
             --jq '[.check_runs[].conclusion] | if index("success") then "success" else (first // "missing") end')
           [ "$ci" = success ] \
             || { echo "::error::ci-status on $GITHUB_SHA is $ci; re-run this workflow once main's CI passes"; exit 1; }
-      - name: source archive, release notes and checksums
+      - name: source archive, SBOM, release notes and checksums
+        env:
+          # syft pinned by its release and the image index's digest; bump both together.
+          SYFT_IMAGE: ghcr.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
         run: |
           v=${GITHUB_REF_NAME#v}
           mkdir release
           git archive --format=tar.gz --prefix="coglossa-$v/" -o "release/coglossa-$v-source.tar.gz" "$GITHUB_SHA"
+          # The SBOM lists the tagged commit's dependencies: syft reads the lockfiles (uv.lock,
+          # pnpm-lock.yaml) and workflows in the source archive just made, so it describes exactly
+          # what the release ships. To check one: generate it the same way from the tag and
+          # compare the package lists.
+          src=$(mktemp -d) scratch=$(mktemp -d)
+          tar -xzf "release/coglossa-$v-source.tar.gz" -C "$src"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e XDG_CACHE_HOME=/tmp \
+            -e SYFT_CHECK_FOR_APP_UPDATE -v "$scratch:/tmp" -v "$src:/src:ro" -v "$PWD/release:/out" \
+            "$SYFT_IMAGE" scan "dir:/src/coglossa-$v" --source-name coglossa --source-version "$v" \
+            -o "spdx-json=/out/coglossa-$v.spdx.json"
+          [ -s "release/coglossa-$v.spdx.json" ] || { echo "::error::the SBOM is empty"; exit 1; }
           awk -v v="$v" '
             /^## / { if (on) exit; h = $0; sub(/^## \[?/, "", h); sub(/[] ].*$/, "", h)
                      if (h == v) { on = 1; next } }
             on' CHANGELOG.md >release/notes.md
           grep -q '[^[:space:]]' release/notes.md \
             || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
-          (cd release && sha256sum -- *.tar.gz >SHA256SUMS)
+          (cd release && sha256sum -- *.tar.gz *.spdx.json >SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -66,24 +84,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write # create the release; read the dependency graph's SBOM
+      contents: write # create the release
       actions: read # download the build job's files
       id-token: write # sign the provenance attestations
       attestations: write # store them
     steps:
       # No checkout: this job runs no code from the repository, only gh and the attest action.
-      - name: the build job's files, the SBOM and SHA256SUMS
+      - name: the build job's files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          v=${GITHUB_REF_NAME#v}
           gh run download "$GITHUB_RUN_ID" --name release --dir release
           # the files arrived as the build job wrote them (gh does not check the artifact digest)
           (cd release && sha256sum -c SHA256SUMS)
-          # The dependency graph describes the default branch, which the gate put this tag on.
-          gh api "repos/$GH_REPO/dependency-graph/sbom" --jq .sbom >"release/coglossa-$v.spdx.json"
-          (cd release && sha256sum -- *.tar.gz *.spdx.json >SHA256SUMS)
+          # every asset is in SHA256SUMS: the source archive and the SBOM, nothing else
+          (cd release && printf '%s\n' *.tar.gz *.spdx.json | sort | cmp - <(awk '{print $2}' SHA256SUMS | sort))
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
