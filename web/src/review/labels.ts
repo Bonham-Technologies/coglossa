@@ -55,6 +55,7 @@ export const categoryLabel = lookup<JudgeError["category"]>({
   fluency: "Reads awkwardly",
   "style/register": "Tone or style",
   locale: "Local conventions",
+  "accuracy/not_a_translation": "An answer, not a translation",
 });
 
 /** CGL-111: why a passage was left as written, never translated. */

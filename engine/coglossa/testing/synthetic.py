@@ -154,10 +154,16 @@ def synthetic_response(payload: Payload) -> Payload:
 PLAIN_TAG = "[plain]"
 
 
+GEMMA_TEXT = "<<<text>>>"  # what precedes the text in the translategemma prompt
+
+
 def synthetic_plain(prompt: str) -> str:
     """A dedicated translation model's answer to a plain-text prompt (CGL-91): the text after
-    the prompt's last blank line, as the built-in `plain` prompt puts it, each line tagged."""
-    text = prompt.rsplit("\n\n", 1)[-1]
+    the prompt's last blank line, as the built-in `plain` prompt puts it, or after the
+    `<<<text>>>` delimiter of the `translategemma` one (CGL-161), each line tagged."""
+    text = (
+        prompt.rsplit(GEMMA_TEXT, 1)[-1] if GEMMA_TEXT in prompt else prompt.rsplit("\n\n", 1)[-1]
+    )
     return "\n".join(f"{PLAIN_TAG} {line.strip()}" for line in text.splitlines() if line.strip())
 
 

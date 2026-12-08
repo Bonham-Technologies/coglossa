@@ -1408,7 +1408,7 @@ export interface components {
          * ErrorCategory
          * @enum {string}
          */
-        ErrorCategory: "accuracy/mistranslation" | "accuracy/omission" | "accuracy/addition" | "terminology" | "fluency" | "style/register" | "locale";
+        ErrorCategory: "accuracy/mistranslation" | "accuracy/omission" | "accuracy/addition" | "terminology" | "fluency" | "style/register" | "locale" | "accuracy/not_a_translation";
         /**
          * ErrorSeverity
          * @enum {string}
@@ -1437,7 +1437,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.

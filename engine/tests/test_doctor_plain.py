@@ -1,9 +1,11 @@
 """CGL-91: `coglossa doctor` asks a plain-text translator to translate one sentence."""
 
+import re
+
 import yaml
 
 from coglossa.doctor import run_doctor
-from coglossa.llm.types import PermanentBackendError
+from coglossa.llm.types import ChatResponse, PermanentBackendError
 from coglossa.schema import CheckStatus
 from coglossa.testing.fake_backend import FakeBackend
 from coglossa.testing.fake_openai import FakeOpenAIServer
@@ -149,3 +151,41 @@ async def test_doctor_reports_plain_on_a_reviewer_as_a_config_error(tmp_path):
     report = await run_doctor(path)
     assert not report.ok
     assert "roles.reviewer: output: plain is for translators only" in report.checks[0].message
+
+
+class DelimiterModel(FakeBackend):
+    """CGL-161: a TranslateGemma server as vLLM's recipe runs it: the user message must be
+    `<<<source>>>xx<<<target>>>yy<<<text>>>…` with bare language codes, or the chat template
+    refuses the request."""
+
+    FORMAT = re.compile(r"<<<source>>>([a-z]{2,3})<<<target>>>([a-z]{2,3})<<<text>>>(.+)", re.S)
+
+    async def chat(self, request):
+        if request.model != "mt":
+            return await super().chat(request)
+        self.requests.append(request)
+        found = self.FORMAT.fullmatch(request.messages[-1].content)
+        if len(request.messages) != 1 or found is None:
+            raise PermanentBackendError("HTTP 400: unsupported prompt format or language code")
+        assert found.groups() == ("en", "fr", "The library opens at nine o'clock every morning.")
+        return ChatResponse(
+            content="La bibliothèque ouvre à neuf heures.", tokens_in=1, tokens_out=1
+        )
+
+
+async def test_a_translategemma_seat_passes_against_a_server_that_expects_its_format(tmp_path):
+    backend = DelimiterModel(name="local", models=("fake-model", "mt"))
+    checks = await _doctor(tmp_path, backend, mt_prompt="translategemma")
+    # the model's generic test completion is not sent: the server would refuse it
+    assert checks["model mt"].status is CheckStatus.PASS
+    check = checks["translator hunyuan"]
+    assert check.status is CheckStatus.PASS
+    assert check.message == (
+        "translates one sentence in plain text: 'La bibliothèque ouvre à neuf heures.'"
+    )
+    assert [r.messages[0].content for r in backend.requests if r.model == "mt"] == [
+        "<<<source>>>en<<<target>>>fr<<<text>>>The library opens at nine o'clock every morning."
+    ]
+    # the same server refuses the built-in plain prompt, so the format is what passes
+    refused = await _doctor(tmp_path, DelimiterModel(name="local", models=("fake-model", "mt")))
+    assert refused["translator hunyuan"].status is CheckStatus.FAIL

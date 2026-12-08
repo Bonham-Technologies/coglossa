@@ -114,3 +114,36 @@ def test_the_output_hash_of_a_plain_system_covers_its_prompt_and_grouping(tmp_pa
     grouped = plain.model_copy(update={"segments_per_call": 4})
     hashes = {output_hash(cfg, s) for s in (base, plain, grouped)}
     assert len(hashes) == 3
+
+
+async def test_a_plain_system_takes_the_builtin_translategemma_template(
+    tmp_path, mini_flores, fake_backend
+):
+    """CGL-161: the template is accepted for a plain system, and the model gets the delimiter
+    format with bare codes."""
+    plain_cfg = write_system_config(tmp_path, "plain.yaml", roles=PLAIN_ROLES)
+    system = {
+        "name": "gemma",
+        "kind": "plain",
+        "config": plain_cfg,
+        "model": "model-b",
+        "prompt": "translategemma",
+    }
+    cfg = _bench(tmp_path, mini_flores, [system])
+    assert set(load_systems(cfg)) == {"gemma"}
+    out = tmp_path / "out"
+    await run_bench(
+        cfg, out, backends_factory=factory(fake_backend), scorer=ScorerDouble(), log=lambda m: None
+    )
+    result = read(out, "gemma", "en-es")
+    assert result.status == "complete"
+    assert all(u.output.startswith("[plain] ") and "<<<" not in u.output for u in result.units)
+    sent = [r.messages[0].content for r in fake_backend.requests if len(r.messages) == 1]
+    assert sent and all(s.startswith("<<<source>>>en<<<target>>>es<<<text>>>") for s in sent)
+
+
+def test_the_translategemma_template_changes_a_plain_systems_hash(tmp_path):
+    cfg = build_config()
+    plain = SystemConfig(name="p", kind="plain", config=tmp_path, model="model-b")
+    gemma = plain.model_copy(update={"prompt": "translategemma"})
+    assert output_hash(cfg, plain) != output_hash(cfg, gemma)

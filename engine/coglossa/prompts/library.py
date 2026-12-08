@@ -2,7 +2,8 @@
 override any prompt by placing templates/<id>/v<N>.j2 files in config.prompts_dir.
 
 Every variable named `*_lang` holds a BCP-47 tag and reaches the template as its label,
-"Hausa (ha)" (coglossa.languages), in built-in and override templates alike."""
+"Hausa (ha)" (coglossa.languages), in built-in and override templates alike. A plain
+translator's template also gets the bare tags as `*_code` variables (stages.plain.plain_vars)."""
 
 import re
 from dataclasses import dataclass
