@@ -16,7 +16,7 @@ import json
 from collections.abc import Sequence
 
 from coglossa.config import ModelConfig, TranslatorConfig
-from coglossa.languages import language_name
+from coglossa.languages import base_code, language_name
 from coglossa.llm.agent import UNUSABLE_OUTPUT, StructuredOutputError, extract_json
 from coglossa.llm.types import OVERSIZE_ERRORS
 from coglossa.schema import Candidate, DocumentProfile, Segment
@@ -28,13 +28,18 @@ RESERVE_TOKENS = 128  # the chat template and a margin, per call
 
 
 def plain_vars(source_lang: str, target_lang: str, text: str) -> dict[str, object]:
-    """What a plain translator's template sees: the languages as labels ("Hausa (ha)") and as
-    names ("Hausa"), and the text to translate."""
+    """What a plain translator's template sees: the languages as labels ("Hausa (ha)"), as
+    names ("Hausa"), as bare codes as configured ("zh-Hans", CGL-161) and as the language
+    subtag alone ("zh"), and the text to translate."""
     return {
         "source_lang": source_lang,
         "target_lang": target_lang,
         "source_language": language_name(source_lang),
         "target_language": language_name(target_lang),
+        "source_code": source_lang,
+        "target_code": target_lang,
+        "source_base_code": base_code(source_lang),
+        "target_base_code": base_code(target_lang),
         "text": text,
     }
 
