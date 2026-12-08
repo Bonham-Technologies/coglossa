@@ -77,7 +77,7 @@ async def test_a_run_with_refine_on_reports_the_correction(tmp_path, make_config
     assert revision.before == f"[en] Il pleut {MISTRANSLATED}."
     earlier = [c for c in report.candidates if c.translator == REFINE_ALTERNATIVE]
     assert [(c.start, c.text) for c in earlier] == [("s1", revision.before)]
-    assert report.config.prompt_versions["refine"] == 1
+    assert report.config.prompt_versions["refine"] == 2
     assert list(report.config.prompt_versions) == [*PROMPTS_BEFORE, "refine"]
     assert report.usage.by_role["refine"]["calls"] == 1
     assert [c.prompt_id for c in report.llm_calls].count("refine") == 1
@@ -124,7 +124,7 @@ async def test_refine_on_for_another_profile_leaves_this_documents_passages(tmp_
     after, _ = await _run(tmp_path, other)
     assert after.spans == before.spans and after.candidates == before.candidates
     assert after.revisions == [] and "refine" not in after.usage.by_role
-    assert after.config.prompt_versions["refine"] == 1  # the config may refine: its prompt
+    assert after.config.prompt_versions["refine"] == 2  # the config may refine: its prompt
 
 
 async def test_the_report_names_the_refine_role_only_when_refine_is_on(tmp_path, make_config):

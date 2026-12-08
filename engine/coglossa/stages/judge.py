@@ -13,6 +13,7 @@ from coglossa.llm.types import OVERSIZE_ERRORS
 from coglossa.schema import (
     DocumentProfile,
     ErrorCategory,
+    ErrorSeverity,
     Guide,
     JudgeError,
     JudgeOutput,
@@ -288,14 +289,24 @@ async def _judge_batch(
     texts = {(s.start, s.end): s.text for s in batch}
     judged = {
         (j.start, j.end): [
-            e.model_copy(update={"excerpt": locate_excerpt(e.excerpt, texts[(j.start, j.end)])})
-            if e.excerpt
-            else e
+            _critical_answer(
+                e.model_copy(update={"excerpt": locate_excerpt(e.excerpt, texts[(j.start, j.end)])})
+                if e.excerpt
+                else e
+            )
             for e in j.errors
         ]
         for j in out.spans
     }
     return judged, []
+
+
+def _critical_answer(error: JudgeError) -> JudgeError:
+    """A reply that is not a translation is a critical accuracy error, whatever severity the
+    judge gave it (CGL-162)."""
+    if error.category is ErrorCategory.NOT_A_TRANSLATION:
+        return error.model_copy(update={"severity": ErrorSeverity.CRITICAL})
+    return error
 
 
 def _run_error(ci: ChunkInput, batch: list[ReconciledSpan], e: Exception) -> RunError:

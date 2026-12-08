@@ -61,6 +61,7 @@ it("has a plain title for every engine flag code", () => {
   expect(flagTitle("literal_mismatch")).toBe("A link, email or placeholder was changed");
   expect(flagTitle("inconsistent_repeat")).toBe("Translated differently elsewhere");
   expect(flagTitle("avoided_term")).toBe("This passage uses a term the guide says to avoid");
+  expect(flagTitle("not_a_translation")).toBe("This may be an answer, not a translation");
 });
 
 it("keeps the engine's plain wording for a number that doesn't match", () => {

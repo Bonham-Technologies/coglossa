@@ -13,6 +13,7 @@ const categories = [
   "fluency",
   "style/register",
   "locale",
+  "accuracy/not_a_translation",
 ] as const;
 
 const none: Omit<RunScorecard, "run_id" | "filename" | "target_lang"> = {
