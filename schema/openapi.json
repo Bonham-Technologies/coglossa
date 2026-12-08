@@ -1078,7 +1078,8 @@
           "terminology",
           "fluency",
           "style/register",
-          "locale"
+          "locale",
+          "accuracy/not_a_translation"
         ],
         "title": "ErrorCategory",
         "type": "string"
@@ -1170,7 +1171,8 @@
           "read_from_picture",
           "translated_elsewhere",
           "avoided_term",
-          "subtitle_too_long"
+          "subtitle_too_long",
+          "not_a_translation"
         ],
         "title": "FlagCode",
         "type": "string"

@@ -42,6 +42,7 @@ FLAG_CATEGORIES: dict[str, frozenset[ErrorCategory]] = {
     FlagCode.LOW_MEANING.value: frozenset(ACCURACY_CATEGORIES),
     FlagCode.STYLE_DRIFT.value: frozenset(ErrorCategory) - ACCURACY_CATEGORIES,
     FlagCode.POSSIBLE_OMISSION.value: frozenset({ErrorCategory.OMISSION}),
+    FlagCode.NOT_A_TRANSLATION.value: frozenset({ErrorCategory.NOT_A_TRANSLATION}),
 }
 
 

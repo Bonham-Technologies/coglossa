@@ -73,6 +73,7 @@ def test_flag_codes_match_spec():
         "translated_elsewhere",
         "avoided_term",
         "subtitle_too_long",
+        "not_a_translation",
     }
 
 

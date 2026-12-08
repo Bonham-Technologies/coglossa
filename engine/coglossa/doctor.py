@@ -253,7 +253,7 @@ async def _backend(
         if model.backend == name:
             unchecked = None
             if key in plain_models - json_models:
-                unchecked = "only plain-text translators"
+                unchecked = PLAIN_ONLY
             elif ocr is not None and key == ocr.model and key not in json_models:
                 unchecked = "it only reads pictures"
             check = await _aguard(
@@ -277,6 +277,9 @@ async def _backend(
     if ocr is not None and ocr.model in working:
         checks.append(await _aguard("ocr", lambda: _picture_reader(cfg, ocr, backend, prompts)))
     return checks
+
+
+PLAIN_ONLY = "only plain-text translators"  # why a model's JSON output is not checked (CGL-91)
 
 
 def _ping(
@@ -319,20 +322,25 @@ async def _model(
             f"set models.{key}.name to one of: {', '.join(served)}",
         )
     parts: list[DoctorCheck] = []
-    try:
-        await backend.chat(_ping(model_id, StructuredOutput.NONE, model.extra_body))
-        parts.append(_check(label, CheckStatus.PASS, "test completion succeeded"))
-    except OutputTruncatedError:  # cut at max_tokens: the model answered
-        parts.append(_check(label, CheckStatus.PASS, "test completion succeeded"))
-    except BackendError as e:
-        parts.append(
-            _check(
-                label,
-                CheckStatus.FAIL,
-                f"test completion failed: {e}",
-                "check the model id and server logs",
+    if unchecked == PLAIN_ONLY:
+        # CGL-161: a model such as TranslateGemma refuses any message but its own format, so
+        # its plain translators' check, in that format, is its test completion
+        parts.append(_check(label, CheckStatus.PASS, "test completion: see its translators"))
+    else:
+        try:
+            await backend.chat(_ping(model_id, StructuredOutput.NONE, model.extra_body))
+            parts.append(_check(label, CheckStatus.PASS, "test completion succeeded"))
+        except OutputTruncatedError:  # cut at max_tokens: the model answered
+            parts.append(_check(label, CheckStatus.PASS, "test completion succeeded"))
+        except BackendError as e:
+            parts.append(
+                _check(
+                    label,
+                    CheckStatus.FAIL,
+                    f"test completion failed: {e}",
+                    "check the model id and server logs",
+                )
             )
-        )
     if unchecked is not None:
         parts.append(_check(label, CheckStatus.PASS, f"JSON output not checked: {unchecked}"))
     elif (

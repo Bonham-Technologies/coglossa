@@ -9,6 +9,7 @@ export const FLAG_CODES: FlagCode[] = [
   "untranslated",
   "literal_mismatch",
   "avoided_term",
+  "not_a_translation",
   "inconsistent_repeat",
   "possible_omission",
   "cultural_or_wordplay",

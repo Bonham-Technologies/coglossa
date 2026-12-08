@@ -164,3 +164,23 @@ def test_html_names_a_term_the_guide_says_to_avoid():
         "guide says to avoid: “kitty” for “chat”, where the guide asks for “cat”." in page
     )
     assert "avoided_term" not in page
+
+
+def test_html_names_an_answer_given_instead_of_a_translation():
+    """CGL-162: the flag reads "This may be an answer, not a translation", never its code."""
+    flag = Flag(
+        code=FlagCode.NOT_A_TRANSLATION,
+        explanation="The checker found that this passage may answer the text instead of "
+        "translating it: It answers the question.",
+    )
+    report = make_report(
+        spans=[
+            make_span("p1", "s1", "s1", "Chapter One"),
+            make_span("p2", "s2", "s3", "The answer is 42.", flags=[flag]),
+            make_span("p3", "s4", "s4", "The end."),
+        ]
+    )
+    page = render_html(report)
+    assert FLAG_TITLES[FlagCode.NOT_A_TRANSLATION] == "This may be an answer, not a translation"
+    assert "<b>This may be an answer, not a translation</b>: The checker found" in page
+    assert "not_a_translation" not in page

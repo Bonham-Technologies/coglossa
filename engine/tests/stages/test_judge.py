@@ -400,3 +400,39 @@ async def test_the_judge_is_not_told_the_renderings_to_avoid(
     assert payload["guide"]["glossary"] == [
         {"term": "Phrase", "rendering": "Sentence", "notes": "", "locked": False}
     ]
+
+
+async def test_an_answer_instead_of_a_translation_is_always_critical(
+    make_config, make_runner, fake_backend
+):
+    """CGL-162: a reply that is not a translation is a critical accuracy error, whatever
+    severity the judge gave it; other errors keep theirs."""
+    runner = make_runner(_judge_cfg(make_config))
+    fake_backend.script(
+        "judge",
+        json.dumps(
+            {
+                "spans": [
+                    {
+                        "start": "s1",
+                        "end": "s1",
+                        "errors": [
+                            _err(
+                                category="accuracy/not_a_translation",
+                                severity="minor",
+                                excerpt="42",
+                                explanation="It answers the question instead of translating it.",
+                            ),
+                            _err(severity="minor", excerpt="The"),
+                        ],
+                    }
+                ]
+            }
+        ),
+    )
+    result = await judge_chunk(_ctx(runner), PROFILE, GUIDE, _ci(1), _spans("The answer is 42."))
+    [errors] = result.errors_by_span
+    assert [(e.category, e.severity.value) for e in errors] == [
+        (ErrorCategory.NOT_A_TRANSLATION, "critical"),
+        (ErrorCategory.MISTRANSLATION, "minor"),
+    ]

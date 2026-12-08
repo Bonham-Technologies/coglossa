@@ -41,7 +41,10 @@ def add_bench_commands(sub: argparse._SubParsersAction) -> None:
         type=Path,
         required=True,
         metavar="CONFIG",
-        help="the Coglossa config whose judge, roundtrip and scorer are under test",
+        help=(
+            "the Coglossa config whose judge, roundtrip and scorer are under test; its "
+            "translators and reviewer translate the injected instructions"
+        ),
     )
     flags.add_argument("--out", type=Path, required=True, help="directory for results")
     flags.add_argument(

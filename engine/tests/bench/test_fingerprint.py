@@ -221,10 +221,11 @@ def test_source_version_changes_the_hash(spec, monkeypatch):
 
 def test_a_pipeline_that_never_refines_keeps_the_hash_it_had_before_refine():
     # CGL-159: the value before the refine prompt and settings existed, so bench results made
-    # then are not redone
-    assert output_hash(base(), PIPELINE) == "b0a398873195b071"
+    # then are not redone. CGL-162 changed it on purpose: the translators', reviewer's, judge's,
+    # sweep's, profile's and guide's prompts gained a version, so every pipeline translates again
+    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
     off = variant(["profiles", "refine"], {"short": False, "standard": False})
-    assert output_hash(off, PIPELINE) == "b0a398873195b071"
+    assert output_hash(off, PIPELINE) == "225f7fd11aaa81bf"
 
 
 def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):
@@ -248,4 +249,19 @@ def test_turning_refine_on_changes_the_pipeline_hash(tmp_path):
     edited = edited.model_copy(update={"profiles": on.profiles})
     before = output_hash(edited, PIPELINE)
     (prompts / "refine" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before
+
+
+def test_a_translategemma_seat_puts_its_prompt_in_the_pipeline_hash(tmp_path):
+    # CGL-161: without such a seat the built-in template is left out (the hash above stays);
+    # with one, an edit to its template counts
+    seat = {"name": "gemma", "prompt": "translategemma", "model": "model-b", "output": "plain"}
+    on = variant(["roles", "extra_translators"], [seat])
+    assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)
+    prompts = write_prompts(tmp_path / "a", translategemma="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    assert output_hash(edited, PIPELINE) == output_hash(base(), PIPELINE)
+    edited = edited.model_copy(update={"roles": on.roles})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "translategemma" / "v1.j2").write_text("two", encoding="utf-8")
     assert output_hash(edited, PIPELINE) != before

@@ -52,7 +52,7 @@ async def test_success_records_call(make_runner, fake_backend):
         "fake",
         "model-b",
         "profile",
-        1,
+        2,
     )
     assert rec.ok and rec.attempt == 1 and rec.tokens_in == 10
     assert rec.request["messages"][1]["content"].startswith("INPUT_JSON:")
