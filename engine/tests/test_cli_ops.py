@@ -403,6 +403,47 @@ def test_import_glossary_errors(setup, capsys, tmp_path):
     assert code == 1 and "project 'nope' not found" in err
 
 
+def test_guide_downloads_a_project_guides_terms_as_csv_or_tbx(setup, capsys, tmp_path):
+    """CGL-150: --format csv or tbx gives a project guide's terms and names for one language,
+    to stdout or a file; a file with nothing in it is refused."""
+    config, doc = setup
+    terms = tmp_path / "terms.csv"
+    terms.write_text("term,translation\nchat,cat\n=pluie,rain\n", encoding="utf-8")
+    base = ["--project", "novel", "--config", str(config)]
+    _cli(capsys, "submit", str(doc), "--target-lang", "en", "--source-lang", "fr", *base)
+    _cli(capsys, "import-glossary", str(terms), *base)
+    code, out, _ = _cli(capsys, "guide", "--format", "csv", *base)
+    assert code == 0
+    assert out.splitlines() == [
+        "fr,en,source forms,forms,avoid,notes,type,locked",
+        "chat,cat,,,,,term,no",
+        "'=pluie,rain,,,,,term,no",
+    ]
+    tbx = tmp_path / "out.tbx"
+    code, out, _ = _cli(
+        capsys, "guide", "--format", "tbx", "--target-lang", "en", "--out", str(tbx), *base
+    )
+    assert code == 0 and out == f"glossary written to {tbx}\n"
+    assert tbx.read_bytes().startswith(b"<?xml") and b"<term>chat</term>" in tbx.read_bytes()
+    code, _, err = _cli(capsys, "guide", "--format", "tbx", "--only-locked", *base)
+    assert code == 1 and "None of this guide's terms or names" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["guide"],
+        ["guide", "--only-locked"],
+        ["guide", "--format", "csv", "00000000-0000-0000-0000-000000000000"],
+    ],
+)
+def test_guide_takes_a_run_id_for_json_and_a_project_for_a_glossary(setup, capsys, argv):
+    config, _ = setup
+    code, _, err = _cli(capsys, *argv, "--config", str(config))
+    assert code == 1
+    assert "a run's guide as JSON takes a run id; --format csv or tbx a project's" in err
+
+
 def test_submit_help_says_each_language_has_its_own_guide(capsys):
     # CGL-30: since CGL-24 a set's guide is per language, not one for every document
     with pytest.raises(SystemExit):

@@ -10,7 +10,9 @@ and a column of ids or notes never is. A header may also name a column of other 
 of the translation ("forms", "other forms", "accepted forms"…) and one of other forms of the
 term ("source forms"), several forms to a cell separated by commas, semicolons or "|"
 (CGL-109), and one of translations never to use ("avoid", "do not use"…), written the same way
-(CGL-147). At most 20,000 terms, read until the limit is passed,
+(CGL-147). A cell starting with an apostrophe and then =, +, - or @ is read without the
+apostrophe, which a download's CSV adds so spreadsheets do not run it as a formula (CGL-150).
+At most 20,000 terms, read until the limit is passed,
 and each term, translation and note at most 2,000 characters, as the guide editor saves them;
 the delimiter is guessed from the first lines. UTF-8 with or without a byte-order mark,
 or UTF-16 with one (Excel's "Unicode text"). A .tsv file is split on tabs; any other file on
@@ -19,7 +21,9 @@ commas, semicolons or tabs, whichever the file uses.
 TBX: each entry (termEntry, or conceptEntry in TBX v3) gives its source-language terms the
 target-language term (the first one not marked deprecated, superseded or obsolete); its other
 target terms not so marked become the entry's accepted forms (CGL-109), and the ones so marked
-its renderings to avoid (CGL-147). Language codes
+its renderings to avoid (CGL-147). Source-language terms marked as variants (termType
+"variant") are other forms of the entry's first other source term (CGL-150), unless every one
+is. Language codes
 match case-insensitively with - and _ alike; failing an exact match, a file's bare language
 ("pt") serves a regional guide ("pt-BR"), and a regional one serves a bare guide, but sibling
 regions ("pt-PT" for "pt-BR") never do. Without a known source language, the file's one other
@@ -42,6 +46,7 @@ from lxml import etree
 
 from coglossa.ingest.base import IngestError, error_reason
 from coglossa.languages import LANGUAGE_NAMES, label
+from coglossa.review_summary import read_csv_cell
 from coglossa.schema import Entity, GlossaryEntry, Guide
 from coglossa.schema.guide import tidy_forms, without_accepted
 from coglossa.text import clean_text, entry_key
@@ -345,7 +350,7 @@ def _parse_table(
                 f"line {line} cannot be read ({error_reason(e)}): check its quotation marks"
             ) from e
         start, line = line, reader.line_num + 1
-        cells = [clean_text(c).strip() for c in row]
+        cells = [read_csv_cell(clean_text(c).strip()) for c in row]
         if not any(cells):
             continue
         if columns is None:
@@ -392,6 +397,7 @@ class _Term:
     text: str
     line: int
     retired: bool
+    variant: bool = False  # termType "variant": another form of the entry's term (CGL-150)
 
 
 def _terms(lang_set: etree._Element) -> list[_Term]:
@@ -400,13 +406,24 @@ def _terms(lang_set: etree._Element) -> list[_Term]:
         if not (text := _text(el)):
             continue
         group = el.getparent()
-        status = " ".join(
-            _text(n).casefold()
-            for n in (group.iterchildren("{*}termNote") if group is not None else [])
-            if n.get("type") == "administrativeStatus"
-        )
-        found.append(_Term(text, el.sourceline or 0, any(w in status for w in _RETIRED)))
+        notes: dict[str, list[str]] = {}
+        for n in group.iterchildren("{*}termNote") if group is not None else []:
+            notes.setdefault(n.get("type") or "", []).append(_text(n).casefold())
+        status = " ".join(notes.get("administrativeStatus", []))
+        retired = any(w in status for w in _RETIRED)
+        variant = "variant" in notes.get("termType", [])
+        found.append(_Term(text, el.sourceline or 0, retired, variant))
     return found
+
+
+def _source_terms(sources: list[_Term]) -> list[tuple[_Term, tuple[str, ...]]]:
+    """The entry's source terms, each with its source forms: the variants go to the first term
+    that is not one (CGL-150); an entry whose terms are all variants has each as a term."""
+    main = [t for t in sources if not t.variant]
+    if not main:
+        return [(t, ()) for t in sources]
+    forms = tuple(tidy_forms([t.text for t in sources if t.variant]))
+    return [(t, forms if i == 0 else ()) for i, t in enumerate(main)]
 
 
 def _definition(entry: etree._Element) -> str:
@@ -515,7 +532,8 @@ def _parse_tbx(
             tuple(tidy_forms([t.text for t in renderings if t.retired])), rendering.text, forms
         )
         terms.extend(
-            ImportedTerm(t.text, rendering.text, t.line, notes, forms, avoid=avoid) for t in sources
+            ImportedTerm(t.text, rendering.text, t.line, notes, forms, source_forms, avoid)
+            for t, source_forms in _source_terms(sources)
         )
         _check_count(terms)
     if not terms:

@@ -79,10 +79,26 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
         _config_arg(p)
         p.add_argument("run_id")
 
-    guide = sub.add_parser("guide", help="print or save a run's guide")
+    guide = sub.add_parser(
+        "guide",
+        help="print or save a run's guide, or a project guide's terms as a glossary file",
+        description="With a run id: the run's guide as JSON. With --format csv or tbx: the "
+        "terms and names of a project guide in one language, as a CSV spreadsheet or a TBX "
+        "termbase that a CAT tool or termbase reads (and import-glossary reads back).",
+    )
     _config_arg(guide)
-    guide.add_argument("run_id")
+    guide.add_argument("run_id", nargs="?", help="the run whose guide to print as JSON")
     guide.add_argument("--out", type=Path)
+    guide.add_argument(
+        "--format", choices=["json", "csv", "tbx"], default="json", help="default: json"
+    )
+    guide.add_argument("--project", default="default", help="csv, tbx: the project whose guide")
+    guide.add_argument(
+        "--target-lang", help="csv, tbx: the guide's language (default: the project's first)"
+    )
+    guide.add_argument(
+        "--only-locked", action="store_true", help="csv, tbx: only the locked terms and names"
+    )
 
     approve = sub.add_parser("approve-guide", help="approve a run's guide and start translating")
     _config_arg(approve)
@@ -256,6 +272,15 @@ def _status(args: argparse.Namespace) -> int:
 
 
 def _guide(args: argparse.Namespace) -> int:
+    if (args.format == "json") != (args.run_id is not None) or (
+        args.format == "json" and args.only_locked
+    ):
+        raise ConfigError(
+            "a run's guide as JSON takes a run id; --format csv or tbx a project's, "
+            "named with --project"
+        )
+    if args.format != "json":
+        return _glossary(args)
     cfg = _load(args)
     run_id = _run_id(args.run_id)
     guide = _with_db(cfg, lambda db: service.run_guide(db, run_id))
@@ -265,6 +290,31 @@ def _guide(args: argparse.Namespace) -> int:
         print(f"guide written to {args.out}")
     else:
         print(text)
+    return EXIT_OK
+
+
+def _glossary(args: argparse.Namespace) -> int:
+    """CGL-150: a project guide's terms and names as a CSV or TBX file."""
+    cfg = _load(args)
+
+    async def go(db: Database) -> bytes:
+        async with db.session() as s:
+            project_id = (await find_project(s, args.project)).id
+        _, data = await catalog.glossary_download(
+            db,
+            project_id,
+            args.format,
+            target_lang=args.target_lang,
+            only_locked=args.only_locked,
+        )
+        return data
+
+    data = _with_db(cfg, go)
+    if args.out:
+        args.out.write_bytes(data)
+        print(f"glossary written to {args.out}")
+    else:
+        print(data.decode("utf-8-sig"), end="")
     return EXIT_OK
 
 

@@ -11,7 +11,7 @@ from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import GlossaryEntry, Guide, RunState
 from coglossa.storage import LocalStorage
 from coglossa.store import runs
-from coglossa.store.models import Run
+from coglossa.store.models import Project, Run
 from coglossa.store.runs import NotFoundError
 from coglossa.testing.queue import RecordingQueue
 from coglossa.testing.seed import seed_run
@@ -442,3 +442,65 @@ async def test_an_old_guide_loads_unchanged(db):
     assert guide.prompt_dump()["glossary"] == old["glossary"]
     saved = await catalog.save_project_guide(db, seeded.project_id, guide, base_version=1)
     assert saved.guide == guide
+
+
+# CGL-150: downloading a set guide's terms and names ----------------------------------------
+
+TERMS = Guide(
+    summary="",
+    style_guide="",
+    glossary=[
+        GlossaryEntry(term="Fin", rendering="The End", locked=True, forms=["Ends"]),
+        GlossaryEntry(term="pluie", rendering="rain", source_forms=["pluies"]),
+    ],
+)
+
+
+async def test_a_guide_downloads_as_csv_or_tbx_in_its_languages(db):
+    seeded = await seed_run(db)  # no set source language; the run's profile says French
+    await catalog.save_project_guide(db, seeded.project_id, TERMS, base_version=1)
+    name, data = await catalog.glossary_download(db, seeded.project_id, "csv")
+    assert name == "demo.en.glossary.csv"
+    lines = data.decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("fr,en,source forms,forms,")
+    assert lines[1:] == ["Fin,The End,,Ends,,,term,yes", "pluie,rain,pluies,,,,term,no"]
+    name, data = await catalog.glossary_download(
+        db, seeded.project_id, "tbx", target_lang="EN", only_locked=True
+    )
+    assert name == "demo.en.glossary.tbx"
+    assert b'<martif type="TBX-Basic" xml:lang="fr">' in data
+    assert b"<title>demo</title>" in data
+    assert b"The End" in data and b"pluie" not in data
+
+
+async def test_a_downloaded_glossary_imports_into_an_empty_set_as_it_was(db):
+    seeded = await seed_run(db)
+    await catalog.save_project_guide(db, seeded.project_id, TERMS, base_version=1)
+    for fmt in ("csv", "tbx"):
+        name, data = await catalog.glossary_download(db, seeded.project_id, fmt)
+        info = await catalog.create_project(db, f"copy {fmt}", target_lang="en", source_lang="fr")
+        file = catalog.GlossaryFile(data, name)
+        result = await catalog.import_glossary(db, uuid.UUID(info.id), file, base_version=None)
+        assert [g.model_dump(exclude={"locked"}) for g in result.view.guide.glossary] == [
+            g.model_dump(exclude={"locked"}) for g in TERMS.glossary
+        ]
+
+
+async def test_a_download_with_nothing_in_it_says_so(db):
+    seeded = await seed_run(db)  # guide v1: chat → cat, not locked
+    with pytest.raises(NotFoundError, match="None of this guide's terms or names"):
+        await catalog.glossary_download(db, seeded.project_id, "tbx", only_locked=True)
+    empty = Guide(summary="Plain.", style_guide="")
+    await catalog.save_project_guide(db, seeded.project_id, empty, base_version=1)
+    with pytest.raises(NotFoundError, match="This guide has no terms or names yet"):
+        await catalog.glossary_download(db, seeded.project_id, "csv")
+    info = await catalog.create_project(db, "new", target_lang="de", source_lang="fr")
+    with pytest.raises(NotFoundError, match="This guide has no terms or names yet"):
+        await catalog.glossary_download(db, uuid.UUID(info.id), "csv")
+    bare = await catalog.create_project(db, "bare", target_lang="de")
+    async with db.session() as s, s.begin():
+        await s.execute(
+            update(Project).where(Project.id == uuid.UUID(bare.id)).values(target_lang=None)
+        )
+    with pytest.raises(NotFoundError, match="This guide has no terms or names yet"):
+        await catalog.glossary_download(db, uuid.UUID(bare.id), "csv")

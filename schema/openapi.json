@@ -4992,6 +4992,98 @@
         ]
       }
     },
+    "/api/projects/{project_id}/guide/download/{kind}": {
+      "get": {
+        "description": "CGL-150: the terms and names of one language's set guide as a glossary file for a\ntermbase or CAT tool: `csv` (UTF-8 with a byte order mark; no cell starts a formula) or\n`tbx` (TBX-Basic, locked entries preferred, other forms admitted, translations to avoid\ndeprecated). The glossary import reads either back. `only_locked`: only the entries whose\ntranslation is always used.",
+        "operationId": "download_glossary_api_projects__project_id__guide_download__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "tbx"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 35,
+                  "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Lang"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only_locked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Locked",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-tbx+xml": {},
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such set, or nothing to put in the file: the guide has no terms or names (with `only_locked`, no locked ones)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Glossary",
+        "tags": [
+          "guide"
+        ]
+      }
+    },
     "/api/projects/{project_id}/guide/import": {
       "post": {
         "description": "Import a glossary into one language's set guide as a new version by the user, all or\nnothing. `base_version`: the guide version the preview showed (none for a set without a\nguide); a newer one refuses the import (409 `guide_changed`). Terms the guide has with\nanother translation keep it unless `overwrite_conflicts`, locked ones too; `lock_all` locks\nevery imported term. With nothing to change, no version is added.",

@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from coglossa import catalog, service
 from coglossa.catalog import GlossaryFile
+from coglossa.export.glossary import GlossaryDownloadFormat
 from coglossa.glossary_import import MAX_GLOSSARY_MB
 from coglossa.schema.views import (
     LANGUAGE_CODE_PATTERN,
@@ -14,11 +15,12 @@ from coglossa.schema.views import (
     GuideVersionInfo,
     GuideView,
 )
-from fastapi import APIRouter, Form, Query, UploadFile
+from fastapi import APIRouter, Form, Query, Response, UploadFile
 
 from coglossa_api.context import Ctx
 from coglossa_api.models import ActionResult, ApproveGuide, ErrorBody, SaveGuide
 from coglossa_api.routes._common import action_result
+from coglossa_api.routes.exports import content_disposition
 from coglossa_api.routes.projects import LanguageField, read_upload
 
 router = APIRouter(tags=["guide"])
@@ -56,6 +58,44 @@ async def project_guide(
 ) -> GuideView:
     """The set guide of one language (`target_lang`, else the set's first language)."""
     return await catalog.project_guide(ctx.db, project_id, version, target_lang)
+
+
+TBX = "application/x-tbx+xml"
+_GLOSSARY_TYPES = {"csv": "text/csv; charset=utf-8", "tbx": TBX}
+
+
+@router.get(
+    "/projects/{project_id}/guide/download/{kind}",
+    response_class=Response,
+    responses={
+        200: {"content": {"text/csv": {}, TBX: {}}},
+        404: {
+            "model": ErrorBody,
+            "description": "No such set, or nothing to put in the file: the guide has no terms "
+            "or names (with `only_locked`, no locked ones).",
+        },
+    },
+)
+async def download_glossary(
+    project_id: uuid.UUID,
+    kind: GlossaryDownloadFormat,
+    ctx: Ctx,
+    target_lang: LanguageQuery = None,
+    only_locked: bool = False,
+) -> Response:
+    """CGL-150: the terms and names of one language's set guide as a glossary file for a
+    termbase or CAT tool: `csv` (UTF-8 with a byte order mark; no cell starts a formula) or
+    `tbx` (TBX-Basic, locked entries preferred, other forms admitted, translations to avoid
+    deprecated). The glossary import reads either back. `only_locked`: only the entries whose
+    translation is always used."""
+    filename, body = await catalog.glossary_download(
+        ctx.db, project_id, kind, target_lang=target_lang, only_locked=only_locked
+    )
+    return Response(
+        content=body,
+        media_type=_GLOSSARY_TYPES[kind],
+        headers={"Content-Disposition": content_disposition(filename)},
+    )
 
 
 @router.get("/projects/{project_id}/guide/versions")

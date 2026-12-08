@@ -404,6 +404,13 @@ def csv_cell(text: str) -> str:
     return f"'{text}" if text.startswith(_FORMULA_START) else text
 
 
+def read_csv_cell(text: str) -> str:
+    """What a cell `csv_cell` defused held: without the apostrophe it added (CGL-150, for the
+    glossary importer reading back a glossary download). An apostrophe before anything else is
+    the text's own."""
+    return text[1:] if text.startswith("'") and text[1:].startswith(_FORMULA_START) else text
+
+
 # what the web app calls each status (web/src/lib/flags.ts, spec §3.3)
 CSV_STATUS_WORDS: dict[FlagStatus, str] = {
     FlagStatus.OPEN: "to check",

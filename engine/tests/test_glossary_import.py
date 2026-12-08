@@ -629,3 +629,51 @@ def test_a_translation_to_avoid_over_the_limit_is_refused():
     long = "x" * (MAX_FIELD_CHARS + 1)
     with pytest.raises(GlossaryFileError, match="has a translation to avoid of"):
         _parse(f"term,translation,avoid\nchat,cat,{long}\n".encode())
+
+
+# CGL-150: reading back what Coglossa's glossary download writes ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cell", "read"),
+    [
+        ("'=SUM(A1)", "=SUM(A1)"),
+        ("'+1", "+1"),
+        ("'-san", "-san"),
+        ("'@home", "@home"),
+        ("'tis", "'tis"),  # an apostrophe that defuses nothing is the term's own
+        ("'", "'"),
+    ],
+)
+def test_a_cell_defused_against_formulas_is_read_as_it_was(cell, read):
+    """A download's CSV defuses cells a spreadsheet would run (review_summary.csv_cell)."""
+    data = f'term,translation,forms\n{cell},x,"\'-y; z"\n'.encode()
+    (term,) = _parse(data).terms
+    assert (term.term, term.forms) == (read, ("-y", "z"))
+
+
+def test_tbx_variants_of_the_source_term_are_its_source_forms():
+    data = b"""<martif><termEntry>
+<langSet xml:lang="en">
+  <tig><term>contract</term></tig>
+  <tig><term>contracts</term><termNote type="termType">variant</termNote></tig>
+  <tig><term>agreement</term></tig>
+  <tig><term>Contract's</term><termNote type="termType">Variant</termNote></tig>
+</langSet>
+<langSet xml:lang="de"><tig><term>Vertrag</term></tig></langSet>
+</termEntry></martif>"""
+    parsed = _parse(data, "a.tbx", target="de", source="en")
+    assert _pairs(parsed) == [("contract", "Vertrag", 3), ("agreement", "Vertrag", 5)]
+    assert [t.source_forms for t in parsed.terms] == [("contracts", "Contract's"), ()]
+
+
+def test_tbx_source_terms_that_are_all_variants_are_each_a_term_as_before():
+    data = b"""<martif><termEntry>
+<langSet xml:lang="en">
+  <tig><term>contracts</term><termNote type="termType">variant</termNote></tig>
+</langSet>
+<langSet xml:lang="de"><tig><term>Vertrag</term></tig></langSet>
+</termEntry></martif>"""
+    parsed = _parse(data, "a.tbx", target="de", source="en")
+    assert _pairs(parsed) == [("contracts", "Vertrag", 3)]
+    assert parsed.terms[0].source_forms == ()
