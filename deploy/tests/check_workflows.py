@@ -12,7 +12,9 @@ job, every other job is in its `needs:`, so no failing check leaves `ci-status` 
 The release workflow (CGL-166) builds its SBOM in the `build` job, from the tagged checkout,
 with syft pinned by version and image digest, never from the dependency graph (which describes
 main's head when the job runs, not the tag); and that job runs the gate that every package's
-version is the tag's (deploy/check_release_version.py).
+version is the tag's (deploy/check_release_version.py). That gate runs the tag's own code, so it
+comes after the gate that the tag is on a main commit whose ci-status passed: a step can rewrite
+later steps' PATH and environment, so code from a tag off main could otherwise fake that gate.
 A self-test feeds the checks bad and good fixtures first, so a check that stops catching anything
 fails too.
 Usage: python3 deploy/tests/check_workflows.py [workflow ...]"""
@@ -184,6 +186,14 @@ SYFT_DIR = re.compile(r"\bscan\s+[\"']?dir:")
 VERSION_GATE = re.compile(
     r"""python3\s+deploy/check_release_version\.py\s+["']?\$\{?GITHUB_REF_NAME\b"""
 )
+ON_MAIN = re.compile(
+    r"""git merge-base --is-ancestor\s+["']?\$\{?GITHUB_SHA\b\S*\s+origin/main\b"""
+)
+CI_PASSED = re.compile(r"check-runs\?check_name=ci-status\b")
+
+
+def first(pattern: re.Pattern[str], lines: list[str]) -> int | None:
+    return next((i for i, line in enumerate(lines) if pattern.search(line)), None)
 
 
 def release_problems(name: str, lines: list[str], jobs: dict[str, list[str]]) -> list[str]:
@@ -211,10 +221,21 @@ def release_problems(name: str, lines: list[str], jobs: dict[str, list[str]]) ->
         found.append(f"{name}: the build job's syft does not scan the checkout (scan dir:...)")
     if any(line.strip().startswith("ref:") for line in build):
         found.append(f"{name}: the build job must check out the tag itself, with no ref:")
-    if not any(VERSION_GATE.search(line) for line in build):
+    gate = first(VERSION_GATE, build)
+    if gate is None:
         found.append(
             f"{name}: the build job does not gate every package version on the tag"
             ' (python3 deploy/check_release_version.py "$GITHUB_REF_NAME")'
+        )
+    on_main, ci_passed = first(ON_MAIN, build), first(CI_PASSED, build)
+    if on_main is None or ci_passed is None:
+        found.append(
+            f"{name}: the build job does not gate the tag on a main commit whose ci-status passed"
+        )
+    elif gate is not None and gate < max(on_main, ci_passed):
+        found.append(
+            f"{name}: the build job runs the tag's version gate before the main and ci-status gate,"
+            " so code from a tag off main could fake that gate"
         )
     for job, body in jobs.items():
         if job != "build" and any(SBOM_OUT.search(line) or SYFT_ANY.search(line) for line in body):
@@ -308,6 +329,9 @@ jobs:
       - uses: {CO}
         with:
           persist-credentials: false
+      - run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          gh api "repos/o/r/commits/$GITHUB_SHA/check-runs?check_name=ci-status"
       - run: python3 deploy/check_release_version.py "$GITHUB_REF_NAME"
       - env:
           SYFT_IMAGE: {SYFT_IMAGE} # v1.57.2
@@ -321,6 +345,14 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" release/*.spdx.json
 """
 PUBLISH_RUN = '      - run: gh release create "$GITHUB_REF_NAME" release/*.spdx.json'
+ON_MAIN_RUN = 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main'
+CI_RUN = 'gh api "repos/o/r/commits/$GITHUB_SHA/check-runs?check_name=ci-status"'
+VERSION_RUN = '      - run: python3 deploy/check_release_version.py "$GITHUB_REF_NAME"\n'
+GATES = RELEASE_GOOD[
+    RELEASE_GOOD.index("      - run: |\n          git merge-base") : RELEASE_GOOD.index(
+        "      - env:\n          SYFT_IMAGE"
+    )
+]
 SYFT_RUN = 'docker run "$SYFT_IMAGE" scan dir:/src -o spdx-json=/out/coglossa.spdx.json'
 BAD_RELEASES = [
     RELEASE_GOOD.replace(
@@ -341,6 +373,11 @@ BAD_RELEASES = [
     RELEASE_GOOD.replace(
         'python3 deploy/check_release_version.py "$GITHUB_REF_NAME"',
         "sed -n 's/^version = //p' engine/pyproject.toml",
+    ),
+    RELEASE_GOOD.replace(ON_MAIN_RUN, "true"),
+    RELEASE_GOOD.replace(CI_RUN, "true"),
+    RELEASE_GOOD.replace(
+        GATES, GATES[GATES.index(VERSION_RUN) :] + GATES[: GATES.index(VERSION_RUN)]
     ),
 ]
 
