@@ -45,6 +45,7 @@ DB_CHECK = export COGLOSSA_TEST_DATABASE_URL=$${COGLOSSA_TEST_DATABASE_URL:-$(DB
 
 test: test-engine test-scorer test-api test-web
 	python3 deploy/tests/check_workflows.py
+	python3 deploy/tests/test_release_version.py
 
 test-engine: db-up
 	@$(DB_NATIVE_START)
@@ -145,6 +146,7 @@ deploy-check:
 	deploy/tests/test-bundle.sh
 	python3 deploy/tests/check_compose.py
 	python3 deploy/tests/check_workflows.py
+	python3 deploy/tests/test_release_version.py
 	python3 deploy/tests/check_tracker_links.py
 	python3 deploy/tests/check_scorer_lock.py
 
