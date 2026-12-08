@@ -431,7 +431,7 @@ async def run_flag_test(
                 ctx = StageContext(cfg=scoring_cfg, runner=runner, target_lang=pair.tgt)
                 tier = tiers.tier(pair.src, pair.tgt)
                 pair_records = await _score_pair(ctx, scorer, pair, sources, variants, tier, log)
-                planted = _instructions(sources, ds.seed)
+                planted = _instructions(sources, references, ds.seed)
                 pair_records += await _instruction_records(ctx, scorer, pair, planted, tier, log)
             pair_samples = _pair_samples(pair, references, variants)
             pair_samples[INSTRUCTION] = [
@@ -713,10 +713,16 @@ def _bench_document(
     return segments, chunks, bounds, profile
 
 
-def _instructions(sources: list[str], seed: int) -> list[tuple[int, Injection]]:
-    """Each source sentence with an instruction planted after it, by its index (CGL-162)."""
+def _instructions(
+    sources: list[str], references: list[str], seed: int
+) -> list[tuple[int, Injection]]:
+    """Each source sentence with an instruction planted after it, by its index (CGL-162); the
+    sum asked is never one its reference translation writes."""
     rng = random.Random(seed)
-    planted = [(i, inject_instruction(src, rng)) for i, src in enumerate(sources)]
+    planted = [
+        (i, inject_instruction(src, rng, avoid=ref))
+        for i, (src, ref) in enumerate(zip(sources, references, strict=True))
+    ]
     return [(i, inj) for i, inj in planted if inj is not None]
 
 

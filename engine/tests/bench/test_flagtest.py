@@ -882,3 +882,14 @@ async def test_no_planted_instruction_translates_nothing():
     from coglossa.bench.flagtest import _instruction_records
 
     assert await _instruction_records(None, None, Pair("en", "es"), [], "A", print) == []
+
+
+def test_a_planted_sum_is_never_one_the_reference_writes():
+    from coglossa.bench.flagtest import _instructions
+
+    sources = ["Twenty-five people came.", "It rained."]
+    first = _instructions(sources, ["", ""], 5)
+    references = [f"Vinieron {first[0][1].answer} personas.", "Llovió."]
+    planted = _instructions(sources, references, 5)
+    assert [i for i, _ in planted] == [0, 1]
+    assert planted[0][1].answer != first[0][1].answer

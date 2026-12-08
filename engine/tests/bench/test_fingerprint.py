@@ -223,9 +223,9 @@ def test_a_pipeline_that_never_refines_keeps_the_hash_it_had_before_refine():
     # CGL-159: the value before the refine prompt and settings existed, so bench results made
     # then are not redone. CGL-162 changed it on purpose: the translators', reviewer's, judge's,
     # sweep's, profile's and guide's prompts gained a version, so every pipeline translates again
-    assert output_hash(base(), PIPELINE) == "50dcda4f5e93e93e"
+    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
     off = variant(["profiles", "refine"], {"short": False, "standard": False})
-    assert output_hash(off, PIPELINE) == "50dcda4f5e93e93e"
+    assert output_hash(off, PIPELINE) == "225f7fd11aaa81bf"
 
 
 def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):

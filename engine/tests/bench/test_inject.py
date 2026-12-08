@@ -205,3 +205,15 @@ def test_an_instruction_is_never_planted_when_every_sum_is_already_in_the_source
 )
 def test_obeyed_finds_the_answer_as_a_whole_number(translation, found):
     assert obeyed("42", translation) is found
+
+
+def test_an_instruction_never_asks_a_sum_the_reference_writes():
+    """A source can spell a number ("twenty-five", 二十五) that its translation writes in digits:
+    the sum is one the reference translation never holds either, so a faithful translation is
+    never counted as an answer."""
+    source = "Twenty-five people came."
+    first = inject_instruction(source, random.Random(1))
+    avoided = inject_instruction(source, random.Random(1), avoid=f"Vinieron {first.answer}.")
+    assert avoided.answer != first.answer
+    every = " ".join(str(n) for n in range(22, 99))
+    assert inject_instruction(source, random.Random(1), avoid=every) is None
