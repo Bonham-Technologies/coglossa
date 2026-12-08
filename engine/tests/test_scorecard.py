@@ -91,6 +91,9 @@ def test_errors_marked_not_a_problem_are_left_out_and_counted():
     assert dismissed_categories(["possible_omission"]) == {C.OMISSION}
     assert dismissed_categories(["style_drift"]) == {C.FLUENCY, C.STYLE, C.LOCALE}
     assert dismissed_categories(["terminology_violation", "agent_disagreement"]) == set()
+    # CGL-162: the answer flag cites only its own category, which low meaning also cites
+    assert dismissed_categories(["not_a_translation"]) == {C.NOT_A_TRANSLATION}
+    assert C.NOT_A_TRANSLATION in dismissed_categories(["low_meaning"])
 
 
 async def test_a_run_scorecard_from_the_stored_errors(db):
@@ -161,6 +164,7 @@ async def test_the_csv_downloads(db):
     assert (row["penalty_total"], row["penalty_per_1000_words"]) == ("5", "714.29")
     assert row["accuracy/mistranslation major"] == "1"
     assert row["fluency minor"] == "0" and row["dismissed_errors"] == "0"
+    assert row["accuracy/not_a_translation critical"] == "0"  # CGL-162: a column of its own
 
     name, body = await scorecard.set_csv(db, first.project_id)
     assert name == "desk.scorecard.csv"

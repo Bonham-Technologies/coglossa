@@ -82,6 +82,7 @@ const cases: [string, (k: string) => string, [string, string][]][] = [
       ["fluency", "Reads awkwardly"],
       ["style/register", "Tone or style"],
       ["locale", "Local conventions"],
+      ["accuracy/not_a_translation", "An answer, not a translation"],
     ],
   ],
 ];

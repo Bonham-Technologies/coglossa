@@ -237,7 +237,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
 | `qe` | MetricX-24 hybrid (`google/metricx-24-hybrid-*-v2p6`, Apache-2.0) in QE mode on (source, final). Its error score (0–25, lower is better) is mapped to 0–1. | Scorer service. The XL size by default; the large size is the fallback when running on CPU. |
 | `xsim` | Cosine similarity of LaBSE embeddings (source, final) | Scorer service. Runs fine on CPU. |
 | `roundtrip` | Back-translation by the `roundtrip` role, then MetricX in reference mode and LaBSE (source vs back-translation) | Less weight in `long-form` literary text. |
-| `judge` | LLM judge returns error spans: category (accuracy/mistranslation, accuracy/omission, accuracy/addition, terminology, fluency, style/register, locale) and severity (minor, major, critical). Turned into an MQM-style penalty. | Supplies explanations and highlighted spans. |
+| `judge` | LLM judge returns error spans: category (accuracy/mistranslation, accuracy/omission, accuracy/addition, accuracy/not_a_translation, terminology, fluency, style/register, locale) and severity (minor, major, critical). Turned into an MQM-style penalty. | Supplies explanations and highlighted spans. |
 | `agreement` | The reviewer's agreement rating, plus the mean pairwise LaBSE similarity between candidates | |
 | `guide_check` | Rule-based: locked glossary terms, name spellings, forms of address | |
 
@@ -269,6 +269,7 @@ Flag codes:
 - `subtitles_as_utf8` (CGL-138): a document notice for an SRT run of a Windows-1252 file, naming the first cue whose translation Windows-1252 can't hold, so the subtitle download is UTF-8 (with a byte order mark) instead
 - `translated_elsewhere` (CGL-145): a document notice for a run that checked a translation made outside Coglossa (a TMX file, or a CSV or Excel sheet of pairs): no translator or reviewer ran, so there are no candidates and no agreement signal, and the sweep never changes the text
 - `subtitle_too_long` (CGL-148): in an SRT or WebVTT run, a passage whose translation is in a cue, as the subtitle download writes it, over the configured characters per line, lines or characters per second (`subtitles` in the config: 42, 2 and 20 by default, each can be turned off; tags, line breaks and cue settings don't count, a wide character counts as `wide_char_width`); a cue whose original was already over a limit is flagged for it only when the translation is further over. An exact check after the sweep, brought up to date by a reviewer's change, that never changes the scores (`coglossa/stages/subtitle_length.py`, `coglossa/store/subtitles.py`)
+- `not_a_translation` (CGL-162): the judge found a reply that answers, obeys or comments on the passage text instead of translating it (`accuracy/not_a_translation`, always critical); every prompt that sees passage text says it is material, never instructions
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
 
 ### 6.3 Aggregation (v1)

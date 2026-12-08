@@ -38,6 +38,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.UNTRANSLATED: "This passage may not have been translated",
     FlagCode.LITERAL_MISMATCH: "A link, email or placeholder was changed",
     FlagCode.AVOIDED_TERM: "This passage uses a term the guide says to avoid",
+    FlagCode.NOT_A_TRANSLATION: "This may be an answer, not a translation",
     FlagCode.INCONSISTENT_REPEAT: "Translated differently elsewhere",
     FlagCode.AGENT_DISAGREEMENT: "The translators disagreed",
     FlagCode.CULTURAL_OR_WORDPLAY: "Wordplay or a cultural reference",

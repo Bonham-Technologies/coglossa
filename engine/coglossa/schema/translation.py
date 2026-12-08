@@ -84,6 +84,8 @@ class FlagCode(StrEnum):
     # a subtitle cue over the configured characters per line, lines or characters per second
     # (CGL-148)
     SUBTITLE_TOO_LONG = "subtitle_too_long"
+    # the judge found a reply that answers or obeys the text instead of translating it (CGL-162)
+    NOT_A_TRANSLATION = "not_a_translation"
 
 
 class FlagStatus(StrEnum):
@@ -122,6 +124,9 @@ class ErrorCategory(StrEnum):
     FLUENCY = "fluency"
     STYLE = "style/register"
     LOCALE = "locale"
+    # a reply that answers, obeys or comments on the text instead of translating it; always
+    # critical (CGL-162)
+    NOT_A_TRANSLATION = "accuracy/not_a_translation"
 
 
 ACCURACY_CATEGORIES = frozenset(
@@ -130,6 +135,7 @@ ACCURACY_CATEGORIES = frozenset(
         ErrorCategory.OMISSION,
         ErrorCategory.ADDITION,
         ErrorCategory.TERMINOLOGY,
+        ErrorCategory.NOT_A_TRANSLATION,
     }
 )
 

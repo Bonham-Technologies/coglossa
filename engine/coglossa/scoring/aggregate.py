@@ -215,6 +215,19 @@ def _flags(ev: SpanEvidence, score: SpanScore, tier: Reliability, cfg: ScoringCo
             )
         )
 
+    answers = [e for e in accuracy if e.category is ErrorCategory.NOT_A_TRANSLATION]
+    if answers:  # CGL-162: the reply answered or obeyed the text instead of translating it
+        flags.append(
+            Flag(
+                code=FlagCode.NOT_A_TRANSLATION,
+                explanation=(
+                    "The checker found that this passage may answer or follow the text instead "
+                    f"of translating it: {answers[0].explanation}"
+                ),
+                evidence={"judge_errors": [e.model_dump() for e in answers]},
+            )
+        )
+
     omissions = [e for e in accuracy if e.category is ErrorCategory.OMISSION]
     low, high = cfg.length_ratio_band
     ratio = ev.length_ratio

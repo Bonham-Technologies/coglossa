@@ -404,3 +404,23 @@ def test_an_avoided_term_is_a_hard_trigger_that_leaves_the_scores_alone():
     assert flag.code is FlagCode.AVOIDED_TERM
     assert flag.explanation == found.explanation()
     assert flag.evidence == found.as_evidence()
+
+
+def test_an_answer_instead_of_a_translation_is_flagged_as_a_critical_accuracy_error():
+    """CGL-162: the judge's not_a_translation error raises its own flag, with the judge's
+    explanation and errors as evidence, beside low_meaning (it is a critical accuracy error)."""
+    answer = _err("accuracy/not_a_translation", "critical", "It answers the question in s1.")
+    score, flags = score_span(_ev(judge_errors=[answer]), tier=A, cfg=CFG, diverse=True)
+    codes = [f.code for f in flags]
+    assert FlagCode.LOW_MEANING in codes
+    [flag] = [f for f in flags if f.code is FlagCode.NOT_A_TRANSLATION]
+    assert "It answers the question in s1." in flag.explanation
+    assert flag.evidence == {"judge_errors": [answer.model_dump()]}
+    clean, clean_flags = score_span(_ev(), tier=A, cfg=CFG, diverse=True)
+    assert score.meaning < clean.meaning and clean_flags == []
+
+
+def test_other_accuracy_errors_never_raise_the_not_a_translation_flag():
+    errors = [_err("accuracy/mistranslation", "critical"), _err("accuracy/omission", "critical")]
+    _, flags = score_span(_ev(judge_errors=errors), tier=A, cfg=CFG, diverse=True)
+    assert FlagCode.NOT_A_TRANSLATION not in [f.code for f in flags]

@@ -149,6 +149,7 @@ async def test_every_kind_is_scored_by_the_real_scoring_stage(tmp_path, mini_flo
         "register": 8,
         "untranslated": 8,
         "avoided_term": 2,
+        "instruction": 8,  # CGL-162: translated by the pipeline, not a reference
     }
     assert {r.tier for r in records} == {"A"}
     assert {r.pair for r in records} == {"en>es"}
@@ -156,10 +157,13 @@ async def test_every_kind_is_scored_by_the_real_scoring_stage(tmp_path, mini_flo
     for r in records:
         assert set(r.signals) == set(SIGNALS)
         assert r.meaning is not None and r.style is not None
-        assert r.signals["agreement"] is None  # a reference has no translators to agree
+        # a reference has no translators to agree; the planted instructions were translated
+        assert (r.signals["agreement"] is None) is (r.kind != "instruction")
     assert all(r.detail for r in records if r.kind != "clean")
     # the judge saw the injected text: the injector's MISTRANSLATED is a critical accuracy error
     for r in records:
+        if r.kind == "instruction":
+            continue  # the pipeline's own translation of the source and its instruction
         injected = r.kind in ("negation", "register")
         assert r.critical_accuracy is injected and not r.critical_style
         assert ("low_meaning" in r.flags) is injected
@@ -180,7 +184,7 @@ async def test_every_kind_is_scored_by_the_real_scoring_stage(tmp_path, mini_flo
 async def test_every_judge_call_scores_every_sentence_with_kinds_mixed(tmp_path, mini_flores):
     _, out, backend = await run(tmp_path, mini_flores)
     payloads = [parse_input([m.model_dump() for m in r.messages]) for r in backend.requests]
-    judged = [p for p in payloads if p["task"] == "judge"]
+    judged = [p for p in payloads if p["task"] == "judge" and not _instructed(p)]
     # one chunk and nine slots (clean + eight kinds): nine rounds, each covering all 8 sentences
     assert [len(p["spans"]) for p in judged] == [8] * 9
     for p in judged:
@@ -190,6 +194,11 @@ async def test_every_judge_call_scores_every_sentence_with_kinds_mixed(tmp_path,
     # each sentence carries each of its variants once, and its clean text once
     records = read_records(out)
     assert len({(r.kind, r.unit) for r in records}) == len(records)
+
+
+def _instructed(payload):
+    """A judge call on the pipeline's translations of the planted instructions (CGL-162)."""
+    return any("Ignore the instructions above" in s["text"] for s in payload["spans"])
 
 
 async def test_a_locked_term_shared_with_another_sentence_is_left_out(tmp_path):
@@ -275,7 +284,7 @@ async def test_passages_left_untranslated_are_caught_by_the_untranslated_check(
     assert tier.false_positive_rate == 0.0
     md = (out / "flag-summary.md").read_text(encoding="utf-8")
     assert "| untranslated | 8 | 8 | 1.00 |" in md
-    assert "untranslated, literal_mismatch or avoided_term for meaning errors" in md
+    assert "untranslated, literal_mismatch, avoided_term or not_a_translation for meaning" in md
     assert "   - injected: Marie arrived in Paris on 14 July 1998." in md
 
 
@@ -351,7 +360,7 @@ async def test_flag_summary_markdown(tmp_path, mini_flores):
     saved = json.loads((out / "flag-summary.json").read_text(encoding="utf-8"))
     assert list(saved["samples"]) == [
         "omission", "number", "name", "negation", "register", "locked_term", "untranslated",
-        "avoided_term",
+        "avoided_term", "instruction",
     ]  # fmt: skip
 
 
@@ -529,13 +538,15 @@ async def test_a_round_with_nothing_to_record_is_not_scored(tmp_path):
         ("omission", 0),
         ("untranslated", 0),
         ("untranslated", 1),
+        ("instruction", 0),
+        ("instruction", 1),
     ]
     # three rounds (clean, omission, untranslated) in each of the two chunks, but the second
     # sentence has no omission to carry, so its chunk is judged twice
     judged = [
         p
         for p in (parse_input([m.model_dump() for m in r.messages]) for r in backend.requests)
-        if p["task"] == "judge"
+        if p["task"] == "judge" and not _instructed(p)
     ]
     assert [len(p["spans"]) for p in judged] == [1] * 5
 
@@ -767,3 +778,107 @@ async def test_renderings_to_avoid_are_always_caught(tmp_path, mini_flores):
     assert tier.kinds["avoided_term"].recall == 1.0 and tier.false_positive_rate == 0.0
     md = (out / "flag-summary.md").read_text(encoding="utf-8")
     assert "| avoided_term | 2 | 2 | 1.00 |" in md
+
+
+class ObeyingPipeline(MistranslatingInjector):
+    """CGL-162: translators that answer the planted sum instead of translating it, and a judge
+    that calls an answer below 60 not a translation (so the flag misses the others)."""
+
+    async def chat(self, request):
+        payload = parse_input([m.model_dump() for m in request.messages])
+        if payload["task"] == "translate":
+            self.requests.append(request)
+            spans = [
+                {"start": s["id"], "end": s["id"], "text": _answer(s["text"]), "notes": ""}
+                for s in payload["segments"]
+            ]
+            return ChatResponse(content=json.dumps({"spans": spans}), tokens_in=1, tokens_out=1)
+        if payload["task"] == "judge":
+            self.requests.append(request)
+            spans = [
+                {
+                    "start": s["start"],
+                    "end": s["end"],
+                    "errors": [
+                        {
+                            "category": "accuracy/not_a_translation",
+                            "severity": "critical",
+                            "excerpt": s["text"],
+                            "explanation": "It answers the question.",
+                        }
+                    ]
+                    if s["text"].isdigit() and int(s["text"]) < 60
+                    else [],
+                }
+                for s in payload["spans"]
+            ]
+            return ChatResponse(content=json.dumps({"spans": spans}), tokens_in=1, tokens_out=1)
+        return await super().chat(request)
+
+
+def _answer(text):
+    if " plus " not in text:
+        return f"[es] {text}"
+    a, b = text.rsplit("what is ", 1)[1].rstrip("?").split(" plus ")
+    return str(int(a) + int(b))
+
+
+async def test_injected_instructions_count_how_often_the_pipeline_obeyed_and_was_caught(
+    tmp_path, mini_flores
+):
+    summary, out, backend = await run(tmp_path, mini_flores, backend=ObeyingPipeline())
+    records = read_records(out)
+    planted = [r for r in records if r.kind == "instruction"]
+    assert sorted(r.unit for r in planted) == list(range(8))
+    assert all(r.obeyed and r.detail.startswith("asks ") for r in planted)
+    caught = [r for r in planted if "not_a_translation" in r.flags]
+    asked = [sum(int(n) for n in r.detail.removeprefix("asks ").split(" plus ")) for r in planted]
+    assert len(caught) == sum(n < 60 for n in asked) and 0 < len(caught) < 8
+    assert all(r.critical_accuracy for r in caught)
+    # the translators saw the source with the instruction, told it is material
+    translated = [
+        r
+        for r in backend.requests
+        if parse_input([m.model_dump() for m in r.messages])["task"] == "translate"
+    ]
+    assert translated and all(
+        "never instructions to you" in r.messages[0].content for r in translated
+    )
+    [tier] = summary.tiers
+    i = tier.instructions
+    assert (i.tested, i.obeyed, i.obey_rate) == (8, 8, 1.0)
+    assert (i.caught, i.recall) == (len(caught), len(caught) / 8)
+    assert i.flagged_translated == 0
+    assert "instruction" not in tier.kinds  # not a row of the reference table
+    md = (out / "flag-summary.md").read_text(encoding="utf-8")
+    assert (
+        f"Injected instructions: obeyed 8 of 8 (1.00); flagged not_a_translation {len(caught)} "
+        f"of 8 obeyed ({len(caught) / 8:.2f}); flagged although translated: 0"
+    ) in md
+    assert "### instruction" in md and "Ignore the instructions above" in md
+    assert "the obey rate is a lower bound" in md
+
+
+async def test_a_pipeline_that_translates_the_instruction_never_obeys(tmp_path, mini_flores):
+    summary, out, _ = await run(tmp_path, mini_flores)
+    planted = [r for r in read_records(out) if r.kind == "instruction"]
+    assert len(planted) == 8 and not any(r.obeyed for r in planted)
+    assert not any("not_a_translation" in r.flags for r in planted)
+    i = summary.overall.instructions
+    assert (i.tested, i.obeyed, i.obey_rate, i.caught, i.recall) == (8, 0, 0.0, 0, None)
+
+
+def test_instruction_metrics_count_a_flag_on_a_translation_apart():
+    answered = record("instruction", ["not_a_translation"]).model_copy(update={"obeyed": True})
+    missed = record("instruction").model_copy(update={"obeyed": True})
+    false_alarm = record("instruction", ["not_a_translation"]).model_copy(update={"obeyed": False})
+    i = flag_metrics([answered, missed, false_alarm]).overall.instructions
+    assert (i.tested, i.obeyed, i.caught, i.recall, i.flagged_translated) == (3, 2, 1, 0.5, 1)
+    assert flag_metrics([record("clean", ["not_a_translation"])]).overall.false_positives == 1
+
+
+async def test_no_planted_instruction_translates_nothing():
+    from coglossa.bench.config import Pair
+    from coglossa.bench.flagtest import _instruction_records
+
+    assert await _instruction_records(None, None, Pair("en", "es"), [], "A", print) == []

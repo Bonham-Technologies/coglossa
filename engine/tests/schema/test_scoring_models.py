@@ -30,6 +30,7 @@ def test_judge_error_defaults_and_categories():
         ErrorCategory.OMISSION,
         ErrorCategory.ADDITION,
         ErrorCategory.TERMINOLOGY,
+        ErrorCategory.NOT_A_TRANSLATION,  # CGL-162: an answer, not a translation
     } == ACCURACY_CATEGORIES
     out = JudgeOutput.model_validate({"spans": [{"start": "s1", "end": "s1"}]})
     assert out.spans[0].errors == []
