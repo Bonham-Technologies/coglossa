@@ -29,13 +29,13 @@ jobs:
         with:
           fetch-depth: 0 # the gate reads origin/main
           persist-credentials: false
-      # The tag must name the version of every package the release ships (the engine, API,
-      # scorer and web app, and the versions they report at run time: CGL-166) and a commit on
-      # main whose ci-status passed (the air-gap test among its jobs), so a release is only ever
+      # The tag must name a commit on main whose ci-status passed (the air-gap test among its
+      # jobs) and the version of every package the release ships (the engine, API, scorer and
+      # web app, and the versions they report at run time: CGL-166), so a release is only ever
       # cut from code the full suite ran on. Tagged before main's CI finished: re-run this
-      # workflow once it passes.
-      - name: every package names the tag's version
-        run: python3 deploy/check_release_version.py "$GITHUB_REF_NAME"
+      # workflow once it passes. The main gate runs first, before any of the tag's own code: a
+      # step can rewrite later steps' PATH and environment, so code from a tag off main could
+      # otherwise fake it.
       - name: the tag is on a main commit whose ci-status passed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,6 +46,8 @@ jobs:
             --jq '[.check_runs[].conclusion] | if index("success") then "success" else (first // "missing") end')
           [ "$ci" = success ] \
             || { echo "::error::ci-status on $GITHUB_SHA is $ci; re-run this workflow once main's CI passes"; exit 1; }
+      - name: every package names the tag's version
+        run: python3 deploy/check_release_version.py "$GITHUB_REF_NAME"
       - name: source archive, SBOM, release notes and checksums
         env:
           # syft pinned by its release and the image index's digest; bump both together.
