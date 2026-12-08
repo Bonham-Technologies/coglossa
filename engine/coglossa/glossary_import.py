@@ -46,10 +46,9 @@ from lxml import etree
 
 from coglossa.ingest.base import IngestError, error_reason
 from coglossa.languages import LANGUAGE_NAMES, label
-from coglossa.review_summary import read_csv_cell
 from coglossa.schema import Entity, GlossaryEntry, Guide
 from coglossa.schema.guide import tidy_forms, without_accepted
-from coglossa.text import clean_text, entry_key
+from coglossa.text import clean_text, entry_key, read_csv_cell
 
 MAX_GLOSSARY_MB = 20  # a termbase of a hundred thousand entries is a few MB
 MAX_TERMS = 20_000

@@ -31,9 +31,8 @@ import coglossa
 from coglossa.export.tmx import UNDETERMINED, XML_LANG, tmx_lang, xml_text
 from coglossa.glossary_import import language_rank
 from coglossa.languages import LANGUAGE_NAMES, label
-from coglossa.review_summary import csv_cell
 from coglossa.schema import Entity, GlossaryEntry, Guide
-from coglossa.text import entry_key
+from coglossa.text import csv_cell, entry_key
 
 GlossaryItem = GlossaryEntry | Entity
 GlossaryDownloadFormat = Literal["csv", "tbx"]
@@ -148,9 +147,9 @@ def glossary_tbx(
     header = etree.SubElement(root, "martifHeader")
     file_desc = etree.SubElement(header, "fileDesc")
     etree.SubElement(etree.SubElement(file_desc, "titleStmt"), "title").text = xml_text(title)
-    etree.SubElement(etree.SubElement(file_desc, "sourceDesc"), "p").text = (
-        f"Coglossa {coglossa.__version__}: {_language(source)} to {_language(target)}"
-    )
+    etree.SubElement(
+        etree.SubElement(file_desc, "sourceDesc"), "p"
+    ).text = f"Coglossa {coglossa.__version__}: {_language(source)} to {_language(target)}"
     encoding = etree.SubElement(header, "encodingDesc")
     etree.SubElement(encoding, "p", type="XCSURI").text = "TBXBasicXCSV02.xcs"
     body = etree.SubElement(etree.SubElement(root, "text"), "body")
