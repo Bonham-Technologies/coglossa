@@ -359,7 +359,9 @@ and a cell that a spreadsheet would run as a formula starts with an apostrophe (
 it off again). The TBX is TBX-Basic with both languages declared: a locked entry's term and
 translation are preferred terms, every other one and each other form admitted (forms as
 variants), and translations never to use deprecated. Importing either file into an empty guide
-gives the same terms, translations, other forms of each and translations to avoid. **Only the terms and names
+gives the same terms, translations, other forms of each and translations to avoid (names come
+back as terms). One exception: in the CSV a form that itself holds a comma, semicolon or "|"
+comes back split in two, as the import splits forms there; the TBX keeps it. **Only the terms and names
 whose translation is always used** (`--only-locked`, `only_locked`) keeps the locked entries; a
 guide with nothing to put in the file is refused with a plain message (404) instead of an empty
 download.

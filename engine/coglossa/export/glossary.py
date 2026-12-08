@@ -2,7 +2,8 @@
 termbase, so the terms reviewers settled in Coglossa can go back into a customer's termbase or
 CAT tool. Both are written so that the glossary importer (`coglossa.glossary_import`, CGL-88)
 reads them back as they were: the terms, translations, other accepted forms, other forms of
-the term and translations to avoid.
+the term and translations to avoid. (In the CSV, a form holding ",", ";" or "|" comes back
+split, as the importer splits forms on those; the TBX keeps it.)
 
 The terms come first, then the names; an entry whose term or name another entry already has
 (the guide's own rule: one key, one rendering) is left out, as the importer would.
