@@ -180,6 +180,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/guide/download/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Glossary
+         * @description CGL-150: the terms and names of one language's set guide as a glossary file for a
+         *     termbase or CAT tool: `csv` (UTF-8 with a byte order mark; no cell starts a formula) or
+         *     `tbx` (TBX-Basic, locked entries preferred, other forms admitted, translations to avoid
+         *     deprecated). The glossary import reads either back. `only_locked`: only the entries whose
+         *     translation is always used.
+         */
+        get: operations["download_glossary_api_projects__project_id__guide_download__kind__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/guide/import": {
         parameters: {
             query?: never;
@@ -3180,6 +3204,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GuideView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_glossary_api_projects__project_id__guide_download__kind__get: {
+        parameters: {
+            query?: {
+                target_lang?: string | null;
+                only_locked?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                kind: "csv" | "tbx";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tbx+xml": unknown;
+                    "text/csv": unknown;
+                };
+            };
+            /** @description No such set, or nothing to put in the file: the guide has no terms or names (with `only_locked`, no locked ones). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Validation Error */

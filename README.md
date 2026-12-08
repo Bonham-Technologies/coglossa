@@ -318,6 +318,7 @@ coglossa status RUN_ID                  # state and per-stage chunk counts
 coglossa guide RUN_ID --out guide.json  # checkpointed runs: review the guide ...
 coglossa approve-guide RUN_ID --guide guide.json   # ... then approve it (omit --guide to keep it as generated)
 coglossa import-glossary terms.csv --project novel --lock-all   # add a CSV, TSV or TBX glossary to the project guide (--dry-run to preview)
+coglossa guide --format tbx --project novel --out novel.tbx  # the project guide's terms and names as a TBX or CSV glossary (--only-locked)
 coglossa cancel RUN_ID                  # finished passages are kept
 coglossa retry RUN_ID                   # retries failed chunks and the sweep; also resumes a run whose job was lost
 coglossa report RUN_ID --out out/       # writes report.json for a finished run
@@ -355,6 +356,23 @@ read from the project's source language, else the file's one other language (or 
 `xml:lang`); `--source-lang` or `source_lang` chooses it. Glossary files are capped at 20 MB and
 20,000 terms (and at `api.max_upload_mb` through the API), and the XML is read without DTDs,
 entities or network access.
+
+The terms and names go back out the same way, to a customer's termbase or CAT tool:
+`coglossa guide --format csv|tbx --project novel [--target-lang en] [--only-locked] [--out FILE]`,
+**Terms ▸ Download as a spreadsheet (CSV)** or **Download as a termbase (TBX)** in the guide
+panel, and `GET /projects/{id}/guide/download/csv|tbx` (`target_lang`, `only_locked`) give one
+language's project guide as a glossary file. The CSV is UTF-8 with a byte-order mark, its header
+names the two languages, then "source forms", "forms", "avoid", "notes", "type" and "locked",
+and a cell that a spreadsheet would run as a formula starts with an apostrophe (the import takes
+it off again). The TBX is TBX-Basic with both languages declared: a locked entry's term and
+translation are preferred terms, every other one and each other form admitted (forms as
+variants), and translations never to use deprecated. Importing either file into an empty guide
+gives the same terms, translations, other forms of each and translations to avoid (names come
+back as terms). One exception: in the CSV a form that itself holds a comma, semicolon or "|"
+comes back split in two, as the import splits forms there; the TBX keeps it. **Only the terms and names
+whose translation is always used** (`--only-locked`, `only_locked`) keeps the locked entries; a
+guide with nothing to put in the file is refused with a plain message (404) instead of an empty
+download.
 
 A project can be translated into several languages. Its files are stored once and each language
 has its own guide: renderings, locks and the style guide never cross from one language to
@@ -434,7 +452,7 @@ air-gapped network cannot reach.
 |---|---|
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents` |
 | Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
-| Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart) |
+| Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart), `GET /projects/{id}/guide/download/csv` or `/tbx` (the terms and names as a glossary file) |
 | Review | `GET /runs/{id}/spans` (filters), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `POST /runs/{id}/flags/{flag}` |
 | Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged) |
 | Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`); the quality scorecard: `GET /runs/{id}/scorecard`, `GET /projects/{id}/scorecard`, and the same with `.csv` |

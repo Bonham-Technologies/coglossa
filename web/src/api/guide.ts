@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { downloadName } from "../lib/download";
 import { client, formData, unwrap } from "./client";
 import { projectKeys } from "./projects";
 import { runKeys } from "./runs";
@@ -145,4 +146,32 @@ export function useSaveProjectGuide(projectId: string, lang: string) {
       ),
     onSuccess: (view) => guideSaved(queryClient, projectId, lang, view),
   });
+}
+
+export type GlossaryKind = "csv" | "tbx";
+
+/** CGL-150: one language's set guide as a glossary file, and the name the server gives it. A
+ * guide with nothing to put in the file is an ApiError saying so. */
+export async function fetchGlossary(
+  projectId: string,
+  lang: string,
+  kind: GlossaryKind,
+  onlyLocked: boolean,
+): Promise<{ blob: Blob; filename: string }> {
+  let header: string | null = null;
+  const blob = await unwrap(
+    client
+      .GET("/api/projects/{project_id}/guide/download/{kind}", {
+        params: {
+          path: { project_id: projectId, kind },
+          query: { ...languageQuery(lang), ...(onlyLocked ? { only_locked: true } : {}) },
+        },
+        parseAs: "blob",
+      })
+      .then((result) => {
+        header = result.response.headers.get("Content-Disposition");
+        return result;
+      }),
+  );
+  return { blob: blob as Blob, filename: downloadName(header, `glossary.${kind}`) };
 }

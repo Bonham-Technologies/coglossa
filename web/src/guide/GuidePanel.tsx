@@ -8,6 +8,7 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
 import { useTabs } from "../components/useTabs";
 import { EMPTY_GUIDE, guideProblems, sameGuide } from "./entries";
+import { GlossaryDownload } from "./GlossaryDownload";
 import { NameRows, StyleFields, TermRows } from "./GuideRows";
 import { RecheckPrompt } from "./RecheckPrompt";
 import type { GuideMode } from "./mode";
@@ -199,12 +200,15 @@ function GuideForm({
               </p>
             ) : null}
             {mode.kind === "project" ? (
-              <TermImport
-                projectId={projectId}
-                targetLang={targetLang}
-                blocked={dirty}
-                onImported={onImported}
-              />
+              <>
+                <TermImport
+                  projectId={projectId}
+                  targetLang={targetLang}
+                  blocked={dirty}
+                  onImported={onImported}
+                />
+                <GlossaryDownload projectId={projectId} targetLang={targetLang} blocked={dirty} />
+              </>
             ) : null}
             <TermRows terms={draft.glossary} onChange={(glossary) => set({ glossary })} />
           </>

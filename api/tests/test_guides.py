@@ -318,3 +318,33 @@ async def test_the_glossary_preview_counts_translations_to_avoid(api, db):
     assert preview["to_avoid"] == 2
     done = await api.client.post(url, files={"file": file}, data={"base_version": "1"})
     assert done.json()["view"]["guide"]["glossary"][-1]["avoid"] == ["drizzle", "shower"]
+
+
+async def test_a_guides_terms_download_as_csv_or_tbx_and_import_back(api, db):
+    """CGL-150: one language's set guide as a glossary file; importing it into an empty set
+    gives the same terms. Nothing to put in the file: a plain 404, not an empty file."""
+    seeded = await seed_run(db)  # chat → cat, not locked
+    base = f"/api/projects/{seeded.project_id}/guide/download"
+    csv = await api.client.get(f"{base}/csv", params={"target_lang": "en"})
+    assert csv.status_code == 200, csv.text
+    assert csv.headers["content-type"] == "text/csv; charset=utf-8"
+    assert csv.headers["content-disposition"].endswith("''demo.en.glossary.csv")
+    assert csv.content.decode("utf-8-sig").splitlines()[1] == "chat,cat,,,,,term,no"
+    tbx = await api.client.get(f"{base}/tbx")
+    assert tbx.status_code == 200, tbx.text
+    assert tbx.headers["content-type"] == "application/x-tbx+xml"
+    assert tbx.headers["content-disposition"].endswith("''demo.en.glossary.tbx")
+
+    made = await api.client.post("/api/projects", json={"name": "copy", "target_lang": "en"})
+    copy = made.json()["id"]
+    files = {"file": ("demo.en.glossary.tbx", tbx.content, "application/x-tbx+xml")}
+    imported = await api.client.post(f"/api/projects/{copy}/guide/import", files=files)
+    assert imported.status_code == 200, imported.text
+    glossary = imported.json()["view"]["guide"]["glossary"]
+    assert [(g["term"], g["rendering"]) for g in glossary] == [("chat", "cat")]
+
+    locked = await api.client.get(f"{base}/csv", params={"only_locked": "true"})
+    assert locked.status_code == 404
+    assert locked.json()["detail"].startswith("None of this guide's terms or names")
+    other = await api.client.get(f"{base}/xlsx")
+    assert other.status_code == 422

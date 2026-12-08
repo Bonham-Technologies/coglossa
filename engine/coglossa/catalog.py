@@ -14,6 +14,12 @@ from sqlalchemy.orm import defer
 
 from coglossa import access, service
 from coglossa.access import EVERYONE, Viewer
+from coglossa.export.glossary import (
+    GlossaryDownloadFormat,
+    glossary_csv,
+    glossary_entries,
+    glossary_tbx,
+)
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.glossary_import import (
     ImportStatus,
@@ -620,6 +626,41 @@ async def save_project_guide(
             s, project_id, guide, target_lang=lang, status=runs.APPROVED, author=runs.USER
         )
         return guide_view(row)
+
+
+async def glossary_download(
+    db: Database,
+    project_id: uuid.UUID,
+    fmt: GlossaryDownloadFormat,
+    *,
+    target_lang: str | None = None,
+    only_locked: bool = False,
+) -> tuple[str, bytes]:
+    """The file name and contents of one language's set guide as a glossary file (CGL-150):
+    its terms and names, only the locked ones with `only_locked`, in the languages of the set,
+    else of its documents. A guide with nothing to put in the file is refused (NotFoundError)
+    rather than downloaded empty."""
+    async with db.session() as s:
+        project = await runs.get_project(s, project_id)
+        lang = await _guide_language(s, project_id, target_lang)
+        row = await runs.prior_guide(s, project_id, lang) if lang is not None else None
+        source_lang = project.source_lang or await _documents_language(s, project_id)
+    guide = _guide_of(row) or Guide(summary="", style_guide="")
+    if lang is None or not (guide.glossary or guide.entities):
+        raise runs.NotFoundError(
+            "This guide has no terms or names yet, so there is nothing to download."
+        )
+    entries = glossary_entries(guide, only_locked=only_locked)
+    if not entries:
+        raise runs.NotFoundError(
+            "None of this guide's terms or names are set to always use their translation, so "
+            "there is nothing to download. Download all of them instead."
+        )
+    if fmt == "csv":
+        data = glossary_csv(entries, source_lang, lang)
+    else:
+        data = glossary_tbx(entries, source_lang, lang, title=project.name)
+    return f"{project.name}.{lang}.glossary.{fmt}", data
 
 
 @dataclass(frozen=True)

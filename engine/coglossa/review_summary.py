@@ -38,6 +38,7 @@ from coglossa.store import review as review_store
 from coglossa.store import runs
 from coglossa.store.db import Database
 from coglossa.store.models import Document, FlagRow, ReviewEvent, RevisionRow, Run, SpanRow
+from coglossa.text import csv_cell
 
 # Levenshtein is O(n*m): about 0.15 s per million cells in pure Python. After the shared
 # beginning and end are trimmed, the differing middles are compared in full when that takes at
@@ -381,8 +382,6 @@ async def set_summary(db: Database, project_id: uuid.UUID) -> SetReviewSummary:
     )
 
 
-# A cell starting with one of these is a formula to Excel, LibreOffice and Google Sheets.
-_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 CSV_HEADER = [
     "file",
     "language",
@@ -396,12 +395,6 @@ CSV_HEADER = [
     "distance_estimated",
     "reviewers",
 ]
-
-
-def csv_cell(text: str) -> str:
-    """`text` as a spreadsheet shows it rather than runs it: a leading apostrophe defuses a
-    cell that would start a formula (CSV injection)."""
-    return f"'{text}" if text.startswith(_FORMULA_START) else text
 
 
 # what the web app calls each status (web/src/lib/flags.ts, spec §3.3)

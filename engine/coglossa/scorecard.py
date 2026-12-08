@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 
 from sqlalchemy import select
 
-from coglossa.review_summary import _Counted, _newest_runs, _stem, csv_cell
+from coglossa.review_summary import _Counted, _newest_runs, _stem
 from coglossa.schema import ErrorCategory, ErrorSeverity, FlagStatus, JudgeError
 from coglossa.schema.scorecard import (
     LanguageScorecard,
@@ -24,6 +24,7 @@ from coglossa.store import runs
 from coglossa.store.db import Database
 from coglossa.store.models import FlagRow, Run, SegmentRow, SpanRow
 from coglossa.store.review import segment_range
+from coglossa.text import csv_cell
 
 
 async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[Passage]]:
