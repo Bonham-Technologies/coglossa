@@ -133,3 +133,27 @@ it("shows a finished file that is being retried as retrying", () => {
   );
   expect(screen.getByRole("link", { name: /a\.txt/ })).toHaveTextContent("retrying…");
 });
+
+it("says ready only when a finished file has nothing left to check (CGL-171)", () => {
+  const clear = { ...docA, runs: [{ ...documentRun, id: "r-a", to_check: 0 }] };
+  const flagged = { ...docB, runs: [{ ...documentRun, id: "r-b", to_check: 1 }] };
+  renderAt(
+    <FileTabs
+      lang="en"
+      projectId="p-1"
+      docs={[clear, flagged]}
+      uploads={[]}
+      picked={{ doc: clear, run: clear.runs[0]!, latest: true }}
+    />,
+  );
+  const tabs = screen.getByRole("navigation", { name: "Files" });
+  const a = within(tabs).getByRole("link", { name: /a\.txt/ });
+  expect(a).toHaveTextContent("✓ ready");
+  expect(a).not.toHaveTextContent("to check");
+  const b = within(tabs).getByRole("link", { name: /b\.txt/ });
+  expect(b).toHaveTextContent("⚠ 1 to check");
+  expect(b).not.toHaveTextContent("ready");
+  // a screen reader hears the file's name, then the count, not "b.txt1 to check"
+  expect(b).toHaveAccessibleName("b.txt 1 to check");
+  expect(a).toHaveAccessibleName("a.txt ready");
+});

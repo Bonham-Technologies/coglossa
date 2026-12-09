@@ -2,6 +2,7 @@ import { progress, project, runDetail } from "../test/fixtures";
 import type { RunDetail } from "../api/types";
 import {
   bannerFor,
+  fileStatus,
   percentDone,
   rerunKind,
   runStateStatus,
@@ -58,6 +59,36 @@ it("words a file's run state", () => {
     symbol: "…",
     tone: "busy",
   });
+});
+
+it("words a file tab's status, with the passages left to check once it is finished (CGL-171)", () => {
+  const finished = { state: "complete" as const, finished_at: "2026-10-01T09:05:00Z" };
+  expect(fileStatus({ ...finished, to_check: 0 })).toEqual({
+    text: "ready",
+    symbol: "✓",
+    tone: "ok",
+  });
+  expect(fileStatus({ ...finished, to_check: 1 })).toEqual({
+    text: "1 to check",
+    symbol: "⚠",
+    tone: "warn",
+  });
+  expect(fileStatus({ ...finished, state: "complete_with_errors", to_check: 3 })).toEqual({
+    text: "3 to check",
+    symbol: "⚠",
+    tone: "warn",
+  });
+  // a file that isn't finished says what its run is doing, as before
+  for (const run of [
+    { state: "translating" as const, finished_at: null, to_check: 2 },
+    { state: "sweeping" as const, finished_at: "2026-10-01T09:05:00Z", to_check: 2 },
+    { state: "translating" as const, finished_at: "2026-10-01T09:05:00Z", to_check: 2 },
+    { state: "awaiting_guide_approval" as const, finished_at: null, to_check: 2 },
+    { state: "failed" as const, finished_at: null, to_check: 2 },
+    { state: "cancelled" as const, finished_at: null, to_check: 2 },
+  ]) {
+    expect(fileStatus(run)).toEqual(runStateStatus(run));
+  }
 });
 
 it("maps every run state onto the step list", () => {

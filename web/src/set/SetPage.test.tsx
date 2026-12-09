@@ -227,7 +227,7 @@ it("shows a tab per file, in upload order", async () => {
     within(tabs)
       .getAllByRole("link")
       .map((l) => l.textContent),
-  ).toEqual(["histoire.txt✓ ready", "b.txt✓ ready"]);
+  ).toEqual(["histoire.txt ✓ ready", "b.txt ✓ ready"]);
   await user.click(within(tabs).getByRole("link", { name: /b\.txt/ }));
   expect(router.state.location.pathname).toBe("/t/p-1/r-2");
 });
