@@ -418,8 +418,9 @@ def test_messages_name_the_uploaded_file(tmp_path):
 
 
 def test_a_missing_file_is_refused(tmp_path):
-    with pytest.raises(PairsError, match="gone.csv cannot be read"):
+    with pytest.raises(PairsError, match="gone.csv cannot be read") as e:
         _read(tmp_path / "gone.csv")
+    assert e.value.retryable  # the disk, not the file: a retry may read it (CGL-170)
 
 
 def test_each_pair_is_one_segment_whatever_its_sentences(tmp_path):

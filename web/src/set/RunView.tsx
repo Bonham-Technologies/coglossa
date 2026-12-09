@@ -67,9 +67,11 @@ function WaitingForGuide({
 export function RunView({
   runId,
   onOpenGuide,
+  onAddFiles,
 }: {
   runId: string;
   onOpenGuide: (mode: GuideMode) => void;
+  onAddFiles?: () => void;
 }) {
   const [streamFailed, setStreamFailed] = useState(false);
   const [documentShown, setDocumentShown] = useState(false);
@@ -95,5 +97,5 @@ export function RunView({
   if (showDocument && !documentShown) setDocumentShown(true);
   if (showDocument) return <DocumentView detail={detail} />;
   if (!isTerminal(state)) return <ProgressSteps detail={detail} />;
-  return <SummaryBanner detail={detail} />;
+  return <SummaryBanner detail={detail} onAddFiles={onAddFiles} />;
 }

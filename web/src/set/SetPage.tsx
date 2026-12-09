@@ -183,7 +183,12 @@ export function SetPage() {
               <Link to={`/t/${p.id}/${newestIn(picked.doc, lang)!.id}`}>See the latest</Link>
             </p>
           ) : null}
-          <RunView key={picked.run.id} runId={picked.run.id} onOpenGuide={setGuide} />
+          <RunView
+            key={picked.run.id}
+            runId={picked.run.id}
+            onOpenGuide={setGuide}
+            onAddFiles={() => setAdding(true)}
+          />
         </>
       ) : null}
       {documents.data && docs.length === 0 && pending.length === 0 && !unknown ? (

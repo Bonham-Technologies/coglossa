@@ -35,6 +35,7 @@ from coglossa.store.models import (
 )
 
 RUNNING, COMPLETE, FAILED = "running", "complete", "failed"
+UNREADABLE = "unreadable"  # a failed stage's output: its file can't be read (CGL-170)
 DRAFT, APPROVED = "draft", "approved"
 ENGINE, USER = "engine", "user"
 _BATCH = 1000
@@ -467,11 +468,20 @@ def finish_stage(row: StageResult, output: dict[str, Any] | None) -> None:
     _finish(row)
 
 
-def fail_stage(row: StageResult, error: str) -> None:
+def fail_stage(row: StageResult, error: str, *, unreadable: bool = False) -> None:
+    """`unreadable`: the file itself can't be read, so a retry would fail the same way
+    (CGL-170); the failed row's output says so."""
     row.status = FAILED
     row.error = error
     row.error_count = 1
+    if unreadable:
+        row.output = {"errors": [], UNREADABLE: True}
     _finish(row)
+
+
+def failed_unreadable(row: StageResult | None) -> bool:
+    """Whether this failed stage failed on a file that can't be read (fail_stage)."""
+    return row is not None and row.status == FAILED and bool((row.output or {}).get(UNREADABLE))
 
 
 async def delete_stages(

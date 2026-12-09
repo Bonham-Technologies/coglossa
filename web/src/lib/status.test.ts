@@ -2,6 +2,7 @@ import { progress, project, runDetail } from "../test/fixtures";
 import type { RunDetail } from "../api/types";
 import {
   bannerFor,
+  fileStatus,
   percentDone,
   rerunKind,
   runStateStatus,
@@ -60,6 +61,36 @@ it("words a file's run state", () => {
   });
 });
 
+it("words a file tab's status, with the passages left to check once it is finished (CGL-171)", () => {
+  const finished = { state: "complete" as const, finished_at: "2026-10-01T09:05:00Z" };
+  expect(fileStatus({ ...finished, to_check: 0 })).toEqual({
+    text: "ready",
+    symbol: "✓",
+    tone: "ok",
+  });
+  expect(fileStatus({ ...finished, to_check: 1 })).toEqual({
+    text: "1 to check",
+    symbol: "⚠",
+    tone: "warn",
+  });
+  expect(fileStatus({ ...finished, state: "complete_with_errors", to_check: 3 })).toEqual({
+    text: "3 to check",
+    symbol: "⚠",
+    tone: "warn",
+  });
+  // a file that isn't finished says what its run is doing, as before
+  for (const run of [
+    { state: "translating" as const, finished_at: null, to_check: 2 },
+    { state: "sweeping" as const, finished_at: "2026-10-01T09:05:00Z", to_check: 2 },
+    { state: "translating" as const, finished_at: "2026-10-01T09:05:00Z", to_check: 2 },
+    { state: "awaiting_guide_approval" as const, finished_at: null, to_check: 2 },
+    { state: "failed" as const, finished_at: null, to_check: 2 },
+    { state: "cancelled" as const, finished_at: null, to_check: 2 },
+  ]) {
+    expect(fileStatus(run)).toEqual(runStateStatus(run));
+  }
+});
+
 it("maps every run state onto the step list", () => {
   expect(STEPS).toEqual([
     "Waiting to start",
@@ -107,6 +138,28 @@ const finished = (
     ...stats,
   },
   progress: { ...runDetail.progress, retryable: false, ...(extra.progress ?? {}) },
+});
+
+it("tells a file that can't be read from a failure a retry can fix (CGL-170)", () => {
+  const ingest = [
+    { stage: "ingest", text: "This file couldn't be read, so none of it was translated." },
+  ];
+  expect(bannerFor(finished({ state: "failed" }, {}, { problems: ingest }), "Spanish")).toEqual({
+    tone: "bad",
+    text: "This file couldn't be read, so none of it was translated.",
+    action: "add",
+    careful: null,
+  });
+  // a model that didn't answer while reading the file: the same file may be read later
+  const outage = finished(
+    { state: "failed" },
+    {},
+    { problems: ingest, progress: { ...runDetail.progress, retryable: true } },
+  );
+  expect(bannerFor(outage, "Spanish")).toMatchObject({
+    text: "This translation couldn't finish. Something went wrong while translating.",
+    action: "retry",
+  });
 });
 
 it("chooses the banner for each outcome", () => {

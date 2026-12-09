@@ -167,6 +167,8 @@ async def test_unreadable_document_fails_the_run(services, tmp_path):
     async with services.db.session() as s:
         run = await runs.get_run(s, run_id)
     assert run.state == RunState.FAILED and "bad.txt" in run.error
+    # the same file fails the same way: a retry can't help (CGL-170)
+    assert (await service.run_progress(services.db, run_id)).retryable is False
 
 
 @pytest.mark.parametrize("filename", ["رواية.pdf", "café notes.pdf"])
@@ -190,6 +192,8 @@ async def test_ingest_failures_name_the_uploaded_file(services, filename):
         run = await runs.get_run(s, run_id)
     assert run.state == RunState.FAILED
     assert run.error.startswith(f"{filename} needs OCR (needs_ocr): page(s) 2 have no text layer")
+    # a model that reads pictures can be set up, and a retry then reads it (CGL-170)
+    assert (await service.run_progress(services.db, run_id)).retryable is True
 
 
 async def test_unexpected_stage_error_is_an_internal_error(services, tmp_path, monkeypatch):

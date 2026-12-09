@@ -596,7 +596,11 @@ async def run_progress(db: Database, run_id: uuid.UUID) -> RunProgress:
         done = await runs.chunk_progress(s, run_id)
         done["score"] = await runs.finished_chunk_count(s, run_id)  # failed chunks are done too
         failed, sweep_error = await _retry_scope(s, run_id)
-    retryable = state is RunState.FAILED or (
+        # a file that can't be read fails the same way again (CGL-170)
+        unreadable = state is RunState.FAILED and runs.failed_unreadable(
+            await runs.get_stage(s, run_id, "ingest")
+        )
+    retryable = (state is RunState.FAILED and not unreadable) or (
         state is RunState.COMPLETE_WITH_ERRORS and (bool(failed) or sweep_error)
     )
     return RunProgress(

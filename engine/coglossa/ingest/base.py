@@ -18,7 +18,18 @@ UNREAD_PREFIX = "Some parts of this file couldn't be read, so they aren't transl
 
 
 class IngestError(ValueError):
-    """The file cannot be turned into translatable text; message is user-facing."""
+    """The file cannot be turned into translatable text; message is user-facing.
+
+    `retryable`: whether the same file may be read later. Usually not: the file itself is the
+    problem, so a retry fails the same way (CGL-170). It is when the problem lies elsewhere, such
+    as a model that didn't answer or a reader that isn't set up yet."""
+
+    retryable: bool = False
+
+    def __init__(self, message: str, *, retryable: bool | None = None) -> None:
+        super().__init__(message)
+        if retryable is not None:
+            self.retryable = retryable
 
 
 class UnsupportedFormatError(IngestError):
@@ -49,7 +60,7 @@ def read_utf8(path: Path) -> str:
         return path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as e:
         raise IngestError(
-            f"{path.name} is not valid UTF-8 (byte {e.start}); re-save it as UTF-8 and retry"
+            f"{path.name} is not valid UTF-8 (byte {e.start}); re-save it as UTF-8 and try again"
         ) from e
 
 

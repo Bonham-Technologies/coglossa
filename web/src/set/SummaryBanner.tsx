@@ -7,10 +7,18 @@ import { Dialog } from "../components/Dialog";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { flagTitle } from "../lib/flags";
 import { languageName } from "../lib/languages";
-import { bannerFor, keptRerun } from "../lib/status";
+import { bannerFor, keptRerun, unreadableFile } from "../lib/status";
 
 /** Spec §5.2: one plain sentence about the result, and the one action that fits it. */
-export function SummaryBanner({ detail, onNext }: { detail: RunDetail; onNext?: () => void }) {
+export function SummaryBanner({
+  detail,
+  onNext,
+  onAddFiles,
+}: {
+  detail: RunDetail;
+  onNext?: () => void;
+  onAddFiles?: () => void;
+}) {
   const { run } = detail;
   const action = useRunAction(run.id, run.project_id);
   const again = useTranslateAgain(run.project_id);
@@ -43,9 +51,12 @@ export function SummaryBanner({ detail, onNext }: { detail: RunDetail; onNext?: 
   const notices = detail.notices.filter(
     (n) => !(banner.careful && n.code === "low_reliability_language"),
   );
+  // CGL-170: why a file couldn't be read is what to fix, so it is shown, not kept under Details
+  const unreadable = unreadableFile(detail);
   return (
     <section aria-label="Summary" className={`banner banner-${banner.tone}`}>
       <p className="banner-text">{banner.text}</p>
+      {unreadable && run.error ? <p dir="auto">{run.error}</p> : null}
       {banner.careful ? <p>{banner.careful}</p> : null}
       {notices.map((notice) => (
         <p key={notice.code} className="muted">
@@ -56,6 +67,11 @@ export function SummaryBanner({ detail, onNext }: { detail: RunDetail; onNext?: 
         {banner.action === "next" && onNext ? (
           <button type="button" className="primary" onClick={onNext}>
             Next to check →
+          </button>
+        ) : null}
+        {banner.action === "add" && onAddFiles ? (
+          <button type="button" className="primary" onClick={onAddFiles}>
+            Add a different file
           </button>
         ) : null}
         {banner.action === "retry" ? (
@@ -97,7 +113,7 @@ export function SummaryBanner({ detail, onNext }: { detail: RunDetail; onNext?: 
           </p>
         ) : null}
       </div>
-      {run.state === "failed" && run.error ? (
+      {run.state === "failed" && run.error && !unreadable ? (
         <details>
           <summary>Details</summary>
           <p dir="auto">{run.error}</p>

@@ -227,7 +227,7 @@ it("shows a tab per file, in upload order", async () => {
     within(tabs)
       .getAllByRole("link")
       .map((l) => l.textContent),
-  ).toEqual(["histoire.txt✓ ready", "b.txt✓ ready"]);
+  ).toEqual(["histoire.txt ✓ ready", "b.txt ✓ ready"]);
   await user.click(within(tabs).getByRole("link", { name: /b\.txt/ }));
   expect(router.state.location.pathname).toBe("/t/p-1/r-2");
 });
@@ -312,6 +312,22 @@ it("a set with no files offers Add files", async () => {
     expect.anything(),
   );
   expect(screen.queryByRole("dialog", { name: "Add files" })).not.toBeInTheDocument();
+});
+
+it("offers a different file for one that couldn't be read (CGL-170)", async () => {
+  serve([{ ...documentSummary, runs: [{ ...documentRun, state: "failed" }] }]);
+  const failed: RunDetail = {
+    ...runDetail,
+    run: { ...runDetail.run, state: "failed", error: "a.txt contains no translatable text" },
+    progress: { ...runDetail.progress, state: "failed", retryable: false },
+    problems: [
+      { stage: "ingest", text: "This file couldn't be read, so none of it was translated." },
+    ],
+  };
+  server.use(http.get("*/api/runs/:runId", () => HttpResponse.json(failed)));
+  const { user } = open("/t/p-1/r-1");
+  await user.click(await screen.findByRole("button", { name: "Add a different file" }));
+  expect(screen.getByRole("dialog", { name: "Add files" })).toBeInTheDocument();
 });
 
 it("offers Add files from the More actions menu too", async () => {

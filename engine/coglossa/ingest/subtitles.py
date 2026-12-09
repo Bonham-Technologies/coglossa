@@ -128,7 +128,9 @@ def _mostly_utf8(data: bytes) -> bool:
 
 
 def _not_valid(name: str, label: str, at: int) -> IngestError:
-    return IngestError(f"{name} is not valid {label} (byte {at}); re-save it as UTF-8 and retry")
+    return IngestError(
+        f"{name} is not valid {label} (byte {at}); re-save it as UTF-8 and try again"
+    )
 
 
 @dataclass(frozen=True)

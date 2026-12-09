@@ -70,7 +70,7 @@ class EpubIngestor:
                 if sum(info.file_size for info in z.infolist()) > MAX_UNCOMPRESSED_BYTES:
                     raise IngestError(
                         f"{path.name} expands to more than {MAX_UNCOMPRESSED_BYTES // 2**20} MB; "
-                        "split the book and retry"
+                        "split the book and try again"
                     )
                 chapters = _chapters(z)
                 if _encrypted(z) & set(chapters):
