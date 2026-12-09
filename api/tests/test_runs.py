@@ -1,9 +1,18 @@
 import uuid
 
+import yaml
+from coglossa.config import load_config
 from coglossa.schema import RunError, RunState
 from coglossa.stages.guide import NOT_BUILT
 from coglossa.store import runs
+from coglossa.testing.fake_openai import FakeOpenAIServer
+from coglossa.testing.fake_scorer import FakeScorerServer
 from coglossa.testing.seed import seed_run
+from coglossa.worker.app import run_worker
+
+from coglossa_api.app import create_app
+from tests.conftest import serve
+from tests.test_integration import _config
 
 
 async def test_list_and_filter_runs(api, db):
@@ -123,3 +132,40 @@ async def test_run_detail_names_problems_with_the_whole_file(api, db):
     ]
     assert detail["progress"]["retryable"] is False
     assert "cut off" not in str(detail)
+
+
+async def test_a_file_that_cannot_be_read_is_not_offered_a_retry(db, tmp_path, monkeypatch, pg_url):
+    """CGL-170: a file the worker can't read fails the same way every time, so its run is not
+    retryable, and its problem says the file couldn't be read rather than "check it with care"."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    files = {
+        "blank.txt": b"  \n\n \n",
+        "no-cues.srt": b"just a line of text\n",
+        "utf16.srt": "1\n00:00:01,000 --> 00:00:02,000\nBonjour.\n".encode("utf-16-le"),
+    }
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post("/api/projects", json={"name": "p", "target_lang": "en"})
+            ).json()
+            ids = {}
+            for name, data in files.items():
+                uploaded = await client.post(
+                    f"/api/projects/{project['id']}/runs", files={"file": (name, data)}
+                )
+                assert uploaded.status_code == 202, uploaded.text
+                ids[name] = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+            for name, run_id in ids.items():
+                detail = (await client.get(f"/api/runs/{run_id}")).json()
+                assert detail["run"]["state"] == "failed", (name, detail)
+                assert name in detail["run"]["error"]
+                assert detail["progress"]["retryable"] is False, name
+                progress = (await client.get(f"/api/runs/{run_id}/progress")).json()
+                assert progress["retryable"] is False, name
+                (problem,) = detail["problems"]
+                assert problem["stage"] == "ingest"
+                assert "check it with care" not in problem["text"]

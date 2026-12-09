@@ -177,6 +177,7 @@ async def test_a_file_with_no_page_that_could_be_read_is_refused(tmp_path, ctx, 
         "scan.pdf contains no text that could be read: pages 1 and 2 couldn't be read from "
         "their pictures (the model couldn't read it: garbled)"
     )
+    assert e.value.retryable  # the model may read them another time (CGL-170)
 
 
 async def test_an_unreadable_picture_file_is_refused(tmp_path, ctx):
@@ -188,6 +189,7 @@ async def test_an_unreadable_picture_file_is_refused(tmp_path, ctx):
         "blank.png contains no text that could be read: page 1 couldn't be read from its "
         "picture (the model found no text it could read)"
     )
+    assert not e.value.retryable  # the picture has no text: a retry finds none either (CGL-170)
 
 
 async def test_a_model_that_cannot_be_reached_fails_the_file(tmp_path, ctx, fake_backend):

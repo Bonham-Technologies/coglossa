@@ -33,6 +33,7 @@ GUIDE_CHANGED_AGAIN = (
 )  # also the run's own note when the sweep stops re-checking a guide that keeps changing (CGL-81)
 SOMETHING_UNFINISHED = "Part of the work on this file didn't finish, so check it with care."
 CHECK_UNFINISHED = "Some passages weren't fully checked, so mistakes in them may not be marked."
+NOT_READ = "This file couldn't be read, so none of it was translated."  # the reason is the run's
 
 PASSAGE_STAGES = frozenset({"translate", "reconcile", "judge", "roundtrip", "score"})
 # A passage's checks. Their errors name a role; a chunk that failed outright has a score error
@@ -58,6 +59,8 @@ def run_problems(errors: list[RunError]) -> list[RunProblem]:
 def _sentence(stage: str, errors: list[RunError]) -> str:
     if stage == "guide":
         return _guide_sentence(errors)
+    if stage == "ingest":  # CGL-170: nothing was translated, so there is nothing to check
+        return NOT_READ
     if stage == "config":
         return CONFIG_CHANGED
     if stage == "score" and all(e.chunk_id is not None for e in errors):

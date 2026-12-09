@@ -314,6 +314,22 @@ it("a set with no files offers Add files", async () => {
   expect(screen.queryByRole("dialog", { name: "Add files" })).not.toBeInTheDocument();
 });
 
+it("offers a different file for one that couldn't be read (CGL-170)", async () => {
+  serve([{ ...documentSummary, runs: [{ ...documentRun, state: "failed" }] }]);
+  const failed: RunDetail = {
+    ...runDetail,
+    run: { ...runDetail.run, state: "failed", error: "a.txt contains no translatable text" },
+    progress: { ...runDetail.progress, state: "failed", retryable: false },
+    problems: [
+      { stage: "ingest", text: "This file couldn't be read, so none of it was translated." },
+    ],
+  };
+  server.use(http.get("*/api/runs/:runId", () => HttpResponse.json(failed)));
+  const { user } = open("/t/p-1/r-1");
+  await user.click(await screen.findByRole("button", { name: "Add a different file" }));
+  expect(screen.getByRole("dialog", { name: "Add files" })).toBeInTheDocument();
+});
+
 it("offers Add files from the More actions menu too", async () => {
   serve([documentSummary]);
   const { user } = open();

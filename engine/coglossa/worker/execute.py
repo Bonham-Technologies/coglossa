@@ -169,7 +169,9 @@ async def _stage(
     except DB_ERRORS:
         raise
     except RUN_FAILURES as e:
-        await _fail_run(svc, run_id, row_id, str(e), calls, name)
+        # a file that can't be read fails the same way again: no retry is offered (CGL-170)
+        unreadable = isinstance(e, IngestError) and not e.retryable
+        await _fail_run(svc, run_id, row_id, str(e), calls, name, unreadable=unreadable)
         raise _Stop from e
     except Exception as e:
         log.exception("stage %s failed", name, extra={"run_id": str(run_id), "stage": name})
@@ -208,14 +210,21 @@ async def _record_failure(run_id: uuid.UUID, record: Callable[[bool], Awaitable[
 
 
 async def _fail_run(
-    svc: WorkerServices, run_id: uuid.UUID, row_id: int, message: str, calls: CallLog, stage: str
+    svc: WorkerServices,
+    run_id: uuid.UUID,
+    row_id: int,
+    message: str,
+    calls: CallLog,
+    stage: str,
+    *,
+    unreadable: bool = False,
 ) -> None:
     async def record(full: bool) -> None:
         async with svc.db.session() as s, s.begin():
             run = await runs.get_run(s, run_id, lock=True)
             row = await s.get(StageResult, row_id)
             assert row is not None
-            runs.fail_stage(row, message)
+            runs.fail_stage(row, message, unreadable=unreadable)
             await runs.save_llm_calls(s, run_id, calls.records if full else [], stage=stage)
             if RunState(run.state) not in TERMINAL_STATES:
                 run.state, run.error, run.finished_at = RunState.FAILED, message, utcnow()
@@ -245,7 +254,8 @@ async def _ingest(
                 else:  # with an ocr role, pictures of text are read by its model (CGL-160)
                     source = await read_file(path, svc.context(calls, run.target_lang))
             except IngestError as e:  # name the uploaded file, not its safe storage key
-                raise IngestError(str(e).replace(path.name, doc.filename)) from e
+                message = str(e).replace(path.name, doc.filename)
+                raise IngestError(message, retryable=e.retryable) from e
         blocks = [
             b.model_copy(
                 update={"provenance": b.provenance.model_copy(update={"source_path": doc.filename})}

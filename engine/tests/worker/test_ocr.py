@@ -67,3 +67,5 @@ async def test_a_model_that_does_not_answer_fails_the_run_naming_the_file(
     assert run.error.startswith(
         "photo de page.jpg: the model that reads pictures of pages didn't answer"
     )
+    # the model may answer later: a retry can help (CGL-170)
+    assert (await service.run_progress(svc.db, run_id)).retryable is True
