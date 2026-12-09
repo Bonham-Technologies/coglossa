@@ -3,6 +3,7 @@ import re
 import uuid
 from pathlib import Path
 
+import coglossa
 import psycopg
 import pytest
 from coglossa.config import CoglossaConfig, ConfigError, load_config
@@ -68,7 +69,7 @@ async def test_health_needs_no_user(make_api):
     async with make_api(auth={"mode": "trusted_header"}) as api:
         response = await api.client.get("/api/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": "0.1.0"}
+    assert response.json() == {"status": "ok", "version": coglossa.__version__}
 
 
 async def test_head_health_needs_no_user(make_api):

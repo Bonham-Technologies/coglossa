@@ -5,7 +5,7 @@ agents render each passage, a reviewer reconciles them, and every span of the re
 its alternatives, the reviewer's rationale and plain-language flags. It runs entirely on your
 own OpenAI-compatible model servers, including inside air-gapped networks.
 
-Status: **v0.1.0**, all six v1 milestones shipped (engine + CLI + scoring + queued runs + REST
+Status: **v0.1.1**, all six v1 milestones shipped (engine + CLI + scoring + queued runs + REST
 API + web app + offline bundle + calibration bench, M1 to M6). See
 `docs/superpowers/specs/2026-10-09-coglossa-v1-design.md` for the design and `CHANGELOG.md` for
 what each release changed.
