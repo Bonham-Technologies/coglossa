@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { DocumentSummary } from "../api/types";
 import { StatusText } from "../components/StatusText";
-import { runStateStatus, type Status } from "../lib/status";
+import { fileStatus, type Status } from "../lib/status";
 import { dismissUpload, retryUpload, type UploadItem } from "../upload/queue";
 import { newestIn } from "./languages";
 import type { Picked } from "./SetPage";
@@ -72,7 +72,7 @@ export function FileTabs({ projectId, docs, uploads, picked, lang }: Props) {
               >
                 <span dir="auto">{doc.filename}</span>
                 {run ? (
-                  <StatusText status={runStateStatus(run)} />
+                  <StatusText status={fileStatus(run)} />
                 ) : doc.runs.length > 0 ? (
                   <StatusText status={NOT_STARTED} />
                 ) : null}
