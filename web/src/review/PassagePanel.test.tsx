@@ -529,6 +529,18 @@ it("says before saving that a change drops the passage's formatting (CGL-169)", 
   expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
 });
 
+it("says nothing about formatting a passage has already lost", async () => {
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-2", () =>
+      HttpResponse.json({ ...spanDetail, formatted_text: `${spanDetail.text} Before.` }),
+    ),
+  );
+  const { user } = renderPanel();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await user.type(screen.getByLabelText("Your translation"), " Mine.");
+  expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
+});
+
 it("says nothing about formatting when the passage has none", async () => {
   const { user } = renderPanel();
   await user.click(await screen.findByRole("button", { name: "Edit" }));

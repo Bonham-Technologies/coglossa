@@ -241,9 +241,10 @@ function EditText({
   const theirs = edit.isError ? passageChangedTo(edit.error) : null;
   // while the clash is open, its own buttons decide: Save would only meet the same clash
   const changed = text.trim() !== "" && text !== detail.text && theirs === null;
-  // the downloads keep a passage's formatting only while its text stays exactly as it was (CGL-169)
+  // the downloads keep a passage's formatting only while its text stays exactly as it was
+  // (CGL-169); a passage whose formatting is already gone has nothing left for a change to drop
   const losesFormatting =
-    changed && detail.formatted_text != null && text !== detail.formatted_text;
+    changed && detail.formatted_text != null && detail.text === detail.formatted_text;
   return (
     <div className="edit">
       <label htmlFor={id}>Your translation</label>
