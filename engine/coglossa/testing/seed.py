@@ -24,13 +24,16 @@ from coglossa.schema import (
     Genre,
     GlossaryEntry,
     Guide,
+    InlineMark,
     JudgeError,
+    MarkKind,
     PipelineProfile,
     Provenance,
     Reliability,
     RunState,
     Segment,
     Span,
+    SpanFormatting,
     SpanScore,
 )
 from coglossa.stages.chunk import ChunkOutcome
@@ -275,3 +278,19 @@ async def seed_run(
             flag_ids=flag_ids,
             guide_version_id=version.id,
         )
+
+
+# p2 with its first word after "The" in bold, as a translation that kept its formatting has it
+P2_BOLD = SpanFormatting(
+    text="The cat sleeps. It rains.", marks=[InlineMark(start=4, end=7, kind=MarkKind.BOLD)]
+)
+
+
+async def seed_formatting(
+    db: Database, span_id: uuid.UUID, formatting: SpanFormatting = P2_BOLD
+) -> None:
+    """Gives a seeded passage inline formatting (CGL-108), as a translation that kept it has."""
+    async with db.session() as s, s.begin():
+        row = await s.get(SpanRow, span_id)
+        assert row is not None
+        row.formatting = formatting.model_dump(mode="json")

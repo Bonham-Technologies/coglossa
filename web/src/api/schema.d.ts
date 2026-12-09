@@ -2185,6 +2185,8 @@ export interface components {
             end: string;
             /** Flags */
             flags: components["schemas"]["ReviewFlag"][];
+            /** Formatted Text */
+            formatted_text?: string | null;
             /** Id */
             id: string;
             kept?: components["schemas"]["KeepReason"] | null;
@@ -2616,6 +2618,8 @@ export interface components {
             end: string;
             /** Flags */
             flags: components["schemas"]["ReviewFlag"][];
+            /** Formatted Text */
+            formatted_text?: string | null;
             /** Id */
             id: string;
             /** Issues */

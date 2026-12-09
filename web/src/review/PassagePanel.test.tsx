@@ -18,6 +18,7 @@ import {
   CHANGED,
   CHANGED_STILL_OPEN,
   CHECKED,
+  FORMATTING_WILL_GO,
   PassagePanel,
   SPLIT_DIFFERENTLY,
 } from "./PassagePanel";
@@ -506,6 +507,33 @@ it("saves an edit and marks the passage checked", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent(CHANGED);
   expect(screen.getByRole("status")).not.toHaveTextContent("still marked");
   expect(accepted).toEqual(["s-2"]);
+});
+
+it("says before saving that a change drops the passage's formatting (CGL-169)", async () => {
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-2", () =>
+      HttpResponse.json({ ...spanDetail, formatted_text: spanDetail.text }),
+    ),
+  );
+  const { user } = renderPanel();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
+  const box = screen.getByLabelText("Your translation");
+  await user.type(box, " Mine.");
+  const notice = screen.getByText(FORMATTING_WILL_GO);
+  expect(notice).toHaveAttribute("role", "note");
+  expect(FORMATTING_WILL_GO).not.toMatch(/mark|span|flag|format_/i);
+  // back to the exact text the formatting was made for: nothing is lost
+  await user.clear(box);
+  await user.type(box, spanDetail.text);
+  expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
+});
+
+it("says nothing about formatting when the passage has none", async () => {
+  const { user } = renderPanel();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await user.type(screen.getByLabelText("Your translation"), " Mine.");
+  expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
 });
 
 it("does not mark a passage checked again when the change already resolved its flags", async () => {

@@ -8,10 +8,19 @@ import pytest
 from sqlalchemy import select
 
 from coglossa import review, service
-from coglossa.schema import Flag, FlagCode, FlagStatus, RevisionSource, RunState
+from coglossa.schema import (
+    Flag,
+    FlagCode,
+    FlagStatus,
+    InlineMark,
+    MarkKind,
+    RevisionSource,
+    RunState,
+    SpanFormatting,
+)
 from coglossa.store import repeats, runs
 from coglossa.store.models import FlagRow, ReviewEvent, RevisionRow, SpanScoreRow
-from coglossa.testing.seed import seed_run
+from coglossa.testing.seed import seed_formatting, seed_run
 
 REPEAT = FlagCode.INCONSISTENT_REPEAT
 
@@ -159,6 +168,24 @@ async def test_use_this_version_everywhere_edits_each_other_passage_and_clears_t
     # nothing left to change: the action says so and writes nothing
     again = await review.use_everywhere(db, a.run_id, a.span_ids[0])
     assert (again.changed, again.files) == (0, 0)
+
+
+async def test_use_everywhere_flags_a_formatted_passage_it_changes(db):
+    """CGL-169: a passage that had formatting and takes another passage's translation is plain
+    in the downloads now, so it says so; the passage whose version was used keeps its own."""
+    a, b = await _two_files(db, second="Chapter 1.")
+    formatting = SpanFormatting(
+        text="Chapter 1.", marks=[InlineMark(start=0, end=7, kind=MarkKind.ITALIC)]
+    )
+    await seed_formatting(db, b.span_ids[0], formatting)
+    await seed_formatting(db, a.span_ids[0], formatting.model_copy(update={"text": "Chapter One"}))
+    used = await review.use_everywhere(db, a.run_id, a.span_ids[0])
+    assert used.changed == 1
+    assert [f for f in used.span.flags if f.code is FlagCode.FORMATTING_LOST] == []
+    b1 = await review.span_detail(db, b.run_id, b.span_ids[0])
+    assert b1.text == "Chapter One."
+    lost = [f for f in b1.flags if f.code is FlagCode.FORMATTING_LOST]
+    assert [f.status for f in lost] == [FlagStatus.OPEN]
 
 
 async def test_use_everywhere_within_one_file_names_the_passage_only(db):

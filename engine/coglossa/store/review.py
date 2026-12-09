@@ -12,8 +12,10 @@ from typing import Any
 from sqlalchemy import ColumnElement, Select, exists, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coglossa.schema import FlagCode, FlagStatus, RevisionSource
+from coglossa.schema import FlagCode, FlagStatus, RevisionSource, SpanFormatting
 from coglossa.schema.views import ReviewAction, ReviewStats
+from coglossa.segment.markup import formatting_flag
+from coglossa.stages.sweep import SWEPT
 from coglossa.store.models import (
     CandidateRow,
     FlagRow,
@@ -272,6 +274,47 @@ async def add_revision(
             reason=reason,
         )
     )
+    await s.flush()
+
+
+EDITED = {"raised_by": "edit"}  # a formatting flag a person's change raised (CGL-169)
+
+
+async def refresh_formatting(s: AsyncSession, span_ids: Collection[uuid.UUID]) -> None:
+    """CGL-169: after a person changed these passages, each that has inline formatting (CGL-108)
+    says whether the downloads keep it. Its formatting holds only while its text is exactly the
+    text the marks were made for: a passage changed away from it gets the "formatting couldn't be
+    kept" flag, once, as the sweep's rewrites do; one changed back to it loses every such flag,
+    a person's decision on it included, since the flag no longer holds. A flag the sweep raised
+    becomes the edit's, so undoing the sweep (a recheck) leaves it while the edit stands."""
+    rows = (
+        await s.execute(select(SpanRow.id, SpanRow.formatting).where(SpanRow.id.in_(span_ids)))
+    ).all()
+    formats = {i: SpanFormatting.model_validate(f) for i, f in rows if f is not None}
+    if not formats:
+        return
+    texts = await latest_texts(s, list(formats))
+    flags = await flags_of(s, list(formats))
+    for span_id, formatting in formats.items():
+        lost = [f for f in flags.get(span_id, []) if f.code == FlagCode.FORMATTING_LOST.value]
+        if texts[span_id] == formatting.text:
+            for row in lost:
+                await s.delete(row)
+        elif not lost:
+            flag = formatting_flag()
+            s.add(
+                FlagRow(
+                    span_id=span_id,
+                    code=flag.code.value,
+                    explanation=flag.explanation,
+                    evidence=dict(EDITED),
+                    status=FlagStatus.OPEN.value,
+                )
+            )
+        else:
+            for row in lost:
+                if SWEPT.items() <= (row.evidence or {}).items():
+                    row.evidence = {**row.evidence, **EDITED}
     await s.flush()
 
 

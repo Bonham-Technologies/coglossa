@@ -6,9 +6,9 @@ from sqlalchemy import select
 
 from coglossa import review, service
 from coglossa.export.xliff import XLIFF_NS, read_xliff, xliff_bytes
-from coglossa.schema import RevisionSource, RunState
+from coglossa.schema import FlagCode, FlagStatus, RevisionSource, RunState
 from coglossa.store.models import ReviewEvent, RevisionRow
-from coglossa.testing.seed import seed_run
+from coglossa.testing.seed import P2_BOLD, seed_formatting, seed_run
 
 X = f"{{{XLIFF_NS}}}"
 
@@ -68,6 +68,24 @@ async def test_each_changed_target_is_a_user_revision_by_the_uploader(db):
     ]
     detail = await review.span_detail(db, seeded.run_id, p2)
     assert detail.text == "The cat is asleep. It rains." and detail.edited
+
+
+async def test_a_formatted_passage_changed_in_the_file_is_flagged_and_restoring_clears_it(db):
+    """CGL-169: the change leaves the passage plain in the downloads, so it says so."""
+    seeded = await seed_run(db)
+    p2 = seeded.span_ids[1]
+    await seed_formatting(db, p2)
+    data = await _download(db, seeded.run_id)
+    edited = _edit(data, p2="The cat is asleep. It rains.")
+    await review.import_xliff(db, seeded.run_id, read_xliff(edited), user="ana")
+    detail = await review.span_detail(db, seeded.run_id, p2)
+    lost = [f for f in detail.flags if f.code is FlagCode.FORMATTING_LOST]
+    assert [f.status for f in lost] == [FlagStatus.OPEN]
+    back = _edit(await _download(db, seeded.run_id), p2=P2_BOLD.text)
+    result = await review.import_xliff(db, seeded.run_id, read_xliff(back), user="ana")
+    assert result.changed == 1
+    detail = await review.span_detail(db, seeded.run_id, p2)
+    assert [f for f in detail.flags if f.code is FlagCode.FORMATTING_LOST] == []
 
 
 async def test_an_unchanged_or_untranslated_file_writes_nothing(db):

@@ -204,6 +204,9 @@ class ReviewSpan(BaseModel):
     score: SpanScore  # describes the reviewed draft, not later edits
     flags: list[ReviewFlag]
     edited: bool  # a person changed the text
+    # the text the passage's inline formatting was made for (CGL-169): the downloads keep it
+    # only while `text` is exactly this; None: the passage has no formatting
+    formatted_text: str | None = None
     kept: KeepReason | None = None  # left as written, never translated (CGL-111)
 
 
