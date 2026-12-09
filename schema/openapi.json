@@ -2818,6 +2818,17 @@
             "title": "Flags",
             "type": "array"
           },
+          "formatted_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formatted Text"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3904,6 +3915,17 @@
             },
             "title": "Flags",
             "type": "array"
+          },
+          "formatted_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formatted Text"
           },
           "id": {
             "title": "Id",

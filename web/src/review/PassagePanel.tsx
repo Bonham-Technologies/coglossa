@@ -15,6 +15,8 @@ import { UseEverywhere } from "./UseEverywhere";
 export const CHANGED = "Changed and marked as checked.";
 export const CHANGED_STILL_OPEN = "Changed. The passage is still marked to check.";
 export const CHECKED = "Marked as checked.";
+export const FORMATTING_WILL_GO =
+  "This passage has formatting, such as bold text or links. If you save this change, downloads will show the passage as plain text.";
 export const SPLIT_DIFFERENTLY =
   "This version splits the text differently, so it can't replace the passage directly. Use Edit to copy in the parts you want.";
 
@@ -239,6 +241,10 @@ function EditText({
   const theirs = edit.isError ? passageChangedTo(edit.error) : null;
   // while the clash is open, its own buttons decide: Save would only meet the same clash
   const changed = text.trim() !== "" && text !== detail.text && theirs === null;
+  // the downloads keep a passage's formatting only while its text stays exactly as it was
+  // (CGL-169); a passage whose formatting is already gone has nothing left for a change to drop
+  const losesFormatting =
+    changed && detail.formatted_text != null && detail.text === detail.formatted_text;
   return (
     <div className="edit">
       <label htmlFor={id}>Your translation</label>
@@ -251,6 +257,11 @@ function EditText({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
+      {losesFormatting ? (
+        <p className="notice" role="note">
+          {FORMATTING_WILL_GO}
+        </p>
+      ) : null}
       <div className="row">
         <button
           type="button"

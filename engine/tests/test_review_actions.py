@@ -6,11 +6,22 @@ import pytest
 from sqlalchemy import delete, select
 
 from coglossa import review, service
-from coglossa.schema import Entity, FlagStatus, GlossaryEntry, Guide, RevisionSource, RunState
-from coglossa.store import runs
-from coglossa.store.models import CandidateRow, GuideVersion, ReviewEvent, RevisionRow
+from coglossa.schema import (
+    Entity,
+    FlagCode,
+    FlagStatus,
+    GlossaryEntry,
+    Guide,
+    RevisionSource,
+    RunState,
+    kept_formatting,
+)
+from coglossa.segment.markup import FORMATTING_LOST
+from coglossa.stages.sweep import SWEPT
+from coglossa.store import outputs, runs
+from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, ReviewEvent, RevisionRow
 from coglossa.store.runs import NotFoundError
-from coglossa.testing.seed import seed_run
+from coglossa.testing.seed import P2_BOLD, seed_formatting, seed_run
 
 
 async def _events(db, run_id):
@@ -56,6 +67,85 @@ async def test_two_edits_both_stay_in_the_history(db):
     assert [r.after for r in detail.revisions] == ["Chapter One", "Chapter 1", "Chapter I"]
     assert detail.revisions[1].reason == "edited by a reviewer"
     assert [e[2]["user"] for e in await _events(db, seeded.run_id)] == [None, None]
+
+
+def _lost(detail):
+    """The passage's formatting flags, as (status, explanation)."""
+    return [(f.status, f.explanation) for f in detail.flags if f.code is FlagCode.FORMATTING_LOST]
+
+
+OPEN_LOST = [(FlagStatus.OPEN, FORMATTING_LOST)]
+
+
+async def test_an_edit_to_a_formatted_passage_says_its_formatting_is_lost(db):
+    """CGL-169: an edit leaves a formatted passage plain in the downloads, so it is flagged as
+    the sweep's rewrites are (CGL-129); editing again adds no second flag, and an edit back to
+    the exact formatted text takes it off."""
+    seeded = await seed_run(db)
+    p1, p2, _ = seeded.span_ids
+    await seed_formatting(db, p2)
+    before = await review.span_detail(db, seeded.run_id, p2)
+    assert before.formatted_text == P2_BOLD.text and _lost(before) == []
+    assert (await review.span_detail(db, seeded.run_id, p1)).formatted_text is None
+    detail = await review.edit_span(db, seeded.run_id, p2, "The cat is asleep. It rains.")
+    assert _lost(detail) == OPEN_LOST
+    again = await review.edit_span(db, seeded.run_id, p2, "The cat naps. It rains.")
+    assert _lost(again) == OPEN_LOST  # one flag, however many edits
+    async with db.session() as s:
+        stored = await outputs.load_spans(s, seeded.run_id)
+    lost = stored.spans[1]
+    assert kept_formatting(lost) is None
+    assert [f.code for f in lost.flags if f.code is FlagCode.FORMATTING_LOST] == [
+        FlagCode.FORMATTING_LOST
+    ]
+    restored = await review.edit_span(db, seeded.run_id, p2, P2_BOLD.text)
+    assert _lost(restored) == []
+    async with db.session() as s:
+        stored = await outputs.load_spans(s, seeded.run_id)
+    assert kept_formatting(stored.spans[1]) == P2_BOLD
+    # a passage without formatting gets no such flag
+    assert _lost(await review.edit_span(db, seeded.run_id, p1, "Chapter 1")) == []
+
+
+async def test_a_lost_formatting_flag_a_person_accepted_stays_one_and_goes_on_restoring(db):
+    """Saving an edit in the web app also marks the passage checked, which accepts the flag; a
+    later edit raises no second one, and restoring the formatted text takes the accepted one
+    off too, since the downloads keep the formatting again."""
+    seeded = await seed_run(db)
+    p2 = seeded.span_ids[1]
+    await seed_formatting(db, p2)
+    await review.edit_span(db, seeded.run_id, p2, "The cat is asleep. It rains.")
+    await review.accept_span(db, seeded.run_id, p2)
+    again = await review.edit_span(db, seeded.run_id, p2, "The cat naps. It rains.")
+    assert _lost(again) == [(FlagStatus.ACCEPTED, FORMATTING_LOST)]
+    restored = await review.edit_span(db, seeded.run_id, p2, P2_BOLD.text)
+    assert _lost(restored) == []
+
+
+async def test_choosing_a_translators_version_of_a_formatted_passage_flags_it(db):
+    seeded = await seed_run(db)
+    p2 = seeded.span_ids[1]
+    await seed_formatting(db, p2)
+    used = await review.use_candidate(db, seeded.run_id, p2, "contextual")
+    assert used.text == "The cat is asleep. It rains." and _lost(used) == OPEN_LOST
+
+
+async def test_an_edit_takes_over_the_formatting_flag_a_sweep_raised(db):
+    """A flag the sweep raised goes when the sweep is undone (a recheck); once a person's edit
+    is what leaves the passage plain, the flag is theirs and stays."""
+    seeded = await seed_run(db)
+    p2 = seeded.span_ids[1]
+    await seed_formatting(db, p2)
+    async with db.session() as s, s.begin():
+        s.add(RevisionRow(span_id=p2, source="sweep", before=P2_BOLD.text, after="x.", reason="r"))
+        s.add(
+            FlagRow(span_id=p2, code="formatting_lost", explanation=FORMATTING_LOST, evidence=SWEPT)
+        )
+    detail = await review.edit_span(db, seeded.run_id, p2, "The cat naps. It rains.")
+    assert _lost(detail) == OPEN_LOST
+    async with db.session() as s, s.begin():
+        await outputs.undo_sweep(s, seeded.run_id)
+    assert _lost(await review.span_detail(db, seeded.run_id, p2)) == OPEN_LOST
 
 
 async def test_a_stale_edit_is_refused_and_the_first_edit_stays(db):

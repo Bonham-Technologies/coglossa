@@ -26,6 +26,7 @@ from coglossa.schema import (
     Reliability,
     RevisionSource,
     RunState,
+    SpanFormatting,
     SpanScore,
 )
 from coglossa.schema.guide import tidy_forms
@@ -96,6 +97,9 @@ async def _review_spans(
                 ),
                 flags=[_flag(f) for f in flags.get(span.id, [])],
                 edited=span.id in edited,
+                formatted_text=SpanFormatting.model_validate(span.formatting).text
+                if span.formatting is not None
+                else None,
                 kept=KeepReason(span.kept) if span.kept is not None else None,
             )
         )
@@ -261,6 +265,7 @@ async def edit_span(
             await _record_edit(
                 s, run_id, span_id, before=current, after=text, reason=note, user=user
             )
+            await review_store.refresh_formatting(s, [span_id])  # CGL-169
             await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
         return await _detail(s, run_id, span_id)
@@ -311,6 +316,7 @@ async def use_candidate(
             await review_store.add_revision(
                 s, span_id, before=current, after=text, reason=f"used the {translator} candidate"
             )
+            await review_store.refresh_formatting(s, [span_id])  # CGL-169
             await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
         await review_store.add_event(
@@ -397,6 +403,7 @@ async def use_everywhere(
                 ReviewAction.EDIT,
                 _payload(user, before=p.text, after=after, reason=note),
             )
+        await review_store.refresh_formatting(s, [p.key for p in same])  # CGL-169
         for origin in dict.fromkeys(p.origin for p in same):  # CGL-148: each file changed
             await subtitles.refresh(s, await runs.get_run(s, origin))
         await repeats.refresh(s, run)
@@ -686,6 +693,7 @@ async def import_xliff(
             )
         current_texts = await review_store.latest_texts(s, [rows[u.span_id][1] for u in file.units])
         changed = unchanged = 0
+        edited: list[uuid.UUID] = []
         refused: list[RefusedPassage] = []
         for unit in file.units:
             number, span_id = rows[unit.span_id]
@@ -711,8 +719,10 @@ async def import_xliff(
             await _record_edit(
                 s, run_id, span_id, before=current, after=text, reason=XLIFF_REASON, user=user
             )
+            edited.append(span_id)
             changed += 1
         if changed:
+            await review_store.refresh_formatting(s, edited)  # CGL-169
             await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
     return XliffImport(changed=changed, unchanged=unchanged, refused=refused)
