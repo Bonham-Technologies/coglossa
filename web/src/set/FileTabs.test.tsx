@@ -153,4 +153,7 @@ it("says ready only when a finished file has nothing left to check (CGL-171)", (
   const b = within(tabs).getByRole("link", { name: /b\.txt/ });
   expect(b).toHaveTextContent("⚠ 1 to check");
   expect(b).not.toHaveTextContent("ready");
+  // a screen reader hears the file's name, then the count, not "b.txt1 to check"
+  expect(b).toHaveAccessibleName("b.txt 1 to check");
+  expect(a).toHaveAccessibleName("a.txt ready");
 });
