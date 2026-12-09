@@ -46,6 +46,20 @@ export function runStateStatus(run: { state: RunState; finished_at: string | nul
   }
 }
 
+/** A file tab's status: a finished file with passages still to check says how many, as the
+ * sidebar does, since "ready" means nothing left to check (CGL-171). Otherwise its run's state. */
+export function fileStatus(run: {
+  state: RunState;
+  finished_at: string | null;
+  to_check: number;
+}): Status {
+  const finished = run.state === "complete" || run.state === "complete_with_errors";
+  if (finished && run.to_check > 0) {
+    return { text: `${run.to_check} to check`, symbol: "⚠", tone: "warn" };
+  }
+  return runStateStatus(run);
+}
+
 /** A finished file being run again keeps its document on screen: a recheck (the sweep) or a
  * retry (anything else, e.g. the sections that failed). Null for a first run or a finished one. */
 export function rerunKind(run: {
