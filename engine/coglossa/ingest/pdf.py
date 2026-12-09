@@ -24,6 +24,8 @@ _PAGE_NUMBER = re.compile(r"^\d{1,4}$")
 class NeedsOCRError(IngestError):
     """`pages`: the scanned pages; `blocks`: the text of every other page (CGL-160)."""
 
+    retryable = True  # a model that reads pictures can be set up, and a retry then reads them
+
     def __init__(self, filename: str, pages: list[int], blocks: list[Block] | None = None) -> None:
         self.pages = pages
         self.blocks = blocks or []

@@ -109,6 +109,28 @@ const finished = (
   progress: { ...runDetail.progress, retryable: false, ...(extra.progress ?? {}) },
 });
 
+it("tells a file that can't be read from a failure a retry can fix (CGL-170)", () => {
+  const ingest = [
+    { stage: "ingest", text: "This file couldn't be read, so none of it was translated." },
+  ];
+  expect(bannerFor(finished({ state: "failed" }, {}, { problems: ingest }), "Spanish")).toEqual({
+    tone: "bad",
+    text: "This file couldn't be read, so none of it was translated.",
+    action: "add",
+    careful: null,
+  });
+  // a model that didn't answer while reading the file: the same file may be read later
+  const outage = finished(
+    { state: "failed" },
+    {},
+    { problems: ingest, progress: { ...runDetail.progress, retryable: true } },
+  );
+  expect(bannerFor(outage, "Spanish")).toMatchObject({
+    text: "This translation couldn't finish. Something went wrong while translating.",
+    action: "retry",
+  });
+});
+
 it("chooses the banner for each outcome", () => {
   expect(bannerFor(finished({}), "Spanish")).toEqual({
     tone: "ok",

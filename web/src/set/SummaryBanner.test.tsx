@@ -325,6 +325,33 @@ it("explains a failure and keeps the raw error under Details", () => {
   expect(screen.getByText("Details").closest("details")).toHaveTextContent("translator: timeout");
 });
 
+it("says why a file couldn't be read and offers a different file, not a retry (CGL-170)", async () => {
+  const reason = "notes.srt is not valid UTF-8 (byte 0); re-save it as UTF-8 and retry";
+  const failed = detail("failed", {
+    problems: [
+      { stage: "ingest", text: "This file couldn't be read, so none of it was translated." },
+    ],
+  });
+  const onAddFiles = vi.fn();
+  const { user } = renderAt(
+    <SummaryBanner
+      detail={{ ...failed, run: { ...failed.run, error: reason } }}
+      onAddFiles={onAddFiles}
+    />,
+  );
+  const banner = screen.getByRole("region", { name: "Summary" });
+  expect(banner).toHaveTextContent("This file couldn't be read, so none of it was translated.");
+  expect(banner).not.toHaveTextContent("Something went wrong");
+  // the reason is in the banner itself, not behind Details
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.getByText(reason).closest("details")).toBeNull();
+  expect(screen.queryByText("Details")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Translate again" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add a different file" }));
+  expect(onAddFiles).toHaveBeenCalled();
+});
+
 it("translates a stopped file again and opens the new version", async () => {
   server.use(
     http.post("*/api/documents/d-1/runs", () =>

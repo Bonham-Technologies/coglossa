@@ -8,6 +8,7 @@ from coglossa.problems import (
     GUIDE_LIGHT,
     GUIDE_NOT_BUILT,
     GUIDE_PART,
+    NOT_READ,
     SOMETHING_UNFINISHED,
     SWEEP_UNFINISHED,
     run_problems,
@@ -86,6 +87,14 @@ def test_passage_errors_are_left_to_their_passages():
     assert run_problems([]) == []
 
 
+def test_a_file_that_could_not_be_read_is_not_to_be_checked_with_care():
+    """CGL-170: nothing was translated, so there is nothing to check; the reason is the run's."""
+    failed = StageResult(stage="ingest", status=runs.FAILED, error="a.srt contains no cues")
+    assert _texts(stage_errors([failed])) == [("ingest", NOT_READ)]
+    assert NOT_READ == "This file couldn't be read, so none of it was translated."
+    assert "check it with care" not in NOT_READ
+
+
 def test_passages_the_checks_missed_are_named_once():
     """CGL-95: a judge, back-translation or scorer failure on a passage leaves no flag on it, so
     the file says some passages weren't fully checked, once for all of them."""
@@ -136,6 +145,7 @@ def test_the_sentences_use_no_engine_words():
         GUIDE_CHANGED_AGAIN,
         SOMETHING_UNFINISHED,
         CHECK_UNFINISHED,
+        NOT_READ,
     ):
         assert not any(w in text.lower() for w in words), text
 

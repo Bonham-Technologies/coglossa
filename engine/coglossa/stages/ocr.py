@@ -169,7 +169,8 @@ async def _read_pages(
             except TransientBackendError as e:
                 raise IngestError(
                     f"{path.name}: the model that reads pictures of pages didn't answer, so "
-                    f"page {number} couldn't be read; try again later ({e})"
+                    f"page {number} couldn't be read; try again later ({e})",
+                    retryable=True,
                 ) from e
             except AGENT_FAILURES as e:
                 read[number] = f"the model couldn't read it: {e}"

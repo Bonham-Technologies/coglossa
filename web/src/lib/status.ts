@@ -106,9 +106,19 @@ export function percentDone(p: RunProgress): number {
 export type Banner = {
   tone: "ok" | "neutral" | "bad";
   text: string;
-  action: "next" | "retry" | "again" | null;
+  action: "next" | "retry" | "again" | "add" | null;
   careful: string | null;
 };
+
+/** CGL-170: a run that failed because its file can't be read. A retry would fail the same way,
+ * so the API says it isn't retryable, and its reason is the thing to show. */
+export function unreadableFile(detail: RunDetail): boolean {
+  return (
+    detail.run.state === "failed" &&
+    !detail.progress.retryable &&
+    (detail.problems ?? []).some((p) => p.stage === "ingest")
+  );
+}
 
 function worthALook(flags: number): string {
   return `${flags} ${flags === 1 ? "is" : "are"} worth a quick look before you download.`;
@@ -117,6 +127,14 @@ function worthALook(flags: number): string {
 /** Spec §5.2 (and plan decisions 3 and 6). */
 export function bannerFor(detail: RunDetail, targetName: string): Banner {
   const { run, stats, progress } = detail;
+  if (unreadableFile(detail)) {
+    return {
+      tone: "bad",
+      text: "This file couldn't be read, so none of it was translated.",
+      action: "add",
+      careful: null,
+    };
+  }
   if (run.state === "failed") {
     return {
       tone: "bad",

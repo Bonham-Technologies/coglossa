@@ -38,6 +38,7 @@ class RunProgress(BaseModel):
         description=(
             "A retry can clear errors: the run failed, or it completed with failed or errored "
             "chunks or a sweep error. Errors from earlier stages (a config change, the guide) "
-            "need a new run."
+            "need a new run. A run that failed because its file can't be read is not retryable "
+            "(CGL-170): the same file fails the same way, so another file is needed."
         ),
     )

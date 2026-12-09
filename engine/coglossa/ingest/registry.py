@@ -47,6 +47,8 @@ def available_ingestors() -> list[Ingestor]:
 class PictureNeedsOCRError(IngestError):
     """A picture of text, and no model to read it (CGL-160)."""
 
+    retryable = True  # a model that reads pictures can be set up, and a retry then reads it
+
     def __init__(self, name: str) -> None:
         super().__init__(
             f"{name} is a picture, and reading text in pictures needs OCR (needs_ocr), which is "
@@ -102,7 +104,8 @@ def ingest_file(path: Path) -> SourceDocument:
             try:
                 doc = ingestor.ingest(path)
             except OSError as e:
-                raise IngestError(f"{path.name} cannot be read: {e.strerror or e}") from e
+                message = f"{path.name} cannot be read: {e.strerror or e}"
+                raise IngestError(message, retryable=True) from e  # the disk, not the file
             return finish_document(path, doc)
     raise AssertionError("unreachable")  # pragma: no cover - check_supported guarantees a match
 
