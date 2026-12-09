@@ -99,7 +99,7 @@ class PdfIngestor:
                     )
         except PDFPasswordIncorrect as e:
             raise IngestError(
-                f"{path.name} is password-protected; remove the password and retry"
+                f"{path.name} is password-protected; remove the password and try again"
             ) from e
         except OSError:
             raise  # the registry reports "cannot be read"

@@ -60,7 +60,7 @@ def read_utf8(path: Path) -> str:
         return path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as e:
         raise IngestError(
-            f"{path.name} is not valid UTF-8 (byte {e.start}); re-save it as UTF-8 and retry"
+            f"{path.name} is not valid UTF-8 (byte {e.start}); re-save it as UTF-8 and try again"
         ) from e
 
 

@@ -35,6 +35,9 @@ OCR_PROMPT = "ocr"
 # What the prompt asks the model to answer for a page with no text it can read
 UNREADABLE = "NO READABLE TEXT"
 READ_FROM_PICTURE = "Read from a picture of the page; check it against the original."
+# Why a page wasn't read when the model failed on it: a model that is set up again, or answers
+# better another time, may read it, so a file none of whose pages were read can be retried
+MODEL_FAILED = "the model couldn't read it: "
 
 _FENCE = re.compile(r"^\s*```[\w-]*\s*$")
 _MARKER = re.compile(r"[^A-Z]+")
@@ -111,9 +114,11 @@ async def read_file(path: Path, ctx: StageContext) -> SourceDocument:
     unread = [n for n in pages if not isinstance(read[n], list)]
     if unread and not blocks:
         reason = read[unread[0]]
+        model_failed = any(str(read[n]).startswith(MODEL_FAILED) for n in unread)  # CGL-170
         raise IngestError(
             f"{path.name} contains no text that could be read: {pages_text(unread)} couldn't be "
-            f"read from {'its picture' if len(unread) == 1 else 'their pictures'} ({reason})"
+            f"read from {'its picture' if len(unread) == 1 else 'their pictures'} ({reason})",
+            retryable=model_failed,
         )
     ordered = sorted(blocks, key=lambda b: b.provenance.page or 0)  # stable: a page's own order
     numbered = [
@@ -173,7 +178,7 @@ async def _read_pages(
                     retryable=True,
                 ) from e
             except AGENT_FAILURES as e:
-                read[number] = f"the model couldn't read it: {e}"
+                read[number] = f"{MODEL_FAILED}{e}"
                 return
             read[number] = page_paragraphs(answer) or "the model found no text it could read"
 

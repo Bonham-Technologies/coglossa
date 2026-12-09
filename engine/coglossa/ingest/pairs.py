@@ -173,7 +173,8 @@ def _each_pair(path: Path, shown: str, source_lang: str, target_lang: str) -> It
     except (GlossaryFileError, _SheetError) as e:  # GlossaryFileError: its CSV decoding
         raise PairsError(f"{shown}: {e}") from e
     except OSError as e:
-        raise PairsError(f"{shown} cannot be read: {e.strerror or e}") from e
+        message = f"{shown} cannot be read: {e.strerror or e}"
+        raise PairsError(message, retryable=True) from e  # the disk, not the file (CGL-170)
 
 
 def _left_out(skipped: int) -> list[str]:

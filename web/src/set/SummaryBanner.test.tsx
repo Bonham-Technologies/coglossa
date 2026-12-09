@@ -326,7 +326,7 @@ it("explains a failure and keeps the raw error under Details", () => {
 });
 
 it("says why a file couldn't be read and offers a different file, not a retry (CGL-170)", async () => {
-  const reason = "notes.srt is not valid UTF-8 (byte 0); re-save it as UTF-8 and retry";
+  const reason = "notes.srt is not valid UTF-8 (byte 0); re-save it as UTF-8 and try again";
   const failed = detail("failed", {
     problems: [
       { stage: "ingest", text: "This file couldn't be read, so none of it was translated." },
