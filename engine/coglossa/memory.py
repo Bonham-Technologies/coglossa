@@ -235,8 +235,11 @@ async def choose_examples(
         exact[cid] = list({u.id: u for k in keys if (u := newest.get(k)) is not None}.values())
     near: dict[str, list[tuple[float, IndexedUnit]]] = {}
     skipped = None
+    # an original imported again later: only its newest translation is compared (and embedded),
+    # so older ones never take the places of other close matches
+    candidates = [u for u in units if newest[u.source_key].id == u.id]
     try:
-        near = await _closest(scorer, settings, units, chunk_texts, save_vectors)
+        near = await _closest(scorer, settings, candidates, chunk_texts, save_vectors)
     except _NotLookedUp as e:
         skipped = f"{NOT_LOOKED_UP}: {e}; {EXACT_ONLY}"
     selection = MemorySelection(skipped=skipped)

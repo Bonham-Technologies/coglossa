@@ -164,6 +164,17 @@ async def test_an_original_imported_again_is_an_example_only_in_its_newest_trans
     assert [p.id for p in selection.chunks["c1"]] == ["2"]
 
 
+async def test_older_translations_of_an_original_never_take_a_close_matchs_place():
+    vectors = {"q": [1.0, 0.0], "near": [0.99, 0.141], "other": [0.9, 0.436]}
+    units = [_unit(1, "near", "a"), _unit(2, "near", "b"), _unit(3, "near", "c")]
+    units.append(_unit(4, "other"))
+    scorer = FakeScorer(vectors=vectors)
+    settings = MemoryConfig(examples=2, min_similarity=0.5)
+    selection = await choose_examples(scorer, settings, units, [("c1", ["q"])])
+    assert [p.id for p in selection.chunks["c1"]] == ["3", "4"]
+    assert scorer.embed_calls[0] == ["near", "other"]  # the older ones are never embedded
+
+
 async def test_stored_vectors_of_the_current_model_are_reused():
     units = [
         _unit(1, "kept", vector=to_bytes([1.0, 0.0]), model="fake-labse"),

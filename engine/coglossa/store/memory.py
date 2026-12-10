@@ -40,6 +40,13 @@ async def import_units(
     """Adds the units the set's memory for the pair does not have yet; how many were added.
     Refused (PairsError) when the pair would hold more than MAX_MEMORY_UNITS."""
     src, tgt = language_key(source_lang), language_key(target_lang)
+    # imports into one pair of one set wait for each other, so two at once can't both pass the
+    # count below and together take the pair past the limit
+    await s.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"memory:{project_id}:{src}:{tgt}", 0))
+        )
+    )
     held = await s.scalar(
         select(func.count())
         .select_from(MemoryUnitRow)
