@@ -140,6 +140,10 @@ async def span_page(
 def _check_search(filt: SpanFilter) -> None:
     if filt.text is not None and len(filt.text) > MAX_SEARCH:
         raise service.InvalidRequestError(f"a search is at most {MAX_SEARCH} characters")
+    try:
+        review_store.check_storable(filt.text)
+    except review_store.InvalidSearchError as e:
+        raise service.InvalidRequestError(str(e)) from None
 
 
 async def find_in_set(db: Database, run_id: uuid.UUID, filt: SpanFilter) -> SetFound:

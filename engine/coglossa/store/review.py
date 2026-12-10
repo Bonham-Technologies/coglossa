@@ -6,7 +6,8 @@ import re
 import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.schema import FlagCode, FlagStatus, RevisionSource, SpanFormatting
@@ -124,9 +126,26 @@ def _fold_text(text: str) -> str:
     return _MARKS_RE.sub("", unicodedata.normalize("NFKD", text)).lower().replace("ς", "σ")
 
 
+# What a database text value cannot hold: NUL, and halves of a UTF-16 pair standing alone.
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+
+
+class InvalidSearchError(ValueError):
+    """A search holding a character no text can hold (_UNSTORABLE). The message never quotes it."""
+
+
+def check_storable(text: str | None) -> None:
+    if text is not None and _UNSTORABLE.search(text):
+        raise InvalidSearchError(
+            "a search can't hold a NUL character or half of a UTF-16 surrogate pair"
+        )
+
+
 def search_needle(text: str | None) -> str | None:
     """The search as typed, without the spaces around it; None when nothing is left to find once
-    accents and spaces are set aside (no search at all)."""
+    accents and spaces are set aside (no search at all). InvalidSearchError for a search no text
+    can hold."""
+    check_storable(text)
     if text is None or not _fold_text(text).strip():
         return None
     return text.strip()
@@ -237,6 +256,35 @@ def _matching(*columns: Any, filt: SpanFilter) -> Select[Any]:
     )
 
 
+class _HiddenDriverError(Exception):
+    """Stands in for the driver's error of a failed search: its class and SQLSTATE only."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.sqlstate = getattr(error, "sqlstate", None)
+        super().__init__(f"{type(error).__name__} (SQLSTATE {self.sqlstate or 'unknown'})")
+
+
+@contextmanager
+def _search_kept_private(filt: SpanFilter) -> Iterator[None]:
+    """CGL-151: what a person searches for stays out of the server log. A failed statement's
+    error carries the statement, its bound parameters (the search) and the driver's message,
+    which may quote a parameter too; a search's error is raised again as the same kind of error
+    (so a lost connection still answers 503) with none of them and no chained original."""
+    if search_needle(filt.text) is None:
+        yield
+        return
+    try:
+        yield
+    except DBAPIError as e:
+        hidden = type(e)(
+            None,
+            None,
+            _HiddenDriverError(e.orig),
+            connection_invalidated=e.connection_invalidated,
+        )
+        raise hidden from None
+
+
 async def _without_jit(s: AsyncSession, filt: SpanFilter) -> None:
     """A search folds every passage's text through subqueries, which the planner prices high
     enough to compile the query first; compiling costs far more than the search on a file of
@@ -303,15 +351,16 @@ async def found_in(
         "text",
         matched.c.text,
     )
-    rows = await s.execute(
-        select(
-            matched.c.run_id,
-            func.count(),
-            func.jsonb_agg(aggregate_order_by(passage, matched.c.number)).filter(
-                matched.c.rank <= PER_FILE
-            ),
-        ).group_by(matched.c.run_id)
-    )
+    with _search_kept_private(filt):
+        rows = await s.execute(
+            select(
+                matched.c.run_id,
+                func.count(),
+                func.jsonb_agg(aggregate_order_by(passage, matched.c.number)).filter(
+                    matched.c.rank <= PER_FILE
+                ),
+            ).group_by(matched.c.run_id)
+        )
     return {run_id: (count, list(passages or [])) for run_id, count, passages in rows.all()}
 
 
@@ -337,16 +386,17 @@ async def span_records(
         .subquery()
     )
     await _without_jit(s, filt)
-    total = await s.scalar(_matching(func.count(), filt=filt).where(SpanRow.run_id == run_id))
-    rows = await s.execute(
-        select(numbered.c.number, SpanRow, SpanScoreRow)
-        .join(numbered, numbered.c.span_id == SpanRow.id)
-        .join(SpanScoreRow, SpanScoreRow.span_id == SpanRow.id)
-        .where(*conditions)
-        .order_by(numbered.c.number)
-        .offset(offset)
-        .limit(limit)
-    )
+    with _search_kept_private(filt):
+        total = await s.scalar(_matching(func.count(), filt=filt).where(SpanRow.run_id == run_id))
+        rows = await s.execute(
+            select(numbered.c.number, SpanRow, SpanScoreRow)
+            .join(numbered, numbered.c.span_id == SpanRow.id)
+            .join(SpanScoreRow, SpanScoreRow.span_id == SpanRow.id)
+            .where(*conditions)
+            .order_by(numbered.c.number)
+            .offset(offset)
+            .limit(limit)
+        )
     return total or 0, [SpanRecord(number, span, score) for number, span, score in rows.all()]
 
 

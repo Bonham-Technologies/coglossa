@@ -263,3 +263,35 @@ async def test_a_search_stays_out_of_the_access_log(api, db, caplog):
         logger.info("GET /api/runs/1/found?q=Château")
     assert "Château" not in caplog.text
     assert caplog.text.count("q=[hidden]") == 2
+
+
+async def test_a_search_no_text_can_hold_answers_422(api, db):
+    """CGL-151: a NUL in the search is refused, plainly and without quoting it."""
+    seeded = await seed_run(db)
+    for path in ("spans", "found"):
+        url = f"/api/runs/{seeded.run_id}/{path}"
+        refused = await api.client.get(url, params={"q": "zzsecret\x00words"})
+        assert refused.status_code == 422
+        assert "zzsecret" not in refused.text
+        assert isinstance(refused.json()["detail"], str)
+
+
+async def test_a_failed_search_stays_out_of_the_server_log(api, db, caplog, monkeypatch):
+    """CGL-151: a search the database fails on (here: a pattern it can't read) answers a plain
+    error, and the log has the error's kind but not the search."""
+    import logging
+
+    from coglossa.store import review as review_store
+
+    seeded = await seed_run(db)
+    monkeypatch.setattr(review_store, "_MARKS_SQL", "[")
+    with caplog.at_level(logging.DEBUG):
+        for path in ("spans", "found"):
+            url = f"/api/runs/{seeded.run_id}/{path}"
+            failed = await api.client.get(url, params={"q": "zzsecret words"})
+            assert (failed.status_code, failed.json()) == (500, {"detail": "internal error"})
+    # the server's records, tracebacks included (the test's own HTTP client logs its requests)
+    server = [r for r in caplog.records if not r.name.startswith("httpx")]
+    logged = "\n".join(logging.Formatter().format(r) for r in server)
+    assert "zzsecret" not in logged
+    assert logged.count("InvalidRegularExpression (SQLSTATE 2201B)") == 2

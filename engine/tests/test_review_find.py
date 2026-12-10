@@ -7,13 +7,21 @@ from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import delete, event, insert, update
+from sqlalchemy.exc import DBAPIError
 
 from coglossa import review, service
 from coglossa.schema import FlagCode, RunState
 from coglossa.segment.segmenter import segment_id
 from coglossa.store import review as review_store
 from coglossa.store.models import RevisionRow, SegmentRow, SpanRow, SpanScoreRow
-from coglossa.store.review import MAX_SEARCH, PER_FILE, SOURCE_JOIN, SpanFilter, search_needle
+from coglossa.store.review import (
+    MAX_SEARCH,
+    PER_FILE,
+    SOURCE_JOIN,
+    InvalidSearchError,
+    SpanFilter,
+    search_needle,
+)
 from coglossa.testing.seed import seed_run
 
 
@@ -102,6 +110,43 @@ async def test_a_search_too_long_is_refused(db):
     with pytest.raises(service.InvalidRequestError):
         await review.find_in_set(db, seeded.run_id, SpanFilter(text="x" * (MAX_SEARCH + 1)))
     assert await _found(db, seeded.run_id, "x" * MAX_SEARCH) == []
+
+
+@pytest.mark.parametrize("text", ["zz\x00secret", "zz\ud800secret", "\udfff"])
+async def test_a_search_no_text_can_hold_is_refused(db, text):
+    """NUL, and half of a surrogate pair, can't be stored as text: the search is refused before
+    it reaches the database, without quoting it (CGL-151)."""
+    seeded = await seed_run(db)
+    with pytest.raises(InvalidSearchError) as raised:
+        search_needle(text)
+    assert "secret" not in str(raised.value)
+    with pytest.raises(service.InvalidRequestError) as refused:
+        await _found(db, seeded.run_id, text)
+    assert "secret" not in str(refused.value)
+    with pytest.raises(service.InvalidRequestError):
+        await review.find_in_set(db, seeded.run_id, SpanFilter(text=text))
+
+
+async def test_a_failed_search_keeps_the_search_out_of_its_error(db, monkeypatch):
+    """A search statement that fails in the database (here: a pattern it can't read) is raised
+    again as the same kind of error, without the statement, its parameters, the driver's message
+    or the original error chained to it (CGL-151)."""
+    seeded = await seed_run(db)
+    monkeypatch.setattr(review_store, "_MARKS_SQL", "[")
+    for search in (
+        lambda: _found(db, seeded.run_id, "zzsecret"),
+        lambda: review.find_in_set(db, seeded.run_id, SpanFilter(text="zzsecret")),
+    ):
+        with pytest.raises(DBAPIError) as raised:
+            await search()
+        error = raised.value
+        assert "zzsecret" not in str(error)
+        assert error.statement is None and error.params is None
+        assert error.__suppress_context__ and error.__cause__ is None
+        assert error.orig.sqlstate == "2201B"  # invalid regular expression: kept for the log
+        assert "SQLSTATE 2201B" in str(error)
+    # without a search the statement is the usual one, and so is its error
+    assert await _found(db, seeded.run_id, None) == [1, 2, 3]
 
 
 async def test_a_passage_left_as_written_is_found_once(db):
