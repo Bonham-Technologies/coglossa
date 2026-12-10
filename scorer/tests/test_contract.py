@@ -30,6 +30,8 @@ def test_responses_match_exported_schemas(client):
     jsonschema.validate(qe, _schema("qe-response"))
     sim = client.post("/v1/similarity", json={"pairs": [{"a": "x", "b": "y"}]}).json()
     jsonschema.validate(sim, _schema("similarity-response"))
+    embed = client.post("/v1/embed", json={"texts": ["x"]}).json()
+    jsonschema.validate(embed, _schema("embed-response"))
 
 
 @pytest.mark.parametrize(
@@ -39,6 +41,8 @@ def test_responses_match_exported_schemas(client):
         (api.QEResponse, "qe-response"),
         (api.SimilarityRequest, "similarity-request"),
         (api.SimilarityResponse, "similarity-response"),
+        (api.EmbedRequest, "embed-request"),
+        (api.EmbedResponse, "embed-response"),
         (api.ScorerHealth, "health"),
     ],
 )

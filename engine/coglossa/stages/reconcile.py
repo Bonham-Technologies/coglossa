@@ -20,6 +20,8 @@ from coglossa.stages.translate import (
     check_coverage,
     check_cut_off,
     drop_repeated_spans,
+    memory_ids,
+    with_memory,
 )
 
 NO_OUTPUT = "no translator produced output for this passage"
@@ -64,23 +66,27 @@ async def reconcile_chunk(
                 "target_lang": profile.target_lang,
                 "translators": available,
             },
-            payload={
-                "task": "reconcile",
-                "source_lang": profile.source_lang,
-                "target_lang": profile.target_lang,
-                "guide": sliced.prompt_dump(),
-                "segments": [{"id": s.id, "text": ci.markup.text(s)} for s in ci.segments],
-                "candidates": [
-                    {
-                        "translator": n,
-                        "spans": [
-                            {"start": c.start, "end": c.end, "text": c.text, "notes": c.notes}
-                            for c in by_translator[n]
-                        ],
-                    }
-                    for n in available
-                ],
-            },
+            memory_units=memory_ids(ci),
+            payload=with_memory(
+                {
+                    "task": "reconcile",
+                    "source_lang": profile.source_lang,
+                    "target_lang": profile.target_lang,
+                    "guide": sliced.prompt_dump(),
+                    "segments": [{"id": s.id, "text": ci.markup.text(s)} for s in ci.segments],
+                    "candidates": [
+                        {
+                            "translator": n,
+                            "spans": [
+                                {"start": c.start, "end": c.end, "text": c.text, "notes": c.notes}
+                                for c in by_translator[n]
+                            ],
+                        }
+                        for n in available
+                    ],
+                },
+                ci,
+            ),
             output_type=ReconcileOutput,
             normalize=lambda o: o.model_copy(
                 update={"spans": drop_repeated_spans(o.spans, segment_ids)}

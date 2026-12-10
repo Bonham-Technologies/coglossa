@@ -611,6 +611,17 @@ def _limit(
     return int(value) if whole else float(value)
 
 
+class MemoryConfig(_Strict):
+    """CGL-92: how a set's past approved translations (an imported TMX memory) reach the
+    translators and the reviewer. A run of a set with a memory for its languages gives each
+    contextual, literal and reconcile prompt up to `examples` of them: those whose original
+    is exactly a passage's first, then the closest in meaning, at `min_similarity` or above
+    (LaBSE cosine, from the scorer). 0 examples turns the memory off."""
+
+    examples: int = Field(5, ge=0, le=20)
+    min_similarity: float = Field(0.8, ge=0.0, le=1.0)
+
+
 class SubtitlesConfig(_Strict):
     """CGL-148: when a subtitle cue's translation may be too long to read. A limit set to false
     (or null) is not checked. Wide characters (Chinese, Japanese, Korean) count as
@@ -671,9 +682,21 @@ class CoglossaConfig(_Strict):
     subtitles: SubtitlesConfig = Field(
         default_factory=SubtitlesConfig, exclude_if=lambda v: v == SubtitlesConfig()
     )
+    # CGL-92: likewise, so a config that leaves it at its defaults keeps its hash
+    memory: MemoryConfig = Field(
+        default_factory=MemoryConfig, exclude_if=lambda v: v == MemoryConfig()
+    )
 
     @field_validator(
-        "scoring", "database", "storage", "worker", "api", "auth", "subtitles", mode="before"
+        "scoring",
+        "database",
+        "storage",
+        "worker",
+        "api",
+        "auth",
+        "subtitles",
+        "memory",
+        mode="before",
     )
     @classmethod
     def _null_section(cls, value: Any) -> Any:

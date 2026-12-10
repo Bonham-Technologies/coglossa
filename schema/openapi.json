@@ -222,6 +222,47 @@
         "title": "Body_import_glossary_api_projects__project_id__guide_import_post",
         "type": "object"
       },
+      "Body_import_memory_api_projects__project_id__memory_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "source_lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Lang"
+          },
+          "target_lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Lang"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_memory_api_projects__project_id__memory_post",
+        "type": "object"
+      },
       "Body_import_xliff_api_runs__run_id__imports_xliff_post": {
         "properties": {
           "file": {
@@ -1918,6 +1959,20 @@
             "title": "Latency Ms",
             "type": "integer"
           },
+          "memory_units": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Units"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -2253,6 +2308,74 @@
           "max_upload_mb"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "MemoryImportResult": {
+        "description": "CGL-92: what importing a TMX file into a set's past translations did.",
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "already_there": {
+            "title": "Already There",
+            "type": "integer"
+          },
+          "left_out": {
+            "title": "Left Out",
+            "type": "integer"
+          },
+          "other_languages": {
+            "title": "Other Languages",
+            "type": "integer"
+          },
+          "source_lang": {
+            "title": "Source Lang",
+            "type": "string"
+          },
+          "target_lang": {
+            "title": "Target Lang",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_lang",
+          "target_lang",
+          "added",
+          "already_there",
+          "other_languages",
+          "left_out",
+          "units"
+        ],
+        "title": "MemoryImportResult",
+        "type": "object"
+      },
+      "MemoryPair": {
+        "description": "CGL-92: past approved translations a set holds for one language pair.",
+        "properties": {
+          "source_lang": {
+            "title": "Source Lang",
+            "type": "string"
+          },
+          "target_lang": {
+            "title": "Target Lang",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_lang",
+          "target_lang",
+          "units"
+        ],
+        "title": "MemoryPair",
         "type": "object"
       },
       "PipelineProfile": {
@@ -3882,6 +4005,17 @@
           "agreement": {
             "$ref": "#/components/schemas/Agreement"
           },
+          "approved_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Before"
+          },
           "back_translation": {
             "anyOf": [
               {
@@ -5450,6 +5584,126 @@
         "summary": "Add Language",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/memory": {
+      "get": {
+        "description": "The language pairs of the set's past translations, with how many each holds.",
+        "operationId": "memory_pairs_api_projects__project_id__memory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MemoryPair"
+                  },
+                  "title": "Response Memory Pairs Api Projects  Project Id  Memory Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Pairs",
+        "tags": [
+          "memory"
+        ]
+      },
+      "post": {
+        "description": "Add a TMX file's translations in `source_lang` and `target_lang` (default: the set's\nsource language and its first language) to the set's past translations, all or nothing.\nUnits in other languages are skipped and counted, as are units missing a side or with a\nside over 2,000 characters; units the set already has are counted, not added again.\nDeleting the set deletes them.",
+        "operationId": "import_memory_api_projects__project_id__memory_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_memory_api_projects__project_id__memory_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such set."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file is larger than the upload limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file is not a TMX file Coglossa can read, has no translations in the two languages, or would take the set past 50,000 for the pair; or a language is missing."
+          }
+        },
+        "summary": "Import Memory",
+        "tags": [
+          "memory"
         ]
       }
     },

@@ -295,6 +295,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Pairs
+         * @description The language pairs of the set's past translations, with how many each holds.
+         */
+        get: operations["memory_pairs_api_projects__project_id__memory_get"];
+        put?: never;
+        /**
+         * Import Memory
+         * @description Add a TMX file's translations in `source_lang` and `target_lang` (default: the set's
+         *     source language and its first language) to the set's past translations, all or nothing.
+         *     Units in other languages are skipped and counted, as are units missing a side or with a
+         *     side over 2,000 characters; units the set already has are counted, not added again.
+         *     Deleting the set deletes them.
+         */
+        post: operations["import_memory_api_projects__project_id__memory_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/review-summary": {
         parameters: {
             query?: never;
@@ -1054,6 +1082,18 @@ export interface components {
             overwrite_conflicts: boolean;
             /** Source Lang */
             source_lang?: string | null;
+        };
+        /** Body_import_memory_api_projects__project_id__memory_post */
+        Body_import_memory_api_projects__project_id__memory_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Source Lang */
+            source_lang?: string | null;
+            /** Target Lang */
+            target_lang?: string | null;
         };
         /** Body_import_xliff_api_runs__run_id__imports_xliff_post */
         Body_import_xliff_api_runs__run_id__imports_xliff_post: {
@@ -1817,6 +1857,8 @@ export interface components {
              * @default 0
              */
             latency_ms: number;
+            /** Memory Units */
+            memory_units?: string[] | null;
             /** Model */
             model: string;
             /** Ok */
@@ -1994,6 +2036,38 @@ export interface components {
             teams: string[];
             /** User */
             user: string | null;
+        };
+        /**
+         * MemoryImportResult
+         * @description CGL-92: what importing a TMX file into a set's past translations did.
+         */
+        MemoryImportResult: {
+            /** Added */
+            added: number;
+            /** Already There */
+            already_there: number;
+            /** Left Out */
+            left_out: number;
+            /** Other Languages */
+            other_languages: number;
+            /** Source Lang */
+            source_lang: string;
+            /** Target Lang */
+            target_lang: string;
+            /** Units */
+            units: number;
+        };
+        /**
+         * MemoryPair
+         * @description CGL-92: past approved translations a set holds for one language pair.
+         */
+        MemoryPair: {
+            /** Source Lang */
+            source_lang: string;
+            /** Target Lang */
+            target_lang: string;
+            /** Units */
+            units: number;
         };
         /**
          * PipelineProfile
@@ -2610,6 +2684,8 @@ export interface components {
         /** SpanDetail */
         SpanDetail: {
             agreement: components["schemas"]["Agreement"];
+            /** Approved Before */
+            approved_before?: string | null;
             /** Back Translation */
             back_translation: string | null;
             /** Candidates */
@@ -3473,6 +3549,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_pairs_api_projects__project_id__memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPair"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_memory_api_projects__project_id__memory_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_memory_api_projects__project_id__memory_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryImportResult"];
+                };
+            };
+            /** @description No such set. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file is larger than the upload limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file is not a TMX file Coglossa can read, has no translations in the two languages, or would take the set past 50,000 for the pair; or a language is missing. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

@@ -12,6 +12,8 @@ from pydantic import BaseModel, ValidationError
 
 from coglossa.config import CoglossaConfig, ConfigError, ScorerConfig, env_headers
 from coglossa.schema import (
+    EmbedRequest,
+    EmbedResponse,
     QEItem,
     QERequest,
     QEResponse,
@@ -27,7 +29,12 @@ def _one_line(text: str, limit: int = 300) -> str:
 
 
 class ScorerUnavailableError(Exception):
-    """The scorer could not produce scores; the affected signals become null."""
+    """The scorer could not produce scores; the affected signals become null. `status`: the
+    HTTP status it answered with, if it answered."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class Scorer(Protocol):
@@ -101,6 +108,23 @@ class HttpScorer:
             sims.extend(got.similarities)
         return sims
 
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        """CGL-92: unit-length LaBSE vectors, one per text. A scorer older than the endpoint
+        answers 404 (or 405)."""
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self._max_batch):
+            batch = texts[start : start + self._max_batch]
+            data = await self._request(
+                "POST", "v1/embed", json=EmbedRequest(texts=batch).model_dump()
+            )
+            got = _parse(EmbedResponse, data).vectors
+            if len(got) != len(batch):
+                raise ScorerUnavailableError(
+                    f"scorer returned {len(got)} vectors for {len(batch)} texts"
+                )
+            vectors.extend(got)
+        return vectors
+
     async def health(self) -> ScorerHealth:
         health = _parse(ScorerHealth, await self._request("GET", "health"))
         self.supports_qe = health.qe_model is not None
@@ -119,7 +143,9 @@ class HttpScorer:
                 _one_line(f"scorer unreachable: {type(e).__name__}: {e}")
             ) from e
         if resp.status_code >= 400:
-            raise ScorerUnavailableError(f"scorer HTTP {resp.status_code}: {_one_line(resp.text)}")
+            raise ScorerUnavailableError(
+                f"scorer HTTP {resp.status_code}: {_one_line(resp.text)}", status=resp.status_code
+            )
         try:
             return resp.json()
         except ValueError as e:

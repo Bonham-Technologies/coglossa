@@ -183,6 +183,26 @@ class GlossaryImportResult(BaseModel):
     duplicates: int
 
 
+class MemoryPair(BaseModel):
+    """CGL-92: past approved translations a set holds for one language pair."""
+
+    source_lang: str
+    target_lang: str
+    units: int
+
+
+class MemoryImportResult(BaseModel):
+    """CGL-92: what importing a TMX file into a set's past translations did."""
+
+    source_lang: str
+    target_lang: str
+    added: int  # new to the set
+    already_there: int  # the set had them already, or the file gave them more than once
+    other_languages: int  # units without both languages, skipped
+    left_out: int  # units missing a side, or with a side over 2,000 characters
+    units: int  # the set's past translations for the pair now
+
+
 class ReviewFlag(BaseModel):
     id: int
     code: FlagCode
@@ -233,6 +253,9 @@ class SpanDetail(ReviewSpan):
     back_translation: str | None
     candidates: list[Candidate]  # every candidate overlapping this span's segments
     revisions: list[RevisionEntry]  # oldest first; the first is the reconciled text
+    # CGL-92: the newest translation in the set's memory whose original is exactly this
+    # passage's (spacing aside); None: there is none
+    approved_before: str | None = None
 
 
 class RefusedPassage(BaseModel):

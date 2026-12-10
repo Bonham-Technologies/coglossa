@@ -11,6 +11,8 @@ from coglossa.schema.guide import Guide
 from coglossa.schema.report import Report
 from coglossa.schema.run import RunProgress
 from coglossa.schema.scorer_api import (
+    EmbedRequest,
+    EmbedResponse,
     QERequest,
     QEResponse,
     ScorerHealth,
@@ -26,6 +28,8 @@ EXPORTED: dict[str, type[BaseModel]] = {
     "scorer-qe-response": QEResponse,
     "scorer-similarity-request": SimilarityRequest,
     "scorer-similarity-response": SimilarityResponse,
+    "scorer-embed-request": EmbedRequest,
+    "scorer-embed-response": EmbedResponse,
     "scorer-health": ScorerHealth,
     "doctor-report": DoctorReport,
 }

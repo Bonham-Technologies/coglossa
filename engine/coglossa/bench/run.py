@@ -124,7 +124,13 @@ class _System:
             if self.scorer is None:
                 self.scorer = build_scorer(self.cfg)  # the system's own, as in `coglossa run`
             return await run_pipeline_system(
-                self.cfg, pair, sentences, workdir, backends=self.backends, scorer=self.scorer
+                self.cfg,
+                pair,
+                sentences,
+                workdir,
+                backends=self.backends,
+                scorer=self.scorer,
+                memory=self.spec.memory,
             )
         assert self.spec.model is not None
         return await run_baseline_system(

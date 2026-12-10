@@ -4,10 +4,12 @@ that edits to thresholds, timeouts and the like do not force a re-translation.""
 import dataclasses
 import hashlib
 import json
+from pathlib import Path
 
 from coglossa.bench.config import SystemConfig
 from coglossa.bench.units import SOURCE_VERSION
 from coglossa.config import CoglossaConfig, ConfigError
+from coglossa.llm.agent import MEMORY_PROMPT
 from coglossa.prompts.library import (
     BUILTIN_DIR,
     RENDER_VERSION,
@@ -38,6 +40,13 @@ def prompt_hashes(cfg: CoglossaConfig, ids: list[str] | None = None) -> dict:
             continue
         out[prompt_id] = [version, hashlib.sha256(path.read_bytes()).hexdigest()]
     return out
+
+
+def _file_hash(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as e:
+        raise ConfigError(f"cannot read the memory file {path}: {e.strerror or e}") from e
 
 
 def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
@@ -75,6 +84,14 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if all(t.prompt != GEMMA_PROMPT for t in cfg.roles.translators()):
             # CGL-161: likewise for a system with no seat that uses the translategemma prompt
             shaping["prompts"].pop(GEMMA_PROMPT, None)
+        if spec.memory is None:
+            # CGL-92: likewise for a system without a memory and the memory prompt
+            shaping["prompts"].pop(MEMORY_PROMPT, None)
+        else:  # its file and settings shape the examples
+            shaping["memory"] = {
+                "file": _file_hash(spec.memory),
+                "settings": cfg.memory.model_dump(mode="json"),
+            }
     shaping["render_version"] = RENDER_VERSION
     shaping["source_version"] = SOURCE_VERSION
     blob = json.dumps(shaping, sort_keys=True, ensure_ascii=False, default=str)

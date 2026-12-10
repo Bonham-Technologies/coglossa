@@ -349,6 +349,7 @@ def split_chunk_input(ci: ChunkInput) -> tuple[ChunkInput, ChunkInput]:
             keep=ci.keep,
             gaps=ci.gaps,
             pictured=ci.pictured,
+            memory=ci.memory,  # CGL-92: both halves keep the chunk's past translations
         )
 
     return (

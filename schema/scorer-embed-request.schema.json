@@ -1,0 +1,19 @@
+{
+  "description": "CGL-92: texts to embed, so the engine can find a set's closest past translations.",
+  "properties": {
+    "texts": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "title": "Texts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "texts"
+  ],
+  "title": "EmbedRequest",
+  "type": "object"
+}

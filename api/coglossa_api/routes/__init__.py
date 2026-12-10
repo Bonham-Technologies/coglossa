@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from coglossa_api.routes import (
     exports,
     guides,
+    memory,
     progress,
     projects,
     review,
@@ -18,6 +19,7 @@ ROUTERS: list[APIRouter] = [
     runs.router,
     progress.router,
     guides.router,
+    memory.router,
     review.router,
     exports.router,
     review_summary.router,

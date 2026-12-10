@@ -10,7 +10,7 @@ REPO_SCHEMA_DIR = Path(__file__).resolve().parents[3] / "schema"
 def test_export_writes_sorted_json_schema(tmp_path):
     paths = export(tmp_path)
     assert sorted(p.name for p in paths) == sorted(f"{n}.schema.json" for n in EXPORTED)
-    assert len(paths) == 9
+    assert len(paths) == 11
     data = json.loads((tmp_path / "report.schema.json").read_text())
     assert data == json.loads(json.dumps(Report.model_json_schema(), sort_keys=True))
 

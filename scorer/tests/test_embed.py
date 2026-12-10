@@ -31,6 +31,22 @@ def test_all_blank_skips_encoding():
     assert encoder.calls == []
 
 
+def test_embed_dedupes_and_gives_blanks_zeros():
+    encoder = FakeEncoder()
+    vectors = LabseEmbedder(encoder, batch_size=8).embed(["abc", "", "abc", "ab"])
+    assert len(vectors) == 4 and len(vectors[0]) == 3
+    assert vectors[0] == vectors[2] and vectors[1] == [0.0, 0.0, 0.0]
+    assert np.linalg.norm(vectors[3]) == pytest.approx(1.0)
+    [(texts, batch, normalize, numpy)] = encoder.calls
+    assert texts == ["abc", "ab"] and (batch, normalize, numpy) == (8, True, True)
+
+
+def test_embed_of_blanks_alone_skips_encoding():
+    encoder = FakeEncoder()
+    assert LabseEmbedder(encoder).embed([" "]) == [[]]
+    assert encoder.calls == []
+
+
 def test_from_pretrained(monkeypatch):
     import sentence_transformers
 

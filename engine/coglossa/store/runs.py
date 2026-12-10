@@ -583,6 +583,7 @@ async def load_llm_calls(s: AsyncSession, run_id: uuid.UUID) -> list[LLMCallReco
             error=r.error,
             request=r.request,
             response=r.response,
+            memory_units=r.memory_units,
         )
         for r in rows
     ]

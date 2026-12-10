@@ -4,6 +4,7 @@ work that already completed. The library stages do the work; this module loads i
 outputs and moves the run through its lifecycle. No transaction is held across a model call."""
 
 import asyncio
+import dataclasses
 import functools
 import logging
 import uuid
@@ -19,6 +20,7 @@ from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import made_elsewhere, read_pairs
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
+from coglossa.memory import MemorySelection, choose_examples, chunk_texts
 from coglossa.problems import GUIDE_CHANGED_AGAIN
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import (
@@ -57,6 +59,7 @@ from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs, with_blocks
 from coglossa.storage import Storage, StorageError
+from coglossa.store import memory as memory_store
 from coglossa.store import outputs, repeats, runs, subtitles
 from coglossa.store.db import Database
 from coglossa.store.models import Run, StageResult, utcnow
@@ -240,6 +243,8 @@ async def _ingest(
         doc = await runs.get_document(s, run.document_id)
         blocks, segments = await runs.load_source(s, doc.id)
         notices = await runs.first_ingest_notices(s, doc.id) if blocks else []
+        # CGL-92: a set with past translations into the language keeps room for them
+        memory = await _memory_pair(svc, s, doc, run.source_lang, run.target_lang) is not None
     fresh = not blocks
     if fresh:
         with svc.storage.local_file(doc.storage_key) as path:
@@ -269,7 +274,7 @@ async def _ingest(
         source = SourceDocument(
             source_path=doc.filename, format=doc.format, sha256=doc.sha256, blocks=blocks
         )
-    chunks = chunk_segments(source, segments, compute_budget(svc.cfg))
+    chunks = chunk_segments(source, segments, compute_budget(svc.cfg, memory=memory))
 
     async def save(s: AsyncSession) -> None:
         if fresh:
@@ -367,6 +372,49 @@ async def _guide(
     return {"errors": [e.model_dump() for e in errors], "checkpoint": checkpoint}, save
 
 
+async def _memory_pair(
+    svc: WorkerServices, s: AsyncSession, doc: Any, source_lang: str | None, target_lang: str
+) -> tuple[str, str] | None:
+    """The set's memory pair a run of `doc` takes past translations from (CGL-92); None: the
+    memory is off, the file was translated elsewhere, or the set has none for the languages."""
+    if svc.cfg.memory.examples == 0 or made_elsewhere(doc.format):
+        return None
+    return await memory_store.pick_pair(s, doc.project_id, source_lang, target_lang)
+
+
+async def _memory(
+    svc: WorkerServices, run_id: uuid.UUID, calls: CallLog
+) -> tuple[dict[str, Any], Saver]:
+    """CGL-92: each chunk's past translations, chosen once for the run. The stage never fails
+    on the scorer: without one that can embed, only exact matches are chosen, and its output
+    says why. It holds ids, similarities and flags, never the units' text."""
+    async with svc.db.session() as s:
+        run = await runs.get_run(s, run_id)
+        doc = await runs.get_document(s, run.document_id)
+        profile = DocumentProfile.model_validate(run.profile)
+        pair = await _memory_pair(svc, s, doc, profile.source_lang, run.target_lang)
+        if pair is not None:
+            units = await memory_store.load_units(s, doc.project_id, pair)
+            blocks, segments = await runs.load_source(s, doc.id)
+            chunks = await runs.load_chunks(s, run_id)
+
+    async def nothing(s: AsyncSession) -> None:
+        return None
+
+    if pair is None:
+        return {"pair": None, **MemorySelection().dump()}, nothing
+    readable, readable_chunks = translatable(segments, chunks, blocks)
+    selection = await choose_examples(
+        svc.scorer,
+        svc.cfg.memory,
+        units,
+        chunk_texts(readable, readable_chunks),
+        save_vectors=functools.partial(memory_store.save_vectors, svc.db),
+    )
+    del units  # the vectors go with them, before the chunks are queued
+    return {"pair": list(pair), **selection.dump()}, nothing
+
+
 @_job
 async def start_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
     async with svc.db.session() as s, s.begin():
@@ -435,6 +483,11 @@ async def translate_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
     if state is not RunState.TRANSLATING:
         return
     pending = [c.id for c in chunks if c.id not in finished]
+    if pending:
+        try:  # CGL-92: once per run, before its chunks; a re-delivery reads the stored output
+            await _stage(svc, run_id, "memory", RunState.TRANSLATING, _memory)
+        except _Stop:
+            return
     for chunk_id in pending:
         await svc.queue.defer(
             TASK_PROCESS_CHUNK,
@@ -462,6 +515,10 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             profile = DocumentProfile.model_validate(run.profile)
             tier = Reliability(run.language_tier)
             target_lang = run.target_lang
+            stored = await runs.get_stage(s, run_id, "memory")  # CGL-92
+            selection = MemorySelection.load(stored.output if stored is not None else None)
+            picked = [p.id for p in selection.chunks.get(chunk_id, [])]
+            memory_units = await memory_store.units_by_id(s, picked)
             await runs.begin_stage(s, run_id, "translate", chunk_id)
     if state is RunState.SWEEPING:
         await _queue_finish(svc, run_id)
@@ -503,6 +560,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
         # quadratic
         if blocks:
             ci = with_blocks(ci, {b.id: b for b in blocks})
+        ci = dataclasses.replace(ci, memory=selection.examples(chunk_id, memory_units))
         given = given_translations(blocks, ci.segments)
         if given:  # a translation made elsewhere is checked, not translated (CGL-145)
             outcome = await check_chunk(

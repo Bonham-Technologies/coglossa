@@ -17,7 +17,16 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Dialect, ForeignKey, Identity, Index, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Dialect,
+    ForeignKey,
+    Identity,
+    Index,
+    LargeBinary,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -220,6 +229,8 @@ class LLMCall(Base):
     request: Mapped[Json | None]  # only when audit.store_llm_io
     response: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # CGL-92: the ids of the set's past translations the call was given; None: none
+    memory_units: Mapped[JsonList | None]
 
 
 class CandidateRow(Base):
@@ -302,3 +313,34 @@ class ReviewEvent(Base):
     action: Mapped[str]
     payload: Mapped[Json]
     at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class MemoryUnitRow(Base):
+    """CGL-92: one past approved translation of a set, for one language pair, imported from a
+    TMX file. `source_key` and `target_key` are the SHA-256 of the normalized texts
+    (`coglossa.memory.memory_key`): each pair is kept once, and a passage is matched exactly
+    by its original's key. `embedding`: the original's LaBSE vector (little-endian float32)
+    from `embed_model`, made by the first run that needs it."""
+
+    __tablename__ = "memory_unit"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "source_lang",
+            "target_lang",
+            "source_key",
+            "target_key",
+            name="uq_memory_unit",
+        ),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[uuid.UUID] = _cascade("project.id")
+    source_lang: Mapped[str]
+    target_lang: Mapped[str]
+    source: Mapped[str]
+    target: Mapped[str]
+    source_key: Mapped[str]
+    target_key: Mapped[str]
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary)
+    embed_model: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
