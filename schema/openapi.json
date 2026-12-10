@@ -1107,7 +1107,9 @@
           "xliff",
           "odt",
           "ods",
-          "odp"
+          "odp",
+          "json-file",
+          "resx"
         ],
         "title": "ExportKind",
         "type": "string"
@@ -2528,6 +2530,11 @@
                 "type": "null"
               }
             ]
+          },
+          "separate": {
+            "default": false,
+            "title": "Separate",
+            "type": "boolean"
           },
           "source_path": {
             "title": "Source Path",
@@ -5912,7 +5919,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a\nCAT tool, one unit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a\nrun of a JSON or RESX string file: the same file with its strings translated (`json` is the\nreport itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its\nopen flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`.",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {
@@ -5967,6 +5974,7 @@
               "application/x-subrip": {},
               "application/x-tmx+xml": {},
               "application/xliff+xml": {},
+              "application/xml": {},
               "text/html": {},
               "text/vtt": {}
             },
@@ -5980,7 +5988,7 @@
                 }
               }
             },
-            "description": "pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, or a file that can't be written back."
+            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file or resx of a run of another format, or a file that can't be written back."
           }
         },
         "summary": "Export",

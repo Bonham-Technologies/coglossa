@@ -2,7 +2,8 @@
 (entry point value: an Ingestor class). Speech-to-text may arrive this way later; subtitle
 files (CGL-131) are text, read by their own ingestor, not speech. Pictures of text (CGL-160)
 are read by a model, with an ocr role only (coglossa.stages.ocr): without one they are refused
-as needing OCR."""
+as needing OCR. Software string files (CGL-163) are JSON and .NET RESX; RTF and other XML are
+not read."""
 
 from importlib.metadata import entry_points
 from pathlib import Path, PurePosixPath
@@ -11,11 +12,13 @@ from coglossa.ingest.base import IngestError, Ingestor, UnsupportedFormatError
 from coglossa.ingest.docx import DocxIngestor
 from coglossa.ingest.epub import EpubIngestor
 from coglossa.ingest.html import HtmlIngestor
+from coglossa.ingest.jsonfile import JsonIngestor
 from coglossa.ingest.markdown import MarkdownIngestor
 from coglossa.ingest.odf import OdpIngestor, OdsIngestor, OdtIngestor
 from coglossa.ingest.pdf import PdfIngestor
 from coglossa.ingest.pictures import PICTURE_EXTENSIONS, is_picture
 from coglossa.ingest.pptx import PptxIngestor
+from coglossa.ingest.resx import ResxIngestor
 from coglossa.ingest.subtitles import SrtIngestor, VttIngestor
 from coglossa.ingest.txt import TextIngestor
 from coglossa.ingest.xlsx import XlsxIngestor
@@ -39,6 +42,8 @@ def available_ingestors() -> list[Ingestor]:
         OdpIngestor(),
         SrtIngestor(),
         VttIngestor(),
+        JsonIngestor(),
+        ResxIngestor(),
     ]
     ingestors += [ep.load()() for ep in entry_points(group="coglossa.ingestors")]
     return ingestors

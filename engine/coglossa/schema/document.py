@@ -95,6 +95,10 @@ class Provenance(BaseModel):
     # CGL-148: how long a subtitle cue is on screen, in milliseconds, from its times; None for
     # every other block and for cues read before it was kept, and left out of dumps then
     duration_ms: int | None = Field(None, exclude_if=lambda v: v is None)
+    # CGL-163: one string of a software string file (JSON, RESX), translated on its own: no
+    # passage may join it with another block's text. Left out of dumps when false, so other
+    # blocks are stored as before
+    separate: bool = Field(False, exclude_if=lambda v: not v)
 
 
 class Block(BaseModel):
