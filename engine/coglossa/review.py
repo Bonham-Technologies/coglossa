@@ -16,6 +16,7 @@ from coglossa.export.xliff import passages as xliff_passages
 from coglossa.schema import (
     Agreement,
     Candidate,
+    DocumentProfile,
     Entity,
     FlagCode,
     FlagStatus,
@@ -48,6 +49,7 @@ from coglossa.schema.views import (
 from coglossa.scoring.aggregate import terminology_explanation
 from coglossa.scoring.rules import guide_check, term_in
 from coglossa.stages.repeats import compared, normalise, same_ending_as
+from coglossa.store import memory as memory_store
 from coglossa.store import repeats, runs, subtitles
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
@@ -219,6 +221,18 @@ async def _detail(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> Spa
         back_translation=span.back_translation,
         candidates=candidates,
         revisions=revisions,
+        approved_before=await _approved_before(s, run, base.source) if base.kept is None else None,
+    )
+
+
+async def _approved_before(s: AsyncSession, run: Run, source: str) -> str | None:
+    """CGL-92: what the set's memory says this passage's original was approved as."""
+    if run.profile is None:
+        return None
+    doc = await runs.get_document(s, run.document_id)
+    source_lang = DocumentProfile.model_validate(run.profile).source_lang
+    return await memory_store.approved_before(
+        s, doc.project_id, source_lang, run.target_lang, source
     )
 
 

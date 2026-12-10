@@ -20,6 +20,7 @@ from coglossa.store.models import (
     Base,
     Document,
     FlagRow,
+    MemoryUnitRow,
     Project,
     Run,
     SpanRow,
@@ -29,6 +30,7 @@ from coglossa.store.models import (
 from coglossa.testing.postgres import create_test_database, drop_test_database
 
 OUR_TABLES = {
+    "memory_unit",
     "project",
     "guide_version",
     "document",
@@ -157,7 +159,7 @@ def test_upgrade_creates_our_tables_and_the_job_queue(pg_url):
 
 def test_migration_state_is_current(pg_url):
     state = migration_state(pg_url)
-    assert state.current == state.head == "0013"
+    assert state.current == state.head == "0014"
     assert state.up_to_date
 
 
@@ -347,10 +349,21 @@ async def test_deleting_a_project_cascades(db):
         s.add(SpanScoreRow(span_id=span.id, signals={}, reliability="A"))
         s.add(FlagRow(span_id=span.id, code="low_meaning", explanation="x", evidence={}))
         s.add(StageResult(run_id=run.id, stage="ingest", status="complete"))
+        s.add(  # CGL-92: the set's past translations go with it
+            MemoryUnitRow(
+                project_id=project.id,
+                source_lang="en",
+                target_lang="fr",
+                source="a",
+                target="b",
+                source_key="ka",
+                target_key="kb",
+            )
+        )
     async with db.session() as s, s.begin():
         await s.delete(await s.get(Project, project.id))
     async with db.session() as s:
-        for model in (Document, Run, SpanRow, SpanScoreRow, FlagRow, StageResult):
+        for model in (Document, Run, SpanRow, SpanScoreRow, FlagRow, StageResult, MemoryUnitRow):
             assert (await s.scalars(select(model))).all() == []
 
 
@@ -654,7 +667,10 @@ def test_0013_closes_public_to_the_data_api_roles(pg_admin, data_api_roles):
         upgrade(url, "0013")
         with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
             tables = conn.execute(_PUBLIC_TABLES).fetchall()
-            assert {name for name, _ in tables} >= OUR_TABLES | {"procrastinate_jobs"}
+            # tables of later revisions (CGL-92's memory_unit) are not there yet
+            assert {name for name, _ in tables} >= OUR_TABLES - {"memory_unit"} | {
+                "procrastinate_jobs"
+            }
             assert [name for name, secured in tables if not secured] == []
             for role in _DATA_API_ROLES:
                 assert conn.execute(_OPEN_TO, {"role": role}).fetchall() == []
@@ -675,7 +691,7 @@ def test_0013_closes_public_to_the_data_api_roles(pg_admin, data_api_roles):
         # the hosted preview had this applied by hand first: running it again is harmless
         downgrade(url, "0012")
         upgrade(url, "0013")
-        assert migration_state(url).up_to_date
+        assert migration_state(url).current == "0013"
     finally:
         drop_test_database(pg_admin, url)
 
@@ -707,6 +723,44 @@ def test_0013_the_owner_still_reads_and_writes_with_row_security_on(pg_admin, da
                 conn.execute(f"REASSIGN OWNED BY {owner} TO CURRENT_USER")
                 conn.execute(f"DROP OWNED BY {owner}")
                 conn.execute(f"DROP ROLE {owner}")
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0014_memory_is_closed_to_the_data_api_roles_and_downgrades(pg_admin, data_api_roles):
+    """CGL-92: on Supabase, 0013's default privileges keep the new table from the Data API
+    roles; the downgrade takes back only what 0014 added."""
+    url = create_test_database(pg_admin)
+    try:
+        upgrade(url, "0012")
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            conn.execute(_SUPABASE_GRANTS)
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            for role in _DATA_API_ROLES:
+                assert conn.execute(_OPEN_TO, {"role": role}).fetchall() == []
+            conn.execute("SET ROLE anon")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT * FROM memory_unit")
+            conn.execute("RESET ROLE")
+            conn.execute("SET ROLE authenticated")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("DELETE FROM memory_unit")
+            conn.execute("RESET ROLE")
+        downgrade(url, "0013")
+        assert "memory_unit" not in _tables(url)
+        assert OUR_TABLES - {"memory_unit"} <= _tables(url)
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            columns = {
+                name
+                for (name,) in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'llm_call'"
+                ).fetchall()
+            }
+        assert "memory_units" not in columns and "prompt_id" in columns
+        upgrade(url)
+        assert migration_state(url).up_to_date
     finally:
         drop_test_database(pg_admin, url)
 

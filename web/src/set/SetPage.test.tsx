@@ -247,6 +247,19 @@ it("marks an earlier version and lists versions in the ⋯ menu", async () => {
   expect(screen.getByRole("menu", { name: "More actions" })).toHaveTextContent("Earlier versions");
 });
 
+it("opens the past translations dialog from the ⋯ menu", async () => {
+  // CGL-92
+  serve([documentSummary]);
+  server.use(http.get("*/api/projects/p-1/memory", () => HttpResponse.json([])));
+  const { user } = open();
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Add past translations…" }));
+  const dialog = screen.getByRole("dialog", { name: "Add past translations" });
+  expect(await within(dialog).findByText("This set has no past translations yet.")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByText("This set has no past translations yet.")).not.toBeInTheDocument();
+});
+
 it("translates the file again from the ⋯ menu", async () => {
   let sent: unknown;
   serve([documentSummary]);

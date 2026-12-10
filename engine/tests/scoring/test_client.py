@@ -303,3 +303,25 @@ async def test_build_scorer_sends_the_extra_headers(monkeypatch, make_config):
         assert client_headers["authorization"] == "Bearer tok"
     await scorer.aclose()
     await recorded.aclose()
+
+
+async def test_embed_batches_and_reports_the_status():
+    """CGL-92: texts go to /v1/embed in batches; a scorer from before it answers 404, and the
+    error says so in its status."""
+    seen = []
+
+    def handler(request):
+        texts = json.loads(request.content)["texts"]
+        seen.append((request.url.path, len(texts)))
+        return httpx.Response(200, json={"vectors": [[float(len(t))] for t in texts]})
+
+    assert await _scorer(handler, max_batch=2).embed(["a", "bb", "ccc"]) == [[1.0], [2.0], [3.0]]
+    assert seen == [("/v1/embed", 2), ("/v1/embed", 1)]
+    old = _scorer(lambda r: httpx.Response(404, text="Not Found"))
+    with pytest.raises(ScorerUnavailableError, match="HTTP 404") as e:
+        await old.embed(["a"])
+    assert e.value.status == 404
+    short = _scorer(lambda r: httpx.Response(200, json={"vectors": []}))
+    with pytest.raises(ScorerUnavailableError, match="0 vectors for 1") as e:
+        await short.embed(["a"])
+    assert e.value.status is None

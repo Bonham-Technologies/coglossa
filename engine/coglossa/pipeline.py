@@ -3,6 +3,7 @@
 scorer service, the judge and the roundtrip stages (spec §6)."""
 
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from coglossa.config import CoglossaConfig, ConfigError, config_hash, report_rol
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
+from coglossa.memory import IndexedUnit, MemorySelection, choose_examples, chunk_texts
 from coglossa.prompts.check import run_prompt_ids, validate_prompts
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import (
@@ -93,12 +95,14 @@ async def run_document(
     progress: Callable[[str], None] | None = None,
     scorer: Scorer | None = None,
     scorer_health: ScorerHealth | None = None,  # recorded in the report's config snapshot
+    memory: list[IndexedUnit] | None = None,  # CGL-92: past translations in the run's languages
 ) -> Report | GuideCheckpoint:
     def say(message: str) -> None:
         if progress is not None:
             progress(message)
 
-    budget = compute_budget(cfg)
+    with_memory = bool(memory) and cfg.memory.examples > 0
+    budget = compute_budget(cfg, memory=with_memory)
     prompts = prompts or PromptLibrary(cfg.prompts_dir)
     validate_prompts(cfg, prompts)
     tiers = LanguageTiers.load(cfg.scoring.language_tiers_file)
@@ -157,9 +161,17 @@ async def run_document(
         say(f"chunk {done}/{len(chunks)} done")
         return outcome
 
-    outcomes = await asyncio.gather(
-        *(process(ci) for ci in build_chunk_inputs(chunks, segments, doc.blocks))
-    )
+    inputs = build_chunk_inputs(chunks, segments, doc.blocks)
+    if with_memory:
+        assert memory is not None
+        selection = await choose_examples(
+            scorer, cfg.memory, memory, chunk_texts(readable, readable_chunks)
+        )
+        inputs = _with_examples(inputs, selection, memory)
+        if selection.skipped:
+            say(f"memory: {selection.skipped}")
+        say(f"memory: {len(selection.unit_ids())} past translation(s) given as examples")
+    outcomes = await asyncio.gather(*(process(ci) for ci in inputs))
     collected = _collect(list(outcomes))
     errors.extend(collected.errors)
     spans = collected.spans
@@ -202,6 +214,13 @@ async def run_document(
     else:
         say("scoring: unscored (no scorer or judge produced scores)")
     return report
+
+
+def _with_examples(
+    inputs: list[ChunkInput], selection: MemorySelection, units: list[IndexedUnit]
+) -> list[ChunkInput]:
+    by_id = {u.id: u for u in units}
+    return [dataclasses.replace(ci, memory=selection.examples(ci.chunk.id, by_id)) for ci in inputs]
 
 
 def _collect(outcomes: list[ChunkOutcome]) -> _Collected:

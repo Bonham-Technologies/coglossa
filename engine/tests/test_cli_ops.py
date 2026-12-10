@@ -56,7 +56,7 @@ def _run_id(out: str) -> str:
 def test_db_upgrade_is_idempotent(setup, capsys):
     config, _ = setup
     code, out, _ = _cli(capsys, "db", "upgrade", "--config", str(config))
-    assert code == 0 and "at revision 0013" in out and "coglossa:coglossa@" not in out
+    assert code == 0 and "at revision 0014" in out and "coglossa:coglossa@" not in out
 
 
 def test_submit_work_status_report(setup, capsys, tmp_path):
@@ -399,6 +399,44 @@ def test_import_glossary_errors(setup, capsys, tmp_path):
     code, _, err = _cli(capsys, *base)
     assert code == 1 and "error: cannot read" in err and "terms.csv" in err
     terms.write_text("chat,cat\nchien\n", encoding="utf-8")
+    code, _, err = _cli(capsys, *base, "--project", "nope")
+    assert code == 1 and "project 'nope' not found" in err
+
+
+def test_import_memory(setup, capsys, tmp_path):
+    """CGL-92: a TMX file's past translations go into a project; units in other languages and
+    units it already has are counted, not added."""
+    config, doc = setup
+    base = ["--project", "novel", "--config", str(config)]
+    _cli(capsys, "submit", str(doc), "--target-lang", "en", "--source-lang", "fr", *base)
+    tmx = tmp_path / "past.tmx"
+    tmx.write_bytes(
+        b'<tmx version="1.4"><header srclang="fr"/><body>'
+        b'<tu><tuv xml:lang="fr"><seg>Le chat dort.</seg></tuv>'
+        b'<tuv xml:lang="en"><seg>The cat sleeps.</seg></tuv></tu>'
+        b'<tu><tuv xml:lang="de"><seg>Hund</seg></tuv><tuv xml:lang="es"><seg>perro</seg></tuv>'
+        b"</tu></body></tmx>"
+    )
+    code, _, err = _cli(capsys, "import-memory", str(tmx), *base)
+    assert code == 1 and "say which language the originals are in" in err
+    base += ["--source-lang", "fr"]
+    code, out, err = _cli(capsys, "import-memory", str(tmx), *base)
+    assert code == 0, err
+    assert out.strip() == (
+        "past.tmx (fr > en): 1 added, 0 already there, 1 in other languages, 0 left out; "
+        "the project now holds 1"
+    )
+    code, out, _ = _cli(capsys, "import-memory", str(tmx), *base)
+    assert "0 added, 1 already there" in out
+
+
+def test_import_memory_errors(setup, capsys, tmp_path):
+    config, _ = setup
+    tmx = tmp_path / "past.tmx"
+    base = ["import-memory", str(tmx), "--config", str(config)]
+    code, _, err = _cli(capsys, *base)
+    assert code == 1 and "error: cannot read" in err and "past.tmx" in err
+    tmx.write_bytes(b"<tmx><body/></tmx>")
     code, _, err = _cli(capsys, *base, "--project", "nope")
     assert code == 1 and "project 'nope' not found" in err
 

@@ -2,10 +2,12 @@
 one short session each; writes take the locks the run lifecycle uses."""
 
 import asyncio
+import tempfile
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +33,7 @@ from coglossa.glossary_import import (
 )
 from coglossa.ingest.pairs import made_elsewhere
 from coglossa.ingest.subtitles import SRT, VTT
+from coglossa.memory import TmxRead, read_tmx
 from coglossa.people import People, TeamFilter, nfc, team_key
 from coglossa.problems import run_problems
 from coglossa.schema import (
@@ -49,12 +52,15 @@ from coglossa.schema.views import (
     GlossaryImportTerm,
     GuideVersionInfo,
     GuideView,
+    MemoryImportResult,
+    MemoryPair,
     ProjectInfo,
     RunDetail,
     RunSummary,
     SetLanguage,
 )
 from coglossa.scoring.aggregate import document_notices, elsewhere_notices, unread_notices
+from coglossa.store import memory as memory_store
 from coglossa.store import outputs, runs
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
@@ -791,3 +797,70 @@ async def import_glossary(
             kept=counts.kept,
             duplicates=sum(p.status is ImportStatus.DUPLICATE for p in plan),
         )
+
+
+# CGL-92: past approved translations --------------------------------------------------------
+
+
+async def memory_pairs(db: Database, project_id: uuid.UUID) -> list[MemoryPair]:
+    """The language pairs of the set's past translations, with how many each holds."""
+    async with db.session() as s:
+        await runs.get_project(s, project_id)
+        return [
+            MemoryPair(source_lang=p.source_lang, target_lang=p.target_lang, units=p.units)
+            for p in await memory_store.memory_pairs(s, project_id)
+        ]
+
+
+def _read_memory_file(data: bytes, filename: str, source_lang: str, target_lang: str) -> TmxRead:
+    with tempfile.TemporaryDirectory(prefix="coglossa-memory-") as tmp:
+        path = Path(tmp) / "memory.tmx"
+        path.write_bytes(data)
+        return read_tmx(path, source_lang=source_lang, target_lang=target_lang, name=filename)
+
+
+async def import_memory(
+    db: Database,
+    project_id: uuid.UUID,
+    data: bytes,
+    filename: str,
+    *,
+    source_lang: str | None = None,
+    target_lang: str | None = None,
+) -> MemoryImportResult:
+    """Adds a TMX file's units in the two languages (default: the set's source language and
+    its first language) to the set's past translations, all or nothing. The file is read in a
+    worker thread, outside any lock."""
+    async with db.session() as s:
+        project = await runs.get_project(s, project_id)
+        languages = await runs.set_languages(s, project)
+    source = source_lang or project.source_lang
+    target = target_lang or next(iter(languages), None)
+    if not source or not target:
+        raise service.InvalidRequestError(
+            "say which language the originals are in and which language they were translated into"
+        )
+    read = await asyncio.to_thread(
+        _read_memory_file, data, filename or "memory.tmx", source, target
+    )
+    async with db.session() as s, s.begin():
+        await runs.get_project(s, project_id)
+        added = await memory_store.import_units(s, project_id, source, target, read.units)
+        held = (memory_store.language_key(source), memory_store.language_key(target))
+        total = next(
+            (
+                p.units
+                for p in await memory_store.memory_pairs(s, project_id)
+                if (p.source_lang, p.target_lang) == held
+            ),
+            0,
+        )
+    return MemoryImportResult(
+        source_lang=held[0],
+        target_lang=held[1],
+        added=added,
+        already_there=read.repeated + len(read.units) - added,
+        other_languages=read.other_languages,
+        left_out=read.left_out,
+        units=total,
+    )

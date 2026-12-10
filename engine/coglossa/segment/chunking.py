@@ -9,6 +9,9 @@ from coglossa.segment.sentences import MAX_SEGMENT_CHARS
 from coglossa.segment.text_metrics import count_words, estimate_tokens
 
 OUTPUT_RATIO = 1.5  # an answer that grows with the chunk may be this much longer than its source
+# CGL-92: what a prompt's past translations may take: coglossa.memory.MAX_EXAMPLE_CHARS of text,
+# 4 bytes a character at worst, and the memory prompt and the examples' JSON around it
+MEMORY_EXAMPLE_BYTES = 4_000 * 4 + 2_000
 
 
 @dataclass(frozen=True)
@@ -19,7 +22,19 @@ class ChunkBudget:
     bytes_per_token: float
 
 
-def compute_budget(cfg: CoglossaConfig) -> ChunkBudget:
+def compute_budget(cfg: CoglossaConfig, *, memory: bool = False) -> ChunkBudget:
+    """The chunk budget. `memory` (CGL-92): the run gives its prompts past translations, so
+    their room is kept free too; where the models' windows leave too little for that, the
+    chunks are what they would be without it, and a call that turns out too large is split."""
+    if memory:
+        try:
+            return _budget(cfg, MEMORY_EXAMPLE_BYTES)
+        except ConfigError:
+            pass
+    return _budget(cfg, 0)
+
+
+def _budget(cfg: CoglossaConfig, extra_bytes: int) -> ChunkBudget:
     translators = cfg.roles.translators()
     # A translator with `output: plain` gets a segment or a few per call, sized for its own
     # model (stages.plain), so its context window and output limit leave the chunk alone
@@ -31,7 +46,7 @@ def compute_budget(cfg: CoglossaConfig) -> ChunkBudget:
     smallest = min(models, key=lambda key: models[key].context_window)
     window = models[smallest].context_window
     bytes_per_token = min(m.bytes_per_token for m in models.values())
-    reserve = cfg.chunking.reserve_tokens
+    reserve = cfg.chunking.reserve_tokens + math.ceil(extra_bytes / bytes_per_token)
     # The reconcile call is the largest: source + one candidate per translator in, ~1.5x out.
     by_context = int((window - reserve) / (len(translators) + 1 + OUTPUT_RATIO))
     needed = math.ceil(MAX_SEGMENT_CHARS * 4 / bytes_per_token)  # worst-case single segment

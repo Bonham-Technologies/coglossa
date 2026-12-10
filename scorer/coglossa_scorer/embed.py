@@ -24,6 +24,24 @@ class LabseEmbedder:
         )
         return cls(model, batch_size=batch_size, name=Path(path).name)
 
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Unit-length vectors, one per text (CGL-92); a blank text gets zeros."""
+        wanted = [t for t in dict.fromkeys(texts) if t.strip()]
+        vectors = (
+            self.model.encode(
+                wanted,
+                batch_size=self.batch_size,
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+            )
+            if wanted
+            else np.zeros((0, 0))
+        )
+        index = {t: i for i, t in enumerate(wanted)}
+        width = vectors.shape[1] if wanted else 0
+        zeros = [0.0] * width
+        return [[float(v) for v in vectors[index[t]]] if t in index else list(zeros) for t in texts]
+
     def similarity(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
         texts = list(dict.fromkeys(t for pair in pairs for t in pair if t.strip()))
         if not texts:

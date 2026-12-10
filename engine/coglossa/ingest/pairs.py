@@ -32,6 +32,7 @@ import csv
 import html.entities
 import io
 from collections.abc import Callable, Iterable, Iterator
+from enum import Enum
 from pathlib import Path
 
 import openpyxl
@@ -99,6 +100,13 @@ def same_language(a: str, b: str) -> bool:
 Pair = tuple[str, str, str]  # original, translation, where it is in the file
 
 
+class Skipped(Enum):
+    """Why a TMX unit gave no pair (CGL-92 counts them apart; `read_pairs` counts them all)."""
+
+    OTHER_LANGUAGES = "other_languages"  # no variant in one of the two languages
+    EMPTY = "empty"  # both there, but one has no text
+
+
 def read_pairs(
     path: Path, *, source_lang: str, target_lang: str, name: str | None = None
 ) -> SourceDocument:
@@ -109,10 +117,10 @@ def read_pairs(
     skipped = 0
     with contextlib.closing(_each_pair(path, shown, source_lang, target_lang)) as each:
         for pair in each:
-            if pair is None:
-                skipped += 1
-            else:
+            if isinstance(pair, tuple):
                 pairs.append(pair)
+            else:
+                skipped += 1
     if not pairs:
         raise _no_pairs(shown)
     blocks = [
@@ -142,7 +150,7 @@ def check_pairs(path: Path, *, source_lang: str, target_lang: str, name: str | N
     find, when its full read fails the run with a plain message."""
     shown = name or path.name
     with contextlib.closing(_each_pair(path, shown, source_lang, target_lang)) as each:
-        if any(pair is not None for pair in each):
+        if any(isinstance(pair, tuple) for pair in each):
             return
     raise _no_pairs(shown)
 
@@ -153,8 +161,24 @@ def _no_pairs(shown: str) -> PairsError:
     )
 
 
-def _each_pair(path: Path, shown: str, source_lang: str, target_lang: str) -> Iterator[Pair | None]:
-    """The file's pairs as it is read, None for each one left out."""
+def tmx_units(
+    path: Path, *, source_lang: str, target_lang: str, name: str | None = None
+) -> Iterator[Pair | Skipped]:
+    """The pairs of a TMX file in the two languages as it is read, and why each other unit gave
+    none (CGL-92's memory import). Refused as `read_pairs` refuses it: a file that is not TMX,
+    with no pair in the two languages, or with a unit too large or an unknown entity."""
+    shown = name or path.name
+    if (Path(shown).suffix.lower() or path.suffix.lower()) != ".tmx":
+        raise PairsError(f"{shown} is not a TMX file: choose a translation memory saved as TMX")
+    for unit in _each_pair(path, shown, source_lang, target_lang):
+        assert unit is not None  # only a sheet's rows are None
+        yield unit
+
+
+def _each_pair(
+    path: Path, shown: str, source_lang: str, target_lang: str
+) -> Iterator[Pair | Skipped | None]:
+    """The file's pairs as it is read; for each one left out, why (TMX) or None (a sheet)."""
     ext = Path(shown).suffix.lower() or path.suffix.lower()
     if ext not in PAIR_EXTENSIONS:
         raise PairsError(
@@ -314,7 +338,9 @@ def _tmx_root_and_units(f: io.BufferedReader) -> Iterator[etree._Element]:
         _trim(open_elements)
 
 
-def _tmx_pairs(path: Path, name: str, source_lang: str, target_lang: str) -> Iterator[Pair | None]:
+def _tmx_pairs(
+    path: Path, name: str, source_lang: str, target_lang: str
+) -> Iterator[Pair | Skipped]:
     """Unit by unit, each dropped once read, and nothing kept outside them: a large memory, or
     a file holding other things, never becomes one tree."""
     units = 0
@@ -347,11 +373,12 @@ def _tmx_pairs(path: Path, name: str, source_lang: str, target_lang: str) -> Ite
                         "Coglossa knows: write the character itself"
                     ) from None
                 both = both or paired
-                yield (
-                    (texts[0], texts[1], f"translation unit {units}")
-                    if paired and all(texts)
-                    else None
-                )
+                if not paired:
+                    yield Skipped.OTHER_LANGUAGES
+                elif not all(texts):
+                    yield Skipped.EMPTY
+                else:
+                    yield (texts[0], texts[1], f"translation unit {units}")
         except _UnitTooLarge as e:
             raise PairsError(
                 f"{name}: translation unit {units + 1} is too large to check ({e}): split it "

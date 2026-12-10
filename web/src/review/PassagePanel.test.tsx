@@ -244,6 +244,20 @@ it("says why a passage marked not to translate was left as written", async () =>
   expect(document.body).not.toHaveTextContent("no_translate");
 });
 
+it("says in plain words when the original matches a translation approved before", async () => {
+  // CGL-92
+  const before: SpanDetail = { ...spanDetail, approved_before: "The cat sleeps." };
+  server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(before)));
+  renderPanel();
+  expect(
+    await screen.findByText(/This original was translated before, and that translation was/),
+  ).toHaveAttribute("role", "note");
+  expect(screen.getByRole("note")).toHaveTextContent(
+    "This original was translated before, and that translation was approved: “The cat sleeps.”",
+  );
+  expect(document.body).not.toHaveTextContent("approved_before");
+});
+
 it("uses a better version and marks the passage checked", async () => {
   let chosen: unknown;
   server.use(

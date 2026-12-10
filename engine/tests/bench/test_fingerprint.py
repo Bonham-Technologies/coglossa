@@ -265,3 +265,20 @@ def test_a_translategemma_seat_puts_its_prompt_in_the_pipeline_hash(tmp_path):
     before = output_hash(edited, PIPELINE)
     (prompts / "translategemma" / "v1.j2").write_text("two", encoding="utf-8")
     assert output_hash(edited, PIPELINE) != before
+
+
+def test_a_pipeline_without_a_memory_keeps_its_hash_and_one_with_it_counts_its_file(tmp_path):
+    # CGL-92: the memory prompt is left out without a memory (the hash above stays)
+    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
+    tmx = tmp_path / "memory.tmx"
+    tmx.write_text("<tmx/>", encoding="utf-8")
+    with_memory = PIPELINE.model_copy(update={"memory": tmx})
+    first = output_hash(base(), with_memory)
+    assert first != output_hash(base(), PIPELINE)
+    tmx.write_text("<tmx></tmx>", encoding="utf-8")
+    assert output_hash(base(), with_memory) != first
+    fewer = variant(["memory"], {"examples": 1})
+    assert output_hash(fewer, with_memory) != output_hash(base(), with_memory)
+    assert output_hash(fewer, PIPELINE) == output_hash(base(), PIPELINE)
+    with pytest.raises(ConfigError, match="cannot read the memory file"):
+        output_hash(base(), PIPELINE.model_copy(update={"memory": tmp_path / "gone.tmx"}))

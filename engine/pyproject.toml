@@ -18,6 +18,7 @@ dependencies = [
   "alembic>=1.14,<2",
   "psycopg[binary]>=3.2,<4",
   "procrastinate>=3.12,<3.13",
+  "numpy>=2,<3",  # a set's past translations, compared by meaning (CGL-92)
 ]
 
 [project.optional-dependencies]

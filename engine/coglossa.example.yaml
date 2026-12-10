@@ -69,3 +69,9 @@ roles:
 #   max_lines: 2
 #   max_chars_per_second: 20     # over the cue's time on screen
 #   wide_char_width: 2           # what one Chinese, Japanese or Korean character counts as (1-4)
+# A set's past approved translations (operator guide, "Past translations"): each translator and
+# reviewer prompt gets up to `examples` of them, exact matches first, then the closest in
+# meaning (needs a scorer that can compare meanings); 0 turns them off.
+# memory:
+#   examples: 5
+#   min_similarity: 0.8          # 0-1; how close in meaning a past translation must be

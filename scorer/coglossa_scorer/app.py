@@ -9,6 +9,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from coglossa_scorer.api import (
+    EmbedRequest,
+    EmbedResponse,
     QERequest,
     QEResponse,
     ScorerHealth,
@@ -63,5 +65,16 @@ def create_app(
         with lock:
             sims = embedder.similarity([(p.a, p.b) for p in request.pairs])
         return SimilarityResponse(similarities=_finite(sims))
+
+    @app.post("/v1/embed", response_model=EmbedResponse)
+    def embed(request: EmbedRequest) -> EmbedResponse:
+        """CGL-92: LaBSE vectors, so the engine can find a set's closest past translations."""
+        if embedder is None:
+            raise HTTPException(status_code=503, detail="embedding model not loaded")
+        with lock:
+            vectors = embedder.embed(request.texts)
+        for v in vectors:
+            _finite(v)
+        return EmbedResponse(vectors=vectors)
 
     return app

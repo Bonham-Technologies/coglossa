@@ -24,6 +24,8 @@ from coglossa.llm.types import OVERSIZE_ERRORS, Backend, BackendError, ChatMessa
 from coglossa.prompts.library import PromptLibrary, RenderedPrompt
 from coglossa.schema import LLMCallRecord, Usage
 
+MEMORY_PROMPT = "memory"  # CGL-92: added to a prompt given past translations
+
 
 class StructuredOutputError(Exception):
     def __init__(self, message: str, *, raw: str | None = None) -> None:
@@ -142,14 +144,19 @@ class AgentRunner:
         validate: Callable[[M], list[str]] | None = None,
         normalize: Callable[[M], M] | None = None,
         max_output_tokens: int | None = None,
+        memory_units: list[str] | None = None,
     ) -> M:
         """max_output_tokens: this call's output limit (a role's, cfg.output_limit); None: the
-        model's."""
+        model's. memory_units: the ids of the past translations in `payload["memory"]`
+        (CGL-92); the `memory` prompt is added to the system prompt and the call log names
+        them. None or empty: no memory, and the prompt is what it was without one."""
         model = self.cfg.models[model_key]
         backend = self._backends[model.backend]
         prompt = self.prompts.render(prompt_id, **prompt_vars)
         schema = output_type.model_json_schema()
         system = prompt.text
+        if memory_units:
+            system += "\n\n" + self.prompts.render(MEMORY_PROMPT).text
         if model.structured_output is not StructuredOutput.JSON_SCHEMA:
             system += (
                 "\n\nRespond with one JSON object that matches this JSON Schema:\n"
@@ -179,7 +186,9 @@ class AgentRunner:
                 max_tokens=max_output_tokens or model.max_output_tokens,
                 extra_body=model.extra_body,
             )
-            content, record = await self._call(role, backend, request, prompt, attempts)
+            content, record = await self._call(
+                role, backend, request, prompt, attempts, memory_units=memory_units or None
+            )
             result, errors = _parse(content, output_type, validate, normalize)
             if result is not None and not errors:
                 return result
@@ -244,6 +253,8 @@ class AgentRunner:
         request: ChatRequest,
         prompt: RenderedPrompt,
         attempts: Iterator[int],
+        *,
+        memory_units: list[str] | None = None,
     ) -> tuple[str, LLMCallRecord]:
         last: LLMCallRecord
 
@@ -253,7 +264,16 @@ class AgentRunner:
             try:
                 resp = await backend.chat(request)
             except BackendError as e:
-                self._record(role, backend, request, prompt, attempt, ok=False, error=str(e))
+                self._record(
+                    role,
+                    backend,
+                    request,
+                    prompt,
+                    attempt,
+                    ok=False,
+                    error=str(e),
+                    memory_units=memory_units,
+                )
                 raise
             last = self._record(
                 role,
@@ -261,6 +281,7 @@ class AgentRunner:
                 request,
                 prompt,
                 attempt,
+                memory_units=memory_units,
                 ok=True,
                 latency_ms=resp.latency_ms,
                 tokens_in=resp.tokens_in,
@@ -286,6 +307,7 @@ class AgentRunner:
         tokens_in: int | None = None,
         tokens_out: int | None = None,
         response: str | None = None,
+        memory_units: list[str] | None = None,
     ) -> LLMCallRecord:
         store = self.log.store_io
         record = LLMCallRecord(
@@ -302,6 +324,7 @@ class AgentRunner:
             error=error,
             request=_request_record(request) if store else None,
             response=response if store else None,
+            memory_units=memory_units,
         )
         self.log.add(record)
         return record
