@@ -9,7 +9,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Least privilege for every job (CGL-37): no job writes to the repository, its PRs or issues.
-# Actions are pinned to commit SHAs; Dependabot's github-actions block keeps them current.
+# Actions are locked to commit SHAs in actions.lock (gh actions-lock, BORG-198); Dependabot's
+# github-actions block keeps them and the lockfile current.
 # vars.RUNS_ON (the self-hosted runner) is used only for a push or a PR from this repo; a fork PR
 # runs on ubuntu-24.04. Checkouts keep no token. deploy/tests/check_workflows.py checks both (CGL-102).
 permissions:
@@ -34,10 +35,10 @@ jobs:
       run:
         working-directory: engine
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
@@ -50,10 +51,10 @@ jobs:
       run:
         working-directory: scorer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
@@ -79,10 +80,10 @@ jobs:
       run:
         working-directory: api
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
@@ -95,13 +96,13 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -122,13 +123,13 @@ jobs:
       run:
         working-directory: site
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: site/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -142,13 +143,13 @@ jobs:
       run:
         working-directory: deploy/hosted/vercel
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: deploy/hosted/vercel/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -159,10 +160,10 @@ jobs:
   hosted-modal:
     runs-on: ${{ (vars.RUNS_ON && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
@@ -191,18 +192,18 @@ jobs:
     env:
       COGLOSSA_TEST_DATABASE_URL: postgresql://coglossa:coglossa@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
         working-directory: api
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -215,7 +216,7 @@ jobs:
         working-directory: web
       - run: pnpm e2e
         working-directory: web
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:
           name: playwright-report
@@ -224,7 +225,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: make deploy-check
@@ -235,7 +236,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60 # building two images with torch, then three full stack starts
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: free disk space for the images and the bundle
