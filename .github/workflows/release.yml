@@ -25,7 +25,7 @@ jobs:
       contents: read
       checks: read # the tagged commit's ci-status
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0 # the gate reads origin/main
           persist-credentials: false
@@ -75,7 +75,7 @@ jobs:
           grep -q '[^[:space:]]' release/notes.md \
             || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
           (cd release && sha256sum -- *.tar.gz *.spdx.json >SHA256SUMS)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: release
           path: release
@@ -102,7 +102,7 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
           # every asset is in SHA256SUMS: the source archive and the SBOM, nothing else
           (cd release && printf '%s\n' *.tar.gz *.spdx.json | sort | cmp - <(awk '{print $2}' SHA256SUMS | sort))
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: |
             release/*.tar.gz

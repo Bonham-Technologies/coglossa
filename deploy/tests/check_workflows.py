@@ -1,7 +1,10 @@
 """Checks the GitHub Actions workflows are hardened (CGL-37): each one declares a top-level
 `permissions:` block, and every action is pinned to a full commit SHA with its version in a
-comment (`uses: owner/repo@<40 hex> # v1.2.3`), so a retagged action cannot change what runs.
-Dependabot's github-actions ecosystem keeps the pins current. A job that reads `secrets.*` must
+comment (`uses: owner/repo@<40 hex> # v1.2.3`), or is the exact `owner/repo@ref` that the
+committed `.github/workflows/actions.lock` (written by `gh actions-lock`) lists for that workflow
+and locks to a commit, so a retagged action cannot change what runs (BORG-198). A tag the lockfile
+does not list, or any tag when there is no lockfile, fails. Dependabot's github-actions ecosystem
+keeps the pins and the lockfile current. A job that reads `secrets.*` must
 name an `environment:`, so its secrets sit behind the owner's approval, and if the workflow can be
 run by hand its `if:` must require `refs/heads/main` (CGL-77, checklist GA-7 and GA-3).
 Every `runs-on:` is a GitHub-hosted label or the one expression that reads `vars.RUNS_ON` (the
@@ -24,6 +27,7 @@ import sys
 from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+LOCKFILE = WORKFLOWS / "actions.lock"
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S*)(.*)$")
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 VERSION = re.compile(r"^\s+# v\d+\.\d+\.\d+\s*$")
@@ -31,6 +35,42 @@ COMMENT = re.compile(r"(?:^|\s)#.*$")
 TOP_KEY = re.compile(r"""^["']?([\w-]+)["']?:""")
 JOB = re.compile(r"^( +)([\w-]+):$")
 DISPATCH = re.compile(r"\bworkflow_dispatch\b")
+# actions.lock is YAML in one fixed machine-written layout: a top-level `workflows:` mapping of
+# workflow path to a list of `owner/repo@ref`, and `dependencies:` mapping each `owner/repo@ref`
+# to its `ref:` and `commit: 'sha1-<40 hex>'`. Read as text, so the check stays stdlib-only.
+LOCK_KEY = re.compile(r"""^( +)['"]?([^'"]+?)['"]?:\s*$""")
+LOCK_ITEM = re.compile(r"""^ +-\s+['"]?([^'"\s]+)['"]?\s*$""")
+LOCK_COMMIT = re.compile(r"""^ +commit:\s*['"]?sha1-([0-9a-f]{40})['"]?\s*$""")
+
+
+def read_lock(text: str | None) -> dict[str, set[str]]:
+    """Each workflow's locked `owner/repo@ref`s from actions.lock's text: those the `workflows:`
+    section lists for it whose `dependencies:` entry has a `sha1-` commit. None (no lockfile)
+    locks nothing."""
+    listed: dict[str, set[str]] = {}
+    committed: set[str] = set()
+    section = key = None
+    for line in (text or "").splitlines():
+        line = line.rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            top = TOP_KEY.match(line)
+            section, key = (top.group(1) if top else None), None
+            continue
+        entry = LOCK_KEY.match(line)
+        if entry and section in ("workflows", "dependencies") and len(entry.group(1)) <= 4:
+            key = entry.group(2)
+            continue
+        if section == "workflows" and key and (item := LOCK_ITEM.match(line)):
+            listed.setdefault(key, set()).add(item.group(1))
+        elif section == "dependencies" and key and LOCK_COMMIT.match(line):
+            committed.add(key)
+    return {path: refs & committed for path, refs in listed.items()}
+
+
+def load_lock() -> dict[str, set[str]]:
+    return read_lock(LOCKFILE.read_text() if LOCKFILE.is_file() else None)
 
 
 def sections(lines: list[str]) -> tuple[list[str], dict[str, list[str]]]:
@@ -243,7 +283,14 @@ def release_problems(name: str, lines: list[str], jobs: dict[str, list[str]]) ->
     return found
 
 
-def problems(path: Path, text: str | None = None) -> list[str]:
+def problems(
+    path: Path, text: str | None = None, lock: dict[str, set[str]] | None = None
+) -> list[str]:
+    """The workflow's problems. `lock` is read_lock's result; when it is not given, a workflow
+    read from disk is checked against the committed actions.lock, and a fixture against none."""
+    if lock is None:
+        lock = load_lock() if text is None else {}
+    locked = lock.get(f".github/workflows/{path.name}", set())
     lines = (path.read_text() if text is None else text).splitlines()
     found = runner_problems(path.name, lines) + checkout_problems(path.name, lines)
     if not any(line.startswith("permissions:") for line in lines):
@@ -259,8 +306,13 @@ def problems(path: Path, text: str | None = None) -> list[str]:
             continue
         if action.startswith("./"):
             continue  # an action in this repository is pinned by the checkout itself
+        if action in locked and not action.startswith("docker://"):
+            continue  # GitHub runs the commit actions.lock records for this exact ref
         if not PINNED.match(action) or not VERSION.match(rest):
-            found.append(f"{path.name}:{number}: not pinned as owner/repo@<sha> # vX.Y.Z: {action}")
+            found.append(
+                f"{path.name}:{number}: not pinned as owner/repo@<sha> # vX.Y.Z"
+                f" nor locked in actions.lock: {action}"
+            )
     triggers, jobs = sections(lines)
     found += gate_problems(path.name, jobs)
     if path.name == RELEASE:
@@ -409,7 +461,51 @@ def self_test() -> list[str]:
         if not problems(release, case)
     ]
     good += problems(release, RELEASE_GOOD)
+    found += lock_self_test()
     return found + [f"self-test: good fixture reported: {problem}" for problem in good]
+
+
+LOCK_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+LOCK_TEXT = f"""# machine-generated
+version: 'v0.0.3'
+workflows:
+    '.github/workflows/fixture.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@v7.2.0'
+    '.github/workflows/other.yml':
+        - 'actions/upload-artifact@v7.0.2'
+dependencies:
+    'actions/checkout@v7.0.1':
+        ref: 'v7.0.1'
+        commit: 'sha1-{LOCK_SHA}'
+        owner_id: 44036562
+    'actions/setup-node@v7.2.0':
+        ref: 'v7.2.0'
+    'actions/upload-artifact@v7.0.2':
+        ref: 'v7.0.2'
+        commit: 'sha1-{LOCK_SHA}'
+"""
+LOCK_CASES = [  # (uses:, lockfile text or None for no lockfile, whether it passes)
+    (f"actions/checkout@{LOCK_SHA} # v7.0.1", None, True),  # a SHA pin needs no lockfile
+    ("actions/checkout@v7.0.1", LOCK_TEXT, True),  # a tag the lockfile locks
+    ("actions/cache@v6.1.0", LOCK_TEXT, False),  # a tag the lockfile does not list
+    ("actions/checkout@v7.0.1", None, False),  # a tag with no lockfile at all
+    ("actions/checkout@v7", LOCK_TEXT, False),  # only the exact ref counts
+    ("actions/setup-node@v7.2.0", LOCK_TEXT, False),  # listed, but locked to no commit
+    ("actions/upload-artifact@v7.0.2", LOCK_TEXT, False),  # locked for another workflow only
+    ("docker://alpine:3", LOCK_TEXT, False),  # a container ref keeps its rule
+]
+
+
+def lock_self_test() -> list[str]:
+    found = []
+    for uses, text, want in LOCK_CASES:
+        step = f"- uses: {uses}\n  with:\n    persist-credentials: false"
+        got = not problems(Path("fixture.yml"), fixture([], [step]), read_lock(text))
+        if got != want:
+            verdict = "reported" if want else "not reported"
+            found.append(f"self-test: lockfile case {verdict}: {uses!r} with lockfile {bool(text)}")
+    return found
 
 
 def main(argv: list[str]) -> int:
