@@ -1,0 +1,20 @@
+{
+  "properties": {
+    "vectors": {
+      "description": "Unit-length LaBSE vectors, one per text, in order",
+      "items": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Vectors",
+      "type": "array"
+    }
+  },
+  "required": [
+    "vectors"
+  ],
+  "title": "EmbedResponse",
+  "type": "object"
+}

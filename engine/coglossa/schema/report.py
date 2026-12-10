@@ -27,6 +27,8 @@ class LLMCallRecord(BaseModel):
     error: str | None = None
     request: dict[str, Any] | None = None  # only when audit.store_llm_io
     response: str | None = None  # only when audit.store_llm_io
+    # CGL-92: the ids of the set's past translations the call was given; left out when none
+    memory_units: list[str] | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class Usage(BaseModel):

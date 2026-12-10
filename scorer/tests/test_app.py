@@ -21,6 +21,9 @@ class FakeEmbedder:
     def similarity(self, pairs):
         return [1.0 if a == b else 0.5 for a, b in pairs]
 
+    def embed(self, texts):
+        return [[1.0, 0.0] if t else [0.0, 0.0] for t in texts]
+
 
 @pytest.fixture
 def client():
@@ -61,6 +64,16 @@ def test_similarity(client):
     assert resp.json() == {"similarities": [1.0, 0.5]}
 
 
+def test_embed(client):
+    resp = client.post("/v1/embed", json={"texts": ["x", ""]})
+    assert resp.json() == {"vectors": [[1.0, 0.0], [0.0, 0.0]]}
+
+
+@pytest.mark.parametrize("body", [{"texts": []}, {}, {"texts": ["x"] * 257}])
+def test_embed_validation(client, body):
+    assert client.post("/v1/embed", json=body).status_code == 422
+
+
 @pytest.mark.parametrize("body", [{"items": []}, {"items": [{"source": "s"}]}, {}])
 def test_qe_validation(client, body):
     assert client.post("/v1/qe", json=body).status_code == 422
@@ -78,6 +91,8 @@ def test_missing_models_are_503():
         assert r.status_code == 503 and "not loaded" in r.json()["detail"]
         r = c.post("/v1/similarity", json={"pairs": [{"a": "x", "b": "y"}]})
         assert r.status_code == 503
+        r = c.post("/v1/embed", json={"texts": ["x"]})
+        assert r.status_code == 503
 
 
 class NaNModels:
@@ -89,6 +104,9 @@ class NaNModels:
     def similarity(self, pairs):
         return [0.5] + [float("inf")] * (len(pairs) - 1)
 
+    def embed(self, texts):
+        return [[float("nan")] for _ in texts]
+
 
 def test_non_finite_model_output_is_a_500():
     with TestClient(create_app(NaNModels(), NaNModels(), device="cpu")) as c:
@@ -99,6 +117,8 @@ def test_non_finite_model_output_is_a_500():
         r = c.post("/v1/similarity", json={"pairs": pairs})
         assert r.status_code == 500
         assert r.json()["detail"] == "model produced a non-finite score"
+        r = c.post("/v1/embed", json={"texts": ["x"]})
+        assert r.status_code == 500
 
 
 @pytest.fixture

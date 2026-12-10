@@ -13,11 +13,12 @@ from coglossa import catalog, service
 from coglossa.config import CoglossaConfig, ConfigError, default_config_path, load_config
 from coglossa.glossary_import import GlossaryFileError
 from coglossa.ingest.base import IngestError
+from coglossa.ingest.pairs import PairsError
 from coglossa.logs import configure_json_logging, remove_json_logging
 from coglossa.prompts.check import validate_prompts
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import CheckStatus, PipelineProfile, RunState
-from coglossa.schema.views import GlossaryImportPreview
+from coglossa.schema.views import GlossaryImportPreview, MemoryImportResult
 from coglossa.storage import StorageError, build_storage
 from coglossa.store.db import Database, database_url, error_reason, redact
 from coglossa.store.migrate import connect_error, ensure_migrated, migration_state, upgrade
@@ -130,6 +131,23 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     )
     glossary.add_argument(
         "--dry-run", action="store_true", help="only show what the import would do"
+    )
+
+    memory = sub.add_parser(
+        "import-memory",
+        help="add a TMX file's past approved translations to a project",
+        description="Adds the file's translation units in the two languages to the project's "
+        "past translations, which its runs give the translators and the reviewer as examples "
+        "(CGL-92). Units in other languages are skipped and counted, as are units missing a "
+        "side or with a side over 2,000 characters; units the project already has are not "
+        "added again.",
+    )
+    _config_arg(memory)
+    memory.add_argument("input", type=Path, help="TMX file")
+    memory.add_argument("--project", default="default", help="the project they belong to")
+    memory.add_argument("--source-lang", help="the originals' language (default: the project's)")
+    memory.add_argument(
+        "--target-lang", help="the translations' language (default: the project's first)"
     )
 
     report = sub.add_parser("report", help="write a finished run's report.json")
@@ -393,6 +411,34 @@ def _import_glossary(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _import_memory(args: argparse.Namespace) -> int:
+    cfg = _load(args)
+    try:
+        data = args.input.read_bytes()
+    except OSError as e:
+        raise PairsError(f"cannot read {args.input}: {e.strerror}") from None
+
+    async def go(db: Database) -> MemoryImportResult:
+        async with db.session() as s:
+            project_id = (await find_project(s, args.project)).id
+        return await catalog.import_memory(
+            db,
+            project_id,
+            data,
+            args.input.name,
+            source_lang=args.source_lang,
+            target_lang=args.target_lang,
+        )
+
+    r = _with_db(cfg, go)
+    print(
+        f"{args.input.name} ({r.source_lang} > {r.target_lang}): {r.added} added, "
+        f"{r.already_there} already there, {r.other_languages} in other languages, "
+        f"{r.left_out} left out; the project now holds {r.units}"
+    )
+    return EXIT_OK
+
+
 def _cancel(args: argparse.Namespace) -> int:
     cfg = _load(args)
     run_id = _run_id(args.run_id)
@@ -459,6 +505,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "guide": _guide,
     "approve-guide": _approve,
     "import-glossary": _import_glossary,
+    "import-memory": _import_memory,
     "cancel": _cancel,
     "retry": _retry,
     "report": _report,

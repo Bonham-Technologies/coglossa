@@ -597,6 +597,21 @@
           "title": "Latency Ms",
           "type": "integer"
         },
+        "memory_units": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Memory Units"
+        },
         "model": {
           "title": "Model",
           "type": "string"

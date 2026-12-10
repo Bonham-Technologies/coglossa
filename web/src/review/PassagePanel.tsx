@@ -408,6 +408,12 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
           {keptLabel(d.kept)}
         </p>
       ) : null}
+      {d.approved_before ? (
+        <p className="muted" role="note">
+          This original was translated before, and that translation was approved: “
+          <span dir="auto">{d.approved_before}</span>”
+        </p>
+      ) : null}
       <Versions runId={runId} detail={d} busy={busy} success={success} onChange={changeThenCheck} />
       <div className="row">
         <EditText

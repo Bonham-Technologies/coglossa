@@ -1,0 +1,175 @@
+"""A set's past approved translations in the database (CGL-92): importing them, choosing the
+pair a run uses, loading them for a run, keeping their vectors and finding an exact match."""
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from sqlalchemy import ColumnElement, bindparam, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from coglossa.glossary_import import language_rank
+from coglossa.memory import MAX_MEMORY_UNITS as MAX_UNITS
+from coglossa.memory import IndexedUnit, MemoryUnit, memory_key, too_many
+from coglossa.store.db import Database
+from coglossa.store.models import MemoryUnitRow
+
+_BATCH = 1_000  # rows per insert
+
+
+def language_key(code: str) -> str:
+    """How a pair's language is stored: trimmed, lowercase, with "-" (pt-br)."""
+    return code.strip().casefold().replace("_", "-")
+
+
+@dataclass(frozen=True)
+class PairCount:
+    source_lang: str
+    target_lang: str
+    units: int
+
+
+async def import_units(
+    s: AsyncSession,
+    project_id: uuid.UUID,
+    source_lang: str,
+    target_lang: str,
+    units: Sequence[MemoryUnit],
+) -> int:
+    """Adds the units the set's memory for the pair does not have yet; how many were added.
+    Refused (PairsError) when the pair would hold more than MAX_MEMORY_UNITS."""
+    src, tgt = language_key(source_lang), language_key(target_lang)
+    held = await s.scalar(
+        select(func.count())
+        .select_from(MemoryUnitRow)
+        .where(
+            MemoryUnitRow.project_id == project_id,
+            MemoryUnitRow.source_lang == src,
+            MemoryUnitRow.target_lang == tgt,
+        )
+    )
+    added = 0
+    rows = [
+        {
+            "project_id": project_id,
+            "source_lang": src,
+            "target_lang": tgt,
+            "source": u.source,
+            "target": u.target,
+            "source_key": u.source_key,
+            "target_key": u.target_key,
+        }
+        for u in units
+    ]
+    for start in range(0, len(rows), _BATCH):
+        result = await s.execute(
+            pg_insert(MemoryUnitRow)
+            .values(rows[start : start + _BATCH])
+            .on_conflict_do_nothing(constraint="uq_memory_unit")
+            .returning(MemoryUnitRow.id)
+        )
+        added += len(result.all())
+    if (held or 0) + added > MAX_UNITS:
+        raise too_many(
+            (held or 0) + added, source_lang, target_lang, limit=MAX_UNITS
+        )  # the caller rolls back
+    return added
+
+
+async def memory_pairs(s: AsyncSession, project_id: uuid.UUID) -> list[PairCount]:
+    rows = await s.execute(
+        select(MemoryUnitRow.source_lang, MemoryUnitRow.target_lang, func.count())
+        .where(MemoryUnitRow.project_id == project_id)
+        .group_by(MemoryUnitRow.source_lang, MemoryUnitRow.target_lang)
+        .order_by(MemoryUnitRow.source_lang, MemoryUnitRow.target_lang)
+    )
+    return [PairCount(src, tgt, n) for src, tgt, n in rows.all()]
+
+
+async def pick_pair(
+    s: AsyncSession, project_id: uuid.UUID, source_lang: str | None, target_lang: str
+) -> tuple[str, str] | None:
+    """The set's memory pair that serves a run in these languages best, as the glossary import
+    matches languages (the same, else a bare language for a regional one or the other way
+    round, never a sibling region). `source_lang` None: any pair into the target language."""
+    ranked = []
+    for pair in await memory_pairs(s, project_id):
+        target = language_rank(pair.target_lang, target_lang)
+        source = 0 if source_lang is None else language_rank(pair.source_lang, source_lang)
+        if target is not None and source is not None:
+            ranked.append((source + target, pair.source_lang, pair.target_lang))
+    return min(ranked)[1:] if ranked else None
+
+
+def _in_pair(project_id: uuid.UUID, pair: tuple[str, str]) -> tuple[ColumnElement[bool], ...]:
+    return (
+        MemoryUnitRow.project_id == project_id,
+        MemoryUnitRow.source_lang == pair[0],
+        MemoryUnitRow.target_lang == pair[1],
+    )
+
+
+async def load_units(
+    s: AsyncSession, project_id: uuid.UUID, pair: tuple[str, str]
+) -> list[IndexedUnit]:
+    """The pair's units, oldest first, with their vectors."""
+    rows = await s.execute(
+        select(
+            MemoryUnitRow.id,
+            MemoryUnitRow.source,
+            MemoryUnitRow.target,
+            MemoryUnitRow.embedding,
+            MemoryUnitRow.embed_model,
+        )
+        .where(*_in_pair(project_id, pair))
+        .order_by(MemoryUnitRow.id)
+    )
+    return [IndexedUnit(str(i), src, tgt, vec, model) for i, src, tgt, vec, model in rows.all()]
+
+
+async def units_by_id(s: AsyncSession, ids: Sequence[str]) -> dict[str, IndexedUnit]:
+    """The units with these ids that are still there, without their vectors."""
+    wanted = [int(i) for i in ids]
+    if not wanted:
+        return {}
+    rows = await s.execute(
+        select(MemoryUnitRow.id, MemoryUnitRow.source, MemoryUnitRow.target).where(
+            MemoryUnitRow.id.in_(wanted)
+        )
+    )
+    return {str(i): IndexedUnit(str(i), src, tgt) for i, src, tgt in rows.all()}
+
+
+async def save_vectors(db: Database, model: str, vectors: list[tuple[str, bytes]]) -> None:
+    """Keeps a batch of units' vectors in a transaction of its own. A unit already given one
+    by this model (another run of the set got there first) keeps it."""
+    if not vectors:
+        return
+    table = MemoryUnitRow.__table__
+    async with db.session() as s, s.begin():
+        await s.execute(
+            update(table)
+            .where(
+                table.c.id == bindparam("unit_id"),
+                or_(table.c.embedding.is_(None), table.c.embed_model.is_distinct_from(model)),
+            )
+            .values(embedding=bindparam("vector"), embed_model=model),
+            [{"unit_id": int(i), "vector": v} for i, v in vectors],
+        )
+
+
+async def approved_before(
+    s: AsyncSession, project_id: uuid.UUID, source_lang: str, target_lang: str, source: str
+) -> str | None:
+    """The newest approved translation in the set's memory whose original is exactly `source`
+    (`coglossa.memory.normalize`), if there is one."""
+    pair = await pick_pair(s, project_id, source_lang, target_lang)
+    if pair is None or not source.strip():
+        return None
+    return await s.scalar(
+        select(MemoryUnitRow.target)
+        .where(*_in_pair(project_id, pair), MemoryUnitRow.source_key == memory_key(source))
+        .order_by(MemoryUnitRow.id.desc())
+        .limit(1)
+    )

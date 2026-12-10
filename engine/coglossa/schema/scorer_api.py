@@ -38,6 +38,18 @@ class SimilarityResponse(BaseModel):
     )
 
 
+class EmbedRequest(BaseModel):
+    """CGL-92: texts to embed, so the engine can find a set's closest past translations."""
+
+    texts: list[str] = Field(min_length=1, max_length=SCORER_MAX_BATCH)
+
+
+class EmbedResponse(BaseModel):
+    vectors: list[list[float]] = Field(
+        description="Unit-length LaBSE vectors, one per text, in order"
+    )
+
+
 class ScorerHealth(BaseModel):
     status: Literal["ok"] = "ok"
     qe_model: str | None = None

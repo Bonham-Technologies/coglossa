@@ -3,7 +3,7 @@ import pytest
 
 from coglossa.schema import QEItem, SimilarityPair
 from coglossa.scoring.client import HttpScorer, ScorerUnavailableError
-from coglossa.testing.fake_scorer import FakeScorer, FakeScorerServer
+from coglossa.testing.fake_scorer import FakeScorer, FakeScorerServer, fake_embedding
 
 
 async def test_fake_scorer_rules_and_overrides():
@@ -60,6 +60,20 @@ async def test_server_validation_404_and_failure_status():
         scorer = HttpScorer(server.base_url)
         with pytest.raises(ScorerUnavailableError, match="HTTP 503"):
             await scorer.qe([QEItem(source="a", hypothesis="b")])
+        await scorer.aclose()
+
+
+async def test_server_embeds_unless_it_is_too_old():
+    """CGL-92: the fake server answers /v1/embed, or 404 as a scorer from before it."""
+    with FakeScorerServer() as server:
+        scorer = HttpScorer(server.base_url)
+        assert await scorer.embed(["chat"]) == [fake_embedding("chat")]
+        await scorer.aclose()
+    with FakeScorerServer(embed=False) as server:
+        scorer = HttpScorer(server.base_url)
+        with pytest.raises(ScorerUnavailableError) as e:
+            await scorer.embed(["chat"])
+        assert e.value.status == 404
         await scorer.aclose()
 
 

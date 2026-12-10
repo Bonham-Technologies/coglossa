@@ -28,6 +28,8 @@ from coglossa.schema.report import (
 from coglossa.schema.run import TERMINAL_STATES, RunProgress, RunState
 from coglossa.schema.scorer_api import (
     SCORER_MAX_BATCH,
+    EmbedRequest,
+    EmbedResponse,
     QEItem,
     QERequest,
     QEResponse,
@@ -112,6 +114,8 @@ __all__ = [
     "ScorerHealth",
     "Segment",
     "InjectOutput",
+    "EmbedRequest",
+    "EmbedResponse",
     "SimilarityPair",
     "SimilarityRequest",
     "SimilarityResponse",

@@ -13,6 +13,7 @@ import { whenText } from "../lib/dates";
 import { languageName } from "../lib/languages";
 import { teamKey } from "../lib/teams";
 import { runsIn } from "./languages";
+import { MemoryImportDialog } from "./MemoryImport";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
@@ -155,6 +156,7 @@ function MoreMenu({
   const { busy, reason } = useSetBusy(project.id);
   const navigate = useNavigate();
   const earlierId = useId();
+  const [remembering, setRemembering] = useState(false);
   const earlier = picked ? runsIn(picked.doc, lang).slice(1) : [];
   return (
     <>
@@ -213,6 +215,16 @@ function MoreMenu({
                 Translate into another language…
               </button>
             ) : null}
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                close();
+                setRemembering(true);
+              }}
+            >
+              Add past translations…
+            </button>
             {admin ? (
               <button
                 role="menuitem"
@@ -246,6 +258,12 @@ function MoreMenu({
         )}
       </Menu>
       {again.isError ? <ErrorMessage error={again.error} /> : null}
+      <MemoryImportDialog
+        project={project}
+        lang={lang}
+        open={remembering}
+        onClose={() => setRemembering(false)}
+      />
     </>
   );
 }

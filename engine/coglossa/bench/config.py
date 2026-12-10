@@ -88,6 +88,10 @@ class SystemConfig(_Strict):
     # pipeline only (CGL-159): refine on (true) or off (false) for every profile of the config;
     # unset: as the config says. Two systems with one config compare refine on and off.
     refine: bool | None = None
+    # pipeline only (CGL-92): a TMX file of past approved translations the system takes
+    # examples from, as a set with that memory would; two systems with one config, one with
+    # it and one without, measure what it gains. Each pair of the bench needs units in it.
+    memory: Path | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "SystemConfig":
@@ -102,6 +106,8 @@ class SystemConfig(_Strict):
             raise ValueError("prompt and segments_per_call are for a plain system only")
         if self.kind != "pipeline" and self.refine is not None:
             raise ValueError("refine is for a pipeline system only")
+        if self.kind != "pipeline" and self.memory is not None:
+            raise ValueError("memory is for a pipeline system only")
         return self
 
     def translator(self) -> TranslatorConfig:
@@ -186,7 +192,15 @@ def load_bench_config(path: Path) -> BenchConfig:
             "reference_file": resolve(ds.reference_file) if ds.reference_file else None,
         }
     )
-    systems = [s.model_copy(update={"config": resolve(s.config)}) for s in cfg.systems]
+    systems = [
+        s.model_copy(
+            update={
+                "config": resolve(s.config),
+                "memory": resolve(s.memory) if s.memory is not None else None,
+            }
+        )
+        for s in cfg.systems
+    ]
     injector = (
         cfg.injector.model_copy(update={"config": resolve(cfg.injector.config)})
         if cfg.injector

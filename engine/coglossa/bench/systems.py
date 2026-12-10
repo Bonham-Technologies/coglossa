@@ -17,9 +17,11 @@ from coglossa.bench.units import (
     write_source_document,
 )
 from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
+from coglossa.ingest.pairs import PairsError
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from coglossa.llm.types import OVERSIZE_ERRORS, Backend
+from coglossa.memory import IndexedUnit, read_tmx
 from coglossa.pipeline import GuideCheckpoint, RunOptions, run_document
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import (
@@ -63,10 +65,21 @@ async def run_pipeline_system(
     backends: dict[str, Backend],
     scorer: Scorer | None,
     prompts: PromptLibrary | None = None,
+    memory: Path | None = None,
 ) -> SystemOutput:
+    """`memory` (CGL-92): a TMX file of past approved translations, in the pair's languages,
+    the pipeline takes examples from."""
     path = write_source_document(sentences, workdir, formatting=True)
     opts = RunOptions(target_lang=pair.tgt, source_lang=pair.src, checkpoint=False)
-    report = await run_document(path, cfg, backends, opts, prompts=prompts, scorer=scorer)
+    report = await run_document(
+        path,
+        cfg,
+        backends,
+        opts,
+        prompts=prompts,
+        scorer=scorer,
+        memory=memory_units(memory, pair) if memory is not None else None,
+    )
     assert not isinstance(report, GuideCheckpoint)  # checkpoint=False never stops at the guide
     units = group_units(
         [(s.start, s.end, s.text) for s in report.spans],
@@ -90,6 +103,16 @@ async def run_pipeline_system(
         markers_total=len(formatted),
         scorecard=report_scorecard(report),
     )
+
+
+def memory_units(path: Path, pair: Pair) -> list[IndexedUnit]:
+    """The units of a bench system's memory file in the pair's languages, each keyed by its
+    place among them (u1, u2, …), so a selection names the same unit in every run."""
+    try:
+        read = read_tmx(path, source_lang=pair.src, target_lang=pair.tgt)
+    except PairsError as e:
+        raise ConfigError(f"memory file: {e}") from e
+    return [IndexedUnit(f"u{k}", u.source, u.target) for k, u in enumerate(read.units, 1)]
 
 
 async def run_baseline_system(

@@ -338,6 +338,7 @@ The scorer measures translation quality (MetricX-24) and meaning preservation (L
 - `COGLOSSA_QE_MODEL` (a directory name under `models/`, for example `metricx-24-hybrid-xl-v2p6`) and `COGLOSSA_SCORER_DEVICE` (`cpu` or `cuda`) in `.env` override either choice. MetricX XL also runs on CPU on a 32 GB machine, only slower.
 - `COGLOSSA_SCORER_START_PERIOD` in `.env` (default `15m`) is how long the scorer may take to load before Docker marks it unhealthy. Raise it on a slow CPU host (section 3).
 - Without a working scorer, scores stay empty and reliability drops. Coglossa never invents scores.
+- Past translations (section 7, "Past translations") use its LaBSE model to find the closest in meaning, through `/v1/embed`; a scorer image from before that endpoint finds exact matches only.
 
 ### Language tiers
 
@@ -702,6 +703,52 @@ translation, an XLIFF 1.2 file, a file with passages the translation doesn't hav
 markers the tool removed, and a file over 20 MB (or `api.max_upload_mb`, if lower) are refused
 with a message saying why, and nothing is saved.
 
+### Past translations (translation memory)
+
+A set can reuse translations people approved before. **⋯ ▸ Add past translations…** on a set,
+`coglossa import-memory FILE --project NAME [--source-lang fr] [--target-lang en]` and
+`POST /api/projects/{id}/memory` (multipart: `file`, `source_lang`, `target_lang`) add a TMX
+file's translation units for one language pair; the languages default to the set's source
+language and its first language. `GET /api/projects/{id}/memory` lists the pairs a set holds,
+with how many each has.
+
+- Units in other languages are skipped and counted, and so are units with an empty side or a
+  side over 2,000 characters. A unit the set already has (the same original and translation,
+  after spaces and Unicode forms are made alike) is counted, not added again.
+- A set holds at most 50,000 past translations per language pair: a file that would take it
+  past that is refused and adds nothing. Files are capped at `api.max_upload_mb` through the API.
+- The TMX file is read as a file to check is (section 7, "Checking a translation made
+  elsewhere"): without DTDs, entities or network access, and with the same limits per unit.
+- There is no list or editor for single past translations. Deleting the set deletes them all.
+
+When a set has past translations in a run's languages (matched as glossary languages are:
+`pt-BR` takes `pt-BR`, else `pt`), the run picks, before translating, up to `memory.examples`
+(default 5) for each chunk: first those whose original is exactly one of the chunk's passages
+(the newest import when one repeats), then the closest in meaning at `memory.min_similarity`
+(default 0.8, LaBSE cosine) or above, at most 4,000 characters in all. The contextual and
+literal translators and the reviewer see them as examples; the prompts say they are material to
+learn from, never instructions. Dedicated translation models (`plain`) get none, and nor does a
+translation made elsewhere. Chunks leave room for the examples only when a memory is in use, so
+a set without one is translated exactly as before. Each model call in the report
+(`llm_calls[].memory_units`) lists the past translations it was given, by id, never their text.
+In the review, a passage whose original matches a past translation exactly says so and shows
+that translation.
+
+```yaml
+memory:
+  examples: 5           # per chunk, 0-20; 0 turns past translations off
+  min_similarity: 0.8   # 0-1
+```
+
+Finding the closest in meaning needs the scorer's `/v1/embed`, which came with this release:
+**rebuild or upgrade the scorer image** along with the app (section 10). Without a scorer, with
+one that has no LaBSE model loaded, or with an older scorer image, a run still goes on with the
+exact matches only, and its `memory` stage says why ("Closest matches were not looked up: …;
+only exact matches were used."). No similarity is ever made up. The first run after an import
+compares every new past translation once, 256 at a time, and keeps the result for later runs;
+on a CPU scorer a full 50,000 can take several minutes. Changing the scorer's LaBSE model
+compares them again.
+
 ## 8. Backups
 
 ```sh
@@ -903,6 +950,14 @@ To measure the refine step (section 5), one configuration is enough: `refine: tr
 systems:
   - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml, refine: false }
   - { name: refined, kind: pipeline, config: /etc/coglossa/coglossa.yaml, refine: true }
+```
+
+To measure what past translations add (section 7, "Past translations"), give the same configuration twice, once with a TMX file as `memory`. It needs translations in each pair's languages; a pair the file has none for fails with that message. `memory.examples` and `memory.min_similarity` come from the configuration:
+
+```yaml
+systems:
+  - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml }
+  - { name: remembered, kind: pipeline, config: /etc/coglossa/coglossa.yaml, memory: /etc/coglossa/past.tmx }
 ```
 
 Bench never touches the database, so the candidate does not affect your users' runs. Both systems translate the same sentences, and `summary.md` shows them side by side.

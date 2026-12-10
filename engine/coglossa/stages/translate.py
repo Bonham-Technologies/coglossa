@@ -9,6 +9,7 @@ from typing import Protocol
 from coglossa.config import TranslatorConfig
 from coglossa.llm.agent import AGENT_FAILURES
 from coglossa.llm.types import OVERSIZE_ERRORS
+from coglossa.memory import MemoryExample
 from coglossa.schema import (
     Block,
     Candidate,
@@ -114,6 +115,20 @@ class ChunkInput:
     gaps: frozenset[str] = frozenset()
     # segments a model read from a picture of their page (CGL-160); their passages say so
     pictured: frozenset[str] = frozenset()
+    # past approved translations of the set given to the translators and the reviewer (CGL-92)
+    memory: tuple[MemoryExample, ...] = ()
+
+
+def with_memory(payload: dict[str, object], ci: ChunkInput) -> dict[str, object]:
+    """`payload` with the chunk's past translations, if it has any (CGL-92): without them the
+    payload is exactly what it was before."""
+    if not ci.memory:
+        return payload
+    return {**payload, "memory": [e.prompt_dump() for e in ci.memory]}
+
+
+def memory_ids(ci: ChunkInput) -> list[str] | None:
+    return [e.id for e in ci.memory] or None
 
 
 def with_blocks(ci: ChunkInput, blocks: Mapping[str, Block]) -> ChunkInput:
@@ -199,7 +214,8 @@ async def translate_with(
             "genre": profile.genre.value,
             "register": profile.tone_register,
         },
-        payload=payload,
+        payload=with_memory(payload, ci),
+        memory_units=memory_ids(ci),
         output_type=TranslationOutput,
         normalize=lambda o: o.model_copy(
             update={"spans": drop_repeated_spans(o.spans, segment_ids)}
