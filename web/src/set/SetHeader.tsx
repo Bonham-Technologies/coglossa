@@ -17,10 +17,10 @@ import { MemoryImportDialog } from "./MemoryImport";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
-/** CGL-110, CGL-131, CGL-146: a PowerPoint, Excel, OpenDocument or subtitle file also
- * downloads in its own format, translated in place. */
+/** CGL-110, CGL-131, CGL-146, CGL-163: a PowerPoint, Excel, OpenDocument, subtitle or app text
+ * file also downloads in its own format, translated in place. */
 function ownFormat(filename: string): {
-  kind: "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt";
+  kind: "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt" | "json-file" | "resx";
   label: string;
 } | null {
   const name = filename.toLowerCase();
@@ -31,6 +31,8 @@ function ownFormat(filename: string): {
   if (name.endsWith(".odp")) return { kind: "odp", label: "OpenDocument presentation" };
   if (name.endsWith(".srt")) return { kind: "srt", label: "Subtitle file" };
   if (name.endsWith(".vtt")) return { kind: "vtt", label: "Subtitle file" };
+  if (name.endsWith(".json")) return { kind: "json-file", label: "App text file (JSON)" };
+  if (name.endsWith(".resx")) return { kind: "resx", label: "App text file (RESX)" };
   return null;
 }
 

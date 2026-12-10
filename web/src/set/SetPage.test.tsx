@@ -102,6 +102,8 @@ it.each([
   ["slides.odp", "OpenDocument presentation", "odp"],
   ["Film.SRT", "Subtitle file", "srt"],
   ["film.vtt", "Subtitle file", "vtt"],
+  ["en.JSON", "App text file (JSON)", "json-file"], // CGL-163
+  ["Strings.resx", "App text file (RESX)", "resx"],
 ])("offers %s back in its own format first (CGL-110, CGL-131)", async (filename, label, kind) => {
   server.use(
     http.get("*/api/runs/r-9", () => {

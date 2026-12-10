@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Protocol
 
 from coglossa.config import TranslatorConfig
@@ -144,6 +145,23 @@ def with_blocks(ci: ChunkInput, blocks: Mapping[str, Block]) -> ChunkInput:
         markup=chunk_markup(ci.segments, blocks),
         keep=chunk_keep(ci.segments, blocks),
         pictured=pictured,
+        gaps=ci.gaps | _separate_starts(ci.segments, blocks),
+    )
+
+
+def _separate_starts(segments: Sequence[Segment], blocks: Mapping[str, Block]) -> frozenset[str]:
+    """The segments that start a block of a software string file, or follow one (CGL-163):
+    each string is translated on its own, so no passage may join it with the text before it.
+    None in a document without such blocks."""
+
+    def separate(block_id: str) -> bool:
+        block = blocks.get(block_id)
+        return block is not None and block.provenance.separate
+
+    return frozenset(
+        s.id
+        for prev, s in pairwise(segments)
+        if prev.block_id != s.block_id and (separate(prev.block_id) or separate(s.block_id))
     )
 
 

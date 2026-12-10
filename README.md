@@ -46,7 +46,8 @@ and `engine_error` flags in the report).
 Supported input formats: plain text and Markdown (`.txt`, `.md`, `.markdown`), Word (`.docx`),
 PowerPoint (`.pptx`), Excel (`.xlsx`), OpenDocument text, spreadsheets and presentations
 (`.odt`, `.ods`, `.odp`, as LibreOffice saves them), HTML (`.html`, `.htm`, `.xhtml`), EPUB, PDF
-with a text layer, and SRT and WebVTT subtitles (`.srt`, `.vtt`). A scanned PDF stops with
+with a text layer, SRT and WebVTT subtitles (`.srt`, `.vtt`), and an app's text files in JSON
+and .NET RESX (`.json`, `.resx`). A scanned PDF stops with
 `needs_ocr` and the pages that have no text, unless an optional `ocr` role names a vision model
 on one of your own model servers: then scanned pages, and pictures of text (`.png`, `.jpg`,
 `.jpeg`, `.tif`, `.tiff`), are read by that model, and every passage read this way says so (see
@@ -112,6 +113,23 @@ translation is over 42 characters a line, 2 lines or 20 characters a second (the
 `subtitles` section sets or turns off each limit) is flagged "This subtitle may be too long to
 read", unless its original was already as far over (`subtitle_too_long`, CGL-148). Subtitle files
 are read as text: audio and video are not.
+
+App text files (CGL-163): a JSON file (such as an app's `en.json`) has only its string values
+translated: keys, numbers, `true`, `false` and `null` never change, and the download
+(`exports/json-file`; `exports/json` is still the report) is the same file with each string's
+translation in its quotes, so it reads as the same structure; spacing, key order and escapes
+outside the translated strings stay as they were. A RESX file has only its string resources
+translated (the `<value>` of each `<data>`); pictures and other non-text resources, a Windows
+Forms designer's `>>` entries, `<resheader>`, `<assembly>`, the schema and each resource's
+`<comment>` (a note to translators, kept as written) stay as they were, and the download
+(`exports/resx`) keeps comments, CDATA sections, `xml:space`, the encoding (UTF-8 or UTF-16)
+and the line breaks. A RESX file with a document type or entity declaration is refused, so
+nothing outside the file is ever read. Each string is translated on its own, never joined
+with the next, and keeps the spaces at its ends; a string with no letters outside its
+placeholders (`{0}`, `%s`) is left as written. Placeholders (`{0}`, `{name}`, `%s`, `%1$s`,
+`{{x}}`, `${x}`, and .NET's `{0,-10}`) are checked like links and code (`literal_mismatch`).
+Every string value is translated, so upload files of text for people to read, not
+configuration files whose values are names a program looks for.
 
 Code and text marked not to translate are left as written (CGL-111): a Markdown fenced code
 block (```, or ~~~ with a language; indented under a list item or inside a `>` blockquote too),
@@ -455,7 +473,7 @@ air-gapped network cannot reach.
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart), `GET /projects/{id}/guide/download/csv` or `/tbx` (the terms and names as a glossary file) |
 | Past translations | `GET /projects/{id}/memory` (the language pairs held, with counts), `POST /projects/{id}/memory` (a TMX file, multipart, with `source_lang` and `target_lang`) |
 | Review | `GET /runs/{id}/spans` (filters), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `POST /runs/{id}/flags/{flag}` |
-| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged) |
+| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt,json-file,resx}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged; `json-file` and `resx`: an app text file with its strings translated) |
 | Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`); the quality scorecard: `GET /runs/{id}/scorecard`, `GET /projects/{id}/scorecard`, and the same with `.csv` |
 | System | `GET /health`, `GET /me`, `GET /system/doctor`, `GET /system/config`, `GET /system/tiers` |
 

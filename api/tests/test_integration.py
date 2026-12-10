@@ -1,4 +1,5 @@
 import io
+import json
 import zipfile
 
 import docx
@@ -18,6 +19,7 @@ from coglossa_api.routes.exports import (
     ODS,
     ODT,
     PPTX,
+    RESX,
     SRT,
     VTT,
     XLSX,
@@ -282,6 +284,76 @@ async def test_subtitle_files_come_back_with_the_same_cues(db, tmp_path, monkeyp
             assert refused.status_code == 422
             assert refused.json()["detail"] == (
                 "only a translation of a WebVTT subtitle file can be downloaded as one"
+            )
+
+
+STRING_FILES = {
+    "fr.json": '{\n  "titre": "Le chat dort.",\n  "n": 3,\n  "liste": ["Il pleut {0}."]\n}\n',
+    "Strings.resx": (
+        '<?xml version="1.0" encoding="utf-8"?>\n<root>\n'
+        '  <data name="Chat" xml:space="preserve"><value>Le chat dort.</value>'
+        "<comment>pas traduit</comment></data>\n"
+        '  <data name="Taille" type="System.Drawing.Size, System.Drawing"><value>10, 20</value>'
+        "</data>\n</root>\n"
+    ),
+}
+
+
+async def test_app_text_files_come_back_with_their_strings_translated(
+    db, tmp_path, monkeypatch, pg_url
+):
+    """CGL-163: a JSON and a RESX file are uploaded, translated and downloaded in their own
+    format with only their strings changed; `json` is still the report."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post(
+                    "/api/projects",
+                    json={"name": "app", "target_lang": "en", "source_lang": "fr"},
+                )
+            ).json()
+            runs = {}
+            for name, text in STRING_FILES.items():
+                uploaded = await client.post(
+                    f"/api/projects/{project['id']}/runs",
+                    files={"file": (name, text.encode("utf-8"))},
+                )
+                assert uploaded.status_code == 202, uploaded.text
+                runs[name] = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+
+            json_run = runs["fr.json"]
+            spans = (await client.get(f"/api/runs/{json_run}/spans")).json()["spans"]
+            got = await client.get(f"/api/runs/{json_run}/exports/json-file")
+            assert got.status_code == 200, got.text
+            assert got.headers["content-type"] == "application/json"
+            assert got.headers["content-disposition"] == content_disposition("fr.en.json")
+            assert json.loads(got.content) == {
+                "titre": spans[0]["text"],
+                "n": 3,
+                "liste": [spans[1]["text"]],
+            }
+            report = await client.get(f"/api/runs/{json_run}/exports/json")
+            assert report.headers["content-disposition"] == content_disposition("fr.en.report.json")
+
+            resx_run = runs["Strings.resx"]
+            spans = (await client.get(f"/api/runs/{resx_run}/spans")).json()["spans"]
+            got = await client.get(f"/api/runs/{resx_run}/exports/resx")
+            assert got.status_code == 200, got.text
+            assert got.headers["content-type"] == RESX
+            assert got.headers["content-disposition"] == content_disposition("Strings.en.resx")
+            text = got.content.decode("utf-8")
+            assert f"<value>{spans[0]['text']}</value><comment>pas traduit</comment>" in text
+            assert "<value>10, 20</value>" in text
+
+            refused = await client.get(f"/api/runs/{json_run}/exports/resx")
+            assert refused.status_code == 422
+            assert refused.json()["detail"] == (
+                "only a translation of a RESX file can be downloaded as one"
             )
 
 
