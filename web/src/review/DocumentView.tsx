@@ -93,20 +93,24 @@ function SearchBox({
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
-  const [sent, setSent] = useState(value);
-  if (value !== sent) {
-    setSent(value);
-    setDraft(value);
+  // The address's search when last seen, and a search sent that the address does not hold yet:
+  // the address catches up a render or more later, and must not undo what is typed meanwhile.
+  const [seen, setSeen] = useState(value);
+  const [pending, setPending] = useState<string | null>(null);
+  if (value !== seen) {
+    setSeen(value);
+    setPending(null);
+    if (value !== pending) setDraft(value); // changed elsewhere: a link, Clear the search, Back
   }
   const send = useEffectEvent((q: string) => {
-    setSent(q);
+    setPending(q);
     onSearch(q);
   });
   useEffect(() => {
-    if (draft === sent) return;
+    if (draft === value || draft === pending) return;
     const timer = setTimeout(() => send(draft), SEARCH_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [draft, sent]);
+  }, [draft, value, pending]);
   return (
     <div className="row doc-search">
       <label htmlFor={id}>Find</label>
@@ -122,7 +126,7 @@ function SearchBox({
           if (e.key !== "Escape" || draft === "") return;
           e.preventDefault(); // the browser's own clearing would come after ours
           setDraft("");
-          setSent("");
+          setPending("");
           onSearch("");
         }}
       />

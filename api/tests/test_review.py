@@ -254,6 +254,7 @@ async def test_a_search_stays_out_of_the_access_log(api, db, caplog):
     )
     assert hide_search("/api/runs/1/found?limit=1&q=x") == "/api/runs/1/found?limit=1&q=[hidden]"
     assert hide_search("/api/runs/1/spans?faq=1") == "/api/runs/1/spans?faq=1"
+    assert hide_search("/api/runs/1/spans?%71=secret") == "/api/runs/1/spans?q=[hidden]"
     logger = logging.getLogger(ACCESS_LOGGER)
     with caplog.at_level(logging.INFO, logger=ACCESS_LOGGER):
         logger.info(

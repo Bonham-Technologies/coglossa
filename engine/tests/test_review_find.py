@@ -34,6 +34,12 @@ async def _edit(db, seeded, index, text):
         ("dort. il", [2]),  # across two sentences of one passage
         ("  chapter  ", [1]),  # spaces around it don't count
         ("nowhere", []),
+        # the search is text, never a pattern: wildcards and backslashes match only themselves
+        ("%", []),
+        ("_", []),
+        ("\\", []),
+        ("c%t", []),
+        (".*", []),
     ],
 )
 async def test_finds_text_in_the_original_or_the_translation(db, text, numbers):

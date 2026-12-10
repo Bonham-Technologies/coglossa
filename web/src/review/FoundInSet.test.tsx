@@ -98,6 +98,16 @@ it("is not shown, nor asked for, in a set of one file", async () => {
   expect(asked).toEqual([]);
 });
 
+it("is not shown, nor asked for, on an earlier version of a file", async () => {
+  const newer = { ...documentRun, id: "r-9", created_at: "2026-10-02T09:00:00Z" };
+  const asked = serve([{ ...documentSummary, runs: [newer, documentRun] }, second]);
+  renderAt(<DocumentView detail={complete} />, { path: "/t/p-1/r-1?q=chat" });
+  await screen.findByRole("table", { name: "Document" });
+  await waitFor(() => expect(screen.queryByText("1 passage found.")).toBeInTheDocument());
+  expect(screen.queryByRole("region", { name: "Found in other files" })).toBeNull();
+  expect(asked).toEqual([]);
+});
+
 it("is not shown without a search", async () => {
   const asked = serve([documentSummary, second]);
   renderAt(<DocumentView detail={complete} />, { path: "/t/p-1/r-1" });

@@ -6,7 +6,8 @@ import logging
 import re
 
 ACCESS_LOGGER = "uvicorn.access"
-_SEARCH = re.compile(r"(?<=[?&])q=[^&#\s]*")
+# `q`, or `q` percent-encoded (%71), which the server reads as `q` too
+_SEARCH = re.compile(r"(?<=[?&])(?:q|%71)=[^&#\s]*", re.IGNORECASE)
 HIDDEN = "q=[hidden]"
 
 

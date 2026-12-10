@@ -31,9 +31,19 @@ export function FoundInSet({
   flaggedOnly: boolean;
   params: URLSearchParams;
 }) {
-  const { id: runId, project_id: projectId, target_lang: lang } = detail.run;
+  const {
+    id: runId,
+    project_id: projectId,
+    target_lang: lang,
+    document_id: documentId,
+  } = detail.run;
   const documents = useSetDocuments(projectId);
-  const several = (documents.data ?? []).filter((d) => newestIn(d, lang)).length > 1;
+  const docs = documents.data ?? [];
+  // An earlier version of a file is searched on its own (the server's find_in_set): the other
+  // files are not looked at, so nothing is said about them.
+  const own = docs.find((d) => d.id === documentId);
+  const latest = own !== undefined && newestIn(own, lang)?.id === runId;
+  const several = latest && docs.filter((d) => newestIn(d, lang)).length > 1;
   const found = useFoundInSet(runId, filter, flaggedOnly, several);
   const languages = useRunLanguages();
   if (!several || !filter.q) return null;

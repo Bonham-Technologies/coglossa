@@ -555,6 +555,33 @@ describe("find (CGL-151)", () => {
     expect(router.state.location.search).toBe("?q=pleut");
   });
 
+  it("keeps what is typed while the address catches up", async () => {
+    serveSpans(reviewSpans);
+    // every value the app writes into a text box, to see the box never go back to an old search
+    const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+    const written: string[] = [];
+    Object.defineProperty(HTMLInputElement.prototype, "value", {
+      ...proto,
+      set(this: HTMLInputElement, v: string) {
+        if (this.type === "search") written.push(v);
+        proto.set!.call(this, v);
+      },
+    });
+    try {
+      const { user, router } = renderAt(<DocumentView detail={complete} />, {
+        path: "/t/p-1/r-1",
+      });
+      await screen.findByRole("table", { name: "Document" });
+      await user.type(screen.getByLabelText("Find"), "pleut");
+      await waitFor(() => expect(router.state.location.search).toBe("?q=pleut"));
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      expect(screen.getByLabelText("Find")).toHaveValue("pleut");
+      expect(written.slice(written.indexOf("pleut"))).not.toContain("");
+    } finally {
+      Object.defineProperty(HTMLInputElement.prototype, "value", proto);
+    }
+  });
+
   it("walks the passages to check within the search", async () => {
     const all = [1, 2, 3].map((n) => flagged(plain(n)));
     const requests = serveSpans(all);
