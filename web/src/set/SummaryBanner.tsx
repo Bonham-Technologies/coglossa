@@ -63,6 +63,13 @@ export function SummaryBanner({
           <strong>{flagTitle(notice.code)}.</strong> <span dir="auto">{notice.explanation}</span>
         </p>
       ))}
+      {detail.profile?.mixed_language ? (
+        // CGL-164: the profiler's guess that a good part of the text is in a second language
+        <p className="muted">
+          Most of this file is in {languageName(detail.profile.source_lang)}, but part of it seems
+          to be in another language.
+        </p>
+      ) : null}
       <div className="row">
         {banner.action === "next" && onNext ? (
           <button type="button" className="primary" onClick={onNext}>
