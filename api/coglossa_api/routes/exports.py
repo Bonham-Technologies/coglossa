@@ -3,7 +3,8 @@ with flags as comments, the report as a JSON download, (CGL-89) a TMX translatio
 (CGL-110) a PowerPoint or Excel file and (CGL-146) an OpenDocument text, spreadsheet or
 presentation file translated in place, for a run of one, and (CGL-131) an SRT
 or WebVTT subtitle file with its cues translated and their times unchanged, and (CGL-90) an XLIFF 2
-file for a translator's CAT tool, whose edits come back as user revisions. All of them show the
+file for a translator's CAT tool, whose edits come back as user revisions, and (CGL-163) a JSON
+or RESX string file with each string translated in place. All of them show the
 current revisions, except a TMX limited to the passages a person checked, which holds the text
 the person approved."""
 
@@ -19,6 +20,7 @@ from coglossa.export.html import render_html
 from coglossa.export.odf import translated_odf
 from coglossa.export.pptx import translated_pptx
 from coglossa.export.rows import export_basename
+from coglossa.export.strings import translated_json, translated_resx
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.export.tmx import tmx_bytes
 from coglossa.export.xliff import MAX_XLIFF_MB, read_xliff, xliff_bytes
@@ -44,6 +46,7 @@ XLIFF = "application/xliff+xml"
 ODT = "application/vnd.oasis.opendocument.text"
 ODS = "application/vnd.oasis.opendocument.spreadsheet"
 ODP = "application/vnd.oasis.opendocument.presentation"
+RESX = "application/xml"
 _UNSAFE = re.compile(r"[^A-Za-z0-9._ -]")
 
 
@@ -61,6 +64,9 @@ class ExportKind(StrEnum):
     ODT = "odt"  # an OpenDocument file's own format, translated in place (CGL-146)
     ODS = "ods"
     ODP = "odp"
+    # CGL-163: a JSON or RESX string file, its strings translated in place; "json" is the report
+    JSON_FILE = "json-file"
+    RESX = "resx"
 
 
 _ODF_TYPES = {ExportKind.ODT: ODT, ExportKind.ODS: ODS, ExportKind.ODP: ODP}
@@ -95,12 +101,13 @@ async def get_report(run_id: uuid.UUID, ctx: Ctx) -> Report:
                 ODT: {},
                 ODS: {},
                 ODP: {},
+                RESX: {},
             }
         },
         422: {
             "model": ErrorBody,
-            "description": "pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, "
-            "or a file that can't be written back.",
+            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file or resx of a run of "
+            "another format, or a file that can't be written back.",
         },
     },
 )
@@ -115,9 +122,10 @@ async def export(
     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
     xlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or
     OpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of
-    a subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a
-    CAT tool, one unit per passage with its open flags as notes, to upload again with
-    `POST /runs/{run_id}/imports/xliff`."""
+    a subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a
+    run of a JSON or RESX string file: the same file with its strings translated (`json` is the
+    report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
+    open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
@@ -154,6 +162,14 @@ async def export(
         body = await asyncio.to_thread(translated_subtitles, report, original, kind.value)
         filename = f"{base}.{kind.value}"
         media_type = SRT if kind is ExportKind.SRT else VTT
+    elif kind in (ExportKind.JSON_FILE, ExportKind.RESX):
+        fmt = "json" if kind is ExportKind.JSON_FILE else "resx"
+        same = report.document.format == fmt
+        original = await service.original_file(ctx.db, ctx.storage, run_id) if same else b""
+        write = translated_json if kind is ExportKind.JSON_FILE else translated_resx
+        body = await asyncio.to_thread(write, report, original)
+        filename = f"{base}.{fmt}"
+        media_type = "application/json" if kind is ExportKind.JSON_FILE else RESX
     elif kind is ExportKind.XLIFF:
         checked = await review.approved_texts(ctx.db, run_id)
         body = await asyncio.to_thread(xliff_bytes, report, run_id=str(run_id), checked=checked)

@@ -81,6 +81,26 @@ it("says what was left out of a finished file without offering to translate it a
   expect(screen.queryByRole("button", { name: "Translate again" })).toBeNull();
 });
 
+describe("a file partly in another language (CGL-164)", () => {
+  const mixed = "Most of this file is in French, but part of it seems to be in another language.";
+
+  it("says so in plain words", () => {
+    renderAt(
+      <SummaryBanner
+        detail={detail("complete", { profile: { ...runDetail.profile!, mixed_language: true } })}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Summary" })).toHaveTextContent(mixed);
+  });
+
+  it("says nothing of it when the file is in one language", () => {
+    renderAt(<SummaryBanner detail={detail("complete")} />);
+    expect(screen.getByRole("region", { name: "Summary" })).not.toHaveTextContent(
+      "another language",
+    );
+  });
+});
+
 it("tries unfinished checking again", async () => {
   let retried = false;
   server.use(

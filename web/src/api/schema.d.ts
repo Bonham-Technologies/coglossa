@@ -486,9 +486,10 @@ export interface paths {
          *     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
          *     xlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or
          *     OpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of
-         *     a subtitle file: the same cues with their times unchanged; xliff (CGL-90) is XLIFF 2.1 for a
-         *     CAT tool, one unit per passage with its open flags as notes, to upload again with
-         *     `POST /runs/{run_id}/imports/xliff`.
+         *     a subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a
+         *     run of a JSON or RESX string file: the same file with its strings translated (`json` is the
+         *     report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
+         *     open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1440,7 +1441,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -2120,6 +2121,11 @@ export interface components {
             /** Page */
             page?: number | null;
             region?: components["schemas"]["Region"] | null;
+            /**
+             * Separate
+             * @default false
+             */
+            separate: boolean;
             /** Source Path */
             source_path: string;
             /** Translation */
@@ -3849,11 +3855,12 @@ export interface operations {
                     "application/x-subrip": unknown;
                     "application/x-tmx+xml": unknown;
                     "application/xliff+xml": unknown;
+                    "application/xml": unknown;
                     "text/html": unknown;
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, odt, ods, odp, srt or vtt of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file or resx of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;
