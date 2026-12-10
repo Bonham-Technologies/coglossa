@@ -63,18 +63,30 @@ it("takes PowerPoint and Excel files and names them (CGL-110)", () => {
   expect(fileProblem(new File(["x"], "Slides.PPTX"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "Budget.xlsx"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "old.xls"), null)).toBe(
-    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)).",
+    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or app text files (JSON, RESX)).",
   );
   render(<DropArea files={[]} onFiles={() => {}} maxMb={null} />);
   expect(screen.getByLabelText("Choose files")).toHaveAttribute(
     "accept",
-    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.odt,.ods,.odp,.srt,.vtt",
+    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.odt,.ods,.odp,.srt,.vtt,.json,.resx",
   );
   expect(
     screen.getByText(
-      "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB or subtitles (SRT, VTT)",
+      "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or app text files (JSON, RESX)",
     ),
   ).toBeInTheDocument();
+});
+
+it("takes app text files: JSON and RESX (CGL-163)", () => {
+  expect(fileProblem(new File(["x"], "en.JSON"), null)).toBeNull();
+  expect(fileProblem(new File(["x"], "Strings.resx"), null)).toBeNull();
+  expect(fileProblem(new File(["x"], "data.xml"), null)).toBe(
+    `data.xml isn't a file type Coglossa reads (${FILE_KINDS}).`,
+  );
+  expect(fileProblem(new File(["x"], "letter.rtf"), null)).not.toBeNull();
+  expect(fileKinds(true)).toBe(
+    "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or pictures of text (PNG, JPEG, TIFF)",
+  );
 });
 
 it("takes OpenDocument files (CGL-146)", () => {
@@ -172,7 +184,7 @@ it("takes pictures of text only when the server reads them (CGL-160)", () => {
   expect(fileKinds(true)).toMatch(/or pictures of text \(PNG, JPEG, TIFF\)$/);
   render(<DropArea files={[photo]} onFiles={() => {}} maxMb={null} pictures />);
   expect(screen.getByLabelText("Choose files").getAttribute("accept")).toMatch(
-    /\.vtt,\.png,\.jpg,\.jpeg,\.tif,\.tiff$/,
+    /\.resx,\.png,\.jpg,\.jpeg,\.tif,\.tiff$/,
   );
   expect(screen.getByText(fileKinds(true))).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Chosen files" })).not.toHaveTextContent("picture");

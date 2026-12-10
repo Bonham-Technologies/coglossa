@@ -663,6 +663,34 @@ tables of contents, paragraphs with fields or tracked changes) is named in the f
 and listed in the README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
 
+### App text files (JSON and RESX)
+
+Coglossa reads an app's text files, JSON (`.json`) and .NET resource files (`.resx`, CGL-163),
+with the libraries it already ships. Each string is one passage of its own, never joined with
+the next, and the Download menu offers the file back in its own format
+(`GET /api/runs/{id}/exports/json-file` or `resx`; `exports/json` is still the report): the same
+file with only the strings' text changed, so keys, numbers, other resources and the file's
+structure are as they were. Placeholders such as `{0}`, `{name}`, `%s` and .NET's `{0,-10}`
+are expected back exactly as written (`literal_mismatch`).
+
+**Upload files of strings, not configuration.** Every string value in a JSON file is
+translated: in a file of settings (such as `appsettings.json` or a `package.json`), values
+that are names a program looks for (a theme, a route, a log level, a font) would be translated
+too, and the program may no longer find them. Split such files, or translate only the files
+that hold text for people to read. ICU messages (`{count, plural, one {# item} other {# items}}`)
+are translated whole: check their keywords after downloading. HTML inside a string is
+translated as text.
+
+The upload limit (`api.max_upload_mb`) applies to these files as to any other; the command
+line reads at most 64 MB of one. A RESX file with a document type or entity declaration
+(`<!DOCTYPE`, `<!ENTITY`) is refused before it is parsed, and it is read with no DTD, no
+entities and no network, so it can never make the server read another file or a web address.
+A JSON file must be UTF-8 (a UTF-16 or UTF-32 file is refused with a message saying how to
+re-save it); a RESX file may be UTF-8 or UTF-16 (one whose XML declaration names
+another encoding is refused). A JSON file nested too deeply to read, or
+holding a number too long to read, is refused in plain words. RTF and other XML files are not
+read.
+
 ### Checking a translation made elsewhere
 
 **New translation ▸ Check a translation** takes translations people already have, from

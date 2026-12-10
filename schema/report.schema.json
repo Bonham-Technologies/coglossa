@@ -838,6 +838,11 @@
           ],
           "default": null
         },
+        "separate": {
+          "default": false,
+          "title": "Separate",
+          "type": "boolean"
+        },
         "source_path": {
           "title": "Source Path",
           "type": "string"

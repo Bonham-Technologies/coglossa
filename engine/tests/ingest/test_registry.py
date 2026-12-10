@@ -48,6 +48,15 @@ def test_subtitle_files_are_accepted():
             registry.check_extension(name)
 
 
+def test_software_string_files_are_accepted():
+    """CGL-163: JSON and RESX string files; RTF and other XML are not read."""
+    registry.check_extension("en.JSON")
+    registry.check_extension("Strings.resx")
+    for name in ("letter.rtf", "data.xml", "Strings.resw"):
+        with pytest.raises(UnsupportedFormatError):
+            registry.check_extension(name)
+
+
 def test_missing_file(tmp_path):
     with pytest.raises(IngestError, match="not found"):
         registry.ingest_file(tmp_path / "nope.txt")
