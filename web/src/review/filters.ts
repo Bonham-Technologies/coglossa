@@ -39,6 +39,9 @@ export type ScoreFilter = {
   max_style?: number;
 };
 
+/** What the document shows: score bounds and a search (CGL-151), as the address holds them. */
+export type PassageFilter = ScoreFilter & { q?: string };
+
 export const SCORE_KEYS = ["min_meaning", "max_meaning", "min_style", "max_style"] as const;
 
 /** Settings ▸ Technical details opens a translation with score bounds in its address (§6.1). */

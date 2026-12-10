@@ -1332,6 +1332,71 @@
         "title": "FlagUpdate",
         "type": "object"
       },
+      "FoundFile": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/FoundPassage"
+            },
+            "title": "Passages",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "document_id",
+          "filename",
+          "count",
+          "passages"
+        ],
+        "title": "FoundFile",
+        "type": "object"
+      },
+      "FoundPassage": {
+        "description": "A passage a search found (CGL-151): its original and current translation.",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "span_id": {
+            "title": "Span Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "span_id",
+          "number",
+          "source",
+          "text"
+        ],
+        "title": "FoundPassage",
+        "type": "object"
+      },
       "Genre": {
         "enum": [
           "literary_prose",
@@ -3818,6 +3883,23 @@
           "text"
         ],
         "title": "Segment",
+        "type": "object"
+      },
+      "SetFound": {
+        "description": "CGL-151: a search across a set's files in one language, by file name; files with no\npassage found are left out.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "SetFound",
         "type": "object"
       },
       "SetLanguage": {
@@ -6376,6 +6458,173 @@
         ]
       }
     },
+    "/api/runs/{run_id}/found": {
+      "get": {
+        "description": "CGL-151: the search `q`, with the same filters, across the files of the run's set in its\nlanguage: for each file with passages found, how many and the first of them. Nothing\nwithout a search.",
+        "operationId": "found_in_set_api_runs__run_id__found_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flagged",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flagged"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FlagCode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_meaning",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Meaning"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_meaning",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Meaning"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_style",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Style"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_style",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Style"
+            }
+          },
+          {
+            "description": "Text in the original or the translation, ignoring case and accents; blank, or only accents, is no search (CGL-151).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text in the original or the translation, ignoring case and accents; blank, or only accents, is no search (CGL-151).",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetFound"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Found In Set",
+        "tags": [
+          "review"
+        ]
+      }
+    },
     "/api/runs/{run_id}/guide": {
       "get": {
         "operationId": "run_guide_api_runs__run_id__guide_get",
@@ -6854,7 +7103,7 @@
     },
     "/api/runs/{run_id}/spans": {
       "get": {
-        "description": "Spans in reading order. `flagged` and `code` look at open flags only; a span without a\nscore never matches a score bound.",
+        "description": "Spans in reading order. `flagged` and `code` look at open flags only; a span without a\nscore never matches a score bound; `q` finds text in the original or the translation.",
         "operationId": "span_page_api_runs__run_id__spans_get",
         "parameters": [
           {
@@ -6865,6 +7114,29 @@
               "format": "uuid",
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {
@@ -6972,26 +7244,22 @@
             }
           },
           {
+            "description": "Text in the original or the translation, ignoring case and accents; blank, or only accents, is no search (CGL-151).",
             "in": "query",
-            "name": "offset",
+            "name": "q",
             "required": false,
             "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 100,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text in the original or the translation, ignoring case and accents; blank, or only accents, is no search (CGL-151).",
+              "title": "Q"
             }
           }
         ],

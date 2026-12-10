@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { findFlagged, useDocumentPages } from "../api/review";
@@ -7,13 +7,17 @@ import { ErrorMessage, messageOf } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
 import { languageName } from "../lib/languages";
 import { SummaryBanner } from "../set/SummaryBanner";
-import { scoreFilterFrom } from "./filters";
+import { SCORE_KEYS, scoreFilterFrom, type PassageFilter } from "./filters";
+import { FoundInSet } from "./FoundInSet";
 import { RunLanguages, runLanguages, type RunLanguagesValue } from "./languages";
+import { Marked } from "./Marked";
 import { PassagePanel } from "./PassagePanel";
+import { isSearch, MAX_SEARCH, searchFrom } from "./search";
 import { useDocumentKeys } from "./useDocumentKeys";
 
 type RowProps = {
   span: ReviewSpan;
+  query: string;
   languages: RunLanguagesValue;
   selected: boolean;
   onOpen: () => void;
@@ -21,7 +25,15 @@ type RowProps = {
   onPointerDown: () => void;
 };
 
-function PassageRow({ span, languages, selected, onOpen, onFocus, onPointerDown }: RowProps) {
+function PassageRow({
+  span,
+  query,
+  languages,
+  selected,
+  onOpen,
+  onFocus,
+  onPointerDown,
+}: RowProps) {
   const flagged = span.flags.some((f) => f.status === "open");
   const classes = [flagged ? "flagged" : "", selected ? "selected" : "", span.kept ? "kept" : ""]
     .filter(Boolean)
@@ -50,16 +62,75 @@ function PassageRow({ span, languages, selected, onOpen, onFocus, onPointerDown 
             <span className="visually-hidden">Worth a look: </span>
           </>
         ) : null}
-        {span.source}
+        <Marked text={span.source} query={query} />
       </td>
       <td className="target">
         <span dir="auto" lang={languages.target}>
-          {span.text}
+          <Marked text={span.text} query={query} />
         </span>
         {span.kept ? <span className="tag">left as written</span> : null}
         {span.edited ? <span className="tag">edited</span> : null}
       </td>
     </tr>
+  );
+}
+
+/** Wait after the last key before searching, so a word typed is one search, not one a letter. */
+export const SEARCH_WAIT_MS = 300;
+
+const passages = (n: number) => `${n.toLocaleString("en-US")} passage${n === 1 ? "" : "s"}`;
+
+/** CGL-151: the search box. What is typed reaches the address (`q`) once typing pauses; the
+ * address changing elsewhere (a link, Clear the search) changes the box. Escape clears it. */
+function SearchBox({
+  value,
+  onSearch,
+  inputRef,
+}: {
+  value: string;
+  onSearch: (q: string) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(value);
+  // The address's search when last seen, and a search sent that the address does not hold yet:
+  // the address catches up a render or more later, and must not undo what is typed meanwhile.
+  const [seen, setSeen] = useState(value);
+  const [pending, setPending] = useState<string | null>(null);
+  if (value !== seen) {
+    setSeen(value);
+    setPending(null);
+    if (value !== pending) setDraft(value); // changed elsewhere: a link, Clear the search, Back
+  }
+  const send = useEffectEvent((q: string) => {
+    setPending(q);
+    onSearch(q);
+  });
+  useEffect(() => {
+    if (draft === value || draft === pending) return;
+    const timer = setTimeout(() => send(draft), SEARCH_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [draft, value, pending]);
+  return (
+    <div className="row doc-search">
+      <label htmlFor={id}>Find</label>
+      <input
+        ref={inputRef}
+        id={id}
+        type="search"
+        dir="auto"
+        maxLength={MAX_SEARCH}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || draft === "") return;
+          e.preventDefault(); // the browser's own clearing would come after ours
+          setDraft("");
+          setPending("");
+          onSearch("");
+        }}
+      />
+    </div>
   );
 }
 
@@ -69,8 +140,15 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
   const [params, setParams] = useSearchParams();
   const scores = useMemo(() => scoreFilterFrom(params), [params]);
   const byScore = Object.keys(scores).length > 0;
+  const search = searchFrom(params);
+  const query = isSearch(search) ? search.trim() : "";
+  const filter: PassageFilter = useMemo(
+    () => (query ? { ...scores, q: query } : scores),
+    [scores, query],
+  );
+  const searchRef = useRef<HTMLInputElement>(null);
   const [show, setShow] = useState<"all" | "check">("all");
-  const pages = useDocumentPages(runId, show === "check", scores);
+  const pages = useDocumentPages(runId, show === "check", filter);
   const spans = useMemo(() => pages.data?.pages.flatMap((p) => p.spans) ?? [], [pages.data]);
   const total = pages.data?.pages[0]?.total ?? 0;
   const [selected, setSelected] = useState<string | null>(null);
@@ -79,6 +157,17 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
   const [lastNumber, setLastNumber] = useState<number | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const showId = useId();
+  // The search's answer for screen readers, kept while the next search loads: a search that
+  // finds what the last one found is not read out again.
+  const answer = !query
+    ? ""
+    : pages.data
+      ? total === 0
+        ? "No passages match the search."
+        : `${passages(total)} found.`
+      : null;
+  const [said, setSaid] = useState("");
+  if (answer !== null && answer !== said) setSaid(answer);
   const languages = runLanguages(detail);
   const selectedSpan = spans.find((s) => s.id === selected);
   if (selectedSpan && selectedSpan.number !== lastNumber) setLastNumber(selectedSpan.number);
@@ -114,7 +203,7 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  async function reveal(target: ReviewSpan, current: () => boolean) {
+  async function reveal(target: { id: string }, current: () => boolean) {
     let data = pages.data;
     let more = pages.hasNextPage;
     const loaded = () => data?.pages.some((p) => p.spans.some((s) => s.id === target.id)) ?? false;
@@ -137,7 +226,7 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
     const ahead = heading.current;
     const find = (async () => {
       const base = ahead ? await ahead.catch(() => null) : null;
-      return findFlagged(queryClient, runId, base?.number ?? start, forward, scores);
+      return findFlagged(queryClient, runId, base?.number ?? start, forward, filter);
     })();
     heading.current = find;
     try {
@@ -151,6 +240,51 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
       if (heading.current === find) heading.current = null;
     }
   }
+
+  function setSearch(q: string) {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (q === "") next.delete("q");
+        else next.set("q", q);
+        return next;
+      },
+      { replace: true },
+    );
+  }
+
+  function clearSearch() {
+    setSearch("");
+    searchRef.current?.focus();
+  }
+
+  // CGL-151: a passage found in another file opens there (?passage=); the address then forgets
+  // it, so going back or reloading does not open it again.
+  const wanted = params.get("passage");
+  const loaded = pages.data !== undefined;
+  const openWanted = useEffectEvent(async (spanId: string, current: () => boolean) => {
+    await reveal({ id: spanId }, current);
+    if (!current()) return;
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("passage");
+        return next;
+      },
+      { replace: true },
+    );
+  });
+  useEffect(() => {
+    if (wanted === null || !loaded) return;
+    let live = true;
+    // after this render: opening it sets the selection
+    void Promise.resolve()
+      .then(() => openWanted(wanted, () => live))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [wanted, loaded]);
 
   // Closing the panel hands focus back to its row, so the keyboard keeps its place, unless
   // focus was somewhere else on the page (a refocus there would scroll the document).
@@ -186,6 +320,7 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
       <SummaryBanner detail={detail} onNext={() => void goToFlag(true)} />
       <div className="row between doc-tools">
         <div className="row">
+          <SearchBox value={search} onSearch={setSearch} inputRef={searchRef} />
           <label htmlFor={showId}>Show</label>
           <select
             id={showId}
@@ -202,20 +337,44 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
         {byScore ? (
           <p className="notice">
             Showing passages by score.{" "}
-            <button type="button" className="link" onClick={() => setParams({})}>
+            <button
+              type="button"
+              className="link"
+              onClick={() =>
+                setParams((previous) => {
+                  const next = new URLSearchParams(previous);
+                  for (const key of SCORE_KEYS) next.delete(key);
+                  return next;
+                })
+              }
+            >
               Show everything
             </button>
           </p>
         ) : null}
+        <p role="status" className="muted search-status">
+          {said}
+        </p>
         <p role="status" className="muted">
           {note}
         </p>
       </div>
+      <FoundInSet detail={detail} filter={filter} flaggedOnly={show === "check"} params={params} />
       <div className={panelOpen ? "review with-panel" : "review"}>
         <div className="document-wrap">
           {pages.isPending ? <Loading /> : null}
           {pages.isError ? <ErrorMessage error={pages.error} /> : null}
-          {pages.data && spans.length === 0 ? (
+          {pages.data && spans.length === 0 && query ? (
+            <div className="no-match">
+              <p className="muted">
+                No passages contain “<span dir="auto">{query}</span>”.
+              </p>
+              <button type="button" className="link" onClick={clearSearch}>
+                Clear the search
+              </button>
+            </div>
+          ) : null}
+          {pages.data && spans.length === 0 && !query ? (
             <p className="muted">
               {show === "check" ? "Nothing left to check." : "No passages to show."}
             </p>
@@ -233,6 +392,7 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
                   <PassageRow
                     key={span.id}
                     span={span}
+                    query={query}
                     languages={languages}
                     selected={span.id === selected}
                     onOpen={() => {

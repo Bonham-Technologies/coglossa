@@ -1,6 +1,15 @@
 from coglossa.schema import BlockKind, Segment, SourceDocument
 from coglossa.segment.sentences import split_sentences
 
+# Segment ids number a document's segments from 1 in reading order: the segment stored at
+# ordinal k (0-based, store.runs.save_source) has id segment_id(k + 1). The review's search reads
+# a passage's original by ordinal and checks the id against this rule (CGL-151).
+SEGMENT_PREFIX = "s"
+
+
+def segment_id(number: int) -> str:
+    return f"{SEGMENT_PREFIX}{number}"
+
 
 def segment_document(doc: SourceDocument) -> list[Segment]:
     segments: list[Segment] = []
@@ -14,7 +23,7 @@ def segment_document(doc: SourceDocument) -> list[Segment]:
         for start, end in spans:
             segments.append(
                 Segment(
-                    id=f"s{len(segments) + 1}",
+                    id=segment_id(len(segments) + 1),
                     block_id=block.id,
                     start=start,
                     end=end,

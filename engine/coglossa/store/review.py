@@ -3,29 +3,53 @@ the review_event feedback log (spec §6.5). Functions take an AsyncSession and n
 the caller owns the transaction."""
 
 import re
+import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, exists, func, select, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    String,
+    cast,
+    exists,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    tuple_,
+    update,
+)
+from sqlalchemy import text as sql_text
+from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.schema import FlagCode, FlagStatus, RevisionSource, SpanFormatting
 from coglossa.schema.views import ReviewAction, ReviewStats
 from coglossa.segment.markup import formatting_flag
+from coglossa.segment.segmenter import SEGMENT_PREFIX, segment_id
 from coglossa.stages.sweep import SWEPT
 from coglossa.store.models import (
     CandidateRow,
     FlagRow,
     ReviewEvent,
     RevisionRow,
+    Run,
     SegmentRow,
     SpanRow,
     SpanScoreRow,
 )
 from coglossa.store.runs import NotFoundError
+
+# A passage's original is its segments' texts joined by this, here, in the search and on screen.
+SOURCE_JOIN = " "
 
 
 def run_span_ids(run_id: uuid.UUID) -> Select[tuple[uuid.UUID]]:
@@ -70,7 +94,8 @@ async def has_scores(s: AsyncSession, run_id: uuid.UUID) -> bool:
     return bool(await s.scalar(select(scored)))
 
 
-_SEGMENT_ID = re.compile(r"^s(\d+)$")
+_SEGMENT_NUMBER = f"^{re.escape(SEGMENT_PREFIX)}([0-9]+)$"
+_SEGMENT_ID = re.compile(_SEGMENT_NUMBER)
 
 
 def segment_number(segment_id: str) -> int:
@@ -82,7 +107,99 @@ def segment_number(segment_id: str) -> int:
 
 
 def segment_range(start: str, end: str) -> list[str]:
-    return [f"s{n}" for n in range(segment_number(start), segment_number(end) + 1)]
+    return [segment_id(n) for n in range(segment_number(start), segment_number(end) + 1)]
+
+
+# CGL-151 search. Longest search, in characters.
+MAX_SEARCH = 200
+# Passages listed for each file of a set; the count covers them all.
+PER_FILE = 20
+# The combining accents a search ignores (Latin, Greek, Cyrillic diacritics): never the vowel
+# signs of Indic or other scripts, which change the letter.
+_MARKS = ((0x0300, 0x036F), (0x1AB0, 0x1AFF), (0x1DC0, 0x1DFF), (0x20D0, 0x20FF), (0xFE20, 0xFE2F))
+_MARKS_SQL = "[" + "".join(f"\\u{a:04x}-\\u{b:04x}" for a, b in _MARKS) + "]"
+_MARKS_RE = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in _MARKS) + "]")
+
+
+def _fold_text(text: str) -> str:
+    """The Python side of _fold, used only to tell whether a search has anything to find."""
+    return _MARKS_RE.sub("", unicodedata.normalize("NFKD", text)).lower().replace("ς", "σ")
+
+
+# What a database text value cannot hold: NUL, and halves of a UTF-16 pair standing alone.
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+
+
+class InvalidSearchError(ValueError):
+    """A search holding a character no text can hold (_UNSTORABLE). The message never quotes it."""
+
+
+def check_storable(text: str | None) -> None:
+    if text is not None and _UNSTORABLE.search(text):
+        raise InvalidSearchError(
+            "a search can't hold a NUL character or half of a UTF-16 surrogate pair"
+        )
+
+
+def search_needle(text: str | None) -> str | None:
+    """The search as typed, without the spaces around it; None when nothing is left to find once
+    accents and spaces are set aside (no search at all). InvalidSearchError for a search no text
+    can hold."""
+    check_storable(text)
+    if text is None or not _fold_text(text).strip():
+        return None
+    return text.strip()
+
+
+def _fold(value: Any) -> ColumnElement[str]:
+    """Compatibility forms decomposed (ﬁ: fi), accents dropped, then lower case (the database's
+    ctype: a UTF-8 database with a non-C ctype folds every script, as the shipped image does),
+    with Greek's final sigma as any other."""
+    decomposed = func.normalize(value, literal_column("NFKD"))
+    lower = func.lower(func.regexp_replace(decomposed, _MARKS_SQL, "", "g"))
+    return func.translate(lower, "ς", "σ")
+
+
+def _segment_number_sql(column: Any) -> ColumnElement[int]:
+    """NULL for an id that is not a segment id, so nothing is read for it."""
+    return cast(func.substring(column, _SEGMENT_NUMBER), Integer)
+
+
+def source_text() -> ColumnElement[str]:
+    """A span's original, correlated with SpanRow: its segments by position, joined by
+    SOURCE_JOIN. A segment whose id is not the one its position gives is left out, so text out of
+    step is never searched as another passage's."""
+    first = _segment_number_sql(SpanRow.seg_start)
+    last = _segment_number_sql(SpanRow.seg_end)
+    joined = func.string_agg(
+        SegmentRow.text, aggregate_order_by(literal(SOURCE_JOIN), SegmentRow.ordinal)
+    )
+    return (
+        select(joined)
+        .where(
+            Run.id == SpanRow.run_id,
+            SegmentRow.document_id == Run.document_id,
+            SegmentRow.ordinal.between(first - 1, last - 1),
+            SegmentRow.segment_id == literal(SEGMENT_PREFIX) + cast(SegmentRow.ordinal + 1, String),
+        )
+        .scalar_subquery()
+    )
+
+
+def latest_text() -> ColumnElement[str]:
+    """A span's current translation (its newest revision), correlated with SpanRow. An aggregate,
+    not ORDER BY id DESC LIMIT 1, which the planner may answer by walking the whole revision table
+    backwards for every passage."""
+    newest = func.array_agg(aggregate_order_by(RevisionRow.after, RevisionRow.id.desc()))[1]
+    return select(newest).where(RevisionRow.span_id == SpanRow.id).scalar_subquery()
+
+
+def _contains(needle: str) -> ColumnElement[bool]:
+    wanted = func.btrim(_fold(literal(needle)))
+    return or_(
+        func.strpos(_fold(source_text()), wanted) > 0,
+        func.strpos(_fold(latest_text()), wanted) > 0,
+    )
 
 
 @dataclass(frozen=True)
@@ -93,6 +210,7 @@ class SpanFilter:
     max_meaning: float | None = None
     min_style: float | None = None
     max_style: float | None = None
+    text: str | None = None  # in the original or the translation, ignoring case and accents
 
 
 def _has_open_flag(code: FlagCode | None = None) -> ColumnElement[bool]:
@@ -118,6 +236,8 @@ def _conditions(f: SpanFilter) -> list[ColumnElement[bool]]:
         conditions.append(SpanScoreRow.style >= f.min_style)
     if f.max_style is not None:
         conditions.append(SpanScoreRow.style <= f.max_style)
+    if (needle := search_needle(f.text)) is not None:
+        conditions.append(_contains(needle))
     return conditions
 
 
@@ -136,6 +256,43 @@ def _matching(*columns: Any, filt: SpanFilter) -> Select[Any]:
     )
 
 
+class _HiddenDriverError(Exception):
+    """Stands in for the driver's error of a failed search: its class and SQLSTATE only."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.sqlstate = getattr(error, "sqlstate", None)
+        super().__init__(f"{type(error).__name__} (SQLSTATE {self.sqlstate or 'unknown'})")
+
+
+@contextmanager
+def _search_kept_private(filt: SpanFilter) -> Iterator[None]:
+    """CGL-151: what a person searches for stays out of the server log. A failed statement's
+    error carries the statement, its bound parameters (the search) and the driver's message,
+    which may quote a parameter too; a search's error is raised again as the same kind of error
+    (so a lost connection still answers 503) with none of them and no chained original."""
+    if search_needle(filt.text) is None:
+        yield
+        return
+    try:
+        yield
+    except DBAPIError as e:
+        hidden = type(e)(
+            None,
+            None,
+            _HiddenDriverError(e.orig),
+            connection_invalidated=e.connection_invalidated,
+        )
+        raise hidden from None
+
+
+async def _without_jit(s: AsyncSession, filt: SpanFilter) -> None:
+    """A search folds every passage's text through subqueries, which the planner prices high
+    enough to compile the query first; compiling costs far more than the search on a file of
+    thousands of passages. For this transaction only."""
+    if search_needle(filt.text) is not None:
+        await s.execute(sql_text("SET LOCAL jit = off"))
+
+
 async def to_check_counts(s: AsyncSession, run_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
     """How many passages each run still has to check, in one query (CGL-73); a run with none is
     left out."""
@@ -147,6 +304,64 @@ async def to_check_counts(s: AsyncSession, run_ids: Collection[uuid.UUID]) -> di
         .group_by(SpanRow.run_id)
     )
     return {run_id: count for run_id, count in rows.all()}
+
+
+async def found_in(
+    s: AsyncSession, run_ids: Collection[uuid.UUID], filt: SpanFilter
+) -> dict[uuid.UUID, tuple[int, list[dict[str, Any]]]]:
+    """CGL-151 across a set: for each run with a passage `filt` matches, how many match and the
+    first PER_FILE of them (span_id, number, source, text), in one statement that answers a row
+    per run. Nothing for a filter with no search."""
+    if not run_ids or search_needle(filt.text) is None:
+        return {}
+    await _without_jit(s, filt)
+    numbered = (
+        select(
+            SpanRow.id.label("span_id"),
+            func.row_number()
+            .over(partition_by=SpanRow.run_id, order_by=(SpanRow.chunk_ordinal, SpanRow.ordinal))
+            .label("number"),
+        )
+        .where(SpanRow.run_id.in_(run_ids))
+        .subquery()
+    )
+    matched = (
+        _matching(
+            SpanRow.run_id,
+            SpanRow.id.label("span_id"),
+            numbered.c.number,
+            func.coalesce(source_text(), "").label("source"),
+            latest_text().label("text"),
+            func.row_number()
+            .over(partition_by=SpanRow.run_id, order_by=numbered.c.number)
+            .label("rank"),
+            filt=filt,
+        )
+        .join(numbered, numbered.c.span_id == SpanRow.id)
+        .where(SpanRow.run_id.in_(run_ids))
+        .subquery()
+    )
+    passage = func.jsonb_build_object(
+        "span_id",
+        matched.c.span_id,
+        "number",
+        matched.c.number,
+        "source",
+        matched.c.source,
+        "text",
+        matched.c.text,
+    )
+    with _search_kept_private(filt):
+        rows = await s.execute(
+            select(
+                matched.c.run_id,
+                func.count(),
+                func.jsonb_agg(aggregate_order_by(passage, matched.c.number)).filter(
+                    matched.c.rank <= PER_FILE
+                ),
+            ).group_by(matched.c.run_id)
+        )
+    return {run_id: (count, list(passages or [])) for run_id, count, passages in rows.all()}
 
 
 @dataclass(frozen=True)
@@ -170,16 +385,18 @@ async def span_records(
         .where(SpanRow.run_id == run_id)
         .subquery()
     )
-    total = await s.scalar(_matching(func.count(), filt=filt).where(SpanRow.run_id == run_id))
-    rows = await s.execute(
-        select(numbered.c.number, SpanRow, SpanScoreRow)
-        .join(numbered, numbered.c.span_id == SpanRow.id)
-        .join(SpanScoreRow, SpanScoreRow.span_id == SpanRow.id)
-        .where(*conditions)
-        .order_by(numbered.c.number)
-        .offset(offset)
-        .limit(limit)
-    )
+    await _without_jit(s, filt)
+    with _search_kept_private(filt):
+        total = await s.scalar(_matching(func.count(), filt=filt).where(SpanRow.run_id == run_id))
+        rows = await s.execute(
+            select(numbered.c.number, SpanRow, SpanScoreRow)
+            .join(numbered, numbered.c.span_id == SpanRow.id)
+            .join(SpanScoreRow, SpanScoreRow.span_id == SpanRow.id)
+            .where(*conditions)
+            .order_by(numbered.c.number)
+            .offset(offset)
+            .limit(limit)
+        )
     return total or 0, [SpanRecord(number, span, score) for number, span, score in rows.all()]
 
 

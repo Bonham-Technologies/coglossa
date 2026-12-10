@@ -203,3 +203,95 @@ async def test_use_everywhere_gives_the_set_one_translation_and_answers_409_on_a
     assert used.json()["span"]["text"] == "Chapter One"
     other = await api.client.get(f"/api/runs/{b.run_id}/spans/{b.span_ids[0]}")
     assert other.json()["text"] == "Chapter One" and other.json()["edited"]
+
+
+async def test_spans_found_by_a_search(api, db):
+    """CGL-151: `q` finds text in the original or the translation, ignoring case and accents,
+    with the other filters; it is at most 200 characters."""
+    seeded = await seed_run(db)
+    url = f"/api/runs/{seeded.run_id}/spans"
+    found = (await api.client.get(url, params={"q": "CHÂT"})).json()
+    assert (found["total"], [s["number"] for s in found["spans"]]) == (1, [2])
+    both = (await api.client.get(url, params={"q": "e", "flagged": "true"})).json()
+    assert [s["number"] for s in both["spans"]] == [2, 3]
+    nothing = (await api.client.get(url, params={"q": " ́ "})).json()
+    assert nothing["total"] == 3  # only an accent: no search
+    assert (await api.client.get(url, params={"q": "x" * 200})).status_code == 200
+    assert (await api.client.get(url, params={"q": "x" * 201})).status_code == 422
+
+
+async def test_found_across_the_set(api, db):
+    a = await seed_run(db, filename="a.txt")
+    b = await seed_run(db, filename="b.txt")
+    await seed_run(db, project="elsewhere", filename="other.txt")
+    url = f"/api/runs/{b.run_id}/found"
+    found = (await api.client.get(url, params={"q": "pleut"})).json()
+    assert [(f["filename"], f["run_id"], f["count"]) for f in found["files"]] == [
+        ("a.txt", str(a.run_id), 1),
+        ("b.txt", str(b.run_id), 1),
+    ]
+    assert found["files"][0]["passages"] == [
+        {
+            "span_id": str(a.span_ids[1]),
+            "number": 2,
+            "source": "Le chat dort. Il pleut.",
+            "text": "The cat sleeps. It rains.",
+        }
+    ]
+    scored = (await api.client.get(url, params={"q": "pleut", "min_meaning": 60})).json()
+    assert scored == {"files": []}
+    assert (await api.client.get(url)).json() == {"files": []}  # no search, nothing found
+    assert (await api.client.get(url, params={"q": "x" * 201})).status_code == 422
+
+
+async def test_a_search_stays_out_of_the_access_log(api, db, caplog):
+    import logging
+
+    from coglossa_api.access_log import ACCESS_LOGGER, hide_search
+
+    assert hide_search("/api/runs/1/spans?q=secret%20words&flagged=true") == (
+        "/api/runs/1/spans?q=[hidden]&flagged=true"
+    )
+    assert hide_search("/api/runs/1/found?limit=1&q=x") == "/api/runs/1/found?limit=1&q=[hidden]"
+    assert hide_search("/api/runs/1/spans?faq=1") == "/api/runs/1/spans?faq=1"
+    assert hide_search("/api/runs/1/spans?%71=secret") == "/api/runs/1/spans?q=[hidden]"
+    logger = logging.getLogger(ACCESS_LOGGER)
+    with caplog.at_level(logging.INFO, logger=ACCESS_LOGGER):
+        logger.info(
+            '%s - "%s %s HTTP/%s" %d', "1.2.3.4", "GET", "/api/runs/1/spans?q=Château", "1.1", 200
+        )
+        logger.info("GET /api/runs/1/found?q=Château")
+    assert "Château" not in caplog.text
+    assert caplog.text.count("q=[hidden]") == 2
+
+
+async def test_a_search_no_text_can_hold_answers_422(api, db):
+    """CGL-151: a NUL in the search is refused, plainly and without quoting it."""
+    seeded = await seed_run(db)
+    for path in ("spans", "found"):
+        url = f"/api/runs/{seeded.run_id}/{path}"
+        refused = await api.client.get(url, params={"q": "zzsecret\x00words"})
+        assert refused.status_code == 422
+        assert "zzsecret" not in refused.text
+        assert isinstance(refused.json()["detail"], str)
+
+
+async def test_a_failed_search_stays_out_of_the_server_log(api, db, caplog, monkeypatch):
+    """CGL-151: a search the database fails on (here: a pattern it can't read) answers a plain
+    error, and the log has the error's kind but not the search."""
+    import logging
+
+    from coglossa.store import review as review_store
+
+    seeded = await seed_run(db)
+    monkeypatch.setattr(review_store, "_MARKS_SQL", "[")
+    with caplog.at_level(logging.DEBUG):
+        for path in ("spans", "found"):
+            url = f"/api/runs/{seeded.run_id}/{path}"
+            failed = await api.client.get(url, params={"q": "zzsecret words"})
+            assert (failed.status_code, failed.json()) == (500, {"detail": "internal error"})
+    # the server's records, tracebacks included (the test's own HTTP client logs its requests)
+    server = [r for r in caplog.records if not r.name.startswith("httpx")]
+    logged = "\n".join(logging.Formatter().format(r) for r in server)
+    assert "zzsecret" not in logged
+    assert logged.count("InvalidRegularExpression (SQLSTATE 2201B)") == 2

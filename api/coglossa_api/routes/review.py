@@ -6,9 +6,9 @@ from typing import Annotated
 
 from coglossa import review
 from coglossa.schema import FlagCode, FlagStatus
-from coglossa.schema.views import GuideView, SpanDetail, SpanPage, UsedEverywhere
-from coglossa.store.review import SpanFilter
-from fastapi import APIRouter, Query
+from coglossa.schema.views import GuideView, SetFound, SpanDetail, SpanPage, UsedEverywhere
+from coglossa.store.review import MAX_SEARCH, SpanFilter
+from fastapi import APIRouter, Depends, Query
 
 from coglossa_api.auth import User
 from coglossa_api.context import Ctx
@@ -26,30 +26,57 @@ router = APIRouter(tags=["review"])
 Score = Annotated[float | None, Query(ge=0, le=100)]
 
 
-@router.get("/runs/{run_id}/spans")
-async def span_page(
-    run_id: uuid.UUID,
-    ctx: Ctx,
+def span_filter(
     flagged: bool | None = None,
     code: FlagCode | None = None,
     min_meaning: Score = None,
     max_meaning: Score = None,
     min_style: Score = None,
     max_style: Score = None,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=review.MAX_PAGE)] = 100,
-) -> SpanPage:
-    """Spans in reading order. `flagged` and `code` look at open flags only; a span without a
-    score never matches a score bound."""
-    filt = SpanFilter(
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=MAX_SEARCH,
+            description="Text in the original or the translation, ignoring case and accents; "
+            "blank, or only accents, is no search (CGL-151).",
+        ),
+    ] = None,
+) -> SpanFilter:
+    """`flagged` and `code` look at open flags only; a span without a score never matches a
+    score bound."""
+    return SpanFilter(
         flagged=flagged,
         code=code,
         min_meaning=min_meaning,
         max_meaning=max_meaning,
         min_style=min_style,
         max_style=max_style,
+        text=q,
     )
+
+
+Filter = Annotated[SpanFilter, Depends(span_filter)]
+
+
+@router.get("/runs/{run_id}/spans")
+async def span_page(
+    run_id: uuid.UUID,
+    ctx: Ctx,
+    filt: Filter,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=review.MAX_PAGE)] = 100,
+) -> SpanPage:
+    """Spans in reading order. `flagged` and `code` look at open flags only; a span without a
+    score never matches a score bound; `q` finds text in the original or the translation."""
     return await review.span_page(ctx.db, run_id, filt, offset=offset, limit=limit)
+
+
+@router.get("/runs/{run_id}/found")
+async def found_in_set(run_id: uuid.UUID, ctx: Ctx, filt: Filter) -> SetFound:
+    """CGL-151: the search `q`, with the same filters, across the files of the run's set in its
+    language: for each file with passages found, how many and the first of them. Nothing
+    without a search."""
+    return await review.find_in_set(ctx.db, run_id, filt)
 
 
 @router.get("/runs/{run_id}/spans/{span_id}")

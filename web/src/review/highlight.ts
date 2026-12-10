@@ -10,11 +10,16 @@ export function highlight(text: string, excerpts: string[]): Piece[] {
       marked.fill(true, at, at + excerpt.length);
     }
   }
-  const pieces: Piece[] = [];
+  return pieces(text, marked);
+}
+
+/** `text` split where `marked` (one flag per UTF-16 unit) changes. */
+export function pieces(text: string, marked: boolean[]): Piece[] {
+  const out: Piece[] = [];
   for (let i = 0; i < text.length; i++) {
-    const last = pieces.at(-1);
+    const last = out.at(-1);
     if (last && last.mark === marked[i]) last.text += text[i];
-    else pieces.push({ text: text[i]!, mark: marked[i]! });
+    else out.push({ text: text[i]!, mark: marked[i]! });
   }
-  return pieces;
+  return out;
 }

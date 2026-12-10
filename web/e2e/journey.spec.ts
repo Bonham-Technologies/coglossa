@@ -108,6 +108,22 @@ test("drop a file, check a passage, fix a term everywhere and download", async (
   await expect(page.getByRole("table", { name: "Document" })).toBeVisible();
   await expectNoA11yViolations(page, "a finished set");
 
+  // CGL-151: find a word, whatever its case and accents; the search is kept in the address.
+  const document_ = page.getByRole("table", { name: "Document" });
+  const find = page.getByLabel("Find");
+  await find.fill("FENETRE");
+  await expect(page).toHaveURL(/[?&]q=FENETRE/);
+  await expect(document_.getByRole("row")).toHaveCount(2); // the heading row and one passage
+  await expect(document_.locator("mark").first()).toHaveText("fenêtre");
+  await expectNoA11yViolations(page, "a search");
+  await find.fill("nowhere to be found");
+  await expect(page.getByText("No passages contain")).toBeVisible();
+  await expectNoA11yViolations(page, "a search that finds nothing");
+  await page.getByRole("button", { name: "Clear the search" }).click();
+  await expect(find).toBeFocused();
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(document_).toBeVisible();
+
   // Open the flagged passage and fix it.
   await page.getByRole("row").filter({ hasText: "MISTRANSLATED" }).first().click();
   const panel = page.getByRole("complementary", { name: /Passage \d+/ });

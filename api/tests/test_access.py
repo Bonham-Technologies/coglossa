@@ -189,6 +189,18 @@ async def test_team_members_and_admins_see_the_set(people, make_api, db):
     assert [p["name"] for p in members_list.json()] == ["pacific-set"]
 
 
+async def test_a_search_across_a_set_stays_in_the_set(people, make_api, db):
+    """CGL-151: /found answers only for a set the person sees, and only with its files."""
+    seeded = await _desk_set(db)
+    await seed_run(db, project="another-set", filename="theirs.txt")
+    url = f"/api/runs/{seeded.run_id}/found"
+    async with make_api(auth=AUTH) as api:
+        member = await api.client.get(url, params={"q": "chat"}, headers=as_("tevita"))
+        outsider = await api.client.get(url, params={"q": "chat"}, headers=as_("maria"))
+    assert [f["filename"] for f in member.json()["files"]] == ["story.txt"]
+    assert outsider.status_code == 404
+
+
 async def test_run_list_by_query_hides_other_teams(people, make_api, db):
     seeded = await _desk_set(db)
     async with make_api(auth=AUTH) as api:

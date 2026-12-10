@@ -5,7 +5,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { type ScoreFilter } from "../review/filters";
+import { type PassageFilter } from "../review/filters";
 import { client, formData, passageChangedTo, unwrap } from "./client";
 import { guideChanged, guideSaved } from "./guide";
 import { isDocumentsKey, projectKeys } from "./projects";
@@ -14,6 +14,7 @@ import type {
   Entity,
   GlossaryEntry,
   ReviewSpan,
+  SetFound,
   SpanDetail,
   SpanPage,
   UsedEverywhere,
@@ -212,16 +213,16 @@ export const DOC_PAGE = 100;
 export const FLAG_PAGE = 500; // the API's largest page
 
 /** Spec §5.3: the document in pages that load as the reader nears the end. */
-export function useDocumentPages(runId: string, flaggedOnly: boolean, scores: ScoreFilter) {
+export function useDocumentPages(runId: string, flaggedOnly: boolean, filter: PassageFilter) {
   return useInfiniteQuery({
-    queryKey: [...runKeys.pages(runId), "document", { flaggedOnly, ...scores }],
+    queryKey: [...runKeys.pages(runId), "document", { flaggedOnly, ...filter }],
     queryFn: ({ pageParam }) =>
       unwrap(
         client.GET("/api/runs/{run_id}/spans", {
           params: {
             path: { run_id: runId },
             query: {
-              ...scores,
+              ...filter,
               ...(flaggedOnly ? { flagged: true } : {}),
               offset: pageParam,
               limit: DOC_PAGE,
@@ -237,6 +238,30 @@ export function useDocumentPages(runId: string, flaggedOnly: boolean, scores: Sc
   });
 }
 
+/** CGL-151: a search across the set's files in the run's language, with the document's filters.
+ * Under the run's pages, so a review action fetches it again. */
+export function useFoundInSet(
+  runId: string,
+  filter: PassageFilter,
+  flaggedOnly: boolean,
+  enabled: boolean,
+) {
+  const q = filter.q ?? "";
+  return useQuery({
+    queryKey: [...runKeys.pages(runId), "found", { flaggedOnly, ...filter }],
+    queryFn: (): Promise<SetFound> =>
+      unwrap(
+        client.GET("/api/runs/{run_id}/found", {
+          params: {
+            path: { run_id: runId },
+            query: { ...filter, ...(flaggedOnly ? { flagged: true } : {}) },
+          },
+        }),
+      ),
+    enabled: enabled && q !== "",
+  });
+}
+
 /** A walk (many n / p presses) reuses the flagged pages it has read; a review action
  * invalidates them with the other pages (useSpanChanged). */
 const FLAGGED_FRESH_MS = 30_000;
@@ -245,17 +270,17 @@ export function fetchFlaggedPage(
   queryClient: QueryClient,
   runId: string,
   offset: number,
-  scores: ScoreFilter = {},
+  filter: PassageFilter = {},
 ): Promise<SpanPage> {
   return queryClient.fetchQuery({
-    queryKey: [...runKeys.pages(runId), "flagged", { offset, ...scores }],
+    queryKey: [...runKeys.pages(runId), "flagged", { offset, ...filter }],
     staleTime: FLAGGED_FRESH_MS,
     queryFn: () =>
       unwrap(
         client.GET("/api/runs/{run_id}/spans", {
           params: {
             path: { run_id: runId },
-            query: { ...scores, flagged: true, offset, limit: FLAG_PAGE },
+            query: { ...filter, flagged: true, offset, limit: FLAG_PAGE },
           },
         }),
       ),
@@ -269,11 +294,11 @@ export async function findFlagged(
   runId: string,
   from: number,
   forward: boolean,
-  scores: ScoreFilter = {},
+  filter: PassageFilter = {},
 ): Promise<ReviewSpan | null> {
   let previous: ReviewSpan | null = null;
   for (let offset = 0; ; offset += FLAG_PAGE) {
-    const page = await fetchFlaggedPage(queryClient, runId, offset, scores);
+    const page = await fetchFlaggedPage(queryClient, runId, offset, filter);
     for (const span of page.spans) {
       if (forward && span.number > from) return span;
       if (!forward) {

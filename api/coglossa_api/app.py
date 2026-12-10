@@ -20,6 +20,7 @@ from coglossa.worker.app import ProcrastinateQueue, open_app
 from coglossa.worker.kick import KickingQueue, build_kicker
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 
+from coglossa_api import access_log
 from coglossa_api.auth import current_viewer, guard_ids
 from coglossa_api.context import ApiContext
 from coglossa_api.errors import install_error_handlers
@@ -66,6 +67,7 @@ def create_app(
 ) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        access_log.install()  # once the server has set up its logging
         db = Database(database_url(cfg))
         try:
             async with open_queue(db.url) as queue:
