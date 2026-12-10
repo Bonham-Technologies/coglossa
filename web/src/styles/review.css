@@ -102,6 +102,48 @@
 
 .doc-tools {
   margin-bottom: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* CGL-151: find in the file, and what the other files of the set hold. */
+.doc-search {
+  gap: var(--space-2);
+}
+
+.doc-search input {
+  min-width: 14rem;
+}
+
+.search-status:empty,
+.no-match p {
+  margin: 0;
+}
+
+.found-in-set {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2);
+}
+
+.found-in-set h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-md);
+}
+
+.found-in-set h3 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.found-in-set ul {
+  margin: 0 0 var(--space-2);
+  padding-inline-start: var(--space-4);
+}
+
+.found-number {
+  font-weight: 600;
 }
 
 .review {

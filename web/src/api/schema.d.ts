@@ -538,6 +538,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Found In Set
+         * @description CGL-151: the search `q`, with the same filters, across the files of the run's set in its
+         *     language: for each file with passages found, how many and the first of them. Nothing
+         *     without a search.
+         */
+        get: operations["found_in_set_api_runs__run_id__found_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/guide": {
         parameters: {
             query?: never;
@@ -750,7 +772,7 @@ export interface paths {
         /**
          * Span Page
          * @description Spans in reading order. `flagged` and `code` look at open flags only; a span without a
-         *     score never matches a score bound.
+         *     score never matches a score bound; `q` finds text in the original or the translation.
          */
         get: operations["span_page_api_runs__run_id__spans_get"];
         put?: never;
@@ -1508,6 +1530,33 @@ export interface components {
              * @enum {string}
              */
             status: "accepted" | "dismissed" | "open";
+        };
+        /** FoundFile */
+        FoundFile: {
+            /** Count */
+            count: number;
+            /** Document Id */
+            document_id: string;
+            /** Filename */
+            filename: string;
+            /** Passages */
+            passages: components["schemas"]["FoundPassage"][];
+            /** Run Id */
+            run_id: string;
+        };
+        /**
+         * FoundPassage
+         * @description A passage a search found (CGL-151): its original and current translation.
+         */
+        FoundPassage: {
+            /** Number */
+            number: number;
+            /** Source */
+            source: string;
+            /** Span Id */
+            span_id: string;
+            /** Text */
+            text: string;
         };
         /**
          * Genre
@@ -2538,6 +2587,15 @@ export interface components {
             start: number;
             /** Text */
             text: string;
+        };
+        /**
+         * SetFound
+         * @description CGL-151: a search across a set's files in one language, by file name; files with no
+         *     passage found are left out.
+         */
+        SetFound: {
+            /** Files */
+            files: components["schemas"]["FoundFile"][];
         };
         /**
          * SetLanguage
@@ -3878,6 +3936,46 @@ export interface operations {
             };
         };
     };
+    found_in_set_api_runs__run_id__found_get: {
+        parameters: {
+            query?: {
+                flagged?: boolean | null;
+                code?: components["schemas"]["FlagCode"] | null;
+                min_meaning?: number | null;
+                max_meaning?: number | null;
+                min_style?: number | null;
+                max_style?: number | null;
+                /** @description Text in the original or the translation, ignoring case and accents; blank, or only accents, is no search (CGL-151). */
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetFound"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_guide_api_runs__run_id__guide_get: {
         parameters: {
             query?: never;
@@ -4217,14 +4315,16 @@ export interface operations {
     span_page_api_runs__run_id__spans_get: {
         parameters: {
             query?: {
+                offset?: number;
+                limit?: number;
                 flagged?: boolean | null;
                 code?: components["schemas"]["FlagCode"] | null;
                 min_meaning?: number | null;
                 max_meaning?: number | null;
                 min_style?: number | null;
                 max_style?: number | null;
-                offset?: number;
-                limit?: number;
+                /** @description Text in the original or the translation, ignoring case and accents; blank, or only accents, is no search (CGL-151). */
+                q?: string | null;
             };
             header?: never;
             path: {

@@ -203,3 +203,62 @@ async def test_use_everywhere_gives_the_set_one_translation_and_answers_409_on_a
     assert used.json()["span"]["text"] == "Chapter One"
     other = await api.client.get(f"/api/runs/{b.run_id}/spans/{b.span_ids[0]}")
     assert other.json()["text"] == "Chapter One" and other.json()["edited"]
+
+
+async def test_spans_found_by_a_search(api, db):
+    """CGL-151: `q` finds text in the original or the translation, ignoring case and accents,
+    with the other filters; it is at most 200 characters."""
+    seeded = await seed_run(db)
+    url = f"/api/runs/{seeded.run_id}/spans"
+    found = (await api.client.get(url, params={"q": "CHÂT"})).json()
+    assert (found["total"], [s["number"] for s in found["spans"]]) == (1, [2])
+    both = (await api.client.get(url, params={"q": "e", "flagged": "true"})).json()
+    assert [s["number"] for s in both["spans"]] == [2, 3]
+    nothing = (await api.client.get(url, params={"q": " ́ "})).json()
+    assert nothing["total"] == 3  # only an accent: no search
+    assert (await api.client.get(url, params={"q": "x" * 200})).status_code == 200
+    assert (await api.client.get(url, params={"q": "x" * 201})).status_code == 422
+
+
+async def test_found_across_the_set(api, db):
+    a = await seed_run(db, filename="a.txt")
+    b = await seed_run(db, filename="b.txt")
+    await seed_run(db, project="elsewhere", filename="other.txt")
+    url = f"/api/runs/{b.run_id}/found"
+    found = (await api.client.get(url, params={"q": "pleut"})).json()
+    assert [(f["filename"], f["run_id"], f["count"]) for f in found["files"]] == [
+        ("a.txt", str(a.run_id), 1),
+        ("b.txt", str(b.run_id), 1),
+    ]
+    assert found["files"][0]["passages"] == [
+        {
+            "span_id": str(a.span_ids[1]),
+            "number": 2,
+            "source": "Le chat dort. Il pleut.",
+            "text": "The cat sleeps. It rains.",
+        }
+    ]
+    scored = (await api.client.get(url, params={"q": "pleut", "min_meaning": 60})).json()
+    assert scored == {"files": []}
+    assert (await api.client.get(url)).json() == {"files": []}  # no search, nothing found
+    assert (await api.client.get(url, params={"q": "x" * 201})).status_code == 422
+
+
+async def test_a_search_stays_out_of_the_access_log(api, db, caplog):
+    import logging
+
+    from coglossa_api.access_log import ACCESS_LOGGER, hide_search
+
+    assert hide_search("/api/runs/1/spans?q=secret%20words&flagged=true") == (
+        "/api/runs/1/spans?q=[hidden]&flagged=true"
+    )
+    assert hide_search("/api/runs/1/found?limit=1&q=x") == "/api/runs/1/found?limit=1&q=[hidden]"
+    assert hide_search("/api/runs/1/spans?faq=1") == "/api/runs/1/spans?faq=1"
+    logger = logging.getLogger(ACCESS_LOGGER)
+    with caplog.at_level(logging.INFO, logger=ACCESS_LOGGER):
+        logger.info(
+            '%s - "%s %s HTTP/%s" %d', "1.2.3.4", "GET", "/api/runs/1/spans?q=Château", "1.1", 200
+        )
+        logger.info("GET /api/runs/1/found?q=Château")
+    assert "Château" not in caplog.text
+    assert caplog.text.count("q=[hidden]") == 2

@@ -5,6 +5,7 @@ import { documentSummary, reviewSpans, runDetail, spanDetail } from "../test/fix
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
 import { DocumentView } from "./DocumentView";
+import { fold } from "./search";
 
 // the panel's Always translate asks for the set's files; a test that cares serves its own
 beforeEach(() => {
@@ -37,10 +38,13 @@ function serveSpans(all: ReviewSpan[]): URL[] {
     http.get("*/api/runs/r-1/spans", ({ request }) => {
       const url = new URL(request.url);
       requests.push(url);
-      const list =
-        url.searchParams.get("flagged") === "true"
-          ? all.filter((s) => s.flags.some((f) => f.status === "open"))
-          : all;
+      const q = fold(url.searchParams.get("q") ?? "").trim();
+      const list = all
+        .filter(
+          (s) =>
+            url.searchParams.get("flagged") !== "true" || s.flags.some((f) => f.status === "open"),
+        )
+        .filter((s) => fold(`${s.source} ${s.text}`).includes(q));
       const offset = Number(url.searchParams.get("offset") ?? 0);
       const limit = Number(url.searchParams.get("limit") ?? 100);
       return HttpResponse.json({
@@ -275,7 +279,8 @@ it("shows the error and stops when a page fails to load while revealing", async 
     }),
   );
   await user.click(screen.getByRole("button", { name: "Next to check →" }));
-  await waitFor(() => expect(screen.getByRole("status")).not.toBeEmptyDOMElement());
+  const note = () => screen.getAllByRole("status").find((el) => !el.matches(".search-status"))!;
+  await waitFor(() => expect(note()).not.toBeEmptyDOMElement());
   // the failed page was asked for once: the walk stopped instead of looping
   expect(
     requests.filter(
@@ -512,4 +517,118 @@ it("does not move a passage the reader tapped, but brings a walked-to one into v
   expect(await screen.findByRole("complementary", { name: "Passage 3" })).toBeInTheDocument();
   expect(scrolled).toEqual([`passage-${reviewSpans[2]!.id}`]);
   spy.mockRestore();
+});
+
+describe("find (CGL-151)", () => {
+  const noMatch = (q: string) => (_: string, el: Element | null) =>
+    el?.tagName === "P" && el.textContent === `No passages contain “${q}”.`;
+  const marks = (row: HTMLElement) => [...row.querySelectorAll("mark")].map((m) => m.textContent);
+
+  it("narrows the passages to a search from the address and marks it", async () => {
+    const requests = serveSpans(reviewSpans);
+    renderAt(<DocumentView detail={complete} />, { path: "/t/p-1/r-1?q=CHAT" });
+    await screen.findByRole("table", { name: "Document" });
+    expect(requests[0]!.searchParams.get("q")).toBe("CHAT");
+    expect(rows()).toHaveLength(1);
+    expect(marks(rows()[0]!)).toEqual(["chat"]);
+    expect(screen.getByLabelText("Find")).toHaveValue("CHAT");
+    expect(await screen.findByText("1 passage found.")).toHaveClass("search-status");
+  });
+
+  it("keeps what is typed in the address, with the score filter", async () => {
+    const requests = serveSpans(reviewSpans);
+    const { user, router } = renderAt(<DocumentView detail={complete} />, {
+      path: "/t/p-1/r-1?min_meaning=0",
+    });
+    await screen.findByRole("table", { name: "Document" });
+    await user.type(screen.getByLabelText("Find"), "pleut");
+    await waitFor(() => expect(router.state.location.search).toBe("?min_meaning=0&q=pleut"));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const last = requests.at(-1)!;
+    expect([last.searchParams.get("q"), last.searchParams.get("min_meaning")]).toEqual([
+      "pleut",
+      "0",
+    ]);
+    // the passages typed past while waiting were never asked for
+    expect(requests.filter((u) => u.searchParams.get("q") === "pl")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Show everything" }));
+    expect(router.state.location.search).toBe("?q=pleut");
+  });
+
+  it("walks the passages to check within the search", async () => {
+    const all = [1, 2, 3].map((n) => flagged(plain(n)));
+    const requests = serveSpans(all);
+    const { user } = renderAt(<DocumentView detail={complete} />, { path: "/t/p-1/r-1?q=Text 3" });
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Next to check →" }));
+    await screen.findByRole("complementary", { name: "Passage 3" });
+    const walk = requests.filter((u) => u.searchParams.get("flagged") === "true");
+    expect(walk.length).toBeGreaterThan(0);
+    for (const u of walk) expect(u.searchParams.get("q")).toBe("Text 3");
+  });
+
+  it("says when nothing is found, and clears the search back to the box", async () => {
+    serveSpans(reviewSpans);
+    const { user, router } = renderAt(<DocumentView detail={complete} />, {
+      path: "/t/p-1/r-1?q=zzz",
+    });
+    expect(await screen.findByText(noMatch("zzz"))).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Document" })).toBeNull();
+    expect(document.querySelector(".search-status")).toHaveTextContent(
+      "No passages match the search.",
+    );
+    await user.click(screen.getByRole("button", { name: "Clear the search" }));
+    expect(router.state.location.search).toBe("");
+    expect(screen.getByLabelText("Find")).toHaveFocus();
+    expect(screen.getByLabelText("Find")).toHaveValue("");
+    await screen.findByRole("table", { name: "Document" });
+  });
+
+  it("keeps the last answer while the next search loads, so it is not read out again", async () => {
+    serveSpans(reviewSpans);
+    const { user } = renderAt(<DocumentView detail={complete} />, { path: "/t/p-1/r-1?q=zzz" });
+    const status = () => document.querySelector(".search-status")!;
+    await waitFor(() => expect(status()).toHaveTextContent("No passages match the search."));
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(status().textContent ?? ""));
+    observer.observe(status(), { childList: true, characterData: true, subtree: true });
+    server.use(
+      http.get("*/api/runs/r-1/spans", async () => {
+        await delay(50);
+        return HttpResponse.json({ spans: [], total: 0, offset: 0, limit: 100 });
+      }),
+    );
+    await user.type(screen.getByLabelText("Find"), "z");
+    await screen.findByText(noMatch("zzzz"));
+    observer.disconnect();
+    expect(seen).toEqual([]); // the same answer: the status never changed
+  });
+
+  it("clears the search with Escape and stays in the box", async () => {
+    serveSpans(reviewSpans);
+    const { user, router } = renderAt(<DocumentView detail={complete} />, {
+      path: "/t/p-1/r-1?q=chat",
+    });
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await user.click(screen.getByText("The cat sleeps. It rains."));
+    await screen.findByRole("complementary", { name: "Passage 2" });
+    await user.click(screen.getByLabelText("Find"));
+    await user.keyboard("{Escape}");
+    expect(screen.getByLabelText("Find")).toHaveValue("");
+    expect(screen.getByLabelText("Find")).toHaveFocus();
+    expect(router.state.location.search).toBe("");
+    // the open passage stays open: Escape belonged to the box
+    expect(screen.getByRole("complementary", { name: "Passage 2" })).toBeInTheDocument();
+    await waitFor(() => expect(rows()).toHaveLength(3));
+  });
+
+  it("opens the passage named in the address, then forgets it", async () => {
+    const all = Array.from({ length: 150 }, (_, i) => plain(i + 1));
+    serveSpans(all);
+    const { router } = renderAt(<DocumentView detail={complete} />, {
+      path: "/t/p-1/r-1?q=Text&passage=s-140",
+    });
+    expect(await screen.findByRole("complementary", { name: "Passage 140" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe("?q=Text"));
+  });
 });

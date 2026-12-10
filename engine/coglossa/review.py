@@ -31,12 +31,15 @@ from coglossa.schema import (
 )
 from coglossa.schema.guide import tidy_forms
 from coglossa.schema.views import (
+    FoundFile,
+    FoundPassage,
     GuideView,
     RefusedPassage,
     ReviewAction,
     ReviewFlag,
     ReviewSpan,
     RevisionEntry,
+    SetFound,
     SpanDetail,
     SpanPage,
     UsedEverywhere,
@@ -49,7 +52,14 @@ from coglossa.store import repeats, runs, subtitles
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, Run, SpanRow
-from coglossa.store.review import SpanFilter, SpanRecord, segment_number, segment_range
+from coglossa.store.review import (
+    MAX_SEARCH,
+    SOURCE_JOIN,
+    SpanFilter,
+    SpanRecord,
+    segment_number,
+    segment_range,
+)
 from coglossa.text import clean_text, entry_key
 
 MAX_PAGE = 500
@@ -86,7 +96,7 @@ async def _review_spans(
                 chunk_id=span.chunk_id,
                 start=span.seg_start,
                 end=span.seg_end,
-                source=" ".join(sources[i] for i in segment_ids if i in sources),
+                source=SOURCE_JOIN.join(sources[i] for i in segment_ids if i in sources),
                 text=texts[span.id],
                 agreement=Agreement(span.agreement),
                 score=SpanScore(
@@ -116,13 +126,48 @@ async def span_page(
 ) -> SpanPage:
     if offset < 0 or not 1 <= limit <= MAX_PAGE:
         raise service.InvalidRequestError(f"offset must be ≥ 0 and limit between 1 and {MAX_PAGE}")
+    filt = filt or SpanFilter()
+    _check_search(filt)
     async with db.session() as s:
         run = await runs.get_run(s, run_id)
         total, records = await review_store.span_records(
-            s, run_id, filt or SpanFilter(), offset=offset, limit=limit
+            s, run_id, filt, offset=offset, limit=limit
         )
         spans = await _review_spans(s, run.document_id, records)
     return SpanPage(total=total, offset=offset, limit=limit, spans=spans)
+
+
+def _check_search(filt: SpanFilter) -> None:
+    if filt.text is not None and len(filt.text) > MAX_SEARCH:
+        raise service.InvalidRequestError(f"a search is at most {MAX_SEARCH} characters")
+
+
+async def find_in_set(db: Database, run_id: uuid.UUID, filt: SpanFilter) -> SetFound:
+    """CGL-151: the files of the run's set in its language (each file's newest finished run, as
+    the set shows them) with passages `filt` matches: how many, and the first of them. A run that
+    is not one of those files (still translating, or superseded) is searched on its own. Files
+    with no match are left out; a filter with no search finds nothing."""
+    _check_search(filt)
+    async with db.session() as s:
+        run = await runs.get_run(s, run_id)
+        found = await repeats.members(s, run)
+        if not found:
+            doc = await runs.get_document(s, run.document_id)
+            found = [repeats.Member(run.id, run.document_id, doc.filename)]
+        counts = await review_store.found_in(s, [m.run_id for m in found], filt)
+    return SetFound(
+        files=[
+            FoundFile(
+                run_id=str(m.run_id),
+                document_id=str(m.document_id),
+                filename=m.filename,
+                count=counts[m.run_id][0],
+                passages=[FoundPassage.model_validate(p) for p in counts[m.run_id][1]],
+            )
+            for m in found
+            if m.run_id in counts
+        ]
+    )
 
 
 def _overlaps(candidate: CandidateRow, span: SpanRow) -> bool:
@@ -650,7 +695,7 @@ async def _span_source(s: AsyncSession, run: Run, span_id: uuid.UUID) -> str:
     assert span is not None  # the flag's span
     segment_ids = segment_range(span.seg_start, span.seg_end)
     sources = await review_store.segment_texts(s, run.document_id, segment_ids)
-    return " ".join(sources[i] for i in segment_ids if i in sources)
+    return SOURCE_JOIN.join(sources[i] for i in segment_ids if i in sources)
 
 
 async def approved_texts(db: Database, run_id: uuid.UUID) -> dict[str, str]:

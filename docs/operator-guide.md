@@ -628,6 +628,19 @@ byte order mark, so Excel opens accents correctly, and a cell that would start a
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
 
+### Finding words in a translation
+
+The review screen's **Find** box (CGL-151) narrows a file's passages to those whose original or
+translation contains the words typed, ignoring case and accents, and, in a set of several files,
+lists how many passages each other file in that language holds. The search runs in the database,
+so it needs what the shipped `postgres:16-alpine` image already has: a UTF-8 database whose
+character type (`LC_CTYPE`) is not `C` or `POSIX`, so that Greek, Cyrillic and other scripts
+fold their capitals. On a database you provide yourself, check with
+`SHOW server_encoding; SHOW lc_ctype;` (expect `UTF8` and a locale such as `en_US.utf8` or
+`C.UTF-8`). A search is at most 200 characters, and the API's access log shows it as
+`q=[hidden]`, so what people look for stays out of the logs. The API offers the same search
+(`GET /api/runs/{id}/spans?q=…` and `GET /api/runs/{id}/found?q=…`).
+
 ### Quality scorecard
 
 Under the review summary, admins see a **quality scorecard** (CGL-149): the errors the checking

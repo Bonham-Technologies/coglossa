@@ -217,6 +217,30 @@ class SpanPage(BaseModel):
     spans: list[ReviewSpan]
 
 
+class FoundPassage(BaseModel):
+    """A passage a search found (CGL-151): its original and current translation."""
+
+    span_id: str
+    number: int  # 1-based reading-order position in its file
+    source: str
+    text: str
+
+
+class FoundFile(BaseModel):
+    run_id: str  # the file's translation the passages are in
+    document_id: str
+    filename: str
+    count: int  # passages found in the file
+    passages: list[FoundPassage]  # the first of them, in reading order
+
+
+class SetFound(BaseModel):
+    """CGL-151: a search across a set's files in one language, by file name; files with no
+    passage found are left out."""
+
+    files: list[FoundFile]
+
+
 class RevisionEntry(BaseModel):
     source: RevisionSource
     before: str | None
