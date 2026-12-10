@@ -256,3 +256,19 @@ def test_a_declaration_the_text_scan_misses_is_refused_after_parsing(tmp_path, m
 def test_unreadable_resx_is_refused_in_plain_words(tmp_path, data, message):
     with pytest.raises(IngestError, match=message):
         registry.ingest_file(_write(tmp_path, "bad.resx", data))
+
+
+@pytest.mark.parametrize(
+    ("declaration", "data"),
+    [
+        ("ISO-8859-1", "café"),  # valid UTF-8 bytes, which an XML reader would read as Latin-1
+        ("windows-1252", "plain"),
+        ("UTF-7", "caf+AOk-"),  # what a text scan reads is not what the XML reader reads
+    ],
+)
+def test_a_resx_file_declared_in_another_encoding_is_refused(tmp_path, declaration, data):
+    """The download is written as UTF-8 or UTF-16: a file that says it is in another encoding
+    would be read and written in two different ones."""
+    text = f'<?xml version="1.0" encoding="{declaration}"?><root><data name="A"><value>{data}'
+    with pytest.raises(IngestError, match=rf"saved as {declaration}; re-save it as UTF-8"):
+        registry.ingest_file(_write(tmp_path, "L.resx", text + "</value></data></root>"))

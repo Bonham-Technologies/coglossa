@@ -686,7 +686,8 @@ line reads at most 64 MB of one. A RESX file with a document type or entity decl
 (`<!DOCTYPE`, `<!ENTITY`) is refused before it is parsed, and it is read with no DTD, no
 entities and no network, so it can never make the server read another file or a web address.
 A JSON file must be UTF-8 (a UTF-16 or UTF-32 file is refused with a message saying how to
-re-save it); a RESX file may be UTF-8 or UTF-16. A JSON file nested too deeply to read, or
+re-save it); a RESX file may be UTF-8 or UTF-16 (one whose XML declaration names
+another encoding is refused). A JSON file nested too deeply to read, or
 holding a number too long to read, is refused in plain words. RTF and other XML files are not
 read.
 

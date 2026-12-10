@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from lxml import etree
 
@@ -31,10 +32,30 @@ from coglossa.schema import Block, Report
 from coglossa.text import clean_text
 
 JSON_APP, RESX_APP = "JSON", "RESX"
-# What may come before or after the top element: spaces, processing instructions (the XML
-# declaration among them) and comments
+# What may come before the top element: spaces, processing instructions (the XML declaration
+# among them) and comments. Each ends at its first "?>" or "-->", which it cannot hold.
 _PROLOG = re.compile(r"(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.DOTALL)
-_EPILOG = re.compile(r"(?:\s|<\?.*?\?>|<!--.*?-->)*\Z", re.DOTALL)
+_XML_SPACE = " \t\r\n"
+
+
+def _epilog_start(text: str, root: Any) -> int | None:
+    """Where the text after the top element starts: the comments and processing instructions
+    the tree has after it, and the spaces around them, read back from the end of the file.
+    None when they are not found there as the tree has them."""
+    end = len(text)
+    for node in reversed(list(root.itersiblings())):
+        while end and text[end - 1] in _XML_SPACE:
+            end -= 1
+        comment = node.tag is etree.Comment
+        close, opening = ("-->", "<!--") if comment else ("?>", f"<?{node.target}")
+        if not text.endswith(close, 0, end):  # pragma: no cover - the tree was read from it
+            return None
+        end = text.rfind(opening, 0, end - len(close))
+        if end < 0:  # pragma: no cover - the tree was read from it
+            return None
+    while end and text[end - 1] in _XML_SPACE:
+        end -= 1
+    return end if text.endswith(">", 0, end) else None
 
 
 def _check(report: Report, original: bytes, fmt: str, app: str) -> str:
@@ -121,7 +142,9 @@ def translated_resx(report: Report, original: bytes) -> bytes:
         cdata = b"<![CDATA[" in etree.tostring(r.value, with_tail=False)
         r.value.text = etree.CDATA(new) if cdata and "]]>" not in new else new
     start = _PROLOG.match(text).end()  # type: ignore[union-attr] # it matches nothing at worst
-    end = _EPILOG.search(text, start).start()  # type: ignore[union-attr] # it matches at the end
+    end = _epilog_start(text, tree.getroot())
+    if end is None or end <= start:  # a processing instruction holding "<?" and its name
+        raise mismatch(report, RESX_APP)
     body = etree.tostring(tree.getroot(), encoding="unicode", with_tail=False)
     if "\r\n" in text[start:end]:  # XML reads every line break as \n; write them as they were
         body = body.replace("\n", "\r\n")

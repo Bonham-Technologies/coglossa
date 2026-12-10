@@ -4,6 +4,7 @@ place; the shape, keys, numbers and every non-string resource as they were."""
 import codecs
 import json
 import math
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -283,3 +284,33 @@ def test_a_resx_string_with_no_translation_keeps_its_text(tmp_path):
     spans = [make_span("p1", "s1", "s1", "")]
     got = translated_resx(report.model_copy(update={"spans": spans}), original)
     assert got == original  # its byte order mark too
+
+
+def test_comments_inside_and_after_root_stay_in_their_places(tmp_path):
+    """The text after <root> is found from the tree, not by a pattern that could start at a
+    comment inside it (which wrote the resources twice)."""
+    original = (
+        b'<?xml version="1.0"?>\n<root>\n  <!-- note -->\n  <data name="A"><value>Oui</value>'
+        b"</data>\n</root>\n<!-- end --> <?app done?>\n<!-- last -->\n"
+    )
+    report, _ = _report(tmp_path, "E.resx", original, "resx")
+    got = translated_resx(report, original)
+    assert got == original.replace(b"<value>Oui", b"<value>[en] Oui")
+
+
+def test_many_comments_in_a_row_are_written_back_quickly(tmp_path):
+    """No pattern that backtracks over every way of reading a row of comments (40 in a row
+    took hours)."""
+    original = b'<root><data name="A"><value>Oui</value></data>' + b"<!---->" * 5000 + b"</root>"
+    report, _ = _report(tmp_path, "M.resx", original, "resx")
+    began = time.monotonic()
+    got = translated_resx(report, original)
+    assert time.monotonic() - began < 5
+    assert got == original.replace(b"<value>Oui", b"<value>[en] Oui")
+
+
+def test_a_processing_instruction_after_root_that_cannot_be_found_is_refused(tmp_path):
+    original = b'<root><data name="A"><value>Oui</value></data></root><?pi a <?pi b?>'
+    report, _ = _report(tmp_path, "P.resx", original, "resx")
+    with pytest.raises(ExportError, match="does not match the text that was translated"):
+        translated_resx(report, original)

@@ -19,9 +19,10 @@ The file is read with no document type declaration (DTD), no entities and no net
 that has a DOCTYPE or an ENTITY declaration is refused before it is parsed, and again if the
 parsed file has one, so no entity is ever expanded, in text or in attributes. A file is UTF-8
 or UTF-16 (with its byte order mark or its declaration); the download is written in the
-same. The download (`coglossa.export.strings`) keeps CDATA sections, comments, `xml:space`,
-the XML declaration and the schema; XML itself reads every line break as a line feed, so the
-download writes them all as the original's (CRLF when the original used CRLF)."""
+same, and a file whose declaration names another encoding is refused. The download
+(`coglossa.export.strings`) keeps CDATA sections, comments, `xml:space`, the XML declaration
+and the schema; XML itself reads every line break as a line feed, so the download writes them
+all as the original's (CRLF when the original used CRLF)."""
 
 import codecs
 import io
@@ -113,6 +114,11 @@ def parse(data: bytes, name: str) -> tuple[Any, str, Encoding]:
     info = tree.docinfo
     if info.doctype or info.internalDTD is not None or info.externalDTD is not None:
         raise _refuse_declarations(name)  # read above already; checked again on the tree
+    declared = (info.encoding or "UTF-8").lower().replace("_", "-")
+    if not declared.startswith(("utf-8", "utf8", "utf-16", "utf16")):
+        # the XML reader read it in that encoding, but the text above, and the download, are
+        # UTF-8 or UTF-16
+        raise IngestError(f"{name} is saved as {info.encoding}; re-save it as UTF-8 and try again")
     root = tree.getroot()
     if root.tag != "root":
         raise IngestError(
