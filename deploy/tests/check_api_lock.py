@@ -110,6 +110,14 @@ BREAKS = [
         + '\nsource = { registry = "https://pypi.org/simple" }\n\n[[package]]\n'
         + PYYAML.replace("6.0.4", "6.0.3"),
     ),
+    (
+        "a shared package api/ locks at an older version too, listed first",
+        "api",
+        PYYAML,
+        PYYAML.replace("6.0.4", "6.0.3")
+        + '\nsource = { registry = "https://pypi.org/simple" }\n\n[[package]]\n'
+        + PYYAML,
+    ),
     ("an empty lock", "engine", FIXTURE_ENGINE, "version = 1\nrevision = 3\n"),
 ]
 # (what, lock, fixture text, replacement): each must still pass
