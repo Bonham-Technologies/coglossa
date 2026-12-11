@@ -118,7 +118,7 @@ jobs:
     # widths and both themes (site/check.mjs, CGL-123). A hosted runner, as for e2e: installing
     # Chromium's system packages needs sudo.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: site
@@ -135,7 +135,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: site/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps chromium
+      - name: Install Chromium for the browser checks
+        run: |
+          "$GITHUB_WORKSPACE/deploy/ci/install-playwright-chromium.sh" pnpm exec playwright-core install --with-deps chromium
       - run: node check.mjs
   hosted-web:
     runs-on: ${{ (vars.RUNS_ON && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
@@ -210,7 +212,9 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web
-      - run: pnpm exec playwright install --with-deps chromium
+      - name: Install Chromium for the browser checks
+        run: |
+          "$GITHUB_WORKSPACE/deploy/ci/install-playwright-chromium.sh" pnpm exec playwright install --with-deps chromium
         working-directory: web
       - run: pnpm build
         working-directory: web
