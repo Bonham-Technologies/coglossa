@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router";
 import { useMe } from "../api/system";
 import { keyBelongsToControl } from "../lib/keys";
+import { letterShortcutsOn } from "../lib/shortcuts";
 import { useTheme } from "../theme/theme";
 import { ErrorMessage } from "./ErrorMessage";
 import { HelpDialog } from "./HelpDialog";
@@ -16,7 +17,8 @@ export function Layout() {
   const dark = theme === "dark";
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === "?" && !keyBelongsToControl(event.target, event.key)) setHelp(true);
+      if (event.key !== "?" || !letterShortcutsOn()) return; // CGL-173: the letters can be off
+      if (!keyBelongsToControl(event.target, event.key)) setHelp(true);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
