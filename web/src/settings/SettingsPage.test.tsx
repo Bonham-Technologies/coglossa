@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { configView, doctorReport, me, project, tiers } from "../test/fixtures";
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
+import { resetShortcutsForTests } from "../lib/shortcuts";
 import { resetThemeForTests } from "../theme/theme";
 import { SettingsPage } from "./SettingsPage";
 
@@ -12,6 +13,7 @@ beforeEach(() => {
   probes = [];
   localStorage.clear();
   resetThemeForTests();
+  resetShortcutsForTests();
   server.use(
     http.get("*/api/system/doctor", ({ request }) => {
       probes.push(new URL(request.url).searchParams.get("probe") ?? "");
@@ -29,6 +31,22 @@ it("chooses the theme", async () => {
   await user.click(screen.getByRole("radio", { name: "Dark" }));
   expect(document.documentElement.dataset.theme).toBe("dark");
   expect(localStorage.getItem("coglossa.theme")).toBe("dark");
+});
+
+it("turns the letter shortcuts off and on, and remembers the choice", async () => {
+  const first = renderAt(<SettingsPage />);
+  const group = screen.getByRole("group", { name: "Keyboard shortcuts" });
+  expect(within(group).getByRole("radio", { name: "On" })).toBeChecked();
+  await first.user.click(within(group).getByRole("radio", { name: "Off" }));
+  expect(within(group).getByRole("radio", { name: "Off" })).toBeChecked();
+  expect(localStorage.getItem("coglossa.shortcuts")).toBe("off");
+  first.unmount();
+  // a later visit finds the choice where it was left
+  const second = renderAt(<SettingsPage />);
+  const again = screen.getByRole("group", { name: "Keyboard shortcuts" });
+  expect(within(again).getByRole("radio", { name: "Off" })).toBeChecked();
+  await second.user.click(within(again).getByRole("radio", { name: "On" }));
+  expect(localStorage.getItem("coglossa.shortcuts")).toBe("on");
 });
 
 it("says how the installation is doing, and runs a full check", async () => {

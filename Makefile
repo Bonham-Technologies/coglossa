@@ -140,15 +140,17 @@ demo-down:
 SHELLCHECK := docker run --rm -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:v0.10.0
 
 deploy-check:
-	$(SHELLCHECK) deploy/*.sh deploy/tests/*.sh deploy/hosted/vercel/*.sh
+	$(SHELLCHECK) deploy/*.sh deploy/ci/*.sh deploy/tests/*.sh deploy/hosted/vercel/*.sh
 	deploy/tests/test-install.sh
 	deploy/tests/test-restore.sh
 	deploy/tests/test-bundle.sh
+	deploy/tests/test-install-playwright-chromium.sh
 	python3 deploy/tests/check_compose.py
 	python3 deploy/tests/check_workflows.py
 	python3 deploy/tests/test_release_version.py
 	python3 deploy/tests/check_tracker_links.py
 	python3 deploy/tests/check_scorer_lock.py
+	python3 deploy/tests/check_api_lock.py
 
 # Needs network: reads download.pytorch.org's index pages (no image build).
 torch-wheel-check:

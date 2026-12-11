@@ -2,6 +2,7 @@ import { useDoctor, useDoctorStatus, useMe } from "../api/system";
 import type { DoctorReport } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
+import { useLetterShortcuts } from "../lib/shortcuts";
 import { useTheme, type ThemeChoice } from "../theme/theme";
 import { reportFailed, statusSentence } from "./statusSentence";
 import { TechnicalDetails } from "./TechnicalDetails";
@@ -30,6 +31,26 @@ function Appearance() {
           {t.label}
         </label>
       ))}
+    </fieldset>
+  );
+}
+
+/** CGL-173 (WCAG 2.1.4): the single-letter shortcuts can be turned off. */
+function Shortcuts() {
+  const { on, setOn } = useLetterShortcuts();
+  return (
+    <fieldset className="shortcuts-setting">
+      <legend>Keyboard shortcuts</legend>
+      <p className="muted">
+        The letter keys n and p move between passages to check, and ? opens Help. Turn them off if
+        you control the computer by voice, or if they get in the way. Enter and Esc always work.
+      </p>
+      <label>
+        <input type="radio" name="shortcuts" checked={on} onChange={() => setOn(true)} /> On
+      </label>
+      <label>
+        <input type="radio" name="shortcuts" checked={!on} onChange={() => setOn(false)} /> Off
+      </label>
     </fieldset>
   );
 }
@@ -91,6 +112,7 @@ export function SettingsPage() {
     <section className="settings">
       <h1>Settings</h1>
       <Appearance />
+      <Shortcuts />
       {me.data?.admin === true ? <AdminSections /> : null}
     </section>
   );
