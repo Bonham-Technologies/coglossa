@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider, type NonIndexRouteObject } from "react-router";
 import { makeQueryClient, Providers } from "../Providers";
+import { resetShortcutsForTests, setLetterShortcuts } from "../lib/shortcuts";
 import { RouteError } from "../pages/RouteError";
 import { routes } from "../routes";
 import { configView, tiers } from "../test/fixtures";
@@ -57,6 +58,22 @@ it("opens help from the header and with the ? key", async () => {
   expect(screen.queryByRole("dialog", { name: "Help" })).not.toBeInTheDocument();
   await user.keyboard("?");
   expect(screen.getByRole("dialog", { name: "Help" })).toBeInTheDocument();
+});
+
+it("leaves the ? key alone when the letter shortcuts are off", async () => {
+  localStorage.clear();
+  resetShortcutsForTests();
+  setLetterShortcuts(false);
+  const { user } = renderApp("/nowhere");
+  await user.keyboard("?");
+  expect(screen.queryByRole("dialog", { name: "Help" })).not.toBeInTheDocument();
+  // the Help button still opens it, and says how to turn the letters back on
+  await user.click(screen.getByRole("button", { name: "Help" }));
+  expect(screen.getByRole("dialog", { name: "Help" })).toHaveTextContent(
+    "The letter shortcuts (n, p and ?) are turned off.",
+  );
+  localStorage.clear();
+  resetShortcutsForTests();
 });
 
 it("styles Settings in the header like the other quiet items", () => {

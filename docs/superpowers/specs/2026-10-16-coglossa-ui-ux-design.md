@@ -217,7 +217,7 @@ When every flag has been dealt with, the banner reads "All checked. Ready to dow
   - A passage left as written (code, or text the original marks not to translate; CGL-111) carries a small "left as written" mark, and its panel says why in plain words instead of "Nothing to check here."
 - **Loading.** Passages load in pages from `GET /runs/{id}/spans`. The next page is fetched as the user nears the end, through an `IntersectionObserver`. Today's Previous and Next buttons go away.
 - **Show:** menu: Everything / To check (the existing `flagged=true` filter). The numeric score filters move to Technical details (§6.1). Filtering by edited or checked passages would need new API filters and is left out.
-- **Next to check →** and the `n` / `p` keys jump to the next or previous passage with open flags, loading pages as needed. Enter opens or closes the panel, and Esc closes it. The shortcuts are listed in the help overlay.
+- **Next to check →** and the `n` / `p` keys jump to the next or previous passage with open flags, loading pages as needed. Enter opens or closes the panel, and Esc closes it. The shortcuts are listed in the help overlay. Settings can turn the single-letter keys (`n`, `p` and `?`) off, as WCAG 2.1.4 asks; Enter and Esc always work, and Help then says the letters are off (CGL-173).
 
 ### 5.4 The passage panel
 
