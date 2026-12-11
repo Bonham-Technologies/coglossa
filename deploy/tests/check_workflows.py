@@ -18,6 +18,11 @@ main's head when the job runs, not the tag); and that job runs the gate that eve
 version is the tag's (deploy/check_release_version.py). That gate runs the tag's own code, so it
 comes after the gate that the tag is on a main commit whose ci-status passed: a step can rewrite
 later steps' PATH and environment, so code from a tag off main could otherwise fake that gate.
+Every Playwright browser install that pulls system packages from apt (`playwright install
+--with-deps`, `playwright-core install --with-deps`, `playwright install-deps`) runs through
+deploy/ci/install-playwright-chromium.sh, which retries it and names a failure as an install
+problem, and no workflow sets that helper's test-only COGLOSSA_TEST_BROWSER_INSTALL_* variables
+(CGL-193).
 A self-test feeds the checks bad and good fixtures first, so a check that stops catching anything
 fails too.
 Usage: python3 deploy/tests/check_workflows.py [workflow ...]"""
@@ -283,6 +288,42 @@ def release_problems(name: str, lines: list[str], jobs: dict[str, list[str]]) ->
     return found
 
 
+BROWSER_HELPER = "deploy/ci/install-playwright-chromium.sh"
+BROWSER_INSTALL = re.compile(
+    r"\bplaywright(?:-core)?\s+(?:install-deps\b|install\b(?=.*\s--with-deps\b))"
+)
+HELPER_TEST_VAR = re.compile(r"\bCOGLOSSA_TEST_BROWSER_INSTALL_\w*")
+SHELL_JOIN = re.compile(r"[;&|]")
+
+
+def browser_install_problems(name: str, lines: list[str]) -> list[str]:
+    """Every Playwright install that pulls apt packages is the helper's argument on the same
+    command line (a line continued with a backslash counts as one), and no workflow sets the
+    helper's test-only variables, which would shorten its time limits or skip its cleanup."""
+    code = [COMMENT.sub("", line).rstrip() for line in lines]
+    found = []
+    i = 0
+    while i < len(code):
+        start, logical = i, code[i]
+        while logical.endswith("\\") and i + 1 < len(code):
+            i += 1
+            logical = logical[:-1] + " " + code[i].strip()
+        i += 1
+        if var := HELPER_TEST_VAR.search(logical):
+            found.append(
+                f"{name}:{start + 1}: {var[0]} is for the helper's test only; CI must not set it"
+            )
+        if not (install := BROWSER_INSTALL.search(logical)):
+            continue
+        helper = logical.rfind(BROWSER_HELPER, 0, install.start())
+        if helper < 0 or SHELL_JOIN.search(logical[helper : install.start()]):
+            found.append(
+                f"{name}:{start + 1}: a Playwright install with system packages must run as"
+                f" {BROWSER_HELPER} <command>, which retries it and says when it fails"
+            )
+    return found
+
+
 def problems(
     path: Path, text: str | None = None, lock: dict[str, set[str]] | None = None
 ) -> list[str]:
@@ -293,6 +334,7 @@ def problems(
     locked = lock.get(f".github/workflows/{path.name}", set())
     lines = (path.read_text() if text is None else text).splitlines()
     found = runner_problems(path.name, lines) + checkout_problems(path.name, lines)
+    found += browser_install_problems(path.name, lines)
     if not any(line.startswith("permissions:") for line in lines):
         found.append(f"{path.name}: no top-level permissions: block")
     for number, line in enumerate(lines, 1):
@@ -362,6 +404,32 @@ GOOD_CHECKOUTS = [
     f"-\n  uses: {CO}\n  with: {{ ref: x, persist-credentials: false }}",
 ]
 
+
+BROWSER_RUN = '"$GITHUB_WORKSPACE/deploy/ci/install-playwright-chromium.sh" pnpm exec '
+BAD_BROWSER_STEPS = [
+    "- run: pnpm exec playwright install --with-deps chromium",
+    "- run: pnpm exec playwright-core install --with-deps chromium",
+    "- run: npx playwright install chromium --with-deps",
+    "- run: pnpm exec playwright install-deps chromium",
+    "- run: |\n    pnpm exec playwright install \\\n      --with-deps chromium",
+    "- run: deploy/ci/install-playwright-chromium.sh true; pnpm exec playwright install"
+    " --with-deps chromium",
+    "- run: pnpm exec playwright install --with-deps chromium"
+    " # deploy/ci/install-playwright-chromium.sh",
+    "- env:\n    COGLOSSA_TEST_BROWSER_INSTALL_SUDO: 'true'\n  run: |\n    "
+    + BROWSER_RUN
+    + "playwright install --with-deps chromium",
+    "- run: COGLOSSA_TEST_BROWSER_INSTALL_ATTEMPT_SECONDS=1 "
+    + BROWSER_RUN
+    + "playwright install --with-deps chromium",
+]
+GOOD_BROWSER_STEPS = [
+    "- name: x\n  run: |\n    " + BROWSER_RUN + "playwright-core install --with-deps chromium",
+    "- run: |\n    " + BROWSER_RUN + "playwright \\\n      install --with-deps chromium",
+    "- run: pnpm exec playwright install chromium",  # the browser alone: no apt
+    "- run: pnpm exec playwright test",
+    "- run: pnpm e2e\n  env:\n    COGLOSSA_TEST_DATABASE_URL: postgresql://x",
+]
 
 GATE_JOBS = (
     "permissions:\n  contents: read\njobs:\n"
@@ -446,11 +514,13 @@ def self_test() -> list[str]:
         for kind, cases, make in (
             ("runs-on", BAD_RUNNERS, lambda c: fixture([c], [])),
             ("checkout", BAD_CHECKOUTS, lambda c: fixture([], [c])),
+            ("browser install", BAD_BROWSER_STEPS, lambda c: fixture([], [c])),
         )
         for case in cases
         if not problems(Path("fixture.yml"), make(case))
     ]
-    good = problems(Path("fixture.yml"), fixture(GOOD_RUNNERS, GOOD_CHECKOUTS))
+    steps = GOOD_CHECKOUTS + GOOD_BROWSER_STEPS
+    good = problems(Path("fixture.yml"), fixture(GOOD_RUNNERS, steps))
     for case, want in ((GATE_MISSING, True), (GATE_ALL, False)):
         if bool(problems(Path("fixture.yml"), case)) != want:
             found.append(f"self-test: ci-status needs {'not ' if want else ''}reported: {case!r}")
