@@ -893,6 +893,9 @@ def test_0015_downgrades_and_upgrades_again(pg_admin, data_api_roles):
         with psycopg.connect(to_libpq_url(url)) as conn:
             assert not _row_security(conn, "memory_unit")
             assert _row_security(conn, "project")  # 0013's tables stay secured
+        # a database where someone turned it on by hand first, as the advisor suggests
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            conn.execute("ALTER TABLE public.memory_unit ENABLE ROW LEVEL SECURITY")
         upgrade(url)
         with psycopg.connect(to_libpq_url(url)) as conn:
             assert _row_security(conn, "memory_unit")
