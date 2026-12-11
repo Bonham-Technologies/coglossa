@@ -149,6 +149,7 @@ deploy-check:
 	python3 deploy/tests/test_release_version.py
 	python3 deploy/tests/check_tracker_links.py
 	python3 deploy/tests/check_scorer_lock.py
+	python3 deploy/tests/check_api_lock.py
 
 # Needs network: reads download.pytorch.org's index pages (no image build).
 torch-wheel-check:
