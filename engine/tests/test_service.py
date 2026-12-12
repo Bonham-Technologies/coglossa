@@ -883,3 +883,71 @@ async def test_load_llm_usage_selects_no_payload_columns(env, tmp_path):
     assert len(rows) == 1
     sql = " ".join(statements).lower()
     assert "llm_call" in sql and "request" not in sql and "response" not in sql
+
+
+# ------------------------------------------------- a translation tool's XLIFF file (CGL-195)
+
+XLF = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">'
+    '<file original="a" source-language="fr-FR" target-language="en-GB" datatype="plain"><body>'
+    '<trans-unit id="1"><source>Le chat dort.</source></trans-unit>'
+    "</body></file></xliff>"
+)
+
+
+async def test_an_xliff_file_takes_its_languages_from_the_file(env):
+    db, *_ = env
+    run_id = await _upload(env, "job.xlf", XLF, target_lang="en-GB")
+    run = (await catalog.run_detail(db, run_id)).run
+    assert (run.source_lang, run.target_lang) == ("fr-FR", "en-GB")
+    # a language without its region is the same language
+    assert await _upload(env, "job2.xliff", XLF, target_lang="en")
+
+
+async def test_an_xliff_file_in_other_languages_is_refused_in_plain_words(env):
+    db, storage, queue, cfg, prompts = env
+    with pytest.raises(IngestError, match="into en-GB, not de"):
+        await _upload(env, "job.xlf", XLF, target_lang="de")
+    opts = service.RunOptions(target_lang="en", source_lang="es")
+    with pytest.raises(IngestError, match="from fr-FR, not es"):
+        await service.submit_bytes(
+            db, storage, queue, cfg, prompts, "job.xlf", XLF.encode(), opts, project="set"
+        )
+    assert queue.jobs == []
+
+
+async def test_an_xliff_file_stays_in_its_own_language(env, tmp_path):
+    db, _, queue, cfg, prompts = env
+    first = await _upload(env, "a.txt", "Le chat.")
+    project_id = uuid.UUID((await catalog.run_detail(db, first)).run.project_id)
+    await service.add_language(
+        db, queue, cfg, prompts, project_id, service.RunOptions(target_lang="de")
+    )
+    queue.jobs.clear()
+    # uploaded "in every language of the set": only its own
+    run_id = await _upload(env, "job.xlf", XLF, target_lang="en", all_languages=True)
+    assert len(queue.jobs) == 1
+    async with db.session() as s:
+        doc_id = (await runs.get_run(s, run_id)).document_id
+    # translated again: in its own language only
+    with pytest.raises(service.InvalidRequestError, match="only be translated into en"):
+        await service.submit_existing(
+            db, queue, cfg, prompts, doc_id, service.RunOptions(target_lang="de")
+        )
+    again = await service.submit_existing(
+        db, queue, cfg, prompts, doc_id, service.RunOptions(target_lang="EN")
+    )
+    assert (await catalog.run_detail(db, again)).run.source_lang == "fr-FR"
+    # a language added to the set skips it
+    started = await service.add_language(
+        db, queue, cfg, prompts, project_id, service.RunOptions(target_lang="es")
+    )
+    assert len(started) == 1
+    # the command line reads its languages too
+    path = tmp_path / "job.xlf"
+    path.write_text(XLF, encoding="utf-8")
+    with pytest.raises(IngestError, match="into en-GB, not it"):
+        await service.submit_run(
+            db, *env[1:3], cfg, prompts, path, service.SubmitOptions(target_lang="it")
+        )

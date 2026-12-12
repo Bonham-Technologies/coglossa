@@ -269,6 +269,34 @@ def test_a_failed_chunk_keeps_its_kept_text():
     ]
 
 
+def _translated_ci():
+    """CGL-195: s2 is an XLIFF unit that already has a translation, left as written."""
+    ci = _kept_ci()
+    blocks = []
+    for s in ci.segments:
+        keep = KeepReason.TRANSLATED if s.id == "s2" else None
+        translation = "The cat sleeps." if s.id == "s2" else None
+        provenance = Provenance(source_path="x", index=0, keep=keep, translation=translation)
+        blocks.append(
+            Block(id=s.block_id, kind=BlockKind.PARAGRAPH, text=s.text, provenance=provenance)
+        )
+    return build_chunk_inputs([ci.chunk], ci.segments, blocks)[0]
+
+
+async def test_a_kept_passage_shows_the_file_s_translation(make_runner, fake_backend):
+    out = await process_chunk(
+        _ctx(make_runner), None, PROFILE, GUIDE, _translated_ci(), tier=Reliability.A, diverse=False
+    )
+    kept = [(s.start, s.text, s.kept) for s in out.spans if s.kept is not None]
+    assert kept == [("s2", "The cat sleeps.", KeepReason.TRANSLATED)]
+    assert all(s.text for s in out.spans)
+
+
+def test_a_failed_chunk_still_shows_the_file_s_translation():
+    out = engine_error_outcome(_translated_ci(), "boom")
+    assert [(s.text, s.kept) for s in out.spans][1] == ("The cat sleeps.", KeepReason.TRANSLATED)
+
+
 def test_coverage_refuses_a_span_across_kept_text():
     ci = translated_part(_kept_ci())
     assert [s.id for s in ci.segments] == ["s1", "s4"] and ci.gaps == {"s4"}

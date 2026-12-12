@@ -1,6 +1,9 @@
+import re
+
 import pytest
 
 from coglossa.scoring.literals import (
+    CODE,
     Changed,
     LiteralMismatch,
     Missing,
@@ -240,3 +243,38 @@ def test_the_explanation_is_plain_words():
         missing=(Missing("email", "a@example.com"),),
     ).explanation()
     assert "https://a.example/x" in two and "a@example.com" in two and "kind" not in two
+
+
+# --- a translation tool's inline codes as tokens (CGL-195) -----------------------------------
+
+CODES = ("⟦1⟧", "⟦/1⟧", "⟦2⟧", "⟦/2⟧", "⟦3⟧")
+SOURCE = "⟦1⟧Save⟦/1⟧ or ⟦2⟧close⟦/2⟧ ⟦3⟧"
+
+
+def test_codes_in_another_order_are_fine():
+    assert literal_check(SOURCE, "⟦3⟧ ⟦2⟧schließen⟦/2⟧ oder ⟦1⟧speichern⟦/1⟧", CODES) is None
+
+
+@pytest.mark.parametrize(
+    "translation",
+    [
+        "⟦1⟧speichern⟦/1⟧ ⟦1⟧oder⟦/1⟧ ⟦2⟧schließen⟦/2⟧ ⟦3⟧",  # a pair written twice
+        "⟦1⟧speichern⟦/1⟧ oder ⟦2⟧schließen⟦/2⟧ ⟦3⟧ ⟦9⟧",  # a code the original doesn't have
+        "⟦/1⟧speichern⟦1⟧ oder ⟦2⟧schließen⟦/2⟧ ⟦3⟧",  # closed before it opens
+        "⟦1⟧speichern ⟦2⟧oder⟦/1⟧ schließen⟦/2⟧ ⟦3⟧",  # two pairs crossing
+    ],
+)
+def test_codes_out_of_shape_are_flagged_as_changed(translation):
+    found = literal_check(SOURCE, translation, CODES)
+    assert found is not None and found.missing == ()
+    tokens = " ".join(re.findall(r"⟦/?\d+⟧", translation))
+    assert [(c.kind, c.source, c.translation) for c in found.changed] == [
+        (CODE, "⟦1⟧ ⟦/1⟧ ⟦2⟧ ⟦/2⟧ ⟦3⟧", tokens)
+    ]
+    assert "piece of code" in found.explanation()
+
+
+def test_a_lost_code_is_missing_and_not_also_changed():
+    found = literal_check(SOURCE, "⟦1⟧speichern⟦/1⟧ oder schließen ⟦3⟧", CODES)
+    assert found is not None and found.changed == ()
+    assert [m.source for m in found.missing] == ["⟦2⟧", "⟦/2⟧"]

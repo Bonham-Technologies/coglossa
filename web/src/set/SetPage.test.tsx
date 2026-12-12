@@ -104,6 +104,8 @@ it.each([
   ["film.vtt", "Subtitle file", "vtt"],
   ["en.JSON", "App text file (JSON)", "json-file"], // CGL-163
   ["Strings.resx", "App text file (RESX)", "resx"],
+  ["job.XLF", "Translation tool file, filled in (XLIFF)", "xliff-file"], // CGL-195
+  ["job.xliff", "Translation tool file, filled in (XLIFF)", "xliff-file"],
 ])("offers %s back in its own format first (CGL-110, CGL-131)", async (filename, label, kind) => {
   server.use(
     http.get("*/api/runs/r-9", () => {

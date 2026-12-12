@@ -777,6 +777,14 @@ translation, an XLIFF 1.2 file, a file with passages the translation doesn't hav
 markers the tool removed, and a file over 20 MB (or `api.max_upload_mb`, if lower) are refused
 with a message saying why, and nothing is saved.
 
+A job that **starts** in a CAT tool goes the other way (CGL-195): upload the tool's own XLIFF 1.2
+or 2 file (`.xlf`, `.xliff`) as a document, in the language it names, and download it from
+**Translation tool file, filled in (XLIFF)** (`GET /api/runs/{id}/exports/xliff-file`) to open
+in the tool again: the same file, with the targets of what Coglossa translated filled in and
+nothing else changed. Locked, final, already translated and `translate="no"` units are left as
+the tool wrote them. Coglossa's own XLIFF above is refused as such an upload, with a pointer to
+**Bring back edits**. The README's "XLIFF from a translation tool" says what is read.
+
 ### Past translations (translation memory)
 
 A set can reuse translations people approved before. **⋯ ▸ Add past translations…** on a set,

@@ -207,3 +207,35 @@ async def test_indented_and_quoted_fences_cost_no_model_call(tmp_path, make_conf
     sent = _sent(fake_backend)
     assert "npm" not in sent and "print(" not in sent and "exit()" not in sent
     assert all(f.code is not FlagCode.LITERAL_MISMATCH for s in report.spans for f in s.flags)
+
+
+async def test_an_xliff_file_keeps_its_own_translations_beside_new_ones(
+    tmp_path, make_config, fake_backend
+):
+    """CGL-195: a unit that already has a translation, one marked final and new units share a
+    chunk; the new ones are translated with their codes, the others show the file's text and
+    no model sees them."""
+    path = tmp_path / "job.xlf"
+    path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">'
+        '<file original="a" source-language="fr" target-language="en" datatype="plain"><body>'
+        '<trans-unit id="1"><source>Il pleut. Il fait <g id="1">froid</g>.</source></trans-unit>'
+        '<trans-unit id="2"><source>Le chat dort.</source><target>The cat sleeps.</target>'
+        "</trans-unit>"
+        '<trans-unit id="3"><source>Fin.</source><target state="final">The end.</target>'
+        "</trans-unit>"
+        '<trans-unit id="4"><source>Demain, le soleil.</source></trans-unit>'
+        "</body></file></xliff>",
+        encoding="utf-8",
+    )
+    report = await _translate(path, make_config(), fake_backend)
+    assert [(s.text, s.kept) for s in report.spans] == [
+        ("[en] Il pleut. Il fait ⟦1⟧froid⟦/1⟧.", None),
+        ("The cat sleeps.", KeepReason.TRANSLATED),
+        ("The end.", KeepReason.FINAL),
+        ("[en] Demain, le soleil.", None),
+    ]
+    assert len(report.chunks) == 1
+    assert "Le chat dort" not in _sent(fake_backend) and "Fin." not in _sent(fake_backend)
+    assert not any(f.code is FlagCode.LITERAL_MISMATCH for s in report.spans for f in s.flags)

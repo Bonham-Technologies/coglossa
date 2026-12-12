@@ -13,6 +13,7 @@ from coglossa.schema import (
     FlagCode,
     Genre,
     Guide,
+    KeepReason,
     PipelineProfile,
     Provenance,
     Reliability,
@@ -84,6 +85,22 @@ def test_given_translations_come_from_the_pairs_blocks():
     segments[1] = segments[1].model_copy(update={"block_id": "b2"})
     assert given_translations(blocks, segments) == {"s1": "It rains."}
     assert given_translations([], segments) == {}
+
+
+def test_a_translation_left_as_written_is_not_checked():
+    """CGL-195: an XLIFF unit that already has a translation is left as written, so its chunk is
+    translated (the unit kept) rather than checked, and the units around it are not empty."""
+    blocks = [
+        Block(
+            id="b1",
+            kind=BlockKind.PARAGRAPH,
+            text="Yes",
+            provenance=Provenance(
+                source_path="j.xlf", index=0, keep=KeepReason.TRANSLATED, translation="Oui"
+            ),
+        )
+    ]
+    assert given_translations(blocks, make_segments("Yes")) == {}
 
 
 async def test_a_pair_gets_every_signal_but_agreement_and_no_translator_is_asked(

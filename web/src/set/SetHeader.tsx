@@ -17,10 +17,11 @@ import { MemoryImportDialog } from "./MemoryImport";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
-/** CGL-110, CGL-131, CGL-146, CGL-163: a PowerPoint, Excel, OpenDocument, subtitle or app text
- * file also downloads in its own format, translated in place. */
+/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195: a PowerPoint, Excel, OpenDocument, subtitle, app
+ * text or translation tool (XLIFF) file also downloads in its own format, translated in place. */
 function ownFormat(filename: string): {
-  kind: "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt" | "json-file" | "resx";
+  kind:
+    "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt" | "json-file" | "resx" | "xliff-file";
   label: string;
 } | null {
   const name = filename.toLowerCase();
@@ -33,6 +34,8 @@ function ownFormat(filename: string): {
   if (name.endsWith(".vtt")) return { kind: "vtt", label: "Subtitle file" };
   if (name.endsWith(".json")) return { kind: "json-file", label: "App text file (JSON)" };
   if (name.endsWith(".resx")) return { kind: "resx", label: "App text file (RESX)" };
+  if (name.endsWith(".xlf") || name.endsWith(".xliff"))
+    return { kind: "xliff-file", label: "Translation tool file, filled in (XLIFF)" };
   return null;
 }
 
