@@ -519,7 +519,8 @@ export interface paths {
          *     report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
          *     open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file
          *     (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
-         *     the targets of what was translated filled in, named `<name>.<language>.translated.xlf`.
+         *     the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
+         *     (or `.xliff`, as uploaded).
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1072,7 +1073,7 @@ export interface components {
          * BlockKind
          * @enum {string}
          */
-        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
+        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
             /**
@@ -2323,6 +2324,11 @@ export interface components {
             kept?: components["schemas"]["KeepReason"] | null;
             /** Number */
             number: number;
+            /**
+             * Picture Description
+             * @default false
+             */
+            picture_description: boolean;
             score: components["schemas"]["SpanScore"];
             /** Source */
             source: string;
@@ -2771,6 +2777,11 @@ export interface components {
             kept?: components["schemas"]["KeepReason"] | null;
             /** Number */
             number: number;
+            /**
+             * Picture Description
+             * @default false
+             */
+            picture_description: boolean;
             /** Rationale */
             rationale: string;
             /** Revisions */

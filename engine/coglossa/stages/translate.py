@@ -150,9 +150,9 @@ def with_blocks(ci: ChunkInput, blocks: Mapping[str, Block]) -> ChunkInput:
 
 
 def _separate_starts(segments: Sequence[Segment], blocks: Mapping[str, Block]) -> frozenset[str]:
-    """The segments that start a block of a software string file, or follow one (CGL-163):
-    each string is translated on its own, so no passage may join it with the text before it.
-    None in a document without such blocks."""
+    """The segments that start a `separate` block, or follow one: a string of a software string
+    file (CGL-163) or a picture description (CGL-197) is translated on its own, so no passage may
+    join it with the text before it. None in a document without such blocks."""
 
     def separate(block_id: str) -> bool:
         block = blocks.get(block_id)

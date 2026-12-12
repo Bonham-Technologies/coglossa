@@ -228,6 +228,9 @@ class ReviewSpan(BaseModel):
     # only while `text` is exactly this; None: the passage has no formatting
     formatted_text: str | None = None
     kept: KeepReason | None = None  # left as written, never translated (CGL-111)
+    # CGL-197: the passage is a picture's description or title (its alt text), from the kind of
+    # the block it starts in
+    picture_description: bool = False
 
 
 class SpanPage(BaseModel):

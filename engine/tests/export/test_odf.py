@@ -13,12 +13,13 @@ from coglossa.export.office import ExportError
 from coglossa.ingest import registry
 from coglossa.ingest.odf import FORMATS, NS, q, read_package, walk
 from coglossa.pipeline import RunOptions, run_document
-from coglossa.schema import FlagCode, InlineMark, MarkKind, Report, SpanFormatting
+from coglossa.schema import BlockKind, FlagCode, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
 from tests.ingest.odf_files import (
     AUTOMATIC_STYLES,
     MIMETYPES,
     TRACKED_BODY,
+    alt_text_files,
     package,
     presentation,
     spreadsheet,
@@ -69,7 +70,17 @@ def test_a_file_comes_back_as_the_same_file_translated(tmp_path, fmt):
     of the package and of content.xml is byte for byte as it was, and the package is still one
     an office program opens (mimetype first and uncompressed, manifest intact, XML
     well-formed)."""
-    original = BUILDERS[fmt](tmp_path).read_bytes()
+    _check_round_trip(BUILDERS[fmt](tmp_path).read_bytes(), tmp_path, fmt)
+
+
+@pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
+def test_alt_text_comes_back_translated_in_place(tmp_path, fmt):
+    """CGL-197: pictures' titles and descriptions are translated in place, and nothing outside
+    the translated text changes."""
+    _check_round_trip(alt_text_files(tmp_path)[fmt].read_bytes(), tmp_path, fmt)
+
+
+def _check_round_trip(original: bytes, tmp_path, fmt: str) -> None:
     report = _report_of(original, tmp_path, fmt)
     data = translated_odf(report, original, fmt)
 
@@ -474,3 +485,67 @@ async def test_a_run_keeps_the_formatting_or_flags_the_passage(tmp_path, make_co
     document, units = _units(translated_odf(report, original, "odt"), "odt")
     assert units[0].element.text == "The cat sleeps." and len(units[0].element) == 0
     assert [t for t, _, _ in _runs(units[1].element)] == ["rains"]
+
+
+def _alt(data: bytes, fmt: str) -> list[str]:
+    """The text of every svg:title and svg:desc in content.xml, in order."""
+    content = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("content.xml"))
+    return ["".join(e.itertext()) for e in content.iter(q("svg:title"), q("svg:desc"))]
+
+
+def test_a_picture_in_a_translated_paragraph_keeps_its_place_and_alt_text(tmp_path):
+    original = alt_text_files(tmp_path)["odt"].read_bytes()
+    data = translated_odf(_report_of(original, tmp_path, "odt"), original, "odt")
+    _, units = _units(data, "odt")
+    p = next(u.element for u in units if u.inline.text == "[en] Le chat dort.")
+    frame = p[0]
+    assert etree.QName(frame).localname == "frame" and frame.tail == "[en] Le chat dort."
+    assert [etree.QName(c).localname for c in frame] == ["image", "title", "desc"]
+    assert _alt(data, "odt") == [
+        "Une image supprimée",  # deleted text kept by tracked changes
+        "[en] Le chat",
+        "[en] Un chat dort sur un toit.",
+        "[en] Le soleil se lève.",
+        "chat.png",
+        "Une bordure",  # decorative
+        "[en] Un schéma",
+    ]
+
+
+def test_alt_text_without_a_translation_keeps_its_original_words(tmp_path):
+    original = alt_text_files(tmp_path)["odp"].read_bytes()
+    report = _report_of(original, tmp_path, "odp")
+    spans = [
+        s.model_copy(update={"text": "  "}) if s.text == "[en] Deux logos" else s
+        for s in report.spans
+        if s.text != "[en] La mairie"
+    ]
+    data = translated_odf(report.model_copy(update={"spans": spans}), original, "odp")
+    assert _alt(data, "odp") == [
+        "La mairie",
+        "[en] Une photo de la mairie.",
+        "Deux logos",
+        "[en] Le logo de la ville",
+    ]
+
+
+@pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
+def test_a_run_from_before_alt_text_was_read_still_downloads(tmp_path, fmt):
+    """A file translated before CGL-197 has no alt text blocks: it downloads with its alt text
+    as written. A missing paragraph, or an alt text block the file does not have, is refused."""
+    original = alt_text_files(tmp_path)[fmt].read_bytes()
+    report = _report_of(original, tmp_path, fmt)
+    old = [b for b in report.blocks if b.kind is not BlockKind.ALT_TEXT]
+    data = translated_odf(report.model_copy(update={"blocks": old}), original, fmt)
+    assert _alt(data, fmt) == _alt(original, fmt)
+    text = next(b for b in report.blocks if b.kind is not BlockKind.ALT_TEXT)
+    alt = next(b for b in report.blocks if b.kind is BlockKind.ALT_TEXT)
+    stray = alt.model_copy(
+        update={"provenance": alt.provenance.model_copy(update={"locator": "alt text 99"})}
+    )
+    for blocks in (
+        [b for b in report.blocks if b is not text],
+        [stray if b is alt else b for b in report.blocks],
+    ):
+        with pytest.raises(ExportError, match="does not match the text that was translated"):
+            translated_odf(report.model_copy(update={"blocks": blocks}), original, fmt)

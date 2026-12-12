@@ -10,6 +10,7 @@ from coglossa.ingest.odf import OdtIngestor, column_letters
 from coglossa.schema import BlockKind, InlineMark, MarkKind, Region
 from tests.ingest.odf_files import (
     TRACKED_BODY,
+    alt_text_files,
     package,
     presentation,
     spreadsheet,
@@ -39,6 +40,7 @@ def test_a_text_document_is_read_in_order(tmp_path):
         (BlockKind.TABLE_CELL, "Nord"),  # its neighbours hold a number and a formula
         (BlockKind.PARAGRAPH, "Voir la note ici."),
         (BlockKind.PARAGRAPH, "Sous l'image."),
+        (BlockKind.ALT_TEXT, "Un chat"),  # the picture's alt text (CGL-197)
         (BlockKind.PARAGRAPH, "Une note à côté."),  # the text box after its paragraph
         (BlockKind.PARAGRAPH, "Texte commenté."),
         (BlockKind.PARAGRAPH, "* * *"),
@@ -418,3 +420,42 @@ def test_a_file_without_a_manifest_or_styles_is_read(tmp_path, fmt, body):
     doc = registry.ingest_file(path)
     assert [b.text for b in doc.blocks] == ["Bonjour"]
     assert doc.notices == []
+
+
+def test_alt_text_is_read_as_passages_of_its_own(tmp_path):
+    """CGL-197: a picture's or shape's svg:title and svg:desc are blocks of their own after the
+    paragraph the picture is in, or after a sheet's cells; never a decorative picture's, a file
+    name, deleted text kept by tracked changes or a comment's. Paragraph numbers stay as they
+    were."""
+    files = alt_text_files(tmp_path)
+    text = registry.ingest_file(files["odt"])
+    assert [(b.kind, b.text, b.provenance.locator) for b in text.blocks] == [
+        (BlockKind.PARAGRAPH, "Avant.", "paragraph 1"),
+        (BlockKind.PARAGRAPH, "Le chat dort.", "paragraph 2"),
+        (BlockKind.ALT_TEXT, "Le chat", "text box 1, alt title 1"),
+        (BlockKind.ALT_TEXT, "Un chat dort sur un toit.", "text box 1, alt text 2"),
+        (BlockKind.ALT_TEXT, "Le soleil se lève.", "text box 2, alt text 3"),
+        (BlockKind.PARAGRAPH, "Voir.", "paragraph 6"),
+        (BlockKind.PARAGRAPH, "Fin.", "paragraph 7"),
+        (BlockKind.FOOTNOTE, "Une note.", "footnote 1, paragraph 8"),
+        (BlockKind.ALT_TEXT, "Un schéma", "footnote 1, text box 5, alt text 4"),
+    ]
+    alt = [b for b in text.blocks if b.kind is BlockKind.ALT_TEXT]
+    assert all(b.provenance.separate and b.provenance.region is None for b in alt)
+    sheet = registry.ingest_file(files["ods"])
+    assert [(b.kind, b.text, b.provenance.locator) for b in sheet.blocks] == [
+        (BlockKind.TABLE_CELL, "Région", "sheet 'Ventes', cell A1"),
+        (BlockKind.ALT_TEXT, "Le graphique des ventes", "sheet 'Ventes', alt title 1"),
+        (BlockKind.ALT_TEXT, "Le logo", "sheet 'Ventes', alt text 2"),
+        (BlockKind.TABLE_CELL, "Fin", "sheet 'Notes', cell A1"),
+    ]
+    slides = registry.ingest_file(files["odp"])
+    assert [(b.kind, b.text) for b in slides.blocks] == [
+        (BlockKind.HEADING, "Le bilan"),
+        (BlockKind.ALT_TEXT, "La mairie"),
+        (BlockKind.ALT_TEXT, "Une photo de la mairie."),
+        (BlockKind.ALT_TEXT, "Deux logos"),
+        (BlockKind.ALT_TEXT, "Le logo de la ville"),
+        (BlockKind.PARAGRAPH, "Parler lentement."),
+    ]
+    assert slides.blocks[1].provenance.locator == "slide 1, alt title 1"

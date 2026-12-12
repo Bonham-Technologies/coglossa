@@ -22,6 +22,11 @@ charts, embedded objects, tables of contents and indexes (which the office progr
 page headers and footers, a presentation's footer text, and a spreadsheet's text boxes and
 shapes are not read; the notices name them. Deleted text kept by tracked changes is not read either.
 
+A picture's or shape's title and description (svg:title and svg:desc, its alt text, CGL-197) are
+blocks of their own: after the paragraph the picture is in, in a presentation where the picture
+is on its slide, and in a spreadsheet after the sheet's cells. A picture marked decorative, a
+description that is only a file name, and pictures in master pages (styles.xml) are not read.
+
 The download (`coglossa.export.odf`) walks the file the same way (`walk`), so the n-th unit it
 finds is the one the n-th block was read from, and writes the translation in its place."""
 
@@ -37,6 +42,7 @@ from lxml import etree
 
 from coglossa.ingest.base import (
     IngestError,
+    alt_text,
     check_office_file,
     error_reason,
     file_sha256,
@@ -74,6 +80,8 @@ NS = {
     "officeooo": "http://openoffice.org/2009/office",
     "calcext": "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0",
     "manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0",
+    "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+    "loext": "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0",
 }
 
 
@@ -114,6 +122,9 @@ _DRAW = NS["draw"]
 _ANNOTATIONS = {q("office:annotation"), q("officeooo:annotation")}
 _OBJECTS = {q("draw:object"), q("draw:object-ole")}
 _INDEX_BODY = q("text:index-body")
+# A drawing object's alt text (CGL-197): (element, what a locator calls it)
+_ALT = {q("svg:title"): "alt title", q("svg:desc"): "alt text"}
+_DECORATIVE = q("loext:decorative")
 STYLE_NAME, HREF = q("text:style-name"), q("xlink:href")
 VALUE_TYPE, FORMULA = q("office:value-type"), q("table:formula")
 # Inside a paragraph: what holds no text and stays in the paragraph when its text is replaced
@@ -453,6 +464,7 @@ class _Walker:
         self.paragraphs = 0
         self.tables = 0
         self.boxes = 0
+        self.alts = 0  # alt texts read: they number their own locators (CGL-197)
         self.notes: list[tuple[Any, _Context]] = []
         self.budget = Budget()
 
@@ -485,6 +497,8 @@ class _Walker:
                 self._container(child, dataclasses.replace(ctx, listed=True))
             elif tag == _INDEX_BODY:
                 self.unread["index"] += 1
+            elif tag in _ALT:
+                self._alt(child, ctx.where)
             elif tag in _SKIPPED or tag == q("presentation:notes"):
                 continue  # notes are read after their slide
             elif not isinstance(tag, str) or _local(tag).endswith(("-source", "-decls")):
@@ -549,6 +563,30 @@ class _Walker:
                 inner = dataclasses.replace(ctx, where=_join(ctx.where, f"text box {self.boxes}"))
                 self._container(element, dataclasses.replace(inner, title=False, listed=False))
 
+    def _alt(self, element: Any, where: str) -> None:
+        """A drawing object's svg:title or svg:desc, unless it is decorative (CGL-197)."""
+        parent = element.getparent()
+        if not _is_drawing(parent) or parent.get(_DECORATIVE) == "true":
+            return
+        text = alt_text("".join(element.itertext()))
+        if text is None:
+            return
+        self.alts += 1
+        locator = _join(where, f"{_ALT[element.tag]} {self.alts}")
+        inline = Inline(text, [], [], False)
+        self.units.append(Unit(element, [], inline, BlockKind.ALT_TEXT, locator))
+
+    def _sheet_alts(self, element: Any, where: str) -> None:
+        """The alt text of a sheet's drawing objects, in the order the sheet holds them; not
+        in comments or anything else left out."""
+        for child in element:
+            if child.tag in _SKIPPED:
+                continue
+            if child.tag in _ALT:
+                self._alt(child, where)
+            else:
+                self._sheet_alts(child, where)
+
     def _table(self, table: Any, ctx: _Context) -> None:
         self.tables += 1
         number = self.tables
@@ -602,6 +640,7 @@ class _Walker:
             )
             locator = f"sheet '{name}', cell {column_letters(col)}{row}"
             self.units.append(Unit(tc, paragraphs, inline, BlockKind.TABLE_CELL, locator))
+        self._sheet_alts(sheet, f"sheet '{name}'")
 
 
 def text_cell(tc: Any) -> bool:
@@ -765,6 +804,7 @@ class _OdfIngestor:
                     note=u.note,
                     note_refs=u.note_refs,
                     marks=u.inline.marks,
+                    separate=u.kind is BlockKind.ALT_TEXT,  # CGL-197
                 ),
             )
             for i, u in enumerate(units)

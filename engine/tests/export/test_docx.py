@@ -1,4 +1,5 @@
 import io
+import zipfile
 from collections import Counter
 
 import docx
@@ -30,6 +31,7 @@ from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
 from tests.export.conftest import make_cjk_report, make_report, make_span
 from tests.ingest.docx_parts import full_document
+from tests.ingest.test_docx import alt_document
 
 
 def _open(data: bytes):
@@ -571,3 +573,31 @@ def test_a_term_the_guide_says_to_avoid_is_a_comment():
     [comment] = _open(bilingual_docx(report)).comments
     assert comment.text == found.explanation()
     assert "“kitty” for “chat”" in comment.text and "“cat”" in comment.text
+
+
+def _parts(data: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return {n: z.read(n) for n in z.namelist() if n.startswith("word/") and n.endswith(".xml")}
+
+
+def test_the_clean_document_leaves_picture_descriptions_out(tmp_path):
+    """CGL-197: the clean document has no pictures, so their alt text, in a header, a cell, a
+    text box or the body, adds nothing to it: no paragraph, header, cell or note mark."""
+    report = _ingested(alt_document(tmp_path))
+    assert any(b.kind is BlockKind.ALT_TEXT for b in report.blocks)
+    without = report.model_copy(
+        update={"blocks": [b for b in report.blocks if b.kind is not BlockKind.ALT_TEXT]}
+    )
+    assert _parts(clean_docx(report)) == _parts(clean_docx(without))
+    assert "Un chat" not in _open(clean_docx(report)).paragraphs[0].text
+
+
+def test_the_bilingual_document_names_a_picture_description(tmp_path):
+    """CGL-197: a passage that is a picture's description says so in plain words."""
+    report = _ingested(alt_document(tmp_path))
+    table = _open(bilingual_docx(report)).tables[0]
+    rows = {r.cells[2].text: r.cells[1].text for r in table.rows[1:]}
+    assert rows["[en] Un chat dort sur un toit."] == (
+        "Picture description: Un chat dort sur un toit."
+    )
+    assert rows["[en] Le chat dort."] == "Le chat dort."

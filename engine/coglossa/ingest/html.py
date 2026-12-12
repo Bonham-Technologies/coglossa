@@ -9,7 +9,11 @@ whose text is all marked translate="no" (or class="notranslate", inherited until
 translate="yes") are left as written: never sent to a model, carried through unchanged. A <pre>
 holding prose, such as verse, is translated when marked <pre translate="yes">. Code or
 no-translate text inside a sentence stays part of the sentence, which would not read whole
-without it, and is recorded as the block's literals, checked to come back unchanged."""
+without it, and is recorded as the block's literals, checked to come back unchanged.
+
+CGL-197: an image's alt text (<img>, <area>, <input type="image">) is a block of its own after
+the block the image sits in, so it never splits a sentence; not an empty alt, a decorative
+image (role="presentation" or "none"), a file name, or one marked not to translate."""
 
 import re
 from pathlib import Path
@@ -21,6 +25,7 @@ from lxml import etree
 from coglossa.ingest.base import (
     NO_PROTECTION,
     Protection,
+    alt_text,
     file_sha256,
     is_scene_break,
     make_blocks,
@@ -57,6 +62,7 @@ _SKIP = frozenset(
         "button",
     }
 )
+_IMAGES = frozenset({"img", "area", "input"})  # what may hold alt text (CGL-197)
 # <kbd> is not code: key names are localised ("Ctrl" is "Strg" in German), so it is translated
 _CODE_TAGS = frozenset({"code", "samp"})
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -220,6 +226,7 @@ class _Collector:
         self._keys: frozenset[MarkKey] = frozenset()  # the formatting of the text being read
         self._code = 0  # inside this many code elements
         self._no_translate = False  # inside translate="no"
+        self._alt: list[str] = []  # alt text read since the last block ended (CGL-197)
 
     def _text(self, text: str) -> None:
         protect = (
@@ -232,6 +239,24 @@ class _Collector:
         self._buffer.append((text, (self._keys, protect)))
 
     def flush(self) -> None:
+        self._flush_text()
+        for text in self._alt:  # after the block its images are in
+            self.items.append((BlockKind.ALT_TEXT, text, self.locator))
+            self.marks.append([])
+            self.protect.append(NO_PROTECTION)
+        self._alt.clear()
+
+    def _image(self, el: Any, tag: str) -> None:
+        """An image's alt text, read unless it is decorative or not to be translated."""
+        if tag == "input" and (el.get("type") or "").strip().lower() != "image":
+            return
+        if self._no_translate or (el.get("role") or "").strip().lower() in ("presentation", "none"):
+            return
+        text = alt_text(_WHITESPACE.sub(" ", strip_nul(el.get("alt") or "")))
+        if text is not None:
+            self._alt.append(text)
+
+    def _flush_text(self) -> None:
         text, attrs = _normalize_marked(self._buffer)
         self._buffer.clear()
         if not text:
@@ -287,6 +312,8 @@ class _Collector:
             self._no_translate = translate.strip().lower() == "no"
         elif "notranslate" in (el.get("class") or "").split():
             self._no_translate = True
+        if tag in _IMAGES:
+            self._image(el, tag)
         if tag in _CODE_TAGS:
             self._code += 1
         if tag == "pre" and (translate or "").strip().lower() != "yes":

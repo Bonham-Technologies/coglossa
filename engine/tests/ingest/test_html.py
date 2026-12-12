@@ -292,3 +292,39 @@ def test_a_key_name_inside_a_sentence_may_be_localised(tmp_path):
 def test_a_file_that_is_all_code_is_refused(tmp_path):
     with pytest.raises(IngestError, match="all of it is code or marked not to translate"):
         ingest_file(_write(tmp_path, "<pre>x = 1</pre><p translate='no'>ACME</p>"))
+
+
+def test_alt_text_is_read_after_the_block_its_picture_is_in(tmp_path):
+    """CGL-197: an image's alt text (img, area, input type=image) is a block of its own after
+    the block it sits in, which it never splits; never an empty or decorative one, a file name,
+    one marked not to translate, or one inside what is skipped."""
+    doc = HtmlIngestor().ingest(
+        _write(
+            tmp_path,
+            '<html><body><p>Le chat <img src="a.png" alt="Un chat  noir"> dort.</p>'
+            '<img src="b.png" alt="">'
+            '<img src="c.png" alt="Un cadre" role="presentation">'
+            '<div translate="no"><img src="d.png" alt="Ne pas traduire"></div>'
+            '<img class="notranslate" src="e.png" alt="Non plus">'
+            '<img src="f.png" alt="photo.jpg">'
+            '<div><p>Avant.</p><img src="g.png" alt="Entre deux"><p>Après.</p></div>'
+            '<map name="m"><area href="#n" alt="La zone nord"></map>'
+            '<input type="image" src="h.png" alt="Envoyer">'
+            '<input type="text" alt="Pas une image">'
+            '<svg><image alt="Dans un dessin"/></svg>'
+            "</body></html>",
+        )
+    )
+    A = BlockKind.ALT_TEXT
+    assert _kinds(doc) == [
+        (P, "Le chat dort."),
+        (A, "Un chat noir"),
+        (P, "Avant."),
+        (A, "Entre deux"),
+        (P, "Après."),
+        (A, "La zone nord"),
+        (A, "Envoyer"),
+    ]
+    alt = [b for b in doc.blocks if b.kind is A]
+    assert all(b.provenance.separate and b.provenance.keep is None for b in alt)
+    assert not any(b.provenance.separate for b in doc.blocks if b.kind is not A)

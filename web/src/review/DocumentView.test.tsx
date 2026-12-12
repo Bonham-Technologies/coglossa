@@ -115,6 +115,18 @@ it("says a passage shows the translation the file already had (CGL-195)", async 
   expect(first).not.toHaveTextContent("left as written");
 });
 
+it("marks a picture description in plain words", async () => {
+  // CGL-197
+  const picture = { ...plain(1), source: "Un chat", text: "A cat", picture_description: true };
+  serveSpans([picture, plain(2)]);
+  renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  const [first, second] = rows();
+  expect(first).toHaveTextContent("picture description");
+  expect(first).not.toHaveTextContent("alt");
+  expect(second).not.toHaveTextContent("picture description");
+});
+
 it("leaves the source unmarked when the run has no source language", async () => {
   serveSpans(reviewSpans);
   renderAt(

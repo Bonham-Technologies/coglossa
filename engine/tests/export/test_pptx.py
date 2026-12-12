@@ -5,6 +5,7 @@ import zipfile
 from datetime import UTC, datetime
 
 import pytest
+from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.oxml.ns import qn
@@ -13,9 +14,9 @@ from coglossa.export.office import ExportError
 from coglossa.export.pptx import translated_pptx
 from coglossa.ingest import registry
 from coglossa.pipeline import RunOptions, run_document
-from coglossa.schema import InlineMark, MarkKind, Report, SpanFormatting
+from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
-from tests.ingest.office_files import OLE_HEADER, deck, odd_deck
+from tests.ingest.office_files import OLE_HEADER, alt_deck, deck, odd_deck
 
 
 async def _no_sleep(_):
@@ -261,3 +262,120 @@ def test_untyped_shapes_ink_and_fields_come_back(tmp_path):
     assert "<p:contentPart" in slide
     assert slide.count("<a:fld ") == 2
     assert "<a:t>Page </a:t>" in slide  # the paragraph with the field is as it was
+
+
+def _xml_parts(data: bytes) -> dict[str, bytes]:
+    """Every part of a package: XML canonicalized (python-pptx writes it again), the rest as
+    it is."""
+    out = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for name in z.namelist():
+            raw = z.read(name)
+            is_xml = name.endswith((".xml", ".rels"))
+            out[name] = etree.tostring(etree.fromstring(raw), method="c14n") if is_xml else raw
+    return out
+
+
+def _alt_of(data: bytes) -> list[tuple[str | None, str | None]]:
+    """Every shape's (title, description), slide by slide."""
+    prs = Presentation(io.BytesIO(data))
+    return [
+        (c.get("title"), c.get("descr"))
+        for slide in prs.slides
+        for c in slide.shapes._spTree.iter(qn("p:cNvPr"))
+    ]
+
+
+def test_alt_text_is_written_back_in_place_and_nothing_else_changes(tmp_path):
+    """CGL-197: each picture's translated description and title replace the original ones;
+    every other part of the deck, and everything else on its slides, stays as it was."""
+    original = alt_deck(tmp_path).read_bytes()
+    data = translated_pptx(_report_of(original, tmp_path), original)
+    assert _alt_of(data) == [
+        (None, None),  # the slide's shape tree
+        (None, None),  # the text box
+        ("[en] Le chat", "[en] Un chat dort\nsur un toit rouge."),
+        (None, "image.png"),  # a file name is no description
+        (None, "Une bordure"),  # decorative
+        (None, "  "),
+        (None, "[en] Deux logos"),
+        (None, "[en] Le logo de la ville"),
+        (None, None),
+        (None, "[en] Une photo de la mairie"),
+    ]
+    before, after = _xml_parts(original), _xml_parts(data)
+    assert before.keys() == after.keys()
+    slides = {"ppt/slides/slide1.xml", "ppt/slides/slide2.xml"}
+    notes = {n for n in before if n.startswith("ppt/notesSlides/notesSlide")}
+    assert {n for n in before if before[n] != after[n]} == slides | notes
+    # on the slides, only the alt text and the text box's words changed
+    for name in sorted(slides):
+        tree = etree.fromstring(zipfile.ZipFile(io.BytesIO(original)).read(name))
+        out = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read(name))
+        for c, translated in zip(tree.iter(qn("p:cNvPr")), out.iter(qn("p:cNvPr")), strict=True):
+            for attr in ("title", "descr"):
+                if translated.get(attr) is not None:
+                    c.set(attr, translated.get(attr))
+        for t, translated in zip(tree.iter(qn("a:t")), out.iter(qn("a:t")), strict=True):
+            t.text = translated.text
+        assert etree.tostring(tree, method="c14n") == etree.tostring(out, method="c14n")
+
+
+def test_alt_text_without_a_translation_keeps_its_original_words(tmp_path):
+    """An alt text whose passage has no translation is never left empty."""
+    original = alt_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    spans = [s for s in report.spans if s.text != "[en] Le logo de la ville"]
+    blank = [
+        s.model_copy(update={"text": " "}) if s.text == "[en] Deux logos" else s for s in spans
+    ]
+    data = translated_pptx(report.model_copy(update={"spans": blank}), original)
+    descriptions = [d for _, d in _alt_of(data)]
+    assert "Le logo de la ville" in descriptions
+    assert "Deux logos" in descriptions
+
+
+def test_a_run_from_before_alt_text_was_read_still_downloads(tmp_path):
+    """A deck translated before CGL-197 has no alt text blocks: its download still works, and
+    the alt text stays as written. A missing paragraph, or an alt text block the deck does not
+    have, is still refused."""
+    original = alt_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    old_blocks = [b for b in report.blocks if b.kind is not BlockKind.ALT_TEXT]
+    old = report.model_copy(update={"blocks": old_blocks})
+    data = translated_pptx(old, original)
+    assert _alt_of(data)[2] == ("Le chat", "Un chat dort\nsur un toit rouge.")
+    assert Presentation(io.BytesIO(data)).slides[0].shapes[0].text_frame.text == "[en] Bonjour"
+    with pytest.raises(ExportError, match="does not match the text that was translated"):
+        translated_pptx(report.model_copy(update={"blocks": report.blocks[1:]}), original)
+    stray = report.blocks[1].model_copy(
+        update={
+            "provenance": report.blocks[1].provenance.model_copy(
+                update={"locator": "slide 1, shape 99, alt text"}
+            )
+        }
+    )
+    with pytest.raises(ExportError, match="does not match the text that was translated"):
+        translated_pptx(
+            report.model_copy(
+                update={"blocks": [stray if b is report.blocks[1] else b for b in report.blocks]}
+            ),
+            original,
+        )
+
+
+async def test_a_run_translates_alt_text_as_passages_of_its_own(
+    tmp_path, make_config, fake_backend
+):
+    """CGL-197, end to end: each alt text is a passage of its own, never joined with the
+    slide's text, and comes back translated in place."""
+    path = alt_deck(tmp_path)
+    original = path.read_bytes()
+    report = await _translate(path, make_config(), fake_backend)
+    alt = {b.id for b in report.blocks if b.kind is BlockKind.ALT_TEXT}
+    block_of = {s.id: s.block_id for s in report.segments}
+    for span in report.spans:
+        blocks = {block_of[span.start], block_of[span.end]}
+        assert len(blocks) == 1 or not blocks & alt  # never joined with another block
+    data = translated_pptx(report, original)
+    assert _alt_of(data)[2] == ("[en] Le chat", "[en] Un chat dort\nsur un toit rouge.")

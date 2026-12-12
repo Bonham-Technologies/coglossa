@@ -127,7 +127,8 @@
           "break",
           "list_item",
           "table_cell",
-          "footnote"
+          "footnote",
+          "alt_text"
         ],
         "title": "BlockKind",
         "type": "string"
@@ -3046,6 +3047,11 @@
             "title": "Number",
             "type": "integer"
           },
+          "picture_description": {
+            "default": false,
+            "title": "Picture Description",
+            "type": "boolean"
+          },
           "score": {
             "$ref": "#/components/schemas/SpanScore"
           },
@@ -4192,6 +4198,11 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "picture_description": {
+            "default": false,
+            "title": "Picture Description",
+            "type": "boolean"
           },
           "rationale": {
             "title": "Rationale",
@@ -6259,7 +6270,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a\nrun of a JSON or RESX string file: the same file with its strings translated (`json` is the\nreport itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its\nopen flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file\n(CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with\nthe targets of what was translated filled in, named `<name>.<language>.translated.xlf`.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a\nrun of a JSON or RESX string file: the same file with its strings translated (`json` is the\nreport itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its\nopen flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file\n(CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with\nthe targets of what was translated filled in, named `<name>.<language>.translated.xlf`\n(or `.xliff`, as uploaded).",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {

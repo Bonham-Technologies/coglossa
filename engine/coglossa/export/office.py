@@ -5,13 +5,15 @@ translated, unchanged."""
 import hashlib
 import io
 import zipfile
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from lxml import etree
 
 from coglossa.export.rows import TranslatedBlock, source_name, translated_blocks
 from coglossa.ingest.base import IngestError, check_office_zip, xml_parser
 from coglossa.schema import Block, Report
+from coglossa.text import clean_text
 
 
 def a_file(app: str) -> str:
@@ -47,6 +49,28 @@ def translations(report: Report) -> dict[str, TranslatedBlock]:
     """Each block's translation by block id. A block left out had its sentences translated in
     an earlier block's passage, so its place is left empty."""
     return {item.block.id: item for item in translated_blocks(report)}
+
+
+class _Located(Protocol):
+    @property
+    def locator(self) -> str: ...
+
+
+def present_alt[T: _Located](
+    items: list[T], report: Report, is_alt: Callable[[T], bool]
+) -> list[T]:
+    """The items a download walks, without the alt text the run has no block for (CGL-197): a
+    file translated before alt text was read keeps it as written. Every other item must still
+    match a block, and every block an item."""
+    located = {b.provenance.locator for b in report.blocks}
+    return [i for i in items if not is_alt(i) or i.locator in located]
+
+
+def alt_translation(item: TranslatedBlock | None) -> str | None:
+    """The translation to write in place of an alt text; None keeps the original, which is never
+    left empty (CGL-197)."""
+    text = clean_text(item.text).strip() if item is not None else ""
+    return text or None
 
 
 def mismatch(report: Report, app: str) -> ExportError:

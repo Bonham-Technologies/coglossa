@@ -68,6 +68,7 @@ function PassageRow({
         <span dir="auto" lang={languages.target}>
           <Marked text={span.text} query={query} />
         </span>
+        {span.picture_description ? <span className="tag">picture description</span> : null}
         {span.kept ? (
           <span className="tag">
             {span.kept === "translated" ? "already translated" : "left as written"}

@@ -23,6 +23,7 @@ NAMESPACES = {
     "calcext": "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0",
     "of": "urn:oasis:names:tc:opendocument:xmlns:of:1.2",
     "manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0",
+    "loext": "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0",
 }
 _DECLS = " ".join(f'xmlns:{k}="{v}"' for k, v in NAMESPACES.items() if k != "manifest")
 MIMETYPES = {
@@ -348,3 +349,71 @@ TRACKED_BODY = (
     '<text:p>Un mot <text:change text:change-id="ct2"/>en moins.</text:p>'
     "<text:p>Sans changement.</text:p>"
 )
+
+
+def _picture(alt: str, *, name: str = "Image", extra: str = "") -> str:
+    """A picture frame holding `alt` (its svg:title and svg:desc)."""
+    return (
+        f'<draw:frame draw:name="{name}" text:anchor-type="as-char" svg:width="1cm" '
+        f'svg:height="1cm"{extra}><draw:image xlink:href="Pictures/chat.png"/>{alt}</draw:frame>'
+    )
+
+
+# CGL-197: pictures with alt text in a translated paragraph, alone in a paragraph, decorative,
+# with only a file name, in deleted text kept by tracked changes and in a footnote
+ALT_TEXT_BODY = (
+    '<text:tracked-changes><text:changed-region text:id="ct1"><text:deletion>'
+    "<office:change-info><dc:creator>A</dc:creator></office:change-info><text:p>"
+    + _picture("<svg:desc>Une image supprimée</svg:desc>")
+    + "</text:p></text:deletion></text:changed-region></text:tracked-changes>"
+    "<text:p>Avant.</text:p>"
+    "<text:p>"
+    + _picture("<svg:title>Le chat</svg:title><svg:desc>Un chat dort sur un toit.</svg:desc>")
+    + "Le chat dort.</text:p>"
+    "<text:p>" + _picture("<svg:desc>Le soleil se lève.</svg:desc>") + "</text:p>"
+    "<text:p>" + _picture("<svg:desc>chat.png</svg:desc>") + "</text:p>"
+    "<text:p>"
+    + _picture("<svg:desc>Une bordure</svg:desc>", extra=' loext:decorative="true"')
+    + "</text:p>"
+    '<text:p>Voir<text:note text:id="ftn1" text:note-class="footnote">'
+    "<text:note-citation>1</text:note-citation><text:note-body><text:p>Une note."
+    + _picture("<svg:desc>Un schéma</svg:desc>")
+    + "</text:p></text:note-body></text:note>.</text:p>"
+    "<text:p>Fin.</text:p>"
+)
+ALT_SHEET_BODY = (
+    '<table:table table:name="Ventes"><table:shapes>'
+    + _picture("<svg:title>Le graphique des ventes</svg:title>")
+    + "</table:shapes><table:table-row>"
+    '<table:table-cell office:value-type="string"><text:p>Région</text:p></table:table-cell>'
+    "<table:table-cell>"
+    + _picture("<svg:desc>Le logo</svg:desc>")
+    + "<office:annotation><dc:creator>A</dc:creator><text:p>Vu.</text:p>"
+    + _picture("<svg:desc>Dans un commentaire</svg:desc>")
+    + "</office:annotation></table:table-cell></table:table-row></table:table>"
+    '<table:table table:name="Notes"><table:table-row>'
+    '<table:table-cell office:value-type="string"><text:p>Fin</text:p></table:table-cell>'
+    "</table:table-row></table:table>"
+)
+ALT_SLIDES_BODY = (
+    '<draw:page draw:name="page1">'
+    '<draw:frame presentation:class="title"><draw:text-box>'
+    "<text:p>Le bilan</text:p></draw:text-box></draw:frame>"
+    + _picture("<svg:title>La mairie</svg:title><svg:desc>Une photo de la mairie.</svg:desc>")
+    + "<draw:g><svg:desc>Deux logos</svg:desc>"
+    + _picture("<svg:desc>Le logo de la ville</svg:desc>")
+    + "</draw:g>"
+    "<presentation:notes><draw:page-thumbnail/>"
+    '<draw:frame presentation:class="notes"><draw:text-box>'
+    "<text:p>Parler lentement.</text:p></draw:text-box></draw:frame>"
+    "</presentation:notes></draw:page>"
+)
+
+
+def alt_text_files(path: Path) -> dict[str, Path]:
+    """CGL-197: a text document, a spreadsheet and a presentation with alt text."""
+    out = {}
+    for fmt, body in (("odt", ALT_TEXT_BODY), ("ods", ALT_SHEET_BODY), ("odp", ALT_SLIDES_BODY)):
+        out[fmt] = path / f"alt.{fmt}"
+        out[fmt].write_bytes(package(fmt, body))
+    return out

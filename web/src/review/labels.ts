@@ -68,3 +68,7 @@ export const keptLabel = lookup<KeepReason>({
   translated:
     "Your translation tool's file already has this translation, so it was left as written.",
 });
+
+/** CGL-197: what a passage that is a picture's description (its alt text) is. */
+export const PICTURE_DESCRIPTION_NOTE =
+  "This describes a picture. Screen readers read it aloud in place of the picture, so it is translated too.";

@@ -132,7 +132,8 @@ async def export(
     report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
     open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file
     (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
-    the targets of what was translated filled in, named `<name>.<language>.translated.xlf`."""
+    the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
+    (or `.xliff`, as uploaded)."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
