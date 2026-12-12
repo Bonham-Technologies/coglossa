@@ -18,6 +18,7 @@ from pydantic import (
     Tag,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -205,6 +206,100 @@ class RolesConfig(_Strict):
 
     def all_roles(self) -> list[tuple[str, str]]:
         return [(label, role.model) for label, role in self.configured()]
+
+
+def language_key(code: str) -> str:
+    """A language code as routes compare it (CGL-196): case and - or _ alike, spaces dropped."""
+    return code.strip().casefold().replace("_", "-")
+
+
+def language_matches(route_code: str, lang: str) -> bool:
+    """Whether a route's language code covers a run's language: the same tag in any spelling,
+    or a bare language (`pt`) covering each of its variants (`pt-BR`). A variant covers only
+    itself."""
+    route, run = language_key(route_code), language_key(lang)
+    return route == run or ("-" not in route and run.split("-", 1)[0] == route)
+
+
+def _unset() -> Any:
+    # Left out of dumps when unset: a route names only the seats it changes.
+    return Field(None, exclude_if=lambda v: v is None)
+
+
+class RouteRoles(_Strict):
+    """The seats a route gives other models (CGL-196): each one set replaces that seat of
+    `roles`; one left out keeps it. `extra_translators` replaces the whole list ([] clears it).
+    A route can't remove a seat `roles` sets (judge, roundtrip, ocr, refine)."""
+
+    literal_translator: RoleConfig | None = _unset()
+    contextual_translator: RoleConfig | None = _unset()
+    extra_translators: list[TranslatorConfig] | None = _unset()
+    reviewer: RoleConfig | None = _unset()
+    profiler_guide: RoleConfig | None = _unset()
+    judge: RoleConfig | None = _unset()
+    roundtrip: RoleConfig | None = _unset()
+    ocr: RoleConfig | None = _unset()
+    refine: RoleConfig | None = _unset()
+
+    def overrides(self) -> dict[str, Any]:
+        return {
+            name: getattr(self, name)
+            for name in type(self).model_fields
+            if getattr(self, name) is not None
+        }
+
+
+ROUTE_NONE = "none"  # in a bench system: ignore the config's routes (CGL-196)
+_ROUTE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+class RouteConfig(_Strict):
+    """CGL-196: other models for some language pairs. A route matches a run whose source is one
+    of `source` (unset: any) and whose target is one of `target` (unset: any); the first route
+    that matches gives the run its seats."""
+
+    name: str | None = _unset()
+    source: list[str] | None = Field(None, min_length=1, exclude_if=lambda v: v is None)
+    target: list[str] | None = Field(None, min_length=1, exclude_if=lambda v: v is None)
+    roles: RouteRoles
+
+    @field_validator("source", "target", mode="before")
+    @classmethod
+    def _codes(cls, value: Any) -> Any:
+        for code in value if isinstance(value, list) else []:
+            if not isinstance(code, str):  # e.g. unquoted `no` (Norwegian) loads as False
+                raise ValueError(f'language code {code!r} is not a string; quote it (e.g. "no")')
+            if not code.strip():
+                raise ValueError("an empty language code; write a code such as am or pt-BR")
+        return value
+
+    @model_validator(mode="after")
+    def _check(self) -> "RouteConfig":
+        if self.name is not None:
+            if not _ROUTE_NAME.fullmatch(self.name):
+                raise ValueError(
+                    f"route name '{self.name}' must use only letters, digits, '.', '_' and '-'"
+                )
+            if self.name == ROUTE_NONE:
+                raise ValueError(
+                    f"route name '{ROUTE_NONE}' is kept for a bench system that ignores routes"
+                )
+        if self.source is None and self.target is None:
+            raise ValueError("this route names no source or target language; name at least one")
+        if not self.roles.overrides():
+            raise ValueError("this route changes no role; give it at least one under roles")
+        return self
+
+    def matches(self, source: str | None, target: str) -> bool:
+        """`source` None: not known yet, so a route that names sources does not match."""
+        if self.source is not None and (
+            source is None or not any(language_matches(c, source) for c in self.source)
+        ):
+            return False
+        return self.matches_target(target)
+
+    def matches_target(self, target: str) -> bool:
+        return self.target is None or any(language_matches(c, target) for c in self.target)
 
 
 class RetryConfig(_Strict):
@@ -686,6 +781,8 @@ class CoglossaConfig(_Strict):
     memory: MemoryConfig = Field(
         default_factory=MemoryConfig, exclude_if=lambda v: v == MemoryConfig()
     )
+    # CGL-196: other models for some language pairs; likewise left out of dumps while empty
+    routes: list[RouteConfig] = Field(default_factory=list, exclude_if=lambda v: not v)
 
     @field_validator(
         "scoring",
@@ -701,6 +798,71 @@ class CoglossaConfig(_Strict):
     @classmethod
     def _null_section(cls, value: Any) -> Any:
         return {} if value is None else value
+
+    @field_validator("routes", mode="before")
+    @classmethod
+    def _null_routes(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+    @model_validator(mode="after")
+    def _unique_route_names(self) -> "CoglossaConfig":
+        seen: set[str] = set()
+        for route in self.routes:
+            if route.name is not None:
+                if route.name in seen:
+                    raise ValueError(f"route name '{route.name}' is used twice")
+                seen.add(route.name)
+        return self
+
+    def route_label(self, index: int) -> str:
+        """How messages and reports name a route: its name, else its place (routes[0])."""
+        return self.routes[index].name or f"routes[{index}]"
+
+    def route_for(self, source: str | None, target: str) -> int | None:
+        """The index of the first route matching the pair; None: `roles` serve it."""
+        return next((i for i, r in enumerate(self.routes) if r.matches(source, target)), None)
+
+    def with_route(self, index: int | None) -> "CoglossaConfig":
+        """This config with route `index`'s seats in `roles` (None: as `roles` are), and no
+        routes, so it resolves to itself."""
+        roles = self.roles
+        if index is not None:
+            roles = roles.model_copy(update=self.routes[index].roles.overrides())
+        return self.model_copy(update={"roles": roles, "routes": []})
+
+    def for_pair(self, source: str | None, target: str) -> "CoglossaConfig":
+        """The config a run of this pair uses (CGL-196). `source` None: not known yet."""
+        if not self.routes:
+            return self
+        return self.with_route(self.route_for(source, target))
+
+    def route_configs(self) -> list[tuple[str | None, "CoglossaConfig"]]:
+        """`roles` (labelled None), then each route applied, by its label."""
+        return [(None, self.with_route(None))] + [
+            (self.route_label(i), self.with_route(i)) for i in range(len(self.routes))
+        ]
+
+    def reads_pictures(self) -> bool:
+        """Some seat reads pictures of text: `roles`' ocr or a route's (CGL-160, CGL-196)."""
+        return self.roles.ocr is not None or any(r.roles.ocr is not None for r in self.routes)
+
+    def target_configs(self, target: str) -> list["CoglossaConfig"]:
+        """`roles` and every route a run into `target` may take, whatever its source."""
+        return [self.with_route(None)] + [
+            self.with_route(i) for i, r in enumerate(self.routes) if r.matches_target(target)
+        ]
+
+    def pre_source_configs(self, source: str | None, target: str) -> list["CoglossaConfig"]:
+        """The configs a run may use once its source is known: the one for the pair when the
+        source is given; else the one for the target alone and every route naming sources
+        that may match after profiling. The chunks, made before profiling, fit them all."""
+        if source is not None or not self.routes:
+            return [self.for_pair(source, target)]
+        return [self.for_pair(None, target)] + [
+            self.with_route(i)
+            for i, r in enumerate(self.routes)
+            if r.source is not None and r.matches_target(target)
+        ]
 
     def output_limit(
         self, role: RoleConfig | TranslatorConfig, default: int | None = None
@@ -724,14 +886,45 @@ def refine_role(cfg: CoglossaConfig) -> RoleConfig:
     return cfg.roles.refine or cfg.roles.reviewer
 
 
-def report_roles(cfg: CoglossaConfig) -> dict[str, str]:
+def report_roles(
+    cfg: CoglossaConfig, *, ocr: str | None = None, profiler: str | None = None
+) -> dict[str, str]:
     """The model of each role a run's report names, by label. Refine (CGL-159) is named only when
     a pipeline profile refines, with the model it uses, so a run without it names what it did
-    before."""
+    before. `cfg`: the config the run's pair resolved to (CGL-196); `ocr` and `profiler`: the
+    models that read its file and profiled it, recorded when a route may have changed them
+    (they ran before the source was known); the profiler is named apart from profiler_guide
+    only when it differed."""
     roles = {label: model for label, model in cfg.roles.all_roles() if label != "refine"}
     if cfg.profiles.refine_on():
         roles["refine"] = refine_role(cfg).model
+    if ocr is not None:
+        roles["ocr"] = ocr
+    if profiler is not None and profiler != roles["profiler_guide"]:
+        roles["profiler"] = profiler
     return roles
+
+
+def route_names(
+    cfg: CoglossaConfig, given_source: str | None, source: str, target: str
+) -> tuple[str | None, str | None]:
+    """A report's route and profile_route (CGL-196): the route the run's pair took, and the one
+    the steps before profiling took with the source it was given, when that was another."""
+    if not cfg.routes:
+        return None, None
+    after, before = cfg.route_for(source, target), cfg.route_for(given_source, target)
+    route = cfg.route_label(after) if after is not None else None
+    if before == after:
+        return route, None
+    return route, cfg.route_label(before) if before is not None else ROUTE_NONE
+
+
+def read_by_ocr(cfg: CoglossaConfig, blocks: list[Any]) -> str | None:
+    """The ocr model to record for a file read with `cfg` (CGL-196): its model when the file's
+    text came from pictures and routes may have chosen it; None otherwise."""
+    if cfg.roles.ocr is None or not any(b.provenance.from_picture for b in blocks):
+        return None
+    return cfg.roles.ocr.model
 
 
 # The name of the earlier, reviewed text a kept refine fix leaves as a version to pick
@@ -757,40 +950,9 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
     for name, model in cfg.models.items():
         if model.backend not in cfg.backends:
             add("error", f"model '{name}' references unknown backend '{model.backend}'")
-    for label, role in cfg.roles.configured():
-        model = cfg.models.get(role.model)
-        if model is None:
-            add("error", f"role '{label}' references unknown model '{role.model}'")
-        elif (role.max_output_tokens or 0) > (model.max_output_tokens or float("inf")):
-            add(
-                "error",
-                f"role '{label}': max_output_tokens {role.max_output_tokens} is above model "
-                f"'{role.model}''s {model.max_output_tokens}; raise "
-                f"models.{role.model}.max_output_tokens or lower the role's",
-            )
-
-    seen: set[str] = set()
-    for t in cfg.roles.translators():
-        if t.name in seen:
-            add("error", f"duplicate translator name '{t.name}'")
-        seen.add(t.name)
-    add_all("error", _plain_issues(cfg.roles))
-
-    diversity_level: Literal["error", "warning"] = "warning" if len(cfg.models) == 1 else "error"
-    if cfg.roles.judge is not None and cfg.roles.judge.model == cfg.roles.reviewer.model:
-        add(
-            diversity_level,
-            "judge must use a different model from reviewer (scores are less reliable otherwise)",
-        )
-    translator_models = {t.model for t in cfg.roles.translators()}
-    if cfg.roles.roundtrip is not None and cfg.roles.roundtrip.model in translator_models:
-        add(
-            diversity_level,
-            "roundtrip must use a model that no translator uses "
-            "(scores are less reliable otherwise)",
-        )
-    add_all("error", _refine_errors(cfg))
-    add_all("warning", _refine_warnings(cfg))
+    base_roles = _role_issues(cfg)
+    issues += base_roles
+    issues += _route_issues(cfg, base_roles)
 
     for name, backend in cfg.backends.items():
         if backend.api_key_env and os.environ.get(backend.api_key_env) is None:
@@ -864,6 +1026,87 @@ def validate_config(cfg: CoglossaConfig) -> list[ConfigIssue]:
                     )
     if scoring.language_tiers_file is not None and not scoring.language_tiers_file.is_file():
         add("error", f"language tiers file not found: {scoring.language_tiers_file}")
+    return issues
+
+
+def _role_issues(cfg: CoglossaConfig) -> list[ConfigIssue]:
+    """What is wrong with the roles' seats: their models, limits, names, plain-text settings
+    and the reliability rules (spec §6.4)."""
+    issues: list[ConfigIssue] = []
+
+    def add(level: Literal["error", "warning"], message: str) -> None:
+        issues.append(ConfigIssue(level=level, message=message))
+
+    def add_all(level: Literal["error", "warning"], messages: list[str]) -> None:
+        for message in messages:
+            add(level, message)
+
+    for label, role in cfg.roles.configured():
+        model = cfg.models.get(role.model)
+        if model is None:
+            add("error", f"role '{label}' references unknown model '{role.model}'")
+        elif (role.max_output_tokens or 0) > (model.max_output_tokens or float("inf")):
+            add(
+                "error",
+                f"role '{label}': max_output_tokens {role.max_output_tokens} is above model "
+                f"'{role.model}''s {model.max_output_tokens}; raise "
+                f"models.{role.model}.max_output_tokens or lower the role's",
+            )
+
+    seen: set[str] = set()
+    for t in cfg.roles.translators():
+        if t.name in seen:
+            add("error", f"duplicate translator name '{t.name}'")
+        seen.add(t.name)
+    add_all("error", _plain_issues(cfg.roles))
+
+    diversity_level: Literal["error", "warning"] = "warning" if len(cfg.models) == 1 else "error"
+    if cfg.roles.judge is not None and cfg.roles.judge.model == cfg.roles.reviewer.model:
+        add(
+            diversity_level,
+            "judge must use a different model from reviewer (scores are less reliable otherwise)",
+        )
+    translator_models = {t.model for t in cfg.roles.translators()}
+    if cfg.roles.roundtrip is not None and cfg.roles.roundtrip.model in translator_models:
+        add(
+            diversity_level,
+            "roundtrip must use a model that no translator uses "
+            "(scores are less reliable otherwise)",
+        )
+    add_all("error", _refine_errors(cfg))
+    add_all("warning", _refine_warnings(cfg))
+    return issues
+
+
+def _route_issues(cfg: CoglossaConfig, base: list[ConfigIssue]) -> list[ConfigIssue]:
+    """CGL-196: each route's seats checked as `roles` are, naming the route; a problem `roles`
+    already has is not repeated for each route. A route whose models leave a chunk no room is
+    named here, not when a run of its pair starts."""
+    from coglossa.segment.chunking import compute_budget  # it imports this module
+
+    known = {(i.level, i.message) for i in base}
+    try:  # a window `roles` already leaves too small is reported when a run starts, as before
+        compute_budget(cfg.with_route(None))
+        base_budget = None
+    except (ConfigError, KeyError) as e:
+        base_budget = str(e)
+    issues: list[ConfigIssue] = []
+    for index in range(len(cfg.routes)):
+        routed = cfg.with_route(index)
+        label = cfg.route_label(index)
+        found = _role_issues(routed)
+        issues += [
+            ConfigIssue(level=i.level, message=f"route {label}: {i.message}")
+            for i in found
+            if (i.level, i.message) not in known
+        ]
+        if any(i.level == "error" for i in found):
+            continue
+        try:
+            compute_budget(routed)
+        except ConfigError as e:
+            if str(e) != base_budget:
+                issues.append(ConfigIssue(level="error", message=f"route {label}: {e}"))
     return issues
 
 

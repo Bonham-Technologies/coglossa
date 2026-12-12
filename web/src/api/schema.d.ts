@@ -1209,6 +1209,8 @@ export interface components {
         ConfigSnapshot: {
             /** Hash */
             hash: string;
+            /** Profile Route */
+            profile_route?: string | null;
             /** Prompt Versions */
             prompt_versions: {
                 [key: string]: number;
@@ -1217,6 +1219,8 @@ export interface components {
             roles: {
                 [key: string]: string;
             };
+            /** Route */
+            route?: string | null;
             scorer?: components["schemas"]["ScorerHealth"] | null;
         };
         /** ConfigView */

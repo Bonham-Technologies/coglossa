@@ -34,6 +34,21 @@ def compute_budget(cfg: CoglossaConfig, *, memory: bool = False) -> ChunkBudget:
     return _budget(cfg, 0)
 
 
+def compute_run_budget(cfgs: list[CoglossaConfig], *, memory: bool = False) -> ChunkBudget:
+    """The budget of a run that may use any of `cfgs` (CGL-196: each route it may take, as
+    CoglossaConfig.pre_source_configs lists them): the chunks are made before profiling, so
+    they fit the smallest of each limit."""
+    budgets = [compute_budget(cfg, memory=memory) for cfg in cfgs]
+    if len(budgets) == 1:
+        return budgets[0]
+    return ChunkBudget(
+        max_words=min(b.max_words for b in budgets),
+        target_words=min(b.target_words for b in budgets),
+        max_tokens=min(b.max_tokens for b in budgets),
+        bytes_per_token=min(b.bytes_per_token for b in budgets),
+    )
+
+
 def _budget(cfg: CoglossaConfig, extra_bytes: int) -> ChunkBudget:
     translators = cfg.roles.translators()
     # A translator with `output: plain` gets a segment or a few per call, sized for its own

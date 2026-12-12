@@ -18,6 +18,12 @@ def _translator_vars(t: TranslatorConfig) -> dict[str, object]:
 
 
 def validate_prompts(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
+    """Every prompt a run may use renders: those of `roles` and of each route (CGL-196)."""
+    for _, routed in cfg.route_configs() if cfg.routes else [(None, cfg)]:
+        _validate(routed, prompts)
+
+
+def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
     translators = cfg.roles.translators()
     checks: list[tuple[str, dict[str, object]]] = [
         ("profile", {"target_lang": "yy"}),
@@ -57,3 +63,12 @@ def run_prompt_ids(cfg: CoglossaConfig) -> list[str]:
     if cfg.profiles.refine_on():  # CGL-159; a run without it names the prompts it did before
         ids.append("refine")
     return ids
+
+
+def run_prompt_ids_for(cfg: CoglossaConfig, target_lang: str) -> list[str]:
+    """Prompt ids a run into `target_lang` may use: those of `roles` and of every route it may
+    take, whatever its source turns out to be (CGL-196). Without routes, run_prompt_ids."""
+    if not cfg.routes:
+        return run_prompt_ids(cfg)
+    ids = [pid for routed in cfg.target_configs(target_lang) for pid in run_prompt_ids(routed)]
+    return list(dict.fromkeys(ids))

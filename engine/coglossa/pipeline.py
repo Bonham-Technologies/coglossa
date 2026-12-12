@@ -10,12 +10,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import coglossa
-from coglossa.config import CoglossaConfig, ConfigError, config_hash, report_roles
+from coglossa.config import (
+    CoglossaConfig,
+    ConfigError,
+    config_hash,
+    read_by_ocr,
+    report_roles,
+    route_names,
+)
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
 from coglossa.memory import IndexedUnit, MemorySelection, choose_examples, chunk_texts
-from coglossa.prompts.check import run_prompt_ids, validate_prompts
+from coglossa.prompts.check import run_prompt_ids_for, validate_prompts
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import (
     Candidate,
@@ -39,7 +46,7 @@ from coglossa.schema import (
 from coglossa.scoring.aggregate import any_scored, document_notices, model_diversity
 from coglossa.scoring.client import Scorer
 from coglossa.scoring.tiers import LanguageTiers
-from coglossa.segment.chunking import chunk_segments, compute_budget
+from coglossa.segment.chunking import chunk_segments, compute_run_budget
 from coglossa.segment.keep import translatable
 from coglossa.segment.segmenter import segment_document
 from coglossa.stages.chunk import ChunkOutcome, process_chunk
@@ -102,14 +109,21 @@ async def run_document(
             progress(message)
 
     with_memory = bool(memory) and cfg.memory.examples > 0
-    budget = compute_budget(cfg, memory=with_memory)
+    # CGL-196: until profiling finds the source, the pair resolves with the source given
+    before = cfg.for_pair(opts.source_lang, opts.target_lang)
+    budget = compute_run_budget(
+        cfg.pre_source_configs(opts.source_lang, opts.target_lang), memory=with_memory
+    )
     prompts = prompts or PromptLibrary(cfg.prompts_dir)
     validate_prompts(cfg, prompts)
     tiers = LanguageTiers.load(cfg.scoring.language_tiers_file)
     log = CallLog(store_io=cfg.audit.store_llm_io)
     runner = AgentRunner(cfg, backends, prompts, log, sleep=sleep)
-    ctx = StageContext(cfg=cfg, runner=runner, target_lang=opts.target_lang)
+    ctx = StageContext(cfg=before, runner=runner, target_lang=opts.target_lang)
     doc = await read_file(path, ctx)  # pictures of text too, with an ocr role (CGL-160)
+    # what read the file and what profiles it, when a route may make them others (CGL-196)
+    ocr_model = read_by_ocr(before, doc.blocks) if cfg.routes else None
+    profiler_model = None
     segments = segment_document(doc)
     chunks = chunk_segments(doc, segments, budget)
     # the profile and the guide never see text left as written (CGL-111)
@@ -127,12 +141,16 @@ async def run_document(
         profile = await run_profile(
             ctx, readable, source_lang=opts.source_lang, pipeline_profile=opts.pipeline_profile
         )
+        if cfg.routes:
+            profiler_model = before.roles.profiler_guide.model
         say(
             f"profile: {profile.source_lang} -> {profile.target_lang}, {profile.genre.value}, "
             f"{profile.word_count} words, {profile.pipeline_profile.value}"
         )
     tier = tiers.tier(profile.source_lang, profile.target_lang)
-    diverse = model_diversity(cfg)
+    run_cfg = cfg.for_pair(profile.source_lang, opts.target_lang)  # from the guide on
+    ctx = dataclasses.replace(ctx, cfg=run_cfg)
+    diverse = model_diversity(run_cfg)
     errors: list[RunError] = []
     if opts.guide is not None and opts.guide_approved:
         guide = opts.guide
@@ -206,6 +224,10 @@ async def run_document(
         log,
         now(),
         scorer_health,
+        _RunConfig(
+            roles=report_roles(run_cfg, ocr=ocr_model, profiler=profiler_model),
+            routes=route_names(cfg, opts.source_lang, profile.source_lang, opts.target_lang),
+        ),
     )
     flagged = sum(1 for s in report.spans if s.flags)
     say("report: assembled")
@@ -240,6 +262,15 @@ def _collect(outcomes: list[ChunkOutcome]) -> _Collected:
     return collected
 
 
+@dataclasses.dataclass(frozen=True)
+class _RunConfig:
+    """What a report says of the models its run's pair took (CGL-196): the model of each role
+    and its route names."""
+
+    roles: dict[str, str]
+    routes: tuple[str | None, str | None]
+
+
 def _assemble(
     doc: SourceDocument,
     segments: list[Segment],
@@ -258,8 +289,9 @@ def _assemble(
     log: CallLog,
     created_at: datetime,
     scorer_health: ScorerHealth | None,
+    run: "_RunConfig",
 ) -> Report:
-    prompt_ids = run_prompt_ids(cfg)
+    prompt_ids = run_prompt_ids_for(cfg, profile.target_lang)
     return Report(
         coglossa_version=coglossa.__version__,
         created_at=created_at,
@@ -278,7 +310,9 @@ def _assemble(
         usage=log.usage(),
         config=ConfigSnapshot(
             hash=config_hash(cfg),
-            roles=report_roles(cfg),
+            roles=run.roles,
+            route=run.routes[0],
+            profile_route=run.routes[1],
             prompt_versions=prompts.versions(prompt_ids),
             scorer=scorer_health,
         ),

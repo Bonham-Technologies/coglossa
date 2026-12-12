@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from coglossa.config import (
     proxy_bypass_warning,
     published_address,
 )
+from coglossa.languages import language_name
 from coglossa.llm.agent import AgentRunner, CallLog, extract_json, plain_request
 from coglossa.llm.payload import render_input
 from coglossa.llm.registry import build_backends
@@ -241,20 +243,24 @@ async def _backend(
     shown = ", ".join(served[:5]) + (", …" if len(served) > 5 else "")
     checks = [_check(label, CheckStatus.PASS, f"reachable at {base_url}; serves {shown}")]
     plain = [t for t in cfg.roles.translators() if t.plain]
+    # CGL-196: the seats of `roles` and of every route
+    seated = [routed for _, routed in cfg.route_configs()] if cfg.routes else [cfg]
     json_models = {
         role.model
-        for label, role in cfg.roles.configured()
+        for routed in seated
+        for label, role in routed.roles.configured()
         if not (isinstance(role, TranslatorConfig) and role.plain) and label != "ocr"
     }
-    plain_models = {t.model for t in plain}
+    plain_models = {t.model for routed in seated for t in routed.roles.translators() if t.plain}
     ocr = cfg.roles.ocr
+    ocr_models = {routed.roles.ocr.model for routed in seated if routed.roles.ocr is not None}
     working: set[str] = set()
     for key, model in cfg.models.items():
         if model.backend == name:
             unchecked = None
             if key in plain_models - json_models:
                 unchecked = PLAIN_ONLY
-            elif ocr is not None and key == ocr.model and key not in json_models:
+            elif key in ocr_models and key not in json_models:
                 unchecked = "it only reads pictures"
             check = await _aguard(
                 f"model {key}",
@@ -276,7 +282,119 @@ async def _backend(
             )
     if ocr is not None and ocr.model in working:
         checks.append(await _aguard("ocr", lambda: _picture_reader(cfg, ocr, backend, prompts)))
+    checks += await _route_seats(cfg, name, backend, prompts, working)
     return checks
+
+
+async def _route_seats(
+    cfg: CoglossaConfig, backend_name: str, backend: Backend, prompts: PromptLibrary, working: set
+) -> list[DoctorCheck]:
+    """CGL-196: each route's plain translators, its own and those it keeps from `roles`, each
+    asked to translate a sentence in every pair the route serves; a pair asked of one model and
+    prompt once. A picture reader only a route has is checked as the ocr role's is."""
+    checks: list[DoctorCheck] = []
+    asked: dict[tuple[str, str, str, str], _PlainOutcome] = {}
+    readers = {cfg.roles.ocr.model} if cfg.roles.ocr is not None else set()
+    for index in range(len(cfg.routes)):
+        routed, route = cfg.with_route(index), f"route {cfg.route_label(index)}"
+        pairs = _route_pairs(cfg, index)
+        for t in routed.roles.translators():
+            if not t.plain or t.model not in working:
+                continue
+            if cfg.models[t.model].backend != backend_name:  # pragma: no cover - working is
+                continue  # this backend's
+            check_name = f"{route}: translator {t.name}"
+            if not pairs:
+                checks.append(_check(check_name, CheckStatus.PASS, _NO_TARGET))
+                continue
+            outcomes = []
+            for source, target in pairs:
+                key = (t.model, t.prompt, source, target)
+                if key not in asked:
+                    asked[key] = await _ask_plain(cfg, t, backend, prompts, (source, target))
+                outcomes.append(asked[key])
+            checks.append(_route_seat_check(cfg, index, check_name, t, outcomes))
+        reader = routed.roles.ocr
+        if reader is not None and reader.model in working and reader.model not in readers:
+            readers.add(reader.model)
+            checks.append(
+                await _aguard(
+                    f"{route}: ocr",
+                    lambda r=reader, n=f"{route}: ocr": _picture_reader(
+                        cfg, r, backend, prompts, name=n
+                    ),
+                )
+            )
+    return checks
+
+
+_NO_TARGET = (
+    "languages not checked: the route names no target language, and no other route names one to try"
+)
+
+
+def _route_pairs(cfg: CoglossaConfig, index: int) -> list[tuple[str, str]]:
+    """The pairs a route's seats are tried in: its sources (unset: English) into its targets;
+    a route naming no target is tried into the targets the other routes name. Empty: none to
+    try."""
+    route = cfg.routes[index]
+    targets = route.target
+    if targets is None:
+        named = [c for i, r in enumerate(cfg.routes) if i != index for c in r.target or []]
+        targets = list(dict.fromkeys(named))
+    sources = route.source or [PLAIN_TEST[0]]
+    return [(s, t) for s in sources for t in targets]
+
+
+def _route_seat_check(
+    cfg: CoglossaConfig,
+    index: int,
+    check_name: str,
+    t: TranslatorConfig,
+    outcomes: list["_PlainOutcome"],
+) -> DoctorCheck:
+    """One check per route seat: the pairs its model can't translate, in plain words."""
+    failed = [o for o in outcomes if o.status is CheckStatus.FAIL]
+    good = [o for o in outcomes if o.status is not CheckStatus.FAIL]
+    if failed:
+        parts = [f"model '{t.model}' can't translate {o.pair_words()}: {o.detail}" for o in failed]
+        if good:
+            parts.append(f"it translates {_pairs_words(good)}")
+        codes = ", ".join(dict.fromkeys(o.target for o in failed))
+        label = cfg.route_label(index)
+        if cfg.routes[index].target is not None:
+            fix = f"take {codes} out of route {label}'s target, or give this seat a model that "
+            fix += "translates it"
+        else:
+            fix = f"name in route {label}'s target the languages its seats translate, or give "
+            fix += f"this seat a model that translates {codes}"
+        return _check(check_name, CheckStatus.FAIL, "; ".join(parts), fix)
+    same = [o for o in outcomes if o.status is CheckStatus.WARN]
+    if same:
+        return _check(
+            check_name,
+            CheckStatus.WARN,
+            f"asked to translate one sentence {same[0].pair_words()}, it gave the sentence back "
+            "unchanged",
+            f"check that prompt '{t.prompt}' passes the target language to the model",
+        )
+    if len(outcomes) == 1:
+        message = f"translates {outcomes[0].pair_words()} in plain text: '{outcomes[0].quoted}'"
+    else:
+        message = f"translates {_pairs_words(outcomes)} in plain text"
+    return _check(check_name, CheckStatus.PASS, message)
+
+
+def _pairs_words(outcomes: list["_PlainOutcome"]) -> str:
+    """ "English into Amharic and Hausa, French into Hausa"."""
+    by_source: dict[str, list[str]] = {}
+    for o in outcomes:
+        by_source.setdefault(language_name(o.source), []).append(language_name(o.target))
+    return ", ".join(f"{s} into {_and(ts)}" for s, ts in by_source.items())
+
+
+def _and(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
 
 PLAIN_ONLY = "only plain-text translators"  # why a model's JSON output is not checked (CGL-91)
@@ -381,52 +499,100 @@ async def _structured(
 PLAIN_TEST = ("en", "fr", "The library opens at nine o'clock every morning.")
 
 
-async def _plain_translator(
-    cfg: CoglossaConfig, t: TranslatorConfig, backend: Backend, prompts: PromptLibrary
-) -> DoctorCheck:
-    """A translator with `output: plain` translates one sentence and must answer with the
-    translation alone, in plain text."""
-    label = f"translator {t.name}"
-    source, target, sentence = PLAIN_TEST
+@dataclass(frozen=True)
+class _PlainOutcome:
+    """What a plain translator answered when asked to translate the test sentence."""
+
+    status: CheckStatus
+    kind: str  # prompt, failed, answer (a problem with it), unchanged or ok
+    detail: str
+    quoted: str
+    source: str
+    target: str
+
+    def pair_words(self) -> str:
+        return f"{language_name(self.source)} into {language_name(self.target)}"
+
+
+async def _ask_plain(
+    cfg: CoglossaConfig,
+    t: TranslatorConfig,
+    backend: Backend,
+    prompts: PromptLibrary,
+    pair: tuple[str, str],
+) -> _PlainOutcome:
+    source, target = pair
+    sentence = PLAIN_TEST[2]
+
+    def outcome(
+        status: CheckStatus, kind: str, detail: str = "", quoted: str = ""
+    ) -> _PlainOutcome:
+        return _PlainOutcome(status, kind, detail, quoted, source, target)
+
     model = cfg.models[t.model]
     try:
         prompt = prompts.render(t.prompt, **plain_vars(source, target, sentence))
     except (PromptNotFoundError, TemplateError, OSError, UnicodeDecodeError):
+        return outcome(CheckStatus.FAIL, "prompt", f"its prompt '{t.prompt}' cannot be used")
+    request = plain_request(model.name or t.model, model, prompt.text, 200)
+    try:
+        reply = await backend.chat(request)
+    except BackendError as e:
+        return outcome(CheckStatus.FAIL, "failed", str(e))
+    answer = " ".join(reply.content.split())
+    quoted = answer if len(answer) <= 120 else answer[:117] + "..."
+    problems = check_plain_answer([sentence], reply.content)
+    if problems:
+        return outcome(CheckStatus.FAIL, "answer", f"{problems[0]}: '{quoted}'", quoted)
+    if answer == sentence:
+        return outcome(CheckStatus.WARN, "unchanged", "", quoted)
+    return outcome(CheckStatus.PASS, "ok", "", quoted)
+
+
+async def _plain_translator(
+    cfg: CoglossaConfig,
+    t: TranslatorConfig,
+    backend: Backend,
+    prompts: PromptLibrary,
+    pair: tuple[str, str] = PLAIN_TEST[:2],
+) -> DoctorCheck:
+    """A translator with `output: plain` translates one sentence of `pair` and must answer with
+    the translation alone, in plain text."""
+    label = f"translator {t.name}"
+    result = await _ask_plain(cfg, t, backend, prompts, pair)
+    into = language_name(pair[1])
+    if result.kind == "prompt":
         return _check(
             label,
             CheckStatus.FAIL,
             f"its prompt '{t.prompt}' cannot be used (see the prompts check)",
             "fix the prompt template",
         )
-    request = plain_request(model.name or t.model, model, prompt.text, 200)
-    try:
-        reply = await backend.chat(request)
-    except BackendError as e:
+    if result.kind == "failed":
         return _check(
             label,
             CheckStatus.FAIL,
-            f"asked to translate one sentence, it failed: {e}",
+            f"asked to translate one sentence, it failed: {result.detail}",
             "check the model id and server logs",
         )
-    answer = " ".join(reply.content.split())
-    quoted = answer if len(answer) <= 120 else answer[:117] + "..."
-    problems = check_plain_answer([sentence], reply.content)
-    if problems:
+    if result.kind == "answer":
         return _check(
             label,
             CheckStatus.FAIL,
-            f"asked to translate one sentence into French in plain text, {problems[0]}: '{quoted}'",
+            f"asked to translate one sentence into {into} in plain text, {result.detail}",
             f"make prompt '{t.prompt}' ask for the translation alone; if model '{t.model}' is "
             "a general chat model, remove output: plain from this translator",
         )
-    if answer == sentence:
+    if result.kind == "unchanged":
         return _check(
             label,
             CheckStatus.WARN,
-            "asked to translate one sentence into French, it gave the sentence back unchanged",
+            f"asked to translate one sentence into {into}, it gave the sentence back unchanged",
             f"check that prompt '{t.prompt}' passes the target language to the model",
         )
-    return _check(label, CheckStatus.PASS, f"translates one sentence in plain text: '{quoted}'")
+    return _check(
+        label, CheckStatus.PASS, f"translates one sentence in plain text: '{result.quoted}'"
+    )
 
 
 # CGL-160: the words drawn on the test picture the ocr role's model is asked to read
@@ -448,9 +614,15 @@ def sample_picture() -> bytes:
 
 
 async def _picture_reader(
-    cfg: CoglossaConfig, role: RoleConfig, backend: Backend, prompts: PromptLibrary
+    cfg: CoglossaConfig,
+    role: RoleConfig,
+    backend: Backend,
+    prompts: PromptLibrary,
+    *,
+    name: str = "ocr",
 ) -> DoctorCheck:
-    """The ocr role's model is sent a test picture and must read the words on it (CGL-160)."""
+    """The ocr role's model is sent a test picture and must read the words on it (CGL-160);
+    `name`: the check's (a route's own reader, CGL-196)."""
     model = cfg.models[role.model]
     runner = AgentRunner(cfg, {model.backend: backend}, prompts, CallLog(store_io=False))
     expected = " ".join(PICTURE_WORDS)
@@ -465,14 +637,14 @@ async def _picture_reader(
         )
     except (PromptNotFoundError, TemplateError, OSError, UnicodeDecodeError):
         return _check(
-            "ocr",
+            name,
             CheckStatus.FAIL,
             f"its prompt '{OCR_PROMPT}' cannot be used (see the prompts check)",
             "fix the prompt template",
         )
     except BackendError as e:
         return _check(
-            "ocr",
+            name,
             CheckStatus.FAIL,
             f"model '{role.model}' was sent a test picture and couldn't take it, so it probably "
             f"can't read pictures: {e}",
@@ -482,13 +654,13 @@ async def _picture_reader(
     quoted = said if len(said) <= 120 else said[:117] + "..."
     if not all(word in said.upper() for word in PICTURE_WORDS):
         return _check(
-            "ocr",
+            name,
             CheckStatus.FAIL,
             f"model '{role.model}' was asked to read the words '{expected}' in a test picture "
             f"and answered '{quoted}', so it probably can't read pictures",
             _READS_PICTURES_FIX,
         )
-    return _check("ocr", CheckStatus.PASS, f"model '{role.model}' read a test picture: '{quoted}'")
+    return _check(name, CheckStatus.PASS, f"model '{role.model}' read a test picture: '{quoted}'")
 
 
 async def _context(

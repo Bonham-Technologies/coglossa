@@ -23,7 +23,13 @@ from coglossa.bench.metrics import (
 )
 from coglossa.bench.systems import SystemOutput, run_baseline_system, run_pipeline_system
 from coglossa.bench.units import Unit
-from coglossa.config import CoglossaConfig, ConfigError, load_config, validate_config
+from coglossa.config import (
+    ROUTE_NONE,
+    CoglossaConfig,
+    ConfigError,
+    load_config,
+    validate_config,
+)
 from coglossa.llm.registry import build_backends
 from coglossa.llm.types import Backend
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
@@ -81,7 +87,8 @@ def load_systems(cfg: BenchConfig) -> dict[str, CoglossaConfig]:
     configs: dict[str, CoglossaConfig] = {}
     for spec in cfg.systems:
         try:
-            configs[spec.name] = _with_refine(load_config(spec.config)[0], spec.refine)
+            loaded = _with_route(load_config(spec.config)[0], spec.route)
+            configs[spec.name] = _with_refine(loaded, spec.refine)
         except ConfigError as e:
             raise ConfigError(f"system '{spec.name}': {e}") from e
         if spec.kind != "pipeline" and spec.model not in configs[spec.name].models:
@@ -95,6 +102,27 @@ def load_systems(cfg: BenchConfig) -> dict[str, CoglossaConfig]:
             except PromptNotFoundError as e:
                 raise ConfigError(f"system '{spec.name}': {e}") from e
     return configs
+
+
+def _with_route(cfg: CoglossaConfig, route: str | int | None) -> CoglossaConfig:
+    """`cfg` with one route's seats for every pair, and no routes (CGL-196): by name, by place
+    (from 0), or "none" for its roles alone. None leaves it to resolve each pair's route."""
+    if route is None:
+        return cfg
+    if route == ROUTE_NONE:
+        return cfg.with_route(None)
+    if isinstance(route, int):
+        if route >= len(cfg.routes):
+            count = len(cfg.routes)
+            raise ConfigError(
+                f"the config has no route {route}: it has {count} route{'' if count == 1 else 's'}"
+                ", numbered from 0"
+            )
+        return cfg.with_route(route)
+    index = next((i for i, r in enumerate(cfg.routes) if r.name == route), None)
+    if index is None:
+        raise ConfigError(f"the config has no route named '{route}'")
+    return cfg.with_route(index)
 
 
 def _with_refine(cfg: CoglossaConfig, refine: bool | None) -> CoglossaConfig:

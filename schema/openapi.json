@@ -485,6 +485,17 @@
             "title": "Hash",
             "type": "string"
           },
+          "profile_route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Route"
+          },
           "prompt_versions": {
             "additionalProperties": {
               "type": "integer"
@@ -498,6 +509,17 @@
             },
             "title": "Roles",
             "type": "object"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
           },
           "scorer": {
             "anyOf": [

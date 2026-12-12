@@ -66,6 +66,8 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         }
         if spec.kind == "plain":  # CGL-91; a baseline's hash stays what it was
             shaping["translator"] = spec.translator().model_dump(mode="json")
+        if cfg.routes:  # CGL-196: they shape the chunk budget; without them the hash stays
+            shaping["routes"] = [r.model_dump(mode="json") for r in cfg.routes]
     else:
         shaping = {
             "backends": {k: _backend(cfg, k) for k in cfg.backends},
@@ -81,9 +83,16 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if cfg.roles.ocr is None:
             # CGL-160: likewise for a system that reads no pictures and the ocr prompt
             shaping["prompts"].pop("ocr", None)
-        if all(t.prompt != GEMMA_PROMPT for t in cfg.roles.translators()):
+        seated = [routed for _, routed in cfg.route_configs()] if cfg.routes else [cfg]
+        if all(t.prompt != GEMMA_PROMPT for c in seated for t in c.roles.translators()):
             # CGL-161: likewise for a system with no seat that uses the translategemma prompt
             shaping["prompts"].pop(GEMMA_PROMPT, None)
+        # CGL-196: each pair's route, when it takes them as a run would; a system's own route
+        # (its seats are in `roles` then) counts too. Without either, the hash stays
+        if cfg.routes:
+            shaping["routes"] = [r.model_dump(mode="json") for r in cfg.routes]
+        if spec.route is not None:
+            shaping["route"] = spec.route
         if spec.memory is None:
             # CGL-92: likewise for a system without a memory and the memory prompt
             shaping["prompts"].pop(MEMORY_PROMPT, None)

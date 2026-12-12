@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coglossa.config import CoglossaConfig, ConfigError, config_hash
+from coglossa.config import CoglossaConfig, ConfigError, config_hash, read_by_ocr
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import made_elsewhere, read_pairs
 from coglossa.llm.agent import AgentRunner, CallLog
@@ -40,7 +40,7 @@ from coglossa.schema import (
 from coglossa.scoring.aggregate import model_diversity
 from coglossa.scoring.client import Scorer
 from coglossa.scoring.tiers import LanguageTiers
-from coglossa.segment.chunking import chunk_segments, compute_budget
+from coglossa.segment.chunking import chunk_segments, compute_run_budget
 from coglossa.segment.keep import kept_segment_ids, translatable
 from coglossa.segment.segmenter import segment_document
 from coglossa.service import (
@@ -103,9 +103,14 @@ class WorkerServices:
     def call_log(self) -> CallLog:
         return CallLog(store_io=self.cfg.audit.store_llm_io)
 
-    def context(self, calls: CallLog, target_lang: str) -> StageContext:
+    def context(
+        self, calls: CallLog, target_lang: str, source_lang: str | None = None
+    ) -> StageContext:
+        """`source_lang`: the run's, once known (CGL-196: the pair picks its route's seats); before
+        profiling, the source the run was given, if any."""
         runner = AgentRunner(self.cfg, self.backends, self.prompts, calls, sleep=self.sleep)
-        return StageContext(cfg=self.cfg, runner=runner, target_lang=target_lang)
+        cfg = self.cfg.for_pair(source_lang, target_lang)
+        return StageContext(cfg=cfg, runner=runner, target_lang=target_lang)
 
     async def aclose(self) -> None:
         for backend in self.backends.values():
@@ -246,6 +251,7 @@ async def _ingest(
         # CGL-92: a set with past translations into the language keeps room for them
         memory = await _memory_pair(svc, s, doc, run.source_lang, run.target_lang) is not None
     fresh = not blocks
+    read_with: str | None = None
     if fresh:
         with svc.storage.local_file(doc.storage_key) as path:
             try:
@@ -257,7 +263,10 @@ async def _ingest(
                         name=doc.filename,
                     )
                 else:  # with an ocr role, pictures of text are read by its model (CGL-160)
-                    source = await read_file(path, svc.context(calls, run.target_lang))
+                    ctx = svc.context(calls, run.target_lang, run.source_lang)
+                    source = await read_file(path, ctx)
+                    if svc.cfg.routes:  # the model that read it, if a route chose it (CGL-196)
+                        read_with = read_by_ocr(ctx.cfg, source.blocks)
             except IngestError as e:  # name the uploaded file, not its safe storage key
                 message = str(e).replace(path.name, doc.filename)
                 raise IngestError(message, retryable=e.retryable) from e
@@ -274,7 +283,11 @@ async def _ingest(
         source = SourceDocument(
             source_path=doc.filename, format=doc.format, sha256=doc.sha256, blocks=blocks
         )
-    chunks = chunk_segments(source, segments, compute_budget(svc.cfg, memory=memory))
+    # fits every route the run may take once profiling finds its source (CGL-196)
+    budget = compute_run_budget(
+        svc.cfg.pre_source_configs(run.source_lang, run.target_lang), memory=memory
+    )
+    chunks = chunk_segments(source, segments, budget)
 
     async def save(s: AsyncSession) -> None:
         if fresh:
@@ -282,7 +295,14 @@ async def _ingest(
         await runs.save_chunks(s, run_id, chunks)
 
     # notices: parts of the file left out (CGL-87), shown as document notices, not errors
-    output = {"errors": [], "notices": notices, "segments": len(segments), "chunks": len(chunks)}
+    output: dict[str, Any] = {
+        "errors": [],
+        "notices": notices,
+        "segments": len(segments),
+        "chunks": len(chunks),
+    }
+    if read_with is not None:
+        output["ocr_model"] = read_with
     return output, save
 
 
@@ -293,8 +313,9 @@ async def _profile(
         run = await runs.get_run(s, run_id)
         blocks, segments = await runs.load_source(s, run.document_id)
     readable, _ = translatable(segments, [], blocks)  # never text left as written (CGL-111)
+    ctx = svc.context(calls, run.target_lang, run.source_lang)
     profile = await run_profile(
-        svc.context(calls, run.target_lang),
+        ctx,
         readable,
         source_lang=run.source_lang,
         pipeline_profile=PipelineProfile(run.pipeline_profile) if run.pipeline_profile else None,
@@ -306,7 +327,10 @@ async def _profile(
         locked.profile = profile.model_dump(mode="json")
         locked.language_tier = tier.value
 
-    return {"errors": []}, save
+    output: dict[str, Any] = {"errors": []}
+    if svc.cfg.routes:  # the model that profiled, if a route may make it another (CGL-196)
+        output["profiler_model"] = ctx.cfg.roles.profiler_guide.model
+    return output, save
 
 
 async def _guide(
@@ -332,7 +356,11 @@ async def _guide(
     built_from = prior_row.version if prior_row is not None else None
     readable, readable_chunks = translatable(segments, chunks, blocks)
     guide, errors = await run_guide(
-        svc.context(calls, run.target_lang), profile, readable, readable_chunks, prior=prior
+        svc.context(calls, run.target_lang, profile.source_lang),
+        profile,
+        readable,
+        readable_chunks,
+        prior=prior,
     )
     checkpoint = guide_was_built(errors) and (
         run.checkpoint
@@ -564,25 +592,25 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
         given = given_translations(blocks, ci.segments)
         if given:  # a translation made elsewhere is checked, not translated (CGL-145)
             outcome = await check_chunk(
-                svc.context(calls, target_lang),
+                svc.context(calls, target_lang, profile.source_lang),
                 svc.scorer,
                 profile,
                 guide,
                 ci,
                 given,
                 tier=tier,
-                diverse=model_diversity(svc.cfg),
+                diverse=model_diversity(svc.cfg.for_pair(profile.source_lang, target_lang)),
                 on_stage=on_stage,
             )
         else:
             outcome = await process_chunk(
-                svc.context(calls, target_lang),
+                svc.context(calls, target_lang, profile.source_lang),
                 svc.scorer,
                 profile,
                 guide,
                 ci,
                 tier=tier,
-                diverse=model_diversity(svc.cfg),
+                diverse=model_diversity(svc.cfg.for_pair(profile.source_lang, target_lang)),
                 on_stage=on_stage,
             )
     except DB_ERRORS:
@@ -753,7 +781,11 @@ async def _sweep_and_finish(svc: WorkerServices, run_id: uuid.UUID, passes: int 
             errors: list[RunError]
             try:
                 result = await run_sweep(
-                    svc.context(calls, target_lang), profile, guide, stored.spans, segments
+                    svc.context(calls, target_lang, profile.source_lang),
+                    profile,
+                    guide,
+                    stored.spans,
+                    segments,
                 )
                 changes, errors, cleared = result.changes, result.errors, result.cleared
             except DB_ERRORS:

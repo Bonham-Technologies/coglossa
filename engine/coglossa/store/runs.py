@@ -187,6 +187,13 @@ async def first_ingest_notices(s: AsyncSession, document_id: uuid.UUID) -> list[
     """The notices the document's first finished ingest recorded (CGL-87): what its file holds
     that could not be read. Later runs reuse the stored blocks without reading the file, so they
     repeat these."""
+    output = await first_ingest_output(s, document_id)
+    return [str(n) for n in output.get("notices") or []]
+
+
+async def first_ingest_output(s: AsyncSession, document_id: uuid.UUID) -> dict[str, Any]:
+    """The output of the document's first finished ingest: the one that read its file (later
+    runs reuse its blocks), e.g. the model that read it from pictures (CGL-196)."""
     output = await s.scalar(
         select(StageResult.output)
         .join(Run, Run.id == StageResult.run_id)
@@ -198,7 +205,7 @@ async def first_ingest_notices(s: AsyncSession, document_id: uuid.UUID) -> list[
         .order_by(StageResult.id)
         .limit(1)
     )
-    return [str(n) for n in (output or {}).get("notices") or []]
+    return dict(output or {})
 
 
 def language_key(code: str) -> str:

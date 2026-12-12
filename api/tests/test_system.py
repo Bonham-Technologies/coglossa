@@ -46,6 +46,7 @@ async def test_config_view(api):
     assert view["path"].endswith("coglossa.yaml")
     assert view["hash"] == config_hash(api.cfg)
     assert view["config"]["roles"]["reviewer"]["model"] == "model-a"
+    assert "routes" not in view["config"]  # CGL-196: left out while there are none
     assert view["config"]["auth"] == {
         "mode": "none",
         "header": "X-Remote-User",

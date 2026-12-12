@@ -19,13 +19,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import coglossa
-from coglossa.config import CoglossaConfig, ProfilesConfig, config_hash, report_roles
+from coglossa.config import (
+    CoglossaConfig,
+    ProfilesConfig,
+    config_hash,
+    report_roles,
+    route_names,
+)
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
 from coglossa.ingest.registry import check_extension, check_supported
 from coglossa.llm.agent import CallLog, usage_of
-from coglossa.prompts.check import run_prompt_ids
+from coglossa.prompts.check import run_prompt_ids_for
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import (
     TERMINAL_STATES,
@@ -178,7 +184,7 @@ async def _new_run(
         use_project_guide=opts.use_project_guide,
         config_hash=config_hash(cfg),
         config_snapshot=cfg.model_dump(mode="json"),
-        prompt_versions=prompts.versions(run_prompt_ids(cfg)),
+        prompt_versions=prompts.versions(run_prompt_ids_for(cfg, opts.target_lang)),
     )
     return run.id
 
@@ -207,7 +213,7 @@ async def submit_bytes(
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
-    check_extension(name, pictures=cfg.roles.ocr is not None)  # CGL-160
+    check_extension(name, pictures=_reads_pictures(cfg, opts))  # CGL-160
     return await _store_and_queue(
         db,
         storage,
@@ -221,6 +227,12 @@ async def submit_bytes(
         all_languages=all_languages,
         fmt=Path(name).suffix.lower().lstrip("."),
     )
+
+
+def _reads_pictures(cfg: CoglossaConfig, opts: RunOptions) -> bool:
+    """CGL-160: an ocr role reads pictures of text; the run's file is read with the seats its
+    pair has before profiling (CGL-196)."""
+    return cfg.for_pair(opts.source_lang, opts.target_lang).roles.ocr is not None
 
 
 def _upload_name(filename: str, data: bytes) -> str:
@@ -346,7 +358,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path, pictures=cfg.roles.ocr is not None)  # CGL-160
+    check_supported(path, pictures=_reads_pictures(cfg, opts))  # CGL-160
     try:
         data = path.read_bytes()
     except OSError as e:
@@ -671,10 +683,20 @@ async def build_report(
             usage = usage_of(await runs.load_llm_usage(s, run_id))
         rows = await runs.stage_rows(s, run_id)
         errors = stage_errors(rows)
+        # CGL-196: the models that read the file (whichever run read it) and profiled it
+        routed = bool((run.config_snapshot or {}).get("routes"))
+        read_with = await runs.first_ingest_output(s, doc.id) if routed else {}
+    profiled_with = next(
+        (r.output.get("profiler_model") for r in rows if r.stage == "profile" and r.output),
+        None,
+    )
     elsewhere = made_elsewhere(doc.format)
     profile = DocumentProfile.model_validate(run.profile)
     tier = Reliability(run.language_tier)
     snapshot = CoglossaConfig.model_validate(run.config_snapshot)
+    route, profile_route = route_names(
+        snapshot, run.source_lang, profile.source_lang, run.target_lang
+    )
     return Report(
         run_id=str(run.id),
         coglossa_version=coglossa.__version__,
@@ -707,7 +729,13 @@ async def build_report(
         usage=usage,
         config=ConfigSnapshot(
             hash=run.config_hash,
-            roles=report_roles(snapshot),
+            roles=report_roles(
+                snapshot.for_pair(profile.source_lang, run.target_lang),
+                ocr=read_with.get("ocr_model"),
+                profiler=profiled_with,
+            ),
+            route=route,
+            profile_route=profile_route,
             prompt_versions=dict(run.prompt_versions),
             scorer=ScorerHealth.model_validate(run.scorer_health) if run.scorer_health else None,
         ),
