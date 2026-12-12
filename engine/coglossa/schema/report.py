@@ -61,6 +61,12 @@ class ConfigSnapshot(BaseModel):
     roles: dict[str, str]  # role label -> model key
     prompt_versions: dict[str, int]
     scorer: ScorerHealth | None = None  # models the scorer reported at startup; None: no scorer
+    # CGL-196: the route of the config's `routes` whose seats the run took, by its name (else
+    # routes[N]); left out when none matched, so a report without routes is what it was
+    route: str | None = Field(None, exclude_if=lambda v: v is None)
+    # the route the steps before profiling took (reading the file, the profile), only when it
+    # was another one: the source was found by profiling. "none": the config's roles served them
+    profile_route: str | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class Report(BaseModel):

@@ -133,7 +133,8 @@ async def run_baseline_system(
     path = write_source_document(sentences, workdir, formatting=True)
     doc = ingest_file(path)
     segments = segment_document(doc)
-    chunks = chunk_segments(doc, segments, compute_budget(cfg))
+    # the chunks a run of the pair would make (CGL-196: its route's seats)
+    chunks = chunk_segments(doc, segments, compute_budget(cfg.for_pair(pair.src, pair.tgt)))
     profile = DocumentProfile(
         source_lang=pair.src,
         target_lang=pair.tgt,

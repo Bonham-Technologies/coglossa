@@ -92,6 +92,10 @@ class SystemConfig(_Strict):
     # examples from, as a set with that memory would; two systems with one config, one with
     # it and one without, measure what it gains. Each pair of the bench needs units in it.
     memory: Path | None = None
+    # pipeline only (CGL-196): the config's route this system takes for every pair, by its name
+    # or its place in `routes` (from 0), or "none" for the config's roles alone; unset: each
+    # pair takes its route as a run would. Systems with one config compare routes for a pair.
+    route: str | int | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "SystemConfig":
@@ -108,6 +112,13 @@ class SystemConfig(_Strict):
             raise ValueError("refine is for a pipeline system only")
         if self.kind != "pipeline" and self.memory is not None:
             raise ValueError("memory is for a pipeline system only")
+        if self.kind != "pipeline" and self.route is not None:
+            raise ValueError("route is for a pipeline system only")
+        if isinstance(self.route, int) and self.route < 0:
+            raise ValueError(
+                f"route number {self.route}: routes are numbered from 0 in the order the config "
+                "lists them"
+            )
         return self
 
     def translator(self) -> TranslatorConfig:

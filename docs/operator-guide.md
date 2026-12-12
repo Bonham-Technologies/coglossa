@@ -82,7 +82,7 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
      ```
 
      Also set `context_window` and `structured_output` (`json_schema`, `json_object` or `none`, whichever the server supports).
-   - **`roles`**: which model does each job: `literal_translator`, `contextual_translator`, `reviewer`, `profiler_guide`, and optionally `judge`, `roundtrip` and `ocr` (reading scanned pages and pictures, below).
+   - **`roles`**: which model does each job: `literal_translator`, `contextual_translator`, `reviewer`, `profiler_guide`, and optionally `judge`, `roundtrip` and `ocr` (reading scanned pages and pictures, below). Optional `routes` give some language pairs other models (section 5, "Other models for some languages").
 
    Give the `judge` and the `roundtrip` a model from a different family than the translators and the reviewer. The judge scores errors and must differ from the reviewer's model; the roundtrip back-translates and must differ from every translator's. A model that checks its own work shares its blind spots, so the scores would be flattering rather than useful. Without a judge there is no style score, and passages keep a lower reliability tier.
 
@@ -274,7 +274,40 @@ roles:
       prompt: translategemma
 ```
 
-The template sends the language code without its script or region (`zh` for `zh-Hans`, `pt` for `pt-BR`), because the model refuses a code it does not know, and it does not know script codes such as `Hans`. If you translate into a regional variant the model knows, such as `pt-BR`, copy the template into your `prompts_dir` under a name of your own and use `{{ target_code }}` there. In a language the model does not support, its server refuses every request: that translator is left out, the run's problems list it, and the other translators carry on. `coglossa doctor` checks it with English into French only.
+The template sends the language code without its script or region (`zh` for `zh-Hans`, `pt` for `pt-BR`), because the model refuses a code it does not know, and it does not know script codes such as `Hans`. If you translate into a regional variant the model knows, such as `pt-BR`, copy the template into your `prompts_dir` under a name of your own and use `{{ target_code }}` there. In a language the model does not support, its server refuses every request: that translator is left out, the run's problems list it, and the other translators carry on. Give it a seat only for the languages it supports with a route (below); `coglossa doctor` checks a seat under `roles` with English into French, and a route's seat in each pair the route serves.
+
+### Other models for some languages (routes)
+
+The models under `roles` serve every language pair. A model that covers only some languages, such as TranslateGemma (55 languages), would fail on the others there. `routes` gives some pairs, or every pair into or out of some languages, models of their own for any role, and leaves the other pairs to `roles`:
+
+```yaml
+roles:
+  literal_translator:    { model: main-model }
+  contextual_translator: { model: main-model }
+  reviewer:              { model: main-model }
+  profiler_guide:        { model: main-model }
+  judge:                 { model: judge-model }
+routes:
+  - name: african                       # optional: reports, doctor and bench use it
+    target: [am, ha, sw]                # translations into these languages
+    roles:
+      literal_translator: { model: translategemma, output: plain, prompt: translategemma }
+  - name: from-japanese
+    source: [ja]                        # translations out of Japanese, into any language
+    roles:
+      reviewer: { model: big-model }
+      judge:    { model: other-judge }
+```
+
+- A route names `source` languages, `target` languages, or both; a list left out means any language. The first route that matches a run's pair gives it its seats; a run no route matches uses `roles`.
+- Under `roles`, a route sets only the seats it changes, each written as under the top-level `roles`: the others are kept. `extra_translators` replaces the whole list (`extra_translators: []` removes the extra translators for those pairs). A route can't remove a seat `roles` sets, such as the judge.
+- Language codes match in any case, with `-` or `_`: `pt-BR` matches `pt_br`. A bare language matches each of its variants (`pt` matches `pt-BR` and `pt-PT`); a variant matches only itself (`pt-BR` does not match `pt`). Quote `"no"` (Norwegian), or YAML reads it as false.
+- A route that names `source` applies from the moment the source language is known. When a run is given its source language, that is from the start. When the source is found by profiling, the steps before it (reading the file, including pictures, and the profile) use the seats the run's target alone picks, and the route applies from the translation guide on. The chunks are sized before profiling, so they fit every route the run may take. A file is read once for all the languages of its set: its pictures of text are read by the picture reader of the first of its runs whose pair has one, and the report of each run names that model as its `ocr`.
+- The same rules as for `roles` hold for each route, which `doctor` and the services check with the route's name: models that exist, output limits, plain-text settings, and the reliability rule that the judge uses a different model from the reviewer and the roundtrip one no translator uses. That includes the seats a route keeps from `roles`: a route's reviewer that is the judge's model is refused. A route whose models leave a passage no room is refused too.
+- `coglossa doctor` asks each plain translator a route has (its own and those it keeps from `roles`) to translate a sentence in each pair the route serves: from each `source` (English when the route names none) into each `target`. A route that names only sources is tried into the targets the other routes name; with none, doctor says the languages were not checked. A seat whose model can't serve a pair is named in plain words, for example "route african: translator literal: model 'translategemma' can't translate English into Hausa".
+- A run's report names the model of each role its pair used and the route it took (`config.route`). When the source was found by profiling and the route changed then, `config.profile_route` names the one the earlier steps took (`none`: `roles`), and `config.roles.profiler` names the model that profiled the file if it was not the guide's.
+- A config without `routes` keeps its config hash, so runs and bench results made with it are not treated as made with other settings. Adding, changing or removing a route changes the hash. A snapshot that holds routes can't be read by a version of Coglossa from before routes.
+- `coglossa bench` compares routes for a pair (section 12, "Compare two configurations").
 
 ### Reading scanned pages and pictures
 
@@ -1007,6 +1040,15 @@ To measure what past translations add (section 7, "Past translations"), give the
 systems:
   - { name: current, kind: pipeline, config: /etc/coglossa/coglossa.yaml }
   - { name: remembered, kind: pipeline, config: /etc/coglossa/coglossa.yaml, memory: /etc/coglossa/past.tmx }
+```
+
+To compare routes (section 5, "Other models for some languages") for a pair, one configuration is enough too: `route` on a `pipeline` system gives every pair that route's seats, by its `name` or its place in `routes` (0 for the first), and `route: none` uses `roles` alone. Without `route`, each pair takes its route as a run would.
+
+```yaml
+dataset: { kind: flores200, path: /data/flores200, pairs: ["en>ha"] }
+systems:
+  - { name: general, kind: pipeline, config: /etc/coglossa/coglossa.yaml, route: none }
+  - { name: african, kind: pipeline, config: /etc/coglossa/coglossa.yaml, route: african }
 ```
 
 Bench never touches the database, so the candidate does not affect your users' runs. Both systems translate the same sentences, and `summary.md` shows them side by side.

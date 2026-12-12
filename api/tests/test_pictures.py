@@ -20,6 +20,12 @@ async def test_me_says_whether_pictures_can_be_read(api, make_api):
     roles = {**SEED_CONFIG["roles"], "ocr": {"model": "model-a"}}
     async with make_api(roles=roles) as with_ocr:
         assert (await with_ocr.client.get("/api/me")).json()["reads_pictures"] is True
+    # CGL-196: a route's picture reader counts too
+    routes = [{"target": ["ha"], "roles": {"ocr": {"model": "model-a"}}}]
+    async with make_api(routes=routes) as routed:
+        assert (await routed.client.get("/api/me")).json()["reads_pictures"] is True
+        view = (await routed.client.get("/api/system/config")).json()
+        assert view["config"]["routes"] == routes
 
 
 async def test_a_picture_is_refused_in_plain_words_without_an_ocr_role(api):

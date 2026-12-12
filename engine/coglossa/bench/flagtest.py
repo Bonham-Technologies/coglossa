@@ -428,7 +428,9 @@ async def run_flag_test(
                     return kept
             async with limit:
                 variants = await _variants(pair, sources, references, injector, ds.seed, log)
-                ctx = StageContext(cfg=scoring_cfg, runner=runner, target_lang=pair.tgt)
+                # the seats of the pair's route, as a run's (CGL-196)
+                routed = scoring_cfg.for_pair(pair.src, pair.tgt)
+                ctx = StageContext(cfg=routed, runner=runner, target_lang=pair.tgt)
                 tier = tiers.tier(pair.src, pair.tgt)
                 pair_records = await _score_pair(ctx, scorer, pair, sources, variants, tier, log)
                 planted = _instructions(sources, references, ds.seed)
