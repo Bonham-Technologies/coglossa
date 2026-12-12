@@ -181,6 +181,7 @@ export const reviewSpans: ReviewSpan[] = [
     text: "Chapter One",
     agreement: "agree",
     edited: false,
+    picture_description: false,
     score: score(92, 88),
     flags: [],
   },
@@ -194,6 +195,7 @@ export const reviewSpans: ReviewSpan[] = [
     text: "The cat sleeps. It rains.",
     agreement: "minor",
     edited: false,
+    picture_description: false,
     score: score(55, 70),
     flags: [
       {
@@ -224,6 +226,7 @@ export const reviewSpans: ReviewSpan[] = [
     text: "Hello",
     agreement: "agree",
     edited: true,
+    picture_description: false,
     score: score(null, null),
     flags: [
       {

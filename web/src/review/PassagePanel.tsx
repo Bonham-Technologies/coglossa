@@ -7,7 +7,7 @@ import { Loading } from "../components/Loading";
 import { flagExplanation, flagTitle } from "../lib/flags";
 import { AlwaysTranslate } from "./AlwaysTranslate";
 import { byTranslator, type Choice } from "./byTranslator";
-import { keptLabel } from "./labels";
+import { keptLabel, PICTURE_DESCRIPTION_NOTE } from "./labels";
 import { useRunLanguages } from "./languages";
 import { MoreDetails } from "./MoreDetails";
 import { UseEverywhere } from "./UseEverywhere";
@@ -406,6 +406,11 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
       {d.kept ? (
         <p className="muted" role="note">
           {keptLabel(d.kept)}
+        </p>
+      ) : null}
+      {d.picture_description ? (
+        <p className="muted" role="note">
+          {PICTURE_DESCRIPTION_NOTE}
         </p>
       ) : null}
       {d.approved_before ? (

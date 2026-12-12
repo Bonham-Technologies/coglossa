@@ -43,7 +43,8 @@
         "break",
         "list_item",
         "table_cell",
-        "footnote"
+        "footnote",
+        "alt_text"
       ],
       "title": "BlockKind",
       "type": "string"

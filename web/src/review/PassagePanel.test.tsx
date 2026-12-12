@@ -244,6 +244,20 @@ it("says why a passage marked not to translate was left as written", async () =>
   expect(document.body).not.toHaveTextContent("no_translate");
 });
 
+it("says in plain words that a passage describes a picture", async () => {
+  // CGL-197
+  const picture: SpanDetail = { ...spanDetail, picture_description: true };
+  server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(picture)));
+  renderPanel();
+  expect(
+    await screen.findByText(
+      "This describes a picture. Screen readers read it aloud in place of the picture, so it is translated too.",
+    ),
+  ).toHaveAttribute("role", "note");
+  expect(document.body).not.toHaveTextContent("alt_text");
+  expect(document.body).not.toHaveTextContent("picture_description");
+});
+
 it("says in plain words when the original matches a translation approved before", async () => {
   // CGL-92
   const before: SpanDetail = { ...spanDetail, approved_before: "The cat sleeps." };

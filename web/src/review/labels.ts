@@ -63,3 +63,7 @@ export const keptLabel = lookup<KeepReason>({
   code: "This is code, so it was left as written and not translated.",
   no_translate: "The original marks this text not to be translated, so it was left as written.",
 });
+
+/** CGL-197: what a passage that is a picture's description (its alt text) is. */
+export const PICTURE_DESCRIPTION_NOTE =
+  "This describes a picture. Screen readers read it aloud in place of the picture, so it is translated too.";
