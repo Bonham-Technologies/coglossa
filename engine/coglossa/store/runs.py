@@ -208,6 +208,17 @@ async def first_ingest_output(s: AsyncSession, document_id: uuid.UUID) -> dict[s
     return dict(output or {})
 
 
+async def document_pairs(s: AsyncSession, document_id: uuid.UUID) -> list[tuple[str | None, str]]:
+    """The language pair of each run of the document, oldest first (CGL-196): its runs share
+    one reading of its file."""
+    rows = await s.execute(
+        select(Run.source_lang, Run.target_lang)
+        .where(Run.document_id == document_id)
+        .order_by(Run.created_at, Run.id)
+    )
+    return [(source, target) for source, target in rows]
+
+
 def language_key(code: str) -> str:
     """Language codes compare case-insensitively, with - and _ alike (BCP 47)."""
     return code.casefold().replace("_", "-")

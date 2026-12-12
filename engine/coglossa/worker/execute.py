@@ -250,6 +250,9 @@ async def _ingest(
         notices = await runs.first_ingest_notices(s, doc.id) if blocks else []
         # CGL-92: a set with past translations into the language keeps room for them
         memory = await _memory_pair(svc, s, doc, run.source_lang, run.target_lang) is not None
+        reader: tuple[str | None, str] = (run.source_lang, run.target_lang)
+        if not blocks and svc.cfg.routes:
+            reader = _picture_reader_pair(svc, await runs.document_pairs(s, doc.id), reader)
     fresh = not blocks
     read_with: str | None = None
     if fresh:
@@ -263,7 +266,10 @@ async def _ingest(
                         name=doc.filename,
                     )
                 else:  # with an ocr role, pictures of text are read by its model (CGL-160)
-                    ctx = svc.context(calls, run.target_lang, run.source_lang)
+                    ctx = dataclasses.replace(
+                        svc.context(calls, run.target_lang, run.source_lang),
+                        cfg=svc.cfg.for_pair(*reader),
+                    )
                     source = await read_file(path, ctx)
                     if svc.cfg.routes:  # the model that read it, if a route chose it (CGL-196)
                         read_with = read_by_ocr(ctx.cfg, source.blocks)
@@ -304,6 +310,16 @@ async def _ingest(
     if read_with is not None:
         output["ocr_model"] = read_with
     return output, save
+
+
+def _picture_reader_pair(
+    svc: WorkerServices, pairs: list[tuple[str | None, str]], own: tuple[str | None, str]
+) -> tuple[str | None, str]:
+    """CGL-196: the pair whose seats read a document's file. Its runs (a set's languages) share
+    one reading, and may read it at the same time; so that each reads it with the same picture
+    reader, whichever is first, it is the ocr seat of the oldest run whose pair has one. With
+    none, the run's own pair."""
+    return next((p for p in pairs if svc.cfg.for_pair(*p).roles.ocr is not None), own)
 
 
 async def _profile(

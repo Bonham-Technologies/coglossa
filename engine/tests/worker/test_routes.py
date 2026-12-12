@@ -3,8 +3,11 @@ the models that made the calls."""
 
 import json
 
+from sqlalchemy import select
+
 from coglossa import service
 from coglossa.store import runs
+from coglossa.store.models import Run
 from coglossa.testing.pictures import RED, solid
 from tests.conftest import BASE_CONFIG
 from tests.worker.conftest import drain, make_services
@@ -179,3 +182,44 @@ async def test_a_picture_is_refused_for_a_pair_whose_seats_read_none(db, fake_ba
         assert "needs OCR" in str(e)
     else:  # pragma: no cover - the assertion above is the test
         raise AssertionError("a picture into en should be refused")
+
+
+async def test_a_sets_runs_read_a_picture_with_one_reader_whichever_starts_first(
+    db, fake_backend, tmp_path
+):
+    """The runs of a set share one reading of the file and may start in any order: a run whose
+    own pair reads no pictures reads it with the reader of the oldest run whose pair has one."""
+    svc = _services(
+        db,
+        fake_backend,
+        tmp_path,
+        [{"name": "hausa", "target": ["ha"], "roles": {"ocr": {"model": "vision"}}}],
+    )
+    await _upload(svc, "a.txt", b"Il pleut.", source_lang="fr", target_lang="en")
+    await drain(svc)
+    hausa = await service.submit_bytes(
+        svc.db,
+        svc.storage,
+        svc.queue,
+        svc.cfg,
+        svc.prompts,
+        "page.png",
+        solid(RED),
+        service.RunOptions(source_lang="fr", target_lang="ha"),
+        project="routes",
+        all_languages=True,
+    )
+    svc.queue.jobs.reverse()  # the run into en, whose pair reads no pictures, starts first
+    await drain(svc)
+    async with svc.db.session() as s:
+        doc_id = (await runs.get_run(s, hausa)).document_id
+        pairs = await runs.document_pairs(s, doc_id)
+    assert [target for _, target in pairs] == ["ha", "en"]
+    async with svc.db.session() as s:
+        english = await s.scalar(
+            select(Run.id).where(Run.document_id == doc_id, Run.target_lang == "en")
+        )
+    for run_id in (hausa, english):  # the run into en no longer fails as needing OCR
+        report = await service.build_report(svc.db, run_id)
+        assert report.config.roles["ocr"] == "vision"
+    assert _used(await service.build_report(svc.db, english))["ocr"] == {"vision"}
