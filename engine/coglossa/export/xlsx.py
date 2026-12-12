@@ -1,14 +1,16 @@
 """The Excel download (CGL-110): the translation written back into a copy of the original
-workbook. Only the text cells that were read change; every other part of the file is copied
-as it is, so formulas, numbers, dates, sheet names and sizes, merged cells, styles, charts and
-pictures stay exactly as they were.
+workbook. Only the text cells and the drawing objects' alt text (CGL-197) that were read change;
+every other part of the file is copied as it is, so formulas, numbers, dates, sheet names and
+sizes, merged cells, styles, charts and pictures stay exactly as they were.
 
 The workbook is edited as XML rather than loaded and saved again by a spreadsheet library,
 which would drop what it cannot read (charts, shapes). A translated cell holds its text in
 place ("inline"), with its words' bold, italic, underlined, superscript and subscript where the
 passage kept them (CGL-108) and the look of its first original run; shared texts no cell uses
 any more are emptied, so the original text does not stay hidden in the file. A cell whose
-sentences were translated together with an earlier cell's is left empty."""
+sentences were translated together with an earlier cell's is left empty. A picture's title or
+description takes its translation in its drawing part; one without a translation keeps its
+words, and so does every one in a workbook translated before alt text was read."""
 
 import re
 from copy import deepcopy
@@ -171,12 +173,24 @@ def _translated(report: Report, original: bytes) -> bytes:
     strings = next((p for _, t, p in rels if t == _RT_STRINGS), None)
     shared = list(package.xml(strings).iter(_q("si"))) if strings else []
     texts = translations(report)
+    objects: dict[str, list[tuple[str, Any]]] = {}  # sheet name -> its drawing objects
 
     wanted: dict[str, dict[str, Any]] = {}  # sheet part -> cell -> its block
     for block in blocks_in_order(report):
         alt = parse_alt_locator(block.provenance.locator)
         if alt is not None:
-            _write_alt(package, sheets, alt, alt_translation(texts.get(block.id)), report)
+            name, number, attr = alt
+            if name not in objects:
+                part = sheets.get(name)
+                objects[name] = drawing_objects(package, part) if part is not None else []
+            found = objects[name]
+            if not 1 <= number <= len(found) or found[number - 1][1].get(attr) is None:
+                raise mismatch(report, APP)  # not where the block was read from
+            text = alt_translation(texts.get(block.id))
+            if text is not None:
+                drawing, c_nv_pr = found[number - 1]
+                c_nv_pr.set(attr, text)
+                package.changed[drawing] = b""
             continue
         where = parse_locator(block.provenance.locator)
         part = sheets.get(where[0]) if where is not None else None
@@ -202,26 +216,6 @@ def _translated(report: Report, original: bytes) -> bytes:
     if strings:
         _empty_unused(package, strings, shared, sheets.values())
     return package.save()
-
-
-def _write_alt(
-    package: ZipPackage,
-    sheets: dict[str, str | None],
-    where: tuple[str, int, str],
-    text: str | None,
-    report: Report,
-) -> None:
-    """An alt text's translation in place of the original (CGL-197); None keeps the original.
-    The object must be where the block was read from, with that alt text."""
-    name, number, attr = where
-    part = sheets.get(name)
-    objects = drawing_objects(package, part) if part is not None else []
-    if not 1 <= number <= len(objects) or objects[number - 1][1].get(attr) is None:
-        raise mismatch(report, APP)
-    drawing, c_nv_pr = objects[number - 1]
-    if text is not None:
-        c_nv_pr.set(attr, text)
-        package.changed[drawing] = b""
 
 
 def _empty_unused(package: ZipPackage, strings: str, shared: list[Any], sheets: Any) -> None:
