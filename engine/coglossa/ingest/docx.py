@@ -342,7 +342,8 @@ class _Reader:
             refs=refs,
             boxes=find("w:txbxContent"),
             marks=marks_from_keys(text, keys) if any(keys) else [],
-            pictures=find("wp:docPr"),
+            # not a picture in deleted or moved-away text kept by tracked changes
+            pictures=find("wp:docPr[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"),
         )
 
     def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:

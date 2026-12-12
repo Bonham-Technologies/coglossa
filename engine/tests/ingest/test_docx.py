@@ -25,6 +25,7 @@ from tests.ingest.docx_parts import (
     add_picture,
     add_text_box,
     add_tracked_insertion,
+    add_tracked_picture,
     full_document,
     picture_xml,
     wrap_cell,
@@ -601,3 +602,20 @@ def test_alt_text_is_read_after_the_paragraph_its_picture_is_in(tmp_path):
     assert all(b.provenance.separate and b.provenance.marks == [] for b in alt)
     assert alt[0].provenance.region is Region.HEADER
     assert [b.id for b in doc.blocks] == [f"b{n}" for n in range(1, len(doc.blocks) + 1)]
+
+
+def test_a_picture_in_deleted_or_moved_away_text_is_not_read(tmp_path):
+    """CGL-197: like the words around it, a picture that tracked changes deleted or moved away
+    is not read; the picture where the move put it is."""
+    d = docx.Document()
+    p = d.add_paragraph("Le texte.")
+    add_tracked_picture(p, "Une image supprimée")
+    add_tracked_picture(p, "Une image déplacée", change="moveFrom")
+    add_tracked_picture(p, "Une image arrivée", change="moveTo")
+    path = tmp_path / "tracked.docx"
+    d.save(path)
+    doc = DocxIngestor().ingest(path)
+    assert [(b.kind, b.text) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "Le texte."),
+        (BlockKind.ALT_TEXT, "Une image arrivée"),
+    ]

@@ -129,6 +129,16 @@ def add_picture(
     paragraph._p.append(_run(drawing))
 
 
+def add_tracked_picture(paragraph: Any, descr: str, *, change: str = "del") -> None:
+    """A picture with alt text in deleted (`del`) or moved-away (`moveFrom`) text kept by
+    tracked changes."""
+    wrapper = parse_xml(
+        f'<w:{change} {_NAMESPACES} w:id="3" w:author="A" w:date="2026-01-01T00:00:00Z"/>'
+    )
+    wrapper.append(_run(picture_xml(descr)))
+    paragraph._p.append(wrapper)
+
+
 def add_chart(paragraph: Any) -> None:
     paragraph._p.append(
         _run(
