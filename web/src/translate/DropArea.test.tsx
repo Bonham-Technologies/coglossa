@@ -63,16 +63,16 @@ it("takes PowerPoint and Excel files and names them (CGL-110)", () => {
   expect(fileProblem(new File(["x"], "Slides.PPTX"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "Budget.xlsx"), null)).toBeNull();
   expect(fileProblem(new File(["x"], "old.xls"), null)).toBe(
-    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or app text files (JSON, RESX)).",
+    "old.xls isn't a file type Coglossa reads (Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or translation tool files (XLIFF)).",
   );
   render(<DropArea files={[]} onFiles={() => {}} maxMb={null} />);
   expect(screen.getByLabelText("Choose files")).toHaveAttribute(
     "accept",
-    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.odt,.ods,.odp,.srt,.vtt,.json,.resx",
+    ".txt,.md,.markdown,.docx,.html,.htm,.xhtml,.epub,.pdf,.pptx,.xlsx,.odt,.ods,.odp,.srt,.vtt,.json,.resx,.xlf,.xliff",
   );
   expect(
     screen.getByText(
-      "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or app text files (JSON, RESX)",
+      "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or translation tool files (XLIFF)",
     ),
   ).toBeInTheDocument();
 });
@@ -85,7 +85,15 @@ it("takes app text files: JSON and RESX (CGL-163)", () => {
   );
   expect(fileProblem(new File(["x"], "letter.rtf"), null)).not.toBeNull();
   expect(fileKinds(true)).toBe(
-    "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or pictures of text (PNG, JPEG, TIFF)",
+    "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX), translation tool files (XLIFF) or pictures of text (PNG, JPEG, TIFF)",
+  );
+});
+
+it("takes a translation tool's XLIFF files (CGL-195)", () => {
+  expect(fileProblem(new File(["x"], "job.XLF"), null)).toBeNull();
+  expect(fileProblem(new File(["x"], "job.xliff"), null)).toBeNull();
+  expect(fileProblem(new File(["x"], "job.sdlxliff"), null)).toBe(
+    `job.sdlxliff isn't a file type Coglossa reads (${FILE_KINDS}).`,
   );
 });
 
@@ -184,7 +192,7 @@ it("takes pictures of text only when the server reads them (CGL-160)", () => {
   expect(fileKinds(true)).toMatch(/or pictures of text \(PNG, JPEG, TIFF\)$/);
   render(<DropArea files={[photo]} onFiles={() => {}} maxMb={null} pictures />);
   expect(screen.getByLabelText("Choose files").getAttribute("accept")).toMatch(
-    /\.resx,\.png,\.jpg,\.jpeg,\.tif,\.tiff$/,
+    /\.xliff,\.png,\.jpg,\.jpeg,\.tif,\.tiff$/,
   );
   expect(screen.getByText(fileKinds(true))).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Chosen files" })).not.toHaveTextContent("picture");

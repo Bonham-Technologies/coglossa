@@ -18,6 +18,18 @@ const cases: [string, (k: string) => string, [string, string][]][] = [
         "no_translate",
         "The original marks this text not to be translated, so it was left as written.",
       ],
+      [
+        "locked",
+        "Your translation tool's file marks this passage as locked, so it was left as written.",
+      ],
+      [
+        "final",
+        "Your translation tool's file marks this passage as final, so it was left as written.",
+      ],
+      [
+        "translated",
+        "Your translation tool's file already has this translation, so it was left as written.",
+      ],
     ],
   ],
   [

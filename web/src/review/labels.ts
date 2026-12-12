@@ -62,4 +62,9 @@ export const categoryLabel = lookup<JudgeError["category"]>({
 export const keptLabel = lookup<KeepReason>({
   code: "This is code, so it was left as written and not translated.",
   no_translate: "The original marks this text not to be translated, so it was left as written.",
+  // CGL-195: a translation tool's file
+  locked: "Your translation tool's file marks this passage as locked, so it was left as written.",
+  final: "Your translation tool's file marks this passage as final, so it was left as written.",
+  translated:
+    "Your translation tool's file already has this translation, so it was left as written.",
 });
