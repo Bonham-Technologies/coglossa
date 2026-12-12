@@ -1,8 +1,8 @@
 """The OpenDocument download (CGL-146): the translation written back into a copy of the
-original .odt, .ods or .odp file. Only content.xml changes, and in it only the paragraphs and
-cells that were read (`coglossa.ingest.odf`); every other part of the package is copied as it
-is, in its place (the uncompressed `mimetype` first), so styles, pictures, charts, page layout,
-formulas, numbers and dates stay exactly as they were.
+original .odt, .ods or .odp file. Only content.xml changes, and in it only the paragraphs,
+cells and alt text (CGL-197) that were read (`coglossa.ingest.odf`); every other part of the
+package is copied as it is, in its place (the uncompressed `mimetype` first), so styles,
+pictures, charts, page layout, formulas, numbers and dates stay exactly as they were.
 
 A translated paragraph keeps its own settings (its paragraph style) and the look of the span its
 first word was in; bold, italic, underlined, superscript and subscript words and links come back
@@ -10,7 +10,9 @@ on the translated words where the passage kept them (CGL-108), each look as an a
 style of the file's own. What a paragraph holds besides text stays in it: pictures, text boxes,
 comments and bookmarks at its start, footnotes and endnotes at its end (where among the words
 they stood is not kept). A spreadsheet cell's lines are its paragraphs. A paragraph or cell whose
-sentences were translated together with an earlier one's is left empty."""
+sentences were translated together with an earlier one's is left empty. A picture's title or
+description without a translation keeps its words, and so does every one in a file translated
+before alt text was read."""
 
 import re
 from typing import Any
@@ -21,9 +23,11 @@ from coglossa.export.office import (
     ExportError,
     ZipPackage,
     a_file,
+    alt_translation,
     blocks_in_order,
     check_original,
     mismatch,
+    present_alt,
     translations,
 )
 from coglossa.export.rows import source_name
@@ -49,7 +53,7 @@ from coglossa.ingest.odf import (
     read_package,
     walk,
 )
-from coglossa.schema import InlineMark, MarkKind, Report
+from coglossa.schema import BlockKind, InlineMark, MarkKind, Report
 from coglossa.segment.markup import MarkKey, char_keys, clip_marks, link_target
 from coglossa.text import clean_text
 
@@ -79,6 +83,7 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
     except IngestError as e:
         raise ExportError(str(e)) from e
     blocks = blocks_in_order(report)
+    units = present_alt(units, report, lambda u: u.kind is BlockKind.ALT_TEXT)
     if [u.locator for u in units] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, odf.app)
     try:
@@ -87,6 +92,9 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
         writer = _Writer(document.content, styles, report.profile.target_lang)
         for unit, block in zip(units, blocks, strict=True):
             item = texts.get(block.id)
+            if unit.kind is BlockKind.ALT_TEXT:
+                _write_alt(unit.element, alt_translation(item))
+                continue
             text, marks = (clean_text(item.text), item.marks) if item else ("", [])
             writer.write(unit, text, marks)
         package = ZipPackage(original)
@@ -97,6 +105,15 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
         raise ExportError(
             f"{name} could not be written back as {a_file(odf.app)}: part of it is damaged"
         ) from e
+
+
+def _write_alt(element: Any, text: str | None) -> None:
+    """An svg:title's or svg:desc's translation in place of its text; None keeps it."""
+    if text is None:
+        return
+    for child in list(element):
+        element.remove(child)
+    element.text = text
 
 
 def _append(parent: Any, text: str) -> None:

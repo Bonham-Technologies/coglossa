@@ -5,10 +5,12 @@ source's headings, paragraphs, list items and breaks.
 Where the blocks record the structure (DOCX sources, CGL-87) the clean document also rebuilds
 it: headings at their levels, tables with their rows, columns, merged cells and nested tables,
 and the page header and footer, with a first-page and an even-page variant where the source has
-one (CGL-117). The clean document has one section. The page header comes from the first source
-section that has one (a cover section without a header leaves it to the next), and so does the
-footer; the headers and footers of later sections are kept out of the page and come at the end
-of the document, after the notes, so their translation is kept without repeating on every page.
+one (CGL-117). The clean document has one section, and no pictures, so their alt text (CGL-197)
+is left out of it; the bilingual document names each such passage a picture description. The
+page header comes from the first source section that has one (a cover section without a
+header leaves it to the next), and so does the footer; the headers and footers of later sections
+are kept out of the page and come at the end of the document, after the notes, so their
+translation is kept without repeating on every page.
 Footnotes and endnotes become a marked notes section at the end: each note starts with its mark,
 and each passage that cites one ends with the mark in superscript (where in the passage the
 source cited it is not recorded). Table cells without a recorded position, as in older runs and
@@ -32,6 +34,7 @@ from docx.text.run import Run
 
 from coglossa.export.rows import (
     BREAK_MARKER,
+    PICTURE_DESCRIPTION,
     TranslatedBlock,
     export_basename,
     export_rows,
@@ -132,6 +135,8 @@ def bilingual_docx(report: Report, *, comments: bool = True) -> bytes:
     for row in export_rows(report):
         cells = table.add_row().cells
         cells[0].text = str(row.number)
+        if row.picture:  # CGL-197
+            cells[1].paragraphs[0].add_run(f"{PICTURE_DESCRIPTION}: ").italic = True
         _add_run(cells[1].paragraphs[0], row.source, rtl=source_rtl)
         run = _add_run(cells[2].paragraphs[0], row.span.text, rtl=target_rtl)
         if comments:
@@ -328,7 +333,8 @@ class _CleanDocument:
 
 def clean_docx(report: Report) -> bytes:
     clean = _CleanDocument(report)
-    items = translated_blocks(report)
+    # alt text belongs to pictures, which the clean document does not have (CGL-197)
+    items = [i for i in translated_blocks(report) if i.block.kind is not BlockKind.ALT_TEXT]
     later = later_sections(items)
     for i, item in enumerate(items):
         if i not in later:

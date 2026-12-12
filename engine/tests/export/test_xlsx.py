@@ -5,15 +5,16 @@ import re
 import zipfile
 
 import pytest
+from lxml import etree
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 
 from coglossa.export.office import ExportError
 from coglossa.export.xlsx import translated_xlsx
 from coglossa.ingest import registry
-from coglossa.schema import InlineMark, MarkKind, Report, SpanFormatting
+from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
-from tests.ingest.office_files import OLE_HEADER, table_workbook, workbook
+from tests.ingest.office_files import OLE_HEADER, alt_workbook, table_workbook, workbook
 
 
 def _report_of(data: bytes, tmp_path, name: str = "budget") -> Report:
@@ -264,3 +265,85 @@ def test_a_tables_heading_cells_still_match_its_column_names(tmp_path):
     assert ws["A4"].value == "Total général"
     assert [ws["A2"].value, ws["D1"].value] == ["[en] Dupont", "[en] Hors du tableau"]
     assert _part(data, "xl/tables/table1.xml") == _part(original, "xl/tables/table1.xml")
+
+
+_CNVPR = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}cNvPr"
+
+
+def _alt_of(data: bytes, name: str) -> list[tuple[str | None, str | None]]:
+    """(title, description) of each drawing object of a drawing part, fallback copies too."""
+    root = etree.fromstring(_part(data, name).encode())
+    return [(c.get("title"), c.get("descr")) for c in root.iter(_CNVPR)]
+
+
+def test_alt_text_is_written_back_in_place_and_nothing_else_changes(tmp_path):
+    """CGL-197: each drawing object's translated title and description replace the original
+    ones in its drawing; every other part is copied as it is, and a chartsheet's chart keeps
+    its alt text."""
+    original = alt_workbook(tmp_path).read_bytes()
+    data = translated_xlsx(_report_of(original, tmp_path, name="alt"), original)
+    assert _alt_of(data, "xl/drawings/drawing1.xml") == [
+        ("[en] Notre logo", "[en] Le logo"),
+        (None, "photo.png"),
+        (None, "Bord"),  # decorative
+        (None, "[en] Ventes par mois"),
+        (None, "[en] Deux plans"),
+        (None, "[en] Le plan du site"),
+        (None, "[en] Une flèche"),
+        (None, "Une flèche"),  # the fallback copy is left as it is
+    ]
+    assert _alt_of(data, "xl/drawings/drawing2.xml") == [(None, "[en] La mairie")]
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(data)) as b:
+        assert a.namelist() == b.namelist()
+        changed = {n for n in a.namelist() if a.read(n) != b.read(n)}
+        assert changed == {
+            "xl/worksheets/sheet1.xml",
+            "xl/worksheets/sheet2.xml",
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/drawing2.xml",
+            "xl/sharedStrings.xml",  # the cells' original texts, emptied
+        }
+        # in a drawing, only the alt text changed
+        for name in ("xl/drawings/drawing1.xml", "xl/drawings/drawing2.xml"):
+            before, after = etree.fromstring(a.read(name)), etree.fromstring(b.read(name))
+            for c, out in zip(before.iter(_CNVPR), after.iter(_CNVPR), strict=True):
+                for attr in ("title", "descr"):
+                    if out.get(attr) is not None:
+                        c.set(attr, out.get(attr))
+            assert etree.tostring(before, method="c14n") == etree.tostring(after, method="c14n")
+
+
+def test_alt_text_without_a_translation_keeps_its_original_words(tmp_path):
+    original = alt_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="alt")
+    spans = [
+        s.model_copy(update={"text": ""}) if s.text == "[en] Le plan du site" else s
+        for s in report.spans
+        if s.text != "[en] Deux plans"
+    ]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    alt = _alt_of(data, "xl/drawings/drawing1.xml")
+    assert alt[4:6] == [(None, "Deux plans"), (None, "Le plan du site")]
+
+
+def test_alt_text_of_a_run_from_before_or_that_does_not_match(tmp_path):
+    """A workbook translated before CGL-197 downloads with its alt text as written; an alt
+    text block whose object or attribute the file does not have is refused."""
+    original = alt_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="alt")
+    cells = [b for b in report.blocks if b.kind is not BlockKind.ALT_TEXT]
+    data = translated_xlsx(report.model_copy(update={"blocks": cells}), original)
+    assert _part(data, "xl/drawings/drawing1.xml") == _part(original, "xl/drawings/drawing1.xml")
+    alt = next(b for b in report.blocks if b.kind is BlockKind.ALT_TEXT)
+    for locator in (
+        "sheet 'Plan d'été', drawing object 99, alt text",
+        "sheet 'Plan d'été', drawing object 2, alt title",  # no title there
+        "sheet 'Graphique', drawing object 1, alt text",  # a chartsheet
+        "sheet 'Nowhere', drawing object 1, alt text",
+    ):
+        moved = alt.model_copy(
+            update={"provenance": alt.provenance.model_copy(update={"locator": locator})}
+        )
+        blocks = [moved if b is alt else b for b in report.blocks]
+        with pytest.raises(ExportError, match="does not match the text that was translated"):
+            translated_xlsx(report.model_copy(update={"blocks": blocks}), original)

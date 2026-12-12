@@ -27,6 +27,10 @@ _RTL_LANGUAGES = frozenset(
 _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"})
 
 
+# CGL-197: how the downloads people read (the HTML report, the bilingual Word file) name a
+# passage that is a picture's description or title, as the web app does
+PICTURE_DESCRIPTION = "Picture description"
+
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
 # downloads never show an engine code to the people who read them.
 FLAG_TITLES: dict[FlagCode, str] = {
@@ -60,6 +64,7 @@ class ExportRow:
     number: int  # 1-based reading-order position (the report's p<number>)
     source: str
     span: Span
+    picture: bool = False  # the passage is a picture's description or title (CGL-197)
 
     @property
     def open_flags(self) -> list[Flag]:
@@ -68,8 +73,10 @@ class ExportRow:
 
 def export_rows(report: Report) -> list[ExportRow]:
     sources = span_sources(report.spans, report.segments, report.profile.source_lang)
+    alt = {b.id for b in report.blocks if b.kind is BlockKind.ALT_TEXT}
+    block_of = {seg.id: seg.block_id for seg in report.segments}
     return [
-        ExportRow(number=n, source=source, span=span)
+        ExportRow(number=n, source=source, span=span, picture=block_of.get(span.start) in alt)
         for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1)
     ]
 

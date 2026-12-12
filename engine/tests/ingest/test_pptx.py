@@ -13,7 +13,7 @@ from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pptx import PptxIngestor
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, deck, odd_deck
+from tests.ingest.office_files import OLE_HEADER, alt_deck, deck, odd_deck
 
 
 def test_slides_tables_and_notes_are_read_in_order(tmp_path):
@@ -177,3 +177,22 @@ def test_untyped_shapes_ink_and_fields(tmp_path):
         "Some parts of this file couldn't be read, so they aren't translated: "
         "1 paragraph with a slide number or date."
     ]
+
+
+def test_picture_descriptions_and_titles_are_read_as_their_own_passages(tmp_path):
+    """CGL-197: a drawing object's description and title (its alt text) are blocks of their
+    own, after the object's text; a file name, a decorative picture and an empty description
+    are not."""
+    doc = PptxIngestor().ingest(alt_deck(tmp_path))
+    assert [(b.kind, b.text, b.provenance.locator) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "Bonjour", "slide 1, shape 2, paragraph 1"),
+        (BlockKind.ALT_TEXT, "Le chat", "slide 1, shape 3, alt title"),
+        (BlockKind.ALT_TEXT, "Un chat dort\nsur un toit rouge.", "slide 1, shape 3, alt text"),
+        (BlockKind.ALT_TEXT, "Deux logos", "slide 1, shape 7, alt text"),
+        (BlockKind.ALT_TEXT, "Le logo de la ville", "slide 1, shape 8, alt text"),
+        (BlockKind.ALT_TEXT, "Une photo de la mairie", "slide 2, shape 2, alt text"),
+        (BlockKind.PARAGRAPH, "Parler lentement.", "slide 2 notes, paragraph 1"),
+    ]
+    # each is translated on its own, never joined with the text around it
+    assert [b.provenance.separate for b in doc.blocks] == [False] + [True] * 5 + [False]
+    assert all(b.provenance.marks == [] for b in doc.blocks if b.kind is BlockKind.ALT_TEXT)

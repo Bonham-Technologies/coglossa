@@ -45,8 +45,8 @@ added below them.
   sitting where the source cited it.
 - PDF: no heading detection; running headers and footers are translated (bare page numbers are
   dropped).
-- EPUB: the navigation document is not translated; image alt text is not translated.
-- HTML: `alt` and `title` attributes are not translated.
+- EPUB: the navigation document is not translated.
+- HTML: `title` attributes are not translated (`alt` is, since CGL-197).
 - `storage.display_name` collapses control characters in an uploaded file name to a space.
 - **After a re-sweep, the run's summary comes from the project's latest approved guide
   version.** `rerun_sweep` repoints the run at it, so in a multi-document project

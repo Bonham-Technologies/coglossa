@@ -5,7 +5,7 @@ from sqlalchemy import update
 
 from coglossa import review, service
 from coglossa.schema import FlagCode, FlagStatus, KeepReason, Reliability, RevisionSource
-from coglossa.store.models import CandidateRow, FlagRow, RevisionRow, SpanRow
+from coglossa.store.models import BlockRow, CandidateRow, FlagRow, RevisionRow, SpanRow
 from coglossa.store.review import SpanFilter, segment_range
 from coglossa.store.runs import NotFoundError
 from coglossa.testing.seed import seed_run
@@ -119,6 +119,24 @@ async def test_a_passage_left_as_written_says_so(db):
     assert [s.kept for s in page.spans] == [None, None, KeepReason.NO_TRANSLATE]
     detail = await review.span_detail(db, seeded.run_id, seeded.span_ids[2])
     assert detail.kept is KeepReason.NO_TRANSLATE
+
+
+async def test_a_picture_description_says_so(db):
+    """CGL-197: the review screen is told which passages are a picture's description or title,
+    from the block each passage starts in; seeded passages, like those of older runs, are not."""
+    seeded = await seed_run(db)
+    page = await review.span_page(db, seeded.run_id)
+    assert [s.picture_description for s in page.spans] == [False, False, False]
+    async with db.session() as s, s.begin():
+        await s.execute(
+            update(BlockRow)
+            .where(BlockRow.document_id == seeded.document_id, BlockRow.block_id == "b3")
+            .values(kind="alt_text")
+        )
+    page = await review.span_page(db, seeded.run_id)
+    assert [s.picture_description for s in page.spans] == [False, False, True]
+    detail = await review.span_detail(db, seeded.run_id, seeded.span_ids[2])
+    assert detail.picture_description is True
 
 
 async def test_span_detail(db):

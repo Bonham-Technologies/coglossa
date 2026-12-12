@@ -6,7 +6,7 @@ import zipfile
 import zlib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from lxml import etree
 
@@ -152,6 +152,37 @@ def error_reason(e: BaseException) -> str:
     return " ".join(str(reason).split())
 
 
+# CGL-197: what Office fills in as a picture's description when it is inserted: its file name
+_FILE_NAME = re.compile(
+    r"[^\n]*\.(?:png|jpe?g|jfif|gif|bmp|dib|tiff?|svgz?|emf|wmf|webp|heic|heif|ico|avif)",
+    re.IGNORECASE,
+)
+
+
+def alt_text(value: str | None) -> str | None:
+    """A picture's description or title (its alt text, CGL-197) as a block's text: line breaks
+    as line feeds, without surrounding space. None when there is nothing to translate: no
+    words, or only a file name or a path, which Office fills in when a picture is inserted."""
+    if value is None:
+        return None
+    text = strip_nul(value).replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not any(c.isalpha() for c in text) or _FILE_NAME.fullmatch(text):
+        return None
+    if ("/" in text or "\\" in text) and not any(c.isspace() for c in text):
+        return None  # a path or an address
+    return text
+
+
+_DECORATIVE = "{http://schemas.microsoft.com/office/drawing/2017/decorative}decorative"
+
+
+def is_decorative(c_nv_pr: Any) -> bool:
+    """An Office drawing object marked decorative (CGL-197): screen readers pass over it, so its
+    alt text is not read. `c_nv_pr` is its non-visual properties (wp:docPr, p:cNvPr,
+    xdr:cNvPr)."""
+    return any(e.get("val") in ("1", "true") for e in c_nv_pr.iter(_DECORATIVE))
+
+
 def strip_nul(text: str) -> str:
     """NUL characters carry no text and Postgres cannot store them."""
     return text.replace("\x00", "")
@@ -196,6 +227,7 @@ def make_blocks(
                 marks=marks[i] if marks is not None else [],
                 keep=protect[i][0],
                 literals=protect[i][1],
+                separate=kind is BlockKind.ALT_TEXT,  # CGL-197
             ),
         )
         for i, (kind, text, locator) in enumerate(items)
