@@ -159,7 +159,7 @@ def test_upgrade_creates_our_tables_and_the_job_queue(pg_url):
 
 def test_migration_state_is_current(pg_url):
     state = migration_state(pg_url)
-    assert state.current == state.head == "0014"
+    assert state.current == state.head == "0015"
     assert state.up_to_date
 
 
@@ -782,5 +782,140 @@ def test_0013_changes_nothing_without_the_data_api_roles(pg_admin):
             assert conn.execute(
                 "SELECT has_function_privilege('public', %s, 'EXECUTE')", [cancel]
             ).fetchone() == (True,)
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+# CGL-194: 0014 made memory_unit after 0013 turned row security on, so 0015 turns it on there.
+_MEMORY_ROW = """
+    INSERT INTO memory_unit (project_id, source_lang, target_lang, source, target,
+                             source_key, target_key, created_at)
+    VALUES (%s, 'en', 'fr', 'Hello', 'Bonjour', 'hello', 'bonjour', now())
+"""
+
+
+def _row_security(conn, table) -> bool:
+    (on,) = conn.execute(
+        "SELECT relrowsecurity FROM pg_class WHERE oid = %s::regclass", [f"public.{table}"]
+    ).fetchone()
+    return on
+
+
+def _new_project(conn) -> uuid.UUID:
+    pid = uuid.uuid4()
+    conn.execute(
+        "INSERT INTO project (id, name, target_lang, created_at) VALUES (%s, 'Set', 'fr', now())",
+        [pid],
+    )
+    return pid
+
+
+def test_0015_turns_on_row_security_for_memory(pg_admin, data_api_roles):
+    url = create_test_database(pg_admin)
+    try:
+        upgrade(url, "0012")
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            conn.execute(_SUPABASE_GRANTS)
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            assert _row_security(conn, "memory_unit")
+            # and still no policy, like every table 0013 secured
+            assert conn.execute(
+                "SELECT count(*) FROM pg_policies WHERE tablename = 'memory_unit'"
+            ).fetchone() == (0,)
+            pid = _new_project(conn)
+            conn.execute(_MEMORY_ROW, [pid])
+            for role in _DATA_API_ROLES:
+                conn.execute(f"SET ROLE {role}")
+                for statement in (
+                    "SELECT * FROM memory_unit",
+                    _MEMORY_ROW,
+                    "UPDATE memory_unit SET target = 'Salut'",
+                    "DELETE FROM memory_unit",
+                ):
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        conn.execute(statement, [pid] if statement is _MEMORY_ROW else None)
+                conn.execute("RESET ROLE")
+            # a grant someone adds by hand still shows anon nothing: row security, not only the
+            # missing grant, keeps the rows in
+            conn.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON memory_unit TO anon")
+            try:
+                conn.execute("SET ROLE anon")
+                assert conn.execute("SELECT * FROM memory_unit").fetchall() == []
+                assert conn.execute("UPDATE memory_unit SET target = 'Salut'").rowcount == 0
+                assert conn.execute("DELETE FROM memory_unit").rowcount == 0
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level"):
+                    conn.execute(_MEMORY_ROW, [pid])
+            finally:
+                conn.execute("RESET ROLE")
+                conn.execute("REVOKE ALL ON memory_unit FROM anon")
+            assert conn.execute("SELECT target FROM memory_unit").fetchall() == [("Bonjour",)]
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0015_the_owner_still_reads_and_writes_memory(pg_admin, data_api_roles):
+    owner = f"coglossa_test_owner_{uuid.uuid4().hex[:12]}"  # roles are server-wide
+    url = create_test_database(pg_admin)
+    try:
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            assert _row_security(conn, "memory_unit")
+            conn.execute(f"CREATE ROLE {owner} NOLOGIN")
+            try:
+                for table in ("project", "memory_unit"):
+                    conn.execute(f"ALTER TABLE public.{table} OWNER TO {owner}")
+                # not a superuser, so only ownership lets it past row security
+                conn.execute(f"SET ROLE {owner}")
+                pid = _new_project(conn)
+                conn.execute(_MEMORY_ROW, [pid])
+                assert conn.execute("SELECT target FROM memory_unit").fetchall() == [("Bonjour",)]
+                assert conn.execute("UPDATE memory_unit SET target = 'Salut'").rowcount == 1
+                assert conn.execute("DELETE FROM memory_unit").rowcount == 1
+                # deleting the set deletes its memory
+                conn.execute(_MEMORY_ROW, [pid])
+                conn.execute("DELETE FROM project WHERE id = %s", [pid])
+                assert conn.execute("SELECT count(*) FROM memory_unit").fetchone() == (0,)
+            finally:
+                conn.execute("RESET ROLE")
+                conn.execute(f"REASSIGN OWNED BY {owner} TO CURRENT_USER")
+                conn.execute(f"DROP OWNED BY {owner}")
+                conn.execute(f"DROP ROLE {owner}")
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0015_downgrades_and_upgrades_again(pg_admin, data_api_roles):
+    url = create_test_database(pg_admin)
+    try:
+        upgrade(url)
+        downgrade(url, "0014")
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            assert not _row_security(conn, "memory_unit")
+            assert _row_security(conn, "project")  # 0013's tables stay secured
+        # a database where someone turned it on by hand first, as the advisor suggests
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            conn.execute("ALTER TABLE public.memory_unit ENABLE ROW LEVEL SECURITY")
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            assert _row_security(conn, "memory_unit")
+        assert migration_state(url).up_to_date
+    finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0015_changes_nothing_without_the_data_api_roles(pg_admin):
+    url = create_test_database(pg_admin)
+    try:
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            if _data_api_roles_exist(conn):
+                pytest.skip("this server has Supabase's roles")
+        upgrade(url)
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            if _data_api_roles_exist(conn):
+                pytest.skip("Supabase's roles appeared during the upgrade")
+            assert not _row_security(conn, "memory_unit")
+        downgrade(url, "0014")
+        assert migration_state(url).current == "0014"
     finally:
         drop_test_database(pg_admin, url)
