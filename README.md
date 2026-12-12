@@ -19,6 +19,14 @@ cp coglossa.example.yaml coglossa.yaml        # point backends at your model ser
 uv run coglossa run my-chapter.docx --target-lang en
 ```
 
+`coglossa.yaml` names your model servers, their models and the model of each role (translators,
+reviewer, guide builder, and optionally a judge, a back-translator and a picture reader). The
+optional `routes` give some language pairs other models for any role, for example a dedicated
+translation model that covers only some languages: each route names `source` and/or `target`
+languages and the seats it changes, and the first route a pair matches is used (see "Other models
+for some languages" in the [operator guide](docs/operator-guide.md)). A config without routes
+keeps its config hash.
+
 There's no model server yet? Try it with the built-in synthetic server:
 
 ```bash

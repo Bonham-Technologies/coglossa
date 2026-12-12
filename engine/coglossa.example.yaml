@@ -30,6 +30,15 @@ roles:
   #   - { name: second-opinion, prompt: contextual, model: other-model }
   # ocr: { model: vision-model }   # reads scanned PDF pages and pictures of text (a vision model)
 
+# Other models for some language pairs (any role): the first route a run's pair matches replaces
+# the seats it names; other pairs use roles. source and/or target; a bare code (pt) covers its
+# variants (pt-BR). See "Other models for some languages" in docs/operator-guide.md.
+# routes:
+#   - name: african
+#     target: [am, ha, sw]
+#     roles:
+#       literal_translator: { model: translategemma, output: plain, prompt: translategemma }
+
 # Scoring (spec §6). Without a scorer, qe/xsim/roundtrip signals are empty (null), never guessed.
 # scorer:
 #   url: http://127.0.0.1:8080          # the coglossa-scorer service (MetricX-24 + LaBSE)
