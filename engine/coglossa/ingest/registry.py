@@ -2,8 +2,8 @@
 (entry point value: an Ingestor class). Speech-to-text may arrive this way later; subtitle
 files (CGL-131) are text, read by their own ingestor, not speech. Pictures of text (CGL-160)
 are read by a model, with an ocr role only (coglossa.stages.ocr): without one they are refused
-as needing OCR. Software string files (CGL-163) are JSON and .NET RESX; RTF and other XML are
-not read."""
+as needing OCR. Software string files (CGL-163) are JSON and .NET RESX; a translation tool's
+XLIFF file (CGL-195) is read unit by unit; RTF and other XML are not read."""
 
 from importlib.metadata import entry_points
 from pathlib import Path, PurePosixPath
@@ -21,6 +21,7 @@ from coglossa.ingest.pptx import PptxIngestor
 from coglossa.ingest.resx import ResxIngestor
 from coglossa.ingest.subtitles import SrtIngestor, VttIngestor
 from coglossa.ingest.txt import TextIngestor
+from coglossa.ingest.xliff import XliffIngestor, is_xliff_format
 from coglossa.ingest.xlsx import XlsxIngestor
 from coglossa.schema import Block, BlockKind, SourceDocument
 from coglossa.segment.markup import char_keys, marks_from_keys
@@ -44,6 +45,7 @@ def available_ingestors() -> list[Ingestor]:
         VttIngestor(),
         JsonIngestor(),
         ResxIngestor(),
+        XliffIngestor(),
     ]
     ingestors += [ep.load()() for ep in entry_points(group="coglossa.ingestors")]
     return ingestors
@@ -123,6 +125,11 @@ def finish_document(path: Path, doc: SourceDocument) -> SourceDocument:
     texts = [b for b in doc.blocks if b.kind is not BlockKind.BREAK and b.text.strip()]
     if not texts:
         raise IngestError(f"{path.name} contains no translatable text")
+    if all(b.provenance.keep is not None for b in texts) and is_xliff_format(doc.format):
+        raise IngestError(
+            f"{path.name} contains nothing to translate: every unit is already translated, "
+            "final, locked or marked not to translate in the translation tool"
+        )
     if all(b.provenance.keep is not None for b in texts):
         raise IngestError(
             f"{path.name} contains no translatable text: all of it is code or marked "

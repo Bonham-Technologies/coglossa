@@ -297,18 +297,23 @@ def translated_part(ci: ChunkInput) -> ChunkInput:
 
 def kept_span(ci: ChunkInput, segment: Segment) -> Span:
     """A segment left as written (CGL-111): its passage is its own text, unscored and with no
-    model call; it keeps the formatting it had."""
+    model call; it keeps the formatting it had. A translation tool's unit that already has a
+    translation shows that translation instead (CGL-195)."""
     marks = ci.keep.marks.get(segment.id, [])
+    shown = ci.keep.texts.get(segment.id)
+    if shown is not None:
+        marks = []
+    text = segment.text if shown is None else shown
     return Span(
         id=f"{ci.chunk.id}.0",
         chunk_id=ci.chunk.id,
         start=segment.id,
         end=segment.id,
-        text=segment.text,
+        text=text,
         agreement=Agreement.AGREE,
         chosen_from=KEPT_FROM,
         score=unscored(),
-        formatting=SpanFormatting(text=segment.text, marks=marks) if marks else None,
+        formatting=SpanFormatting(text=text, marks=marks) if marks else None,
         kept=ci.keep.kept[segment.id],
     )
 

@@ -24,6 +24,9 @@ from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
 from coglossa.ingest.registry import check_extension, check_supported
+from coglossa.ingest.xliff import FORMATS as XLIFF_FORMATS
+from coglossa.ingest.xliff import is_xliff, is_xliff_format
+from coglossa.ingest.xliff import languages as xliff_languages
 from coglossa.llm.agent import CallLog, usage_of
 from coglossa.prompts.check import run_prompt_ids
 from coglossa.prompts.library import PromptLibrary
@@ -208,6 +211,9 @@ async def submit_bytes(
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
     check_extension(name, pictures=cfg.roles.ocr is not None)  # CGL-160
+    if is_xliff(name):  # CGL-195: a translation tool's file, in its own two languages only
+        opts = await asyncio.to_thread(_xliff_options, name, data, opts)
+        all_languages = False
     return await _store_and_queue(
         db,
         storage,
@@ -232,6 +238,30 @@ def _upload_name(filename: str, data: bytes) -> str:
     if not data:
         raise IngestError(f"{name} is empty")
     return name
+
+
+def same_language(a: str, b: str) -> bool:
+    """Two language codes name the same language: alike but for case and - or _, or one is the
+    other without its region ("en" and "en-GB")."""
+    a, b = runs.language_key(a), runs.language_key(b)
+    return a == b or (("-" not in a or "-" not in b) and a.split("-")[0] == b.split("-")[0])
+
+
+def _xliff_options[O: RunOptions](name: str, data: bytes, opts: O) -> O:
+    """CGL-195: `opts` with the original's language a translation tool's XLIFF file names,
+    which is refused when it names other languages than `opts`."""
+    source, target = xliff_languages(data, name)
+    if target is not None and not same_language(target, opts.target_lang):
+        raise IngestError(
+            f"{name} is a translation into {target}, not {opts.target_lang}; choose {target} as "
+            "the language to translate into and try again"
+        )
+    if opts.source_lang and not same_language(source, opts.source_lang):
+        raise IngestError(
+            f"{name} is a translation from {source}, not {opts.source_lang}; choose {source} as "
+            "the language of the original and try again"
+        )
+    return dataclasses.replace(opts, source_lang=opts.source_lang or source)
 
 
 def _check_pairs(name: str, data: bytes, source_lang: str, target_lang: str) -> None:
@@ -365,16 +395,39 @@ async def submit_existing(
     opts: RunOptions,
 ) -> uuid.UUID:
     """A new run of a document already uploaded (spec §5: re-running creates a new run). A
-    translation made elsewhere (CGL-145) is checked again, in its own two languages only."""
+    translation made elsewhere (CGL-145) is checked again, and a translation tool's XLIFF file
+    (CGL-195) translated again, in its own two languages only."""
     async with db.session() as s, s.begin():
         doc = await runs.get_document(s, document_id)
         project = await runs.lock_project(s, doc.project_id)
         opts = await _in_set_spelling(s, project, opts)
         if made_elsewhere(doc.format):
             opts = await _check_again(s, doc, opts)
+        elif is_xliff_format(doc.format):
+            opts = await _xliff_again(s, doc, opts)
         run_id = await _new_run(s, doc.id, cfg, prompts, opts)
     await _queue_run_job(queue, TASK_START_RUN, run_id)
     return run_id
+
+
+async def _first_run(s: AsyncSession, doc: Document) -> Run:
+    first = await s.scalar(
+        select(Run).where(Run.document_id == doc.id).order_by(Run.created_at, Run.id).limit(1)
+    )
+    if first is None:  # pragma: no cover - a document is stored with its first run
+        raise InvalidRequestError(f"{doc.filename} has no languages to translate it in")
+    return first
+
+
+async def _xliff_again(s: AsyncSession, doc: Document, opts: RunOptions) -> RunOptions:
+    """A translation tool's XLIFF file translated again (CGL-195): in its own languages only."""
+    first = await _first_run(s, doc)
+    if runs.language_key(first.target_lang) != runs.language_key(opts.target_lang):
+        raise InvalidRequestError(
+            f"{doc.filename} is a translation tool's file for {first.target_lang}, so it can "
+            f"only be translated into {first.target_lang}"
+        )
+    return dataclasses.replace(opts, target_lang=first.target_lang, source_lang=first.source_lang)
 
 
 async def _check_again(s: AsyncSession, doc: Document, opts: RunOptions) -> RunOptions:
@@ -408,8 +461,9 @@ async def add_language(
 ) -> list[uuid.UUID]:
     """Every file of a set in another language, with nothing uploaded again (CGL-24). One
     transaction under the project lock: every file gets a run or none does. The runs build the
-    new language's own guide and never pause for it. A translation made elsewhere (CGL-145) is
-    in its own language only, so it gets no run."""
+    new language's own guide and never pause for it. A translation made elsewhere (CGL-145) and
+    a translation tool's XLIFF file (CGL-195) are in their own language only, so they get no
+    run."""
     opts = dataclasses.replace(opts, checkpoint=False, use_project_guide=False)
     async with db.session() as s, s.begin():
         project = await runs.lock_project(s, project_id)
@@ -421,7 +475,11 @@ async def add_language(
         documents = list(
             await s.scalars(
                 select(Document.id)
-                .where(Document.project_id == project_id, Document.format != PAIRS_FORMAT)
+                .where(
+                    Document.project_id == project_id,
+                    # in their own language only (CGL-145, CGL-195)
+                    Document.format.not_in((PAIRS_FORMAT, *XLIFF_FORMATS)),
+                )
                 .order_by(Document.created_at, Document.id)
             )
         )

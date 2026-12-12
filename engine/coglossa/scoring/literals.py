@@ -21,6 +21,11 @@ What is read, on both sides:
   Markdown), passed in by the caller. Each one must appear in the translation as many times as
   in the source; next to an ASCII letter or digit it must be a whole word ("if" is not found in
   "different"), next to other scripts it need not be ("使用if语句" has it).
+- **Inline codes of a translation tool's file** (CGL-195): protected text written as tokens,
+  "⟦1⟧…⟦/1⟧" for a pair and "⟦2⟧" for a code on its own. Besides each being there, they must
+  be there once each, with no token the original doesn't have, and each pair opened before it
+  is closed and not crossing another; codes out of shape are reported as changed, the
+  original's tokens against the translation's, in order.
 
 Every item of the source must be in the translation; an item found in the translation only is
 not this check's concern. An item missing from the translation is paired with an item of the
@@ -58,6 +63,7 @@ _PLACEHOLDER = re.compile(
     r"(?:hh|h|ll|l|L|q|j|z|t)?[sdiufFeEgGxXoc@](?![A-Za-z0-9])"
 )
 _ASCII_WORD = re.compile(r"[A-Za-z0-9_]")
+_CODE_TOKEN = re.compile(r"⟦/?\d+⟧")
 # A LaTeX command of two or more letters with the arguments before a brace: in \text{speed} or
 # \href{url}{docs} the braces hold words to translate, not a placeholder. One letter is left out
 # so that an escape such as \n stays text ("Line\n{name}" still has its placeholder).
@@ -229,6 +235,32 @@ def literal_check(
     counts = Counter(p for p in (p.strip() for p in protected) if p and p not in read)
     for text, n in counts.items():
         lost += [Missing(CODE, text)] * max(0, n - _occurrences(final_text, text))
+    codes = [p for p in protected if _CODE_TOKEN.fullmatch(p)]
+    if codes and not lost and not _codes_in_shape(codes, final_text):
+        changed.append(
+            Changed(
+                CODE,
+                " ".join(_CODE_TOKEN.findall(source_text)),
+                " ".join(_CODE_TOKEN.findall(final_text)),
+            )
+        )
     if not changed and not lost:
         return None
     return LiteralMismatch(changed=tuple(changed), missing=tuple(lost))
+
+
+def _codes_in_shape(codes: Sequence[str], text: str) -> bool:
+    """Whether `text` has exactly the code tokens `codes`, once each, with every pair opened
+    before it is closed and not crossing another (CGL-195)."""
+    found = _CODE_TOKEN.findall(text)
+    if Counter(found) != Counter(codes):
+        return False
+    closing = {c for c in codes if c.startswith("⟦/")}
+    stack: list[str] = []
+    for token in found:
+        if token in closing:
+            if not stack or stack.pop() != token.replace("⟦/", "⟦"):
+                return False
+        elif token.replace("⟦", "⟦/") in closing:
+            stack.append(token)
+    return not stack

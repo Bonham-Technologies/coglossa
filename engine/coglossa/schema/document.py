@@ -39,6 +39,11 @@ class KeepReason(StrEnum):
 
     CODE = "code"  # a Markdown fenced code block, an HTML <pre> or code-only block
     NO_TRANSLATE = "no_translate"  # HTML marked translate="no" (or class="notranslate")
+    # CGL-195: a translation tool's XLIFF unit it marks as locked, as final (or approved), or one
+    # that already has a translation; its passage shows that translation when it has one
+    LOCKED = "locked"
+    FINAL = "final"
+    TRANSLATED = "translated"
 
 
 class InlineMark(BaseModel):
