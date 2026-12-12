@@ -566,7 +566,10 @@
       "description": "Why a block is left as written, never sent to a model (CGL-111).",
       "enum": [
         "code",
-        "no_translate"
+        "no_translate",
+        "locked",
+        "final",
+        "translated"
       ],
       "title": "KeepReason",
       "type": "string"

@@ -27,8 +27,10 @@ ELSEWHERE = "elsewhere"  # a passage's chosen_from: its translation was made out
 
 def given_translations(blocks: Sequence[Block], segments: Sequence[Segment]) -> dict[str, str]:
     """Each segment's translation made elsewhere, by segment id; empty for a document that
-    Coglossa translates. A pair's block is one segment (segment_document)."""
-    by_block = {b.id: b.provenance.translation for b in blocks}
+    Coglossa translates. A pair's block is one segment (segment_document). A block left as
+    written (a translation tool's unit that already has a translation, CGL-195) is not checked:
+    its passage shows that translation (`ChunkKeep.texts`)."""
+    by_block = {b.id: b.provenance.translation for b in blocks if b.provenance.keep is None}
     return {s.id: t for s in segments if (t := by_block.get(s.block_id)) is not None}
 
 

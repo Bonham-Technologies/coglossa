@@ -22,6 +22,7 @@ from coglossa_api.routes.exports import (
     RESX,
     SRT,
     VTT,
+    XLIFF,
     XLSX,
     content_disposition,
 )
@@ -355,6 +356,71 @@ async def test_app_text_files_come_back_with_their_strings_translated(
             assert refused.json()["detail"] == (
                 "only a translation of a RESX file can be downloaded as one"
             )
+
+
+XLF = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">\n'
+    '<file original="a.docx" source-language="fr" target-language="en" datatype="plain">'
+    "<body>\n"
+    '<trans-unit id="1"><source>Le chat <g id="1">dort</g>.</source></trans-unit>\n'
+    '<trans-unit id="2"><source>Il pleut.</source><target>It rains.</target></trans-unit>\n'
+    "</body></file></xliff>\n"
+)
+
+
+async def test_a_translation_tool_s_xliff_comes_back_filled_in(db, tmp_path, monkeypatch, pg_url):
+    """CGL-195: a CAT tool's XLIFF uploads as a document and downloads as the same file with
+    its targets filled in; Coglossa's own XLIFF (CGL-90) is still its own download, and is
+    refused as an upload."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post("/api/projects", json={"name": "cat", "target_lang": "en"})
+            ).json()
+            uploaded = await client.post(
+                f"/api/projects/{project['id']}/runs",
+                files={"file": ("job.xlf", XLF.encode("utf-8"))},
+            )
+            assert uploaded.status_code == 202, uploaded.text
+            run_id = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+            spans = (await client.get(f"/api/runs/{run_id}/spans")).json()["spans"]
+            assert [(s["text"], s["kept"]) for s in spans][1] == ("It rains.", "translated")
+
+            got = await client.get(f"/api/runs/{run_id}/exports/xliff-file")
+            assert got.status_code == 200, got.text
+            assert got.headers["content-type"] == XLIFF
+            assert got.headers["content-disposition"] == content_disposition(
+                "job.en.translated.xlf"
+            )
+            text = got.content.decode("utf-8")
+            target = spans[0]["text"].replace("⟦1⟧", '<g id="1">').replace("⟦/1⟧", "</g>")
+            assert text == XLF.replace(
+                "</source></trans-unit>", f"</source><target>{target}</target></trans-unit>", 1
+            )
+
+            own = await client.get(f"/api/runs/{run_id}/exports/xliff")
+            assert own.status_code == 200
+            assert own.headers["content-disposition"] == content_disposition("job.en.xlf")
+            again = await client.post(
+                f"/api/projects/{project['id']}/runs",
+                files={"file": ("again.xlf", own.content)},
+            )
+            assert again.status_code == 422
+            assert "Bring back edits" in again.json()["detail"]
+
+            other = await client.post(
+                f"/api/projects/{project['id']}/runs",
+                data={"target_lang": "de"},
+                files={"file": ("job.xlf", XLF.encode("utf-8"))},
+            )
+            assert other.status_code == 422
+            assert "into en, not de" in other.json()["detail"]
 
 
 _ODF_NS = (

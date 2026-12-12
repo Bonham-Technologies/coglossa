@@ -105,6 +105,16 @@ it("marks a passage left as written in plain words", async () => {
   expect(within(panel).queryByText("Nothing to check here.")).not.toBeInTheDocument();
 });
 
+it("says a passage shows the translation the file already had (CGL-195)", async () => {
+  const done = { ...plain(1), text: "Il pleut.", kept: "translated" as const };
+  serveSpans([done, plain(2)]);
+  renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  const [first] = rows();
+  expect(first).toHaveTextContent("already translated");
+  expect(first).not.toHaveTextContent("left as written");
+});
+
 it("marks a picture description in plain words", async () => {
   // CGL-197
   const picture = { ...plain(1), source: "Un chat", text: "A cat", picture_description: true };

@@ -19,6 +19,8 @@ export const ACCEPTED = [
   ".vtt",
   ".json",
   ".resx",
+  ".xlf",
+  ".xliff",
 ];
 
 /** CGL-160: pictures of text, taken only when the server has a model that reads them. */
@@ -26,12 +28,12 @@ export const PICTURES = [".png", ".jpg", ".jpeg", ".tif", ".tiff"];
 
 /** The kinds of file Coglossa reads, in words. */
 export const FILE_KINDS =
-  "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or app text files (JSON, RESX)";
+  "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or translation tool files (XLIFF)";
 
 /** The same, with pictures of text when the server reads them. */
 export function fileKinds(pictures: boolean): string {
   if (!pictures) return FILE_KINDS;
-  return `${FILE_KINDS.replace(/ or app text/, ", app text")} or pictures of text (PNG, JPEG, TIFF)`;
+  return `${FILE_KINDS.replace(/ or translation tool/, ", translation tool")} or pictures of text (PNG, JPEG, TIFF)`;
 }
 
 /** CGL-145: a translation made elsewhere, to check: a translation memory or a sheet of pairs. */

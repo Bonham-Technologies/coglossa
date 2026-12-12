@@ -17,6 +17,9 @@ class ChunkKeep:
     kept: dict[str, KeepReason] = field(default_factory=dict)  # segment id -> why
     marks: dict[str, list[InlineMark]] = field(default_factory=dict)  # a kept segment's formatting
     literals: dict[str, tuple[str, ...]] = field(default_factory=dict)  # segment id -> literals
+    # a kept segment's passage text when it is not its own: the translation a translation tool's
+    # file already has for it (CGL-195)
+    texts: dict[str, str] = field(default_factory=dict)
 
     def literals_of(self, segment_ids: Sequence[str]) -> tuple[str, ...]:
         return tuple(t for sid in segment_ids for t in self.literals.get(sid, ()))
@@ -26,6 +29,7 @@ def chunk_keep(segments: Sequence[Segment], blocks: Mapping[str, Block]) -> Chun
     kept: dict[str, KeepReason] = {}
     marks: dict[str, list[InlineMark]] = {}
     literals: dict[str, list[str]] = {}
+    texts: dict[str, str] = {}
     by_block: dict[str, list[Segment]] = {}
     for segment in segments:
         by_block.setdefault(segment.block_id, []).append(segment)
@@ -39,6 +43,8 @@ def chunk_keep(segments: Sequence[Segment], blocks: Mapping[str, Block]) -> Chun
                 found = clip_marks(block.provenance.marks, segment.start, segment.end)
                 if found:
                     marks[segment.id] = found
+                if block.provenance.translation is not None:
+                    texts[segment.id] = block.provenance.translation
             continue
         cursor = 0
         for text in block.provenance.literals:
@@ -49,7 +55,12 @@ def chunk_keep(segments: Sequence[Segment], blocks: Mapping[str, Block]) -> Chun
             for segment in own:
                 if segment.start <= pos and cursor <= segment.end:
                     literals.setdefault(segment.id, []).append(text)
-    return ChunkKeep(kept=kept, marks=marks, literals={k: tuple(v) for k, v in literals.items()})
+    return ChunkKeep(
+        kept=kept,
+        marks=marks,
+        literals={k: tuple(v) for k, v in literals.items()},
+        texts=texts,
+    )
 
 
 def kept_segment_ids(segments: Sequence[Segment], blocks: Sequence[Block]) -> set[str]:

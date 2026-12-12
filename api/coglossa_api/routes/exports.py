@@ -24,7 +24,9 @@ from coglossa.export.strings import translated_json, translated_resx
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.export.tmx import tmx_bytes
 from coglossa.export.xliff import MAX_XLIFF_MB, read_xliff, xliff_bytes
+from coglossa.export.xliff_file import translated_xliff
 from coglossa.export.xlsx import translated_xlsx
+from coglossa.ingest.xliff import is_xliff_format
 from coglossa.schema import Report
 from coglossa.schema.views import XliffImport
 from fastapi import APIRouter, Response, UploadFile
@@ -67,6 +69,9 @@ class ExportKind(StrEnum):
     # CGL-163: a JSON or RESX string file, its strings translated in place; "json" is the report
     JSON_FILE = "json-file"
     RESX = "resx"
+    # CGL-195: a translation tool's own XLIFF file with its targets filled in; "xliff" is
+    # Coglossa's own XLIFF 2 for a translation tool (CGL-90)
+    XLIFF_FILE = "xliff-file"
 
 
 _ODF_TYPES = {ExportKind.ODT: ODT, ExportKind.ODS: ODS, ExportKind.ODP: ODP}
@@ -106,8 +111,8 @@ async def get_report(run_id: uuid.UUID, ctx: Ctx) -> Report:
         },
         422: {
             "model": ErrorBody,
-            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file or resx of a run of "
-            "another format, or a file that can't be written back.",
+            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx or xliff-file "
+            "of a run of another format, or a file that can't be written back.",
         },
     },
 )
@@ -125,7 +130,10 @@ async def export(
     a subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a
     run of a JSON or RESX string file: the same file with its strings translated (`json` is the
     report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
-    open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`."""
+    open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file
+    (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
+    the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
+    (or `.xliff`, as uploaded)."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
@@ -170,6 +178,12 @@ async def export(
         body = await asyncio.to_thread(write, report, original)
         filename = f"{base}.{fmt}"
         media_type = "application/json" if kind is ExportKind.JSON_FILE else RESX
+    elif kind is ExportKind.XLIFF_FILE:
+        fmt = report.document.format
+        same = is_xliff_format(fmt)
+        original = await service.original_file(ctx.db, ctx.storage, run_id) if same else b""
+        body = await asyncio.to_thread(translated_xliff, report, original)
+        filename, media_type = f"{base}.translated.{fmt if same else 'xlf'}", XLIFF
     elif kind is ExportKind.XLIFF:
         checked = await review.approved_texts(ctx.db, run_id)
         body = await asyncio.to_thread(xliff_bytes, report, run_id=str(run_id), checked=checked)
