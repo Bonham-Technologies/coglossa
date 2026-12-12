@@ -362,3 +362,20 @@ def test_a_run_from_before_alt_text_was_read_still_downloads(tmp_path):
             ),
             original,
         )
+
+
+async def test_a_run_translates_alt_text_as_passages_of_its_own(
+    tmp_path, make_config, fake_backend
+):
+    """CGL-197, end to end: each alt text is a passage of its own, never joined with the
+    slide's text, and comes back translated in place."""
+    path = alt_deck(tmp_path)
+    original = path.read_bytes()
+    report = await _translate(path, make_config(), fake_backend)
+    alt = {b.id for b in report.blocks if b.kind is BlockKind.ALT_TEXT}
+    block_of = {s.id: s.block_id for s in report.segments}
+    for span in report.spans:
+        blocks = {block_of[span.start], block_of[span.end]}
+        assert len(blocks) == 1 or not blocks & alt  # never joined with another block
+    data = translated_pptx(report, original)
+    assert _alt_of(data)[2] == ("[en] Le chat", "[en] Un chat dort\nsur un toit rouge.")
