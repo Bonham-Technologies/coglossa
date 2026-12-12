@@ -5,8 +5,9 @@ Each paragraph that was read (`coglossa.ingest.pptx`) gets the translation of it
 place of its text. The paragraph keeps its own settings (bullets, indents, alignment) and its
 first run's look (font, size, colour); bold, italic, underlined, superscript and subscript words
 and links come back on the translated words where the passage kept them (CGL-108). A paragraph
-whose sentences were translated together with an earlier paragraph's is left empty. Charts,
-diagrams and embedded objects keep their original text."""
+whose sentences were translated together with an earlier paragraph's is left empty. A shape's
+description and title (its alt text, CGL-197) get their translation in place; one without a
+translation keeps its words. Charts, diagrams and embedded objects keep their original text."""
 
 import io
 from copy import deepcopy
@@ -17,14 +18,27 @@ from pptx.oxml.xmlchemy import OxmlElement
 
 from coglossa.export.office import (
     ExportError,
+    alt_translation,
     blocks_in_order,
     check_original,
     mismatch,
+    present_alt,
     translations,
 )
 from coglossa.export.rows import is_rtl, source_name
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pptx import _BR, _FLD, _HLINK, _R, _RPR, APP, EXTENSION, open_deck, walk
+from coglossa.ingest.pptx import (
+    _BR,
+    _FLD,
+    _HLINK,
+    _R,
+    _RPR,
+    APP,
+    EXTENSION,
+    PptxAlt,
+    open_deck,
+    walk,
+)
 from coglossa.schema import InlineMark, MarkKind, Report
 from coglossa.segment.markup import MarkKey, char_keys, link_target
 from coglossa.text import clean_text
@@ -121,6 +135,7 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
     except IngestError as e:
         raise ExportError(str(e)) from e
     blocks = blocks_in_order(report)
+    paragraphs = present_alt(paragraphs, report, lambda p: isinstance(p, PptxAlt))
     if [p.locator for p in paragraphs] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, APP)
     texts = translations(report)
@@ -128,6 +143,11 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
     rtl = is_rtl(lang)
     for paragraph, block in zip(paragraphs, blocks, strict=True):
         item = texts.get(block.id)
+        if isinstance(paragraph, PptxAlt):
+            text = alt_translation(item)
+            if text is not None:
+                paragraph.c_nv_pr.set(paragraph.attr, text)
+            continue
         writer = _Writer(paragraph.p, paragraph.part, lang)
         if item is not None:
             writer.write(item.text, item.marks)

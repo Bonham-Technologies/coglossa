@@ -2,6 +2,7 @@
 
 import datetime
 import io
+import zipfile
 from pathlib import Path
 
 import xlsxwriter
@@ -138,6 +139,120 @@ def odd_deck(path: Path) -> Path:
     path = path / "odd.pptx"
     prs.save(path)
     return path
+
+
+DECORATIVE_EXT = (
+    '<a:extLst {ns}><a:ext uri="{{C183D7F6-B498-43B3-948B-1728B52AA6E4}}">'
+    '<adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" '
+    'val="1"/></a:ext></a:extLst>'
+)
+
+
+def alt_deck(path: Path) -> Path:
+    """CGL-197: a slide with a text box, a picture with a description and a title, a picture
+    whose description is its file name (as python-pptx and Office fill it in), a decorative
+    picture, a picture with an empty description, and a group with a description holding a
+    picture with one; then a second slide with a described picture and speaker notes."""
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "Bonjour"
+    described = slide.shapes.add_picture(png(), Inches(5), Inches(1), Inches(1), Inches(1))
+    described._element.nvPicPr.cNvPr.set("descr", "Un chat dort\nsur un toit rouge.")
+    described._element.nvPicPr.cNvPr.set("title", "Le chat")
+    slide.shapes.add_picture(png(), Inches(6), Inches(1), Inches(1), Inches(1))  # "image.png"
+    decorative = slide.shapes.add_picture(png(), Inches(7), Inches(1), Inches(1), Inches(1))
+    c_nv_pr = decorative._element.nvPicPr.cNvPr
+    c_nv_pr.set("descr", "Une bordure")
+    c_nv_pr.append(parse_xml(DECORATIVE_EXT.format(ns=nsdecls("a"))))
+    empty = slide.shapes.add_picture(png(), Inches(8), Inches(1), Inches(1), Inches(1))
+    empty._element.nvPicPr.cNvPr.set("descr", "  ")
+    group = slide.shapes.add_group_shape()
+    group._element.nvGrpSpPr.cNvPr.set("descr", "Deux logos")
+    inner = group.shapes.add_picture(png(), Inches(1), Inches(4), Inches(1), Inches(1))
+    inner._element.nvPicPr.cNvPr.set("descr", "Le logo de la ville")
+    second = prs.slides.add_slide(prs.slide_layouts[6])
+    photo = second.shapes.add_picture(png(), Inches(1), Inches(1), Inches(1), Inches(1))
+    photo._element.nvPicPr.cNvPr.set("descr", "Une photo de la mairie")
+    second.notes_slide.notes_text_frame.text = "Parler lentement."
+    path = path / "alt.pptx"
+    prs.save(path)
+    return path
+
+
+_MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+_ANCHOR = (
+    '<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="9525" cy="9525"/>{}'
+    "<xdr:clientData/></xdr:absoluteAnchor>"
+)
+_PIC = (
+    '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="Picture {id}" descr="{descr}"/>'
+    "<xdr:cNvPicPr/></xdr:nvPicPr>"
+    '<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+    'relationships" r:embed="rId1"/></xdr:blipFill><xdr:spPr/></xdr:pic>'
+)
+_GROUP = (
+    '<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="20" name="Group 20" descr="Deux plans"/>'
+    "<xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr/>"
+    + _PIC.format(id=21, descr="Le plan du site")
+    + "</xdr:grpSp>"
+)
+_SHAPE = (
+    '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="{id}" name="Arrow" descr="Une flèche"/><xdr:cNvSpPr/>'
+    "</xdr:nvSpPr><xdr:spPr/></xdr:sp>"
+)
+
+
+def alt_workbook(path: Path) -> Path:
+    """CGL-197: a sheet with text, a picture with a description and a title, a picture whose
+    description is its file name, a decorative picture, a chart with a description, a group of
+    pictures and a shape with a fallback copy (mc:AlternateContent); a second sheet with a
+    picture; and a chartsheet whose chart has a description (left as written)."""
+    raw = path / "raw.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Plan d'été")
+    ws.write("A1", "Bonjour")
+    ws.write_number("B1", 3)
+    ws.write_number("B2", 4)
+    ws.insert_image("C2", "logo.png", {"image_data": png(), "description": "Le logo"})
+    ws.insert_image("C8", "photo.png", {"image_data": png()})
+    ws.insert_image(
+        "C12", "x.png", {"image_data": png(), "decorative": True, "description": "Bord"}
+    )
+    chart = wb.add_chart({"type": "column"})
+    chart.add_series({"values": "='Plan d''été'!$B$1:$B$2"})
+    ws.insert_chart("E2", chart, {"description": "Ventes par mois"})
+    other = wb.add_worksheet("Notes")
+    other.write("A1", "Fin")
+    other.insert_image("C2", "mairie.png", {"image_data": png(), "description": "La mairie"})
+    sheet = wb.add_chartsheet("Graphique")
+    line = wb.add_chart({"type": "line"})
+    line.add_series({"values": "='Plan d''été'!$B$1:$B$2"})
+    sheet.set_chart(line)
+    wb.close()
+    out = path / "alt.xlsx"
+    with zipfile.ZipFile(raw) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "xl/drawings/drawing1.xml":
+                text = (
+                    data.decode()
+                    .replace('descr="Le logo"', 'descr="Le logo" title="Notre logo"')
+                    # XlsxWriter writes no description for a decorative picture; Excel keeps it
+                    .replace('name="Picture 3"', 'name="Picture 3" descr="Bord"')
+                )
+                fallback = (
+                    f'<mc:AlternateContent {_MC}><mc:Choice Requires="a14">'
+                    + _ANCHOR.format(_SHAPE.format(id=30))
+                    + "</mc:Choice><mc:Fallback>"
+                    + _ANCHOR.format(_SHAPE.format(id=30))
+                    + "</mc:Fallback></mc:AlternateContent>"
+                )
+                more = _ANCHOR.format(_GROUP) + fallback
+                data = text.replace("</xdr:wsDr>", more + "</xdr:wsDr>").encode()
+            elif info.filename == "xl/drawings/drawing3.xml":  # the chartsheet's
+                data = data.replace(b'name="Chart 1"', b'name="Chart 1" descr="Une courbe"')
+            w.writestr(info, data)
+    return out
 
 
 def table_workbook(path: Path) -> Path:

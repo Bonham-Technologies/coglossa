@@ -9,9 +9,15 @@ from openpyxl.cell.text import InlineFont
 
 from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.xlsx import XlsxIngestor, cell_locator, parse_locator
+from coglossa.ingest.xlsx import (
+    XlsxIngestor,
+    alt_locator,
+    cell_locator,
+    parse_alt_locator,
+    parse_locator,
+)
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, table_workbook, workbook
+from tests.ingest.office_files import OLE_HEADER, alt_workbook, table_workbook, workbook
 
 
 def test_only_text_cells_are_read(tmp_path):
@@ -141,3 +147,35 @@ def test_a_tables_heading_and_totals_rows_are_not_read(tmp_path):
     assert doc.notices == [
         "Some parts of this file couldn't be read, so they aren't translated: 3 table headings."
     ]
+
+
+def test_alt_text_of_pictures_charts_and_shapes_is_read_after_each_sheets_cells(tmp_path):
+    """CGL-197: each drawing object's title and description, nested groups included, after its
+    sheet's cells; never a file name, a decorative picture, a fallback copy (mc:Fallback) or a
+    chartsheet's chart, which keeps its text."""
+    doc = XlsxIngestor().ingest(alt_workbook(tmp_path))
+    assert [(b.kind, b.provenance.locator, b.text) for b in doc.blocks] == [
+        (BlockKind.TABLE_CELL, "sheet 'Plan d'été', cell A1", "Bonjour"),
+        (BlockKind.ALT_TEXT, "sheet 'Plan d'été', drawing object 1, alt title", "Notre logo"),
+        (BlockKind.ALT_TEXT, "sheet 'Plan d'été', drawing object 1, alt text", "Le logo"),
+        (BlockKind.ALT_TEXT, "sheet 'Plan d'été', drawing object 4, alt text", "Ventes par mois"),
+        (BlockKind.ALT_TEXT, "sheet 'Plan d'été', drawing object 5, alt text", "Deux plans"),
+        (BlockKind.ALT_TEXT, "sheet 'Plan d'été', drawing object 6, alt text", "Le plan du site"),
+        (BlockKind.ALT_TEXT, "sheet 'Plan d'été', drawing object 7, alt text", "Une flèche"),
+        (BlockKind.TABLE_CELL, "sheet 'Notes', cell A1", "Fin"),
+        (BlockKind.ALT_TEXT, "sheet 'Notes', drawing object 1, alt text", "La mairie"),
+    ]
+    assert [b.provenance.separate for b in doc.blocks] == [
+        b.kind is BlockKind.ALT_TEXT for b in doc.blocks
+    ]
+
+
+def test_cell_and_alt_text_locators_never_read_as_each_other():
+    """A sheet's name may hold anything a locator says: the end of each locator decides."""
+    tricky = "a', cell A1', drawing object 1, alt text"
+    cell, alt = cell_locator(tricky, "B2"), alt_locator(tricky, 3, "descr")
+    assert parse_locator(cell) == (tricky, "B2")
+    assert parse_alt_locator(cell) is None
+    assert parse_alt_locator(alt) == (tricky, 3, "descr")
+    assert parse_locator(alt) is None
+    assert parse_alt_locator(alt_locator("x", 2, "title")) == ("x", 2, "title")

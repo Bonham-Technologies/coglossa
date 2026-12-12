@@ -10,7 +10,6 @@ passage kept them (CGL-108) and the look of its first original run; shared texts
 any more are emptied, so the original text does not stay hidden in the file. A cell whose
 sentences were translated together with an earlier cell's is left empty."""
 
-import posixpath
 import re
 from copy import deepcopy
 from typing import Any
@@ -22,23 +21,30 @@ from coglossa.export.office import (
     ExportError,
     ZipPackage,
     a_file,
+    alt_translation,
     blocks_in_order,
     check_original,
     mismatch,
     translations,
 )
 from coglossa.export.rows import source_name
-from coglossa.ingest.xlsx import APP, EXTENSION, parse_locator
+from coglossa.ingest.xlsx import (
+    APP,
+    EXTENSION,
+    drawing_objects,
+    parse_alt_locator,
+    parse_locator,
+    part_rels,
+    workbook_part,
+    worksheets,
+)
 from coglossa.schema import InlineMark, MarkKind, Report
 from coglossa.segment.markup import char_keys
 from coglossa.text import clean_text
 
 _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-_RT_DOCUMENT = f"{_REL}/officeDocument"
-_RT_SHEET = f"{_REL}/worksheet"
 _RT_STRINGS = f"{_REL}/sharedStrings"
 _TEXT_TYPES = ("s", "inlineStr", "str")
 # Text Excel would read as an escaped character (`_x000D_`); its "_" is escaped in turn
@@ -55,23 +61,6 @@ _PROPS = (
 
 def _q(tag: str) -> str:
     return f"{{{_MAIN}}}{tag}"
-
-
-class _Package(ZipPackage):
-    def rels(self, name: str) -> list[tuple[str, str, str]]:
-        """(id, type, part name) of the internal relationships of part `name`."""
-        folder, base = posixpath.split(name)
-        rels_name = posixpath.join(folder, "_rels", f"{base}.rels")
-        if rels_name not in self.zip.namelist():
-            return []
-        out = []
-        for rel in self.xml(rels_name).iter(f"{{{_PKG_REL}}}Relationship"):
-            if rel.get("TargetMode") == "External":
-                continue
-            target = rel.get("Target", "")
-            path = target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target)
-            out.append((rel.get("Id", ""), rel.get("Type", ""), posixpath.normpath(path)))
-        return out
 
 
 def _string_items(c: Any, shared: list[Any]) -> Any | None:
@@ -176,25 +165,24 @@ def translated_xlsx(report: Report, original: bytes) -> bytes:
 
 
 def _translated(report: Report, original: bytes) -> bytes:
-    package = _Package(original)
-    workbook = next(p for _, t, p in package.rels("") if t == _RT_DOCUMENT)
-    rels = package.rels(workbook)
-    by_id = {rid: path for rid, t, path in rels if t == _RT_SHEET}
-    sheets = {
-        s.get("name"): by_id.get(s.get(f"{{{_REL}}}id", ""))
-        for s in package.xml(workbook).iter(_q("sheet"))
-    }
+    package = ZipPackage(original)
+    rels = part_rels(package, workbook_part(package))
+    sheets = worksheets(package)
     strings = next((p for _, t, p in rels if t == _RT_STRINGS), None)
     shared = list(package.xml(strings).iter(_q("si"))) if strings else []
+    texts = translations(report)
 
     wanted: dict[str, dict[str, Any]] = {}  # sheet part -> cell -> its block
     for block in blocks_in_order(report):
+        alt = parse_alt_locator(block.provenance.locator)
+        if alt is not None:
+            _write_alt(package, sheets, alt, alt_translation(texts.get(block.id)), report)
+            continue
         where = parse_locator(block.provenance.locator)
         part = sheets.get(where[0]) if where is not None else None
         if where is None or part is None:
             raise mismatch(report, APP)
         wanted.setdefault(part, {})[where[1]] = block
-    texts = translations(report)
     for part, cells in wanted.items():
         found = 0
         for ref, c in _cells(package.xml(part)):
@@ -216,7 +204,27 @@ def _translated(report: Report, original: bytes) -> bytes:
     return package.save()
 
 
-def _empty_unused(package: _Package, strings: str, shared: list[Any], sheets: Any) -> None:
+def _write_alt(
+    package: ZipPackage,
+    sheets: dict[str, str | None],
+    where: tuple[str, int, str],
+    text: str | None,
+    report: Report,
+) -> None:
+    """An alt text's translation in place of the original (CGL-197); None keeps the original.
+    The object must be where the block was read from, with that alt text."""
+    name, number, attr = where
+    part = sheets.get(name)
+    objects = drawing_objects(package, part) if part is not None else []
+    if not 1 <= number <= len(objects) or objects[number - 1][1].get(attr) is None:
+        raise mismatch(report, APP)
+    drawing, c_nv_pr = objects[number - 1]
+    if text is not None:
+        c_nv_pr.set(attr, text)
+        package.changed[drawing] = b""
+
+
+def _empty_unused(package: ZipPackage, strings: str, shared: list[Any], sheets: Any) -> None:
     """Shared texts no cell of any sheet uses any more are emptied (their indexes stay)."""
     used: set[int] = set()
     refs = 0
