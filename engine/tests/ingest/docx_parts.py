@@ -67,9 +67,15 @@ def add_note_reference(paragraph: Any, note_id: int, *, kind: str = "footnote") 
     paragraph._p.append(_run(f'<w:{kind}Reference w:id="{note_id}"/>'))
 
 
-def add_text_box(paragraph: Any, texts: list[str], *, fallback: bool = True) -> None:
-    """A text box the way Word writes it: a drawing shape, with a VML copy for old readers."""
-    content = f"<w:txbxContent>{_paragraphs(texts)}</w:txbxContent>"
+def add_text_box(
+    paragraph: Any, texts: list[str], *, fallback: bool = True, picture: str = ""
+) -> None:
+    """A text box the way Word writes it: a drawing shape, with a VML copy for old readers.
+    `picture`: a run that ends the box's last paragraph (`picture_xml`)."""
+    paragraphs = _paragraphs(texts)
+    if picture:
+        paragraphs = paragraphs.removesuffix("</w:p>") + f"<w:r>{picture}</w:r></w:p>"
+    content = f"<w:txbxContent>{paragraphs}</w:txbxContent>"
     choice = (
         '<mc:Choice Requires="wps"><w:drawing><wp:anchor><a:graphic>'
         '<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
@@ -81,6 +87,46 @@ def add_text_box(paragraph: Any, texts: list[str], *, fallback: bool = True) -> 
         f"<mc:AlternateContent>{choice}<mc:Fallback>{vml}</mc:Fallback></mc:AlternateContent>"
     )
     paragraph._p.append(_run(alternate if fallback else vml))
+
+
+_PICTURE_DATA = (
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    "</a:graphicData></a:graphic>"
+)
+_DECORATIVE = (
+    '<a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">'
+    '<adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" '
+    'val="1"/></a:ext></a:extLst>'
+)
+
+
+def picture_xml(descr: str, *, title: str | None = None, decorative: bool = False) -> str:
+    """A picture in a paragraph's run, with its description and title (CGL-197)."""
+    title_attr = "" if title is None else f' title="{title}"'
+    inner = _DECORATIVE if decorative else ""
+    return (
+        f'<w:drawing><wp:inline><wp:docPr id="1" name="Picture 1" descr="{descr}"{title_attr}>'
+        f"{inner}</wp:docPr>{_PICTURE_DATA}</wp:inline></w:drawing>"
+    )
+
+
+def add_picture(
+    paragraph: Any,
+    descr: str,
+    *,
+    title: str | None = None,
+    decorative: bool = False,
+    fallback: str | None = None,
+) -> None:
+    """A picture with alt text; `fallback`: the description of a copy for old readers
+    (mc:Fallback), which is not read."""
+    drawing = picture_xml(descr, title=title, decorative=decorative)
+    if fallback is not None:
+        drawing = (
+            f'<mc:AlternateContent><mc:Choice Requires="wps">{drawing}</mc:Choice>'
+            f"<mc:Fallback>{picture_xml(fallback)}</mc:Fallback></mc:AlternateContent>"
+        )
+    paragraph._p.append(_run(drawing))
 
 
 def add_chart(paragraph: Any) -> None:

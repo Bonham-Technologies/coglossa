@@ -217,3 +217,17 @@ def test_inline_formatting_is_recorded_in_each_chapter(tmp_path):
         ("beau", "italic"),
         ("soir", "bold"),
     ]
+
+
+def test_a_chapters_alt_text_is_read(tmp_path):
+    """CGL-197: an image's alt text in a chapter is a passage of its own."""
+    path = tmp_path / "book.epub"
+    make_epub(
+        path, {"ch1.xhtml": '<p>Il pleut.</p><img src="pluie.png" alt="La pluie sur Paris"/>'}
+    )
+    doc = EpubIngestor().ingest(path)
+    assert [(b.kind, b.text) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "Il pleut."),
+        (BlockKind.ALT_TEXT, "La pluie sur Paris"),
+    ]
+    assert doc.blocks[1].provenance.separate

@@ -22,9 +22,11 @@ from tests.ingest.docx_parts import (
     add_imported_chunk,
     add_note_reference,
     add_notes,
+    add_picture,
     add_text_box,
     add_tracked_insertion,
     full_document,
+    picture_xml,
     wrap_cell,
     wrap_rows,
 )
@@ -539,3 +541,63 @@ def test_links_made_with_hyperlink_fields_are_recorded(tmp_path):
         (MarkKind.LINK, "https://example.org/x", "that page"),
         (MarkKind.LINK, "mailto:a@example.org", "mail"),
     ]
+
+
+def alt_document(path):
+    """CGL-197: pictures with alt text in the body, alone in a paragraph, in a table cell, in a
+    text box, in a footnote and in a header two sections repeat; and pictures whose alt text is
+    not read."""
+    d = docx.Document()
+    for n in range(2):
+        section = d.sections[0] if n == 0 else d.add_section()
+        section.header.is_linked_to_previous = False
+        add_picture(section.header.paragraphs[0], "Le logo de la société")
+        d.add_paragraph(f"Section {n + 1}.")
+    pictured = d.add_paragraph("Le chat dort.")
+    add_picture(pictured, "Un chat dort sur un toit.", title="Le chat", fallback="Copie")
+    add_picture(d.add_paragraph(), "Le soleil se lève.")  # a paragraph holding only a picture
+    add_picture(d.add_paragraph(), "photo.jpg")
+    add_picture(d.add_paragraph(), "Une bordure", decorative=True)
+    add_picture(d.add_paragraph(), "   ")
+    cell = d.add_table(rows=1, cols=1).cell(0, 0)
+    cell.text = "Nord"
+    add_picture(cell.paragraphs[0], "Une carte du nord")
+    add_text_box(
+        d.add_paragraph("Voir le cadre."), ["Dans le cadre."], picture=picture_xml("Un schéma")
+    )
+    noted = d.add_paragraph("Une note")
+    add_note_reference(noted, 1)
+    add_notes(d, {1: "La source."})
+    add_picture(d.add_paragraph(), "Fin de la note", title=None)
+    path = path / "alt.docx"
+    d.save(path)
+    return path
+
+
+def test_alt_text_is_read_after_the_paragraph_its_picture_is_in(tmp_path):
+    """CGL-197: a picture's title and description are blocks of their own after its paragraph
+    (or its cell); not a fallback copy's, a decorative picture's, a file name or a picture in a
+    text box twice; a header repeated by another section is read once, its logo too."""
+    doc = DocxIngestor().ingest(alt_document(tmp_path))
+    got = [(b.kind, b.text, b.provenance.locator) for b in doc.blocks]
+    assert got == [
+        (BlockKind.ALT_TEXT, "Le logo de la société", "header, picture 1, alt text"),
+        (BlockKind.PARAGRAPH, "Section 1.", None),
+        (BlockKind.PARAGRAPH, "Section 2.", None),
+        (BlockKind.PARAGRAPH, "Le chat dort.", None),
+        (BlockKind.ALT_TEXT, "Le chat", "picture 2, alt title"),
+        (BlockKind.ALT_TEXT, "Un chat dort sur un toit.", "picture 2, alt text"),
+        (BlockKind.ALT_TEXT, "Le soleil se lève.", "picture 3, alt text"),
+        (BlockKind.TABLE_CELL, "Nord", "table 1 row 1 col 1"),
+        (BlockKind.ALT_TEXT, "Une carte du nord", "table 1 row 1 col 1, picture 4, alt text"),
+        (BlockKind.PARAGRAPH, "Voir le cadre.", None),
+        (BlockKind.PARAGRAPH, "Dans le cadre.", "text box 1"),
+        (BlockKind.ALT_TEXT, "Un schéma", "text box 1, picture 5, alt text"),
+        (BlockKind.PARAGRAPH, "Une note", None),
+        (BlockKind.ALT_TEXT, "Fin de la note", "picture 6, alt text"),
+        (BlockKind.FOOTNOTE, "La source.", "footnote 1"),
+    ]
+    alt = [b for b in doc.blocks if b.kind is BlockKind.ALT_TEXT]
+    assert all(b.provenance.separate and b.provenance.marks == [] for b in alt)
+    assert alt[0].provenance.region is Region.HEADER
+    assert [b.id for b in doc.blocks] == [f"b{n}" for n in range(1, len(doc.blocks) + 1)]

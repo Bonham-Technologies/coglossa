@@ -2,7 +2,7 @@ import re
 
 from coglossa.export.html import render_html
 from coglossa.export.rows import FLAG_TITLES
-from coglossa.schema import Flag, FlagCode, GlossaryEntry, Guide, KeepReason
+from coglossa.schema import BlockKind, Flag, FlagCode, GlossaryEntry, Guide, KeepReason
 from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
@@ -184,3 +184,15 @@ def test_html_names_an_answer_given_instead_of_a_translation():
     assert FLAG_TITLES[FlagCode.NOT_A_TRANSLATION] == "This may be an answer, not a translation"
     assert "<b>This may be an answer, not a translation</b>: The checker found" in page
     assert "not_a_translation" not in page
+
+
+def test_a_picture_description_says_so(report):
+    """CGL-197: a passage that is a picture's description is named in plain words."""
+    alt = report.blocks[3].model_copy(update={"kind": BlockKind.ALT_TEXT})
+    page = render_html(report.model_copy(update={"blocks": [*report.blocks[:3], alt]}))
+    assert (
+        '<td dir="auto" lang="fr"><span class="kind">Picture description:</span> '
+        "Fin &lt;du&gt; &amp; monde.</td>"
+    ) in page
+    assert page.count("Picture description") == 1
+    assert "Picture description" not in render_html(report)

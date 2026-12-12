@@ -12,7 +12,10 @@ diagrams, embedded objects and documents, equations and comments cannot be read:
 document's notices name them (a document notice, not a run error). Bold, italic, underlined,
 superscript and subscript runs (set on the run or by its character style and the styles that
 one is based on) and links to web and mail addresses (hyperlinks, and HYPERLINK fields since
-CGL-129) are recorded as the block's marks (CGL-108)."""
+CGL-129) are recorded as the block's marks (CGL-108). A picture's (or another drawing object's)
+title and description (its alt text, wp:docPr, CGL-197) are blocks of their own after the
+paragraph, or the cell, it is in, unless it is marked decorative or the description is only a
+file name; pictures only in old-style (VML) markup are not read."""
 
 import dataclasses
 import re
@@ -32,8 +35,10 @@ from lxml import etree
 from coglossa.ingest.base import (
     UNREAD_PREFIX,
     IngestError,
+    alt_text,
     check_office_file,
     file_sha256,
+    is_decorative,
     is_scene_break,
 )
 from coglossa.schema import (
@@ -61,7 +66,10 @@ _NS = {
     "dgm": "http://schemas.openxmlformats.org/drawingml/2006/diagram",
     "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
 }
+# A drawing object's alt text, in the order it is read: (attribute, what its locator calls it)
+_ALT = (("title", "alt title"), ("descr", "alt text"))
 _P, _TBL, _SDT, _SDT_CONTENT = qn("w:p"), qn("w:tbl"), qn("w:sdt"), qn("w:sdtContent")
 _CUSTOM_XML, _ALT_CHUNK = qn("w:customXml"), qn("w:altChunk")
 _TR, _TC = qn("w:tr"), qn("w:tc")
@@ -215,6 +223,7 @@ class _Paragraph:
     refs: list[str]
     boxes: list[Any]
     marks: list[InlineMark] = dataclasses.field(default_factory=list)
+    pictures: list[Any] = dataclasses.field(default_factory=list)  # their wp:docPr (CGL-197)
 
 
 @dataclasses.dataclass
@@ -249,6 +258,7 @@ class _Reader:
         self.marks: dict[tuple[str, str], str] = {}  # (note kind, note id) -> mark
         self.tables = 0
         self.text_boxes = 0
+        self.pictures = 0  # drawing objects whose alt text is read (CGL-197)
         self.furniture: set[tuple[Any, ...]] = set()  # header and footer parts already read
         self.part = document.part  # the part being read, whose relationships links name
         self.char_styles = {
@@ -332,6 +342,7 @@ class _Reader:
             refs=refs,
             boxes=find("w:txbxContent"),
             marks=marks_from_keys(text, keys) if any(keys) else [],
+            pictures=find("wp:docPr"),
         )
 
     def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
@@ -367,13 +378,16 @@ class _Reader:
         """A cell's paragraphs are joined into one block, up to a nested table or a text box."""
         buffer: list[tuple[str, list[InlineMark]]] = []
         refs: list[str] = []
+        pictures: list[Any] = []
 
         def flush() -> None:
             text, marks = strip_marked(*join_marked(buffer, "\n"))
             if text:
                 self._add(BlockKind.TABLE_CELL, text, ctx, note_refs=list(refs), marks=marks)
+            self._alt(pictures, ctx)
             buffer.clear()
             refs.clear()
+            pictures.clear()
 
         for child in self._children(element):
             if child.tag == _TBL:
@@ -384,10 +398,12 @@ class _Reader:
             if cell:
                 buffer.append((paragraph.text, paragraph.marks))
                 refs.extend(paragraph.refs)
+                pictures.extend(paragraph.pictures)
                 if paragraph.boxes:
                     flush()
             else:
                 self._paragraph_block(child, paragraph, ctx)
+                self._alt(paragraph.pictures, ctx)
             for box in paragraph.boxes:
                 self.text_boxes += 1
                 box_ctx = dataclasses.replace(
@@ -395,6 +411,21 @@ class _Reader:
                 )
                 self._container(box, box_ctx)
         flush()
+
+    def _alt(self, pictures: list[Any], ctx: _Context) -> None:
+        """The title and description of each drawing object, unless it is decorative."""
+        for doc_pr in pictures:
+            if is_decorative(doc_pr):
+                continue
+            texts = [(name, alt_text(doc_pr.get(attr))) for attr, name in _ALT]
+            if all(text is None for _, text in texts):
+                continue
+            self.pictures += 1
+            for name, text in texts:
+                if text is not None:
+                    where = _join(ctx.locator, f"picture {self.pictures}, {name}")
+                    alt_ctx = dataclasses.replace(ctx, locator=where)
+                    self._add(BlockKind.ALT_TEXT, text, alt_ctx, separate=True)
 
     def _paragraph_block(self, p: Any, paragraph: _Paragraph, ctx: _Context) -> None:
         text, marks = strip_marked(paragraph.text, paragraph.marks)
@@ -468,6 +499,7 @@ class _Reader:
 
     def _furniture_part(self, element: Any, region: Region, locator: str) -> None:
         start, tables, boxes = len(self.blocks), self.tables, self.text_boxes
+        pictures = self.pictures
         unread = self.unread.copy()
         self._container(element, _Context(region=region, locator=locator))
         added = self.blocks[start:]
@@ -480,6 +512,7 @@ class _Reader:
         # a repeat: forget it, its tables and text boxes, and what it could not hold
         del self.blocks[start:]
         self.tables, self.text_boxes, self.unread = tables, boxes, unread
+        self.pictures = pictures
 
     def _notes(self, kind: str, reltype: str, region: Region) -> None:
         part = _related_part(self.document.part, reltype)
