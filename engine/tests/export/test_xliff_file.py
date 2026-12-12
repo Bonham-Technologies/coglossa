@@ -177,3 +177,19 @@ def test_a_segment_left_as_written_keeps_its_text_in_the_new_target(tmp_path):
         'now<!-- c --><?pi x?>.</source><target>[en] Tap <ph id="1">&lt;b&gt;<sub>bold</sub>'
         '</ph><g id="2"/> <o:span>x</o:span> now<!-- c --><?pi x?>.</target>',
     )
+
+
+def test_a_trados_target_of_empty_segment_marks_is_filled_in_place(tmp_path):
+    from tests.ingest.test_xliff import SDLXLIFF
+
+    original = SDLXLIFF.encode()
+    report, _ = _report(tmp_path, "job.xlf", original)
+    got = translated_xliff(report, original).decode()
+    # the segments' marks and the code around them as the seg-source has them; the locked
+    # segment keeps what its mark in the target held (nothing), not the original's text
+    assert got == SDLXLIFF.replace(
+        '<target><g id="1"><mrk mtype="seg" mid="1"/> <mrk mtype="seg" mid="2"></mrk> '
+        '<mrk mtype="seg" mid="3"/></g></target>',
+        '<target><g id="1"><mrk mtype="seg" mid="1">[en] One.</mrk> <mrk mtype="seg" mid="2">'
+        '</mrk> <mrk mtype="seg" mid="3">[en] Three.</mrk></g></target>',
+    )

@@ -3,11 +3,13 @@ targets filled in and every byte outside them as it was.
 
 Each unit or segment Coglossa translated gets its translation: an empty `<target>` (or
 `<target/>`) is filled, keeping its own attributes, and a unit or segment with none gets a new
-bare `<target>` right after its `<source>` (a 1.2 unit with segments: after its `<seg-source>`,
-a copy of it with each segment's translation in its mark; a segment left as written keeps its
-original text there). A unit left as written (not to translate, locked, final, or already
-translated) is not touched, and nor is one with no letter in it or one nothing of which was
-translated; a reviewer's edit to a passage left as written does not reach the file.
+bare `<target>` right after its `<source>`. A 1.2 unit with segments gets a copy of its
+`<seg-source>` with each segment's translation in its mark: in place of a target of empty
+segment marks (as Trados writes one), or after the `<seg-source>`; a segment not written keeps
+what its mark in that target held, or, with no target, its original text. A unit left as
+written (not to translate, locked, final, or already translated) is not touched, and nor is
+one with no letter in it or one nothing of which was translated; a reviewer's edit to a
+passage left as written does not reach the file.
 
 Inline codes come back as the original wrote them, from the tokens in the translation
 (`coglossa.ingest.xliff`). A translation whose tokens are not the original's, one each and
@@ -125,9 +127,13 @@ def _inside(group: Group, texts: dict[int, str], utf8: bytes) -> bytes | None:
     out: list[bytes] = []
     pos = template.start_end
     for part in group.parts:  # each segment's mark, in order
-        if id(part) not in texts:
-            continue
-        out += [utf8[pos : part.source.start_end], _target_text(part, texts[id(part)], utf8)]
+        if id(part) in texts:
+            inner = _target_text(part, texts[id(part)], utf8)
+        elif part.target is not None and part.source.end_end != part.source.end:
+            inner = utf8[part.target.start_end : part.target.end]  # as the target had it
+        else:
+            continue  # the seg-source's own text
+        out += [utf8[pos : part.source.start_end], inner]
         pos = part.source.end
     out.append(utf8[pos : template.end])
     return b"".join(out)

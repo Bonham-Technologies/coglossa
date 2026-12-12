@@ -5,10 +5,10 @@ tools hand a translator, read unit by unit and given back with its targets fille
 where it goes.
 
 XLIFF 1.2 (with its namespace, or none) and XLIFF 2.0, 2.1 and 2.2 are read. Each 1.2
-`<trans-unit>` is one block, or one per segment (`<mrk mtype="seg">`) when it has a
-`<seg-source>`; each 2.x `<segment>` is one block. A block holds its source text without the
-spaces at its ends, which the download puts back, and is translated on its own (`separate`),
-as one passage. A unit with no letter in it is not a block and is left as it is. The
+`<trans-unit>` is one block, or one per segment (`<mrk mtype="seg">`, also inside a code) when
+it has a `<seg-source>`; each 2.x `<segment>` is one block. A block holds its source text
+without the spaces at its ends, which the download puts back, and is translated on its own
+(`separate`), as one passage. A unit with no letter in it is not a block and is left as it is. The
 languages are the file's: 1.2's `source-language` and `target-language` on each `<file>` (the
 target may be left out), 2.x's `srcLang` and `trgLang` (both needed); a file whose `<file>`
 elements name different languages is refused.
@@ -26,8 +26,8 @@ a unit marked `translate="no"` (on it, its group or, in 2.x, its file); a unit m
 marks as locked; one already final (a 1.2 target in state final or signed-off, a unit marked
 approved, a Trados segment confirmed as approved or signed off, a 2.x segment in state final);
 and one that already has a translation, whose text is kept as made elsewhere. Such a passage
-shows the file's translation when it has one. A 1.2 unit with segments that has any target is
-left whole.
+shows the file's translation when it has one. A 1.2 unit with segments that has any target
+text is left whole; a target of empty segment marks only, as Trados writes, is no translation.
 
 Safety: the file is read with no document type declaration (DTD), no entities and no network.
 A file with a DOCTYPE or ENTITY declaration is refused before it is parsed, and the parser
@@ -141,6 +141,9 @@ class Part:
     target_text: str | None  # the file's translation, shown in a kept passage
     group: Group
     locator: str = ""
+    # a 1.2 segment's mark in the unit's existing <target>, which keeps its contents when the
+    # segment is not written
+    target: Content | None = None
 
 
 @dataclass
@@ -403,24 +406,29 @@ class _Scanner:
     def _contain(self, index: int, role: str) -> None:
         content = Content(start=index, name=self._raw_name(index))
         self._open(content, index)
-        self.container = {"content": content, "role": role, "depth": self.depth, "segs": {}}
+        self.container = {
+            "content": content,
+            "role": role,
+            "depth": self.depth,
+            "segs": {},
+            "elements": False,  # an element other than a segment mark
+            "text": False,  # text outside the segment marks
+        }
 
     def _container_start(self, ns: str, local: str, attrs: dict[str, str], index: int) -> None:
+        """A segment mark at any depth (Trados wraps them in a unit's <g>), or another element:
+        a code around the segments, copied as it is."""
         box = self.container
         assert box is not None
-        box["content"].any_element = True
-        if (
-            self.depth == box["depth"] + 1
-            and ns == self.ns
-            and local == "mrk"
-            and attrs.get("mtype") == "seg"
-        ):
+        if ns == self.ns and local == "mrk" and attrs.get("mtype") == "seg":
             mid = attrs.get("mid", "")
             known = None
             if box["role"] == "target":
                 seg = (self.unit or {}).get("segsource_segs", {}).get(mid)
                 known = self._known(seg)
             self._capture(index, lambda c: box["segs"].__setitem__(mid, c), known=known)
+        else:
+            box["elements"] = True
 
     def _cap_start(self, ns: str, local: str, attrs: dict[str, str], index: int) -> None:
         cap = self.cap
@@ -495,6 +503,8 @@ class _Scanner:
         assert box is not None and self.unit is not None
         content = box["content"]
         self._close(content, index)
+        # a target of empty segment marks (as Trados writes an untranslated unit) is empty
+        content.any_element = box["text"] or (box["elements"] and not box["segs"])
         if box["role"] == "segsource":
             self.unit["segsource"] = content
             self.unit["segsource_segs"] = box["segs"]
@@ -513,7 +523,7 @@ class _Scanner:
                 if "⟦" in data or "⟧" in data:
                     cap.content.brackets = True
         elif self.container is not None and data.strip():
-            self.container["content"].any_element = True
+            self.container["text"] = True
 
     def other(self, *_: object) -> None:
         """A comment or processing instruction: a code kept whole inside a text."""
@@ -577,7 +587,7 @@ class _Scanner:
                 text = (
                     shown.text.strip() if keep and shown is not None and not shown.empty else None
                 )
-                self._part(unit, f"'{mid}'", content, keep, text, group)
+                self._part(unit, f"'{mid}'", content, keep, text, group, target=shown)
             return
         after = segsource.end_end if segsource is not None else source.end_end
         group = Group(after=after, prefix=source.prefix, target=target)
@@ -612,8 +622,9 @@ class _Scanner:
         keep: KeepReason | None,
         text: str | None,
         group: Group,
+        target: Content | None = None,
     ) -> None:
-        part = Part(unit["file"], unit["id"], seg, source, keep, text, group)
+        part = Part(unit["file"], unit["id"], seg, source, keep, text, group, target=target)
         group.parts.append(part)
         self.parts.append(part)
 

@@ -307,3 +307,28 @@ def test_the_parser_itself_refuses_a_declaration():
     with pytest.raises(IngestError, match="document type or entity declaration"):
         xliff._Scanner(b"", "j.xlf").run('<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
     assert xliff.is_xliff("Job.XLF") and not xliff.is_xliff("job.sdlxliff")
+
+
+SDLXLIFF = """<?xml version="1.0" encoding="utf-8"?>
+<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2" xmlns:sdl="http://sdl.com/FileTypes/SdlXliff/1.0">
+<file original="a.docx" source-language="en-US" target-language="de-DE" datatype="x-sdlfilterframework2"><body>
+<trans-unit id="u1"><source><g id="1">One. Two. Three.</g></source><seg-source><g id="1"><mrk mtype="seg" mid="1">One.</mrk> <mrk mtype="seg" mid="2">Two.</mrk> <mrk mtype="seg" mid="3">Three.</mrk></g></seg-source><target><g id="1"><mrk mtype="seg" mid="1"/> <mrk mtype="seg" mid="2"></mrk> <mrk mtype="seg" mid="3"/></g></target>
+<sdl:seg-defs><sdl:seg id="1"/><sdl:seg id="2" locked="true"/><sdl:seg id="3" conf="Draft"/></sdl:seg-defs></trans-unit>
+</body></file></xliff>
+"""  # noqa: E501
+
+
+def test_a_trados_target_of_empty_segment_marks_inside_a_code_is_no_translation(tmp_path):
+    # Trados writes an untranslated unit's target as its segments' empty marks, often inside
+    # the paragraph's own code: each segment is still a passage to translate
+    assert [
+        (loc, text, keep, shown) for loc, text, keep, shown, _ in _rows(_ingest(tmp_path, SDLXLIFF))
+    ] == [
+        ("unit 'u1', segment '1'", "One.", None, None),
+        ("unit 'u1', segment '2'", "Two.", KeepReason.LOCKED, None),
+        ("unit 'u1', segment '3'", "Three.", None, None),
+    ]
+    # one segment with a translation: the unit is left whole
+    filled = SDLXLIFF.replace('<mrk mtype="seg" mid="1"/>', '<mrk mtype="seg" mid="1">Eins.</mrk>')
+    keeps = [part.keep for part in xliff.scan(filled.encode(), "job.xlf").parts]
+    assert keeps == [KeepReason.TRANSLATED, KeepReason.LOCKED, KeepReason.TRANSLATED]
