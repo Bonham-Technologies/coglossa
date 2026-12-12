@@ -71,9 +71,9 @@ dates, booleans and sheet names never change, and charts, comments, text boxes a
 and totals rows of a table ("Format as Table", whose column names formulas refer to) keep their
 original text. Both download in their own format (`exports/pptx`, `exports/xlsx`): a copy of
 the original file with the translated text in place, so slides, layouts, pictures, formulas and
-sheets stay as they were. Alt text, the document's properties and title, page headers and
-footers, data-validation lists, comments and text inside formulas also keep their original
-text. Translating a cell changes what formulas see in it: a formula that compares a cell with
+sheets stay as they were. The document's properties and title, page headers and footers,
+data-validation lists, comments and text inside formulas also keep their original text; alt
+text is translated (see "Alt text" below). Translating a cell changes what formulas see in it: a formula that compares a cell with
 a fixed text or looks it up (`IF`, `VLOOKUP` keys), or a validation list that limits a cell to
 certain words, may give a different result or reject the translated text, so check those
 workbooks after downloading.
@@ -94,12 +94,28 @@ and indexes (update them in LibreOffice after downloading, and they take the tra
 headings), a paragraph holding a field (a page number, a date, a cross-reference) or a link
 to another place in the document, and a paragraph holding a tracked change (accept or reject
 the changes in LibreOffice before uploading to have it translated); these keep their original
-text. Alt text, slide and
+text. Slide and
 sheet names, validation messages, the document's properties and title, master pages and
 deleted text kept by tracked changes are not translated either. In a translated paragraph,
 pictures, comments and bookmarks move to its start and footnotes to its end; a paragraph keeps
 its own style and the look of its first words. Right-to-left target languages are not marked
 right-to-left in the download.
+
+Alt text (CGL-197): the description and title of a picture, chart, shape or group (what screen
+readers read aloud in place of it) are translated in Word, PowerPoint, Excel, OpenDocument, HTML
+and EPUB files (`descr` and `title` in Office files, `svg:desc` and `svg:title` in OpenDocument
+files, `alt` on HTML images). Each is a passage of its own, never joined with the text around
+it, and the review screen, the web page download and the side-by-side Word file call it a
+picture description. The PowerPoint, Excel and OpenDocument downloads write the translation in
+its place; an alt text left without a translation keeps its words. The clean Word download has
+no pictures, so it leaves them out. Not read: an empty description, one that is only a file
+name, and a picture marked decorative (or an HTML image with `role="presentation"`, an empty
+`alt` or marked not to translate). Still left as written: pictures only in old-style (VML)
+markup in Word files, pictures on PowerPoint layouts, masters and notes pages, pictures in an
+OpenDocument file's master pages, charts on an Excel chartsheet, Markdown image alt text and
+HTML `title` attributes; and everything the paragraphs above list as keeping its original text
+(such as the text inside charts and SmartArt, and comments) still does. A file uploaded before
+this change keeps its earlier reading: upload it again to have its alt text translated.
 
 Subtitles (SRT and WebVTT, UTF-8; an SRT file also UTF-16 with its byte order mark, or
 Windows-1252, CGL-138): a cue's lines are read together, so a sentence written over

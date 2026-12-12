@@ -31,12 +31,13 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coglossa.schema import FlagCode, FlagStatus, RevisionSource, SpanFormatting
+from coglossa.schema import BlockKind, FlagCode, FlagStatus, RevisionSource, SpanFormatting
 from coglossa.schema.views import ReviewAction, ReviewStats
 from coglossa.segment.markup import formatting_flag
 from coglossa.segment.segmenter import SEGMENT_PREFIX, segment_id
 from coglossa.stages.sweep import SWEPT
 from coglossa.store.models import (
+    BlockRow,
     CandidateRow,
     FlagRow,
     ReviewEvent,
@@ -461,6 +462,28 @@ async def segment_texts(
         )
     )
     return dict(rows.all())
+
+
+async def alt_text_segments(
+    s: AsyncSession, document_id: uuid.UUID, segment_ids: Collection[str]
+) -> set[str]:
+    """Those of `segment_ids` that are in a picture's alt text (CGL-197), in one query."""
+    if not segment_ids:
+        return set()
+    rows = await s.scalars(
+        select(SegmentRow.segment_id)
+        .join(
+            BlockRow,
+            (BlockRow.document_id == SegmentRow.document_id)
+            & (BlockRow.block_id == SegmentRow.block_id),
+        )
+        .where(
+            SegmentRow.document_id == document_id,
+            SegmentRow.segment_id.in_(list(segment_ids)),
+            BlockRow.kind == BlockKind.ALT_TEXT.value,
+        )
+    )
+    return set(rows)
 
 
 async def chunk_candidates(s: AsyncSession, run_id: uuid.UUID, chunk_id: str) -> list[CandidateRow]:

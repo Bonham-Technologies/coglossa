@@ -1070,7 +1070,7 @@ export interface components {
          * BlockKind
          * @enum {string}
          */
-        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
+        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
             /**
@@ -2325,6 +2325,11 @@ export interface components {
             kept?: components["schemas"]["KeepReason"] | null;
             /** Number */
             number: number;
+            /**
+             * Picture Description
+             * @default false
+             */
+            picture_description: boolean;
             score: components["schemas"]["SpanScore"];
             /** Source */
             source: string;
@@ -2773,6 +2778,11 @@ export interface components {
             kept?: components["schemas"]["KeepReason"] | null;
             /** Number */
             number: number;
+            /**
+             * Picture Description
+             * @default false
+             */
+            picture_description: boolean;
             /** Rationale */
             rationale: string;
             /** Revisions */

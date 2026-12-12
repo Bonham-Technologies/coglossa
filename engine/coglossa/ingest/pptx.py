@@ -7,8 +7,12 @@ position, so the Word download can rebuild the table), the rest paragraphs. Slid
 dates are left out, and so is any paragraph with a field PowerPoint fills in (a slide number or
 a date), which keeps its text in the download. Charts, SmartArt diagrams, embedded objects and
 paragraphs with a field and words besides it cannot be read, and the document's notices name
-them; ink is passed over. Bold, italic, underlined, superscript and subscript runs and links
-to web and mail addresses are the block's marks, as for Word files (CGL-108).
+them; ink is passed over. A shape's description and title (its alt text, which screen readers
+read out in place of a picture, CGL-197) are blocks of their own after the shape's text, unless
+the shape is marked decorative or the description is only the picture's file name; a group's
+come before the shapes in it. Pictures on layouts, masters and notes pages are not read. Bold,
+italic, underlined, superscript and subscript runs and links to web and mail addresses are the
+block's marks, as for Word files (CGL-108).
 
 The PowerPoint download (`coglossa.export.pptx`) writes the translation back into a copy of the
 original deck. It walks the deck the same way (`walk`), so the n-th paragraph it finds is the
@@ -25,9 +29,11 @@ from pptx.oxml.ns import qn
 
 from coglossa.ingest.base import (
     IngestError,
+    alt_text,
     check_office_file,
     error_reason,
     file_sha256,
+    is_decorative,
     unread_notices,
 )
 from coglossa.schema import (
@@ -78,6 +84,25 @@ class PptxParagraph:
     cell: TableCellPosition | None = None
 
 
+@dataclasses.dataclass(frozen=True)
+class PptxAlt:
+    """A shape's alt text (CGL-197): its description (`descr`) or title (`title`)."""
+
+    c_nv_pr: Any  # the shape's p:cNvPr, which holds it
+    attr: str
+    locator: str
+    text: str
+    kind: BlockKind = BlockKind.ALT_TEXT
+    marks: list[InlineMark] = dataclasses.field(default_factory=list)
+    level: int | None = None
+    cell: TableCellPosition | None = None
+
+
+# A shape's alt text, in the order it is read: (attribute, what its locator calls it)
+_ALT = (("title", "alt title"), ("descr", "alt text"))
+_C_NV_PR = qn("p:cNvPr")
+
+
 def run_keys(r: Any, part: Any) -> frozenset[MarkKey]:
     """A run's own formatting and the web or mail address it links to."""
     rpr = r.find(_RPR)
@@ -116,7 +141,7 @@ def _paragraph_text(p: Any, part: Any) -> tuple[str, list[InlineMark]]:
 
 class _Walker:
     def __init__(self) -> None:
-        self.paragraphs: list[PptxParagraph] = []
+        self.paragraphs: list[PptxParagraph | PptxAlt] = []
         self.unread: Counter[str] = Counter()
         self.tables = 0
 
@@ -139,7 +164,9 @@ class _Walker:
                 kind = shape.shape_type
             except NotImplementedError:  # a shape with no outline python-pptx knows
                 kind = None
+            locator = f"{where}, shape {shape.shape_id}"
             if kind == MSO_SHAPE_TYPE.GROUP:
+                self._alt(element, locator)
                 self._shapes(shape.shapes, part, where)
                 continue
             placeholder = shape.placeholder_format.type if shape.is_placeholder else None
@@ -156,8 +183,18 @@ class _Walker:
             if shape.has_text_frame:
                 level = _TITLES.get(placeholder)
                 kind = BlockKind.PARAGRAPH if level is None else BlockKind.HEADING
-                locator = f"{where}, shape {shape.shape_id}"
                 self._frame(shape.text_frame, part, locator, kind, level=level)
+            self._alt(element, locator)
+
+    def _alt(self, element: Any, locator: str) -> None:
+        """The shape's description and title, unless it is decorative (CGL-197)."""
+        c_nv_pr = element[0].find(_C_NV_PR) if len(element) else None  # in p:nvPicPr, …
+        if c_nv_pr is None or is_decorative(c_nv_pr):
+            return
+        for attr, name in _ALT:
+            text = alt_text(c_nv_pr.get(attr))
+            if text is not None:
+                self.paragraphs.append(PptxAlt(c_nv_pr, attr, f"{locator}, {name}", text))
 
     def _table(self, shape: Any, part: Any, where: str) -> None:
         self.tables += 1
@@ -205,8 +242,9 @@ def open_deck(source: Any, name: str) -> Any:
         raise IngestError(f"{name} is not a readable {APP} file ({error_reason(e)})") from e
 
 
-def walk(presentation: Any, name: str) -> tuple[list[PptxParagraph], Counter[str]]:
-    """Every paragraph with text in reading order, and what could not be read."""
+def walk(presentation: Any, name: str) -> tuple[list[PptxParagraph | PptxAlt], Counter[str]]:
+    """Every paragraph with text and every alt text in reading order, and what could not be
+    read."""
     walker = _Walker()
     try:
         walker.deck(presentation)
@@ -236,6 +274,7 @@ class PptxIngestor:
                     level=p.level,
                     cell=p.cell,
                     marks=p.marks,
+                    separate=p.kind is BlockKind.ALT_TEXT,  # CGL-197
                 ),
             )
             for i, p in enumerate(paragraphs)
