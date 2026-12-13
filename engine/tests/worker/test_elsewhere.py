@@ -1,5 +1,6 @@
 """CGL-145: checking a translation made elsewhere, from the upload to the report, the review
-screen's data and the downloads."""
+screen's data and the downloads; CGL-203: the translations a translation tool's XLIFF file
+already holds."""
 
 import io
 import uuid
@@ -14,10 +15,11 @@ from coglossa.export.docx import bilingual_docx
 from coglossa.export.html import render_html
 from coglossa.export.tmx import tmx_bytes
 from coglossa.export.xliff import xliff_bytes
+from coglossa.export.xliff_file import translated_xliff
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, PairsError
-from coglossa.schema import FlagCode, Reliability, RunState, RunStatus
-from coglossa.scoring.aggregate import ELSEWHERE_EXPLANATION
+from coglossa.schema import FlagCode, KeepReason, Reliability, RunState, RunStatus
+from coglossa.scoring.aggregate import ELSEWHERE_EXPLANATION, SOME_ELSEWHERE_EXPLANATION
 from coglossa.stages.elsewhere import ELSEWHERE
 from coglossa.store import runs
 from coglossa.testing.fake_scorer import FakeScorer
@@ -337,3 +339,88 @@ async def test_runs_of_other_files_are_not_checks(checker, tmp_path):
     report = await service.build_report(checker.db, run_id)
     assert not report.translated_elsewhere
     assert FlagCode.TRANSLATED_ELSEWHERE not in [n.code for n in report.notices]
+
+
+# CGL-203: the translations a translation tool's XLIFF file already holds are checked like a
+# file of pairs, beside the units Coglossa translates and those left as written
+XLF = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">'
+    '<file original="a" source-language="fr" target-language="en" datatype="plain"><body>\n'
+    '<trans-unit id="1"><source>Il pleut.</source></trans-unit>\n'
+    '<trans-unit id="2"><source>Le chat dort.</source><target>The cat sleeps.</target>'
+    "</trans-unit>\n"
+    '<trans-unit id="3"><source>Fin.</source><target state="final">The end.</target>'
+    "</trans-unit>\n"
+    '<trans-unit id="4"><source>Le chat dort.</source></trans-unit>\n'
+    "</body></file></xliff>\n"
+)
+HELD = "<target>The cat sleeps.</target>"
+
+
+async def _xliff_run(svc, tmp_path):
+    run_id = await submit(svc, tmp_path, text=XLF, name="job.xlf")
+    await drain(svc)
+    return run_id
+
+
+async def test_an_xliff_file_s_own_translations_are_checked_not_translated(
+    checker, fake_backend, tmp_path
+):
+    run_id = await _xliff_run(checker, tmp_path)
+    report = await service.build_report(checker.db, run_id)
+    assert report.status is RunStatus.COMPLETE and not report.translated_elsewhere
+    assert [(s.text, s.kept, s.chosen_from == ELSEWHERE) for s in report.spans] == [
+        ("[en] Il pleut.", None, False),
+        ("The cat sleeps.", None, True),
+        ("The end.", KeepReason.FINAL, False),
+        ("[en] Le chat dort.", None, False),
+    ]
+    held = report.spans[1]
+    assert held.score.meaning is not None and held.back_translation is not None
+    assert len(report.chunks) == 3  # checked and translated units never share a chunk
+    for request, task in zip(fake_backend.requests, tasks_sent(fake_backend), strict=True):
+        if "The cat sleeps" in "".join(m.content for m in request.messages):
+            assert task in ("judge", "back_translate")
+    some = [n.explanation for n in report.notices if n.code is FlagCode.TRANSLATED_ELSEWHERE]
+    assert some == [SOME_ELSEWHERE_EXPLANATION]
+    detail = await catalog.run_detail(checker.db, run_id)
+    assert SOME_ELSEWHERE_EXPLANATION in [n.explanation for n in detail.notices]
+    # the download fills in the new units and leaves the file's own translation as it was
+    got = translated_xliff(report, XLF.encode()).decode()
+    assert HELD in got and "<target>[en] Il pleut.</target>" in got
+    assert got.count("<target>") == 3
+
+
+async def test_a_person_s_edit_of_an_xliff_file_s_translation_reaches_the_download(
+    checker, tmp_path
+):
+    run_id = await _xliff_run(checker, tmp_path)
+    page = await review.span_page(checker.db, run_id)
+    await review.edit_span(checker.db, run_id, uuid.UUID(page.spans[1].id), "The cat is asleep.")
+    report = await service.build_report(checker.db, run_id)
+    got = translated_xliff(report, XLF.encode()).decode()
+    assert HELD not in got and "<target>The cat is asleep.</target>" in got
+
+
+async def test_using_a_version_everywhere_rewrites_an_xliff_file_s_translation(checker, tmp_path):
+    """CGL-113 on such a file: "Use this version everywhere" is a person's edit of every passage
+    with the same original, a translation the file held included, so the download writes it."""
+    run_id = await _xliff_run(checker, tmp_path)
+    page = await review.span_page(checker.db, run_id)
+    used = await review.use_everywhere(checker.db, run_id, uuid.UUID(page.spans[3].id))
+    assert used.changed == 1
+    report = await service.build_report(checker.db, run_id)
+    assert report.spans[1].text == "[en] Le chat dort."
+    got = translated_xliff(report, XLF.encode()).decode()
+    assert HELD not in got and got.count("<target>[en] Le chat dort.</target>") == 2
+
+
+async def test_an_xliff_file_with_no_translation_to_check_says_nothing_of_it(checker, tmp_path):
+    xlf = XLF.replace(HELD, "").replace('<target state="final">The end.</target>', "")
+    run_id = await submit(checker, tmp_path, text=xlf, name="job.xlf")
+    await drain(checker)
+    detail = await catalog.run_detail(checker.db, run_id)
+    assert all(n.code is not FlagCode.TRANSLATED_ELSEWHERE for n in detail.notices)
+    report = await service.build_report(checker.db, run_id)
+    assert all(n.code is not FlagCode.TRANSLATED_ELSEWHERE for n in report.notices)

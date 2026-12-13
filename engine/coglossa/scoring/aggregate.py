@@ -308,11 +308,20 @@ ELSEWHERE_EXPLANATION = (
 )
 
 
-def elsewhere_notices(elsewhere: bool) -> list[Flag]:
-    """The notice that says a run checked a translation made elsewhere (CGL-145)."""
-    if not elsewhere:
-        return []
-    return [Flag(code=FlagCode.TRANSLATED_ELSEWHERE, explanation=ELSEWHERE_EXPLANATION)]
+SOME_ELSEWHERE_EXPLANATION = (
+    "Some passages came with a translation in the file. Coglossa checked those and didn't "
+    "change them, and translated the rest."
+)
+
+
+def elsewhere_notices(elsewhere: bool, some: bool = False) -> list[Flag]:
+    """The notice that says a run checked a translation made elsewhere (CGL-145), or, `some`,
+    the translations a translation tool's file held for some of its passages (CGL-203)."""
+    if elsewhere:
+        return [Flag(code=FlagCode.TRANSLATED_ELSEWHERE, explanation=ELSEWHERE_EXPLANATION)]
+    if some:
+        return [Flag(code=FlagCode.TRANSLATED_ELSEWHERE, explanation=SOME_ELSEWHERE_EXPLANATION)]
+    return []
 
 
 def document_notices(
@@ -323,9 +332,11 @@ def document_notices(
     scored: bool = True,
     unread: Sequence[str] = (),
     elsewhere: bool = False,
+    some_elsewhere: bool = False,
 ) -> list[Flag]:
-    """`elsewhere`: the run checked a translation made outside Coglossa (CGL-145)."""
-    notices = [*elsewhere_notices(elsewhere), *unread_notices(unread)]
+    """`elsewhere`: the run checked a translation made outside Coglossa (CGL-145);
+    `some_elsewhere`: it checked the translations some passages came with (CGL-203)."""
+    notices = [*elsewhere_notices(elsewhere, some_elsewhere), *unread_notices(unread)]
     if not scored:
         return [*notices, Flag(code=FlagCode.UNSCORED, explanation=UNSCORED_EXPLANATION)]
     if tier is not Reliability.C:

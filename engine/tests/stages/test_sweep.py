@@ -21,6 +21,7 @@ from coglossa.schema import (
     SpanFormatting,
     kept_formatting,
 )
+from coglossa.schema.translation import ELSEWHERE
 from coglossa.scoring.rules import guide_check
 from coglossa.stages.context import StageContext
 from coglossa.stages.score import unscored
@@ -130,6 +131,15 @@ async def test_a_rewrite_of_a_formatted_passage_is_flagged(make_runner, fake_bac
 async def test_text_left_as_written_is_never_rewritten(make_runner, fake_backend):
     # CGL-111: code containing a locked term stays as written
     span = _span("p1", "s1", "Le chat dort.").model_copy(update={"kept": KeepReason.CODE})
+    result = await run_sweep(_ctx(make_runner), PROFILE, LOCKED, [span], SEGMENTS)
+    assert result.spans == [span] and result.changes == [] and fake_backend.requests == []
+
+
+async def test_a_translation_made_elsewhere_is_never_rewritten(make_runner, fake_backend):
+    # CGL-203: a translation a translation tool's file holds is checked, never changed; its flag
+    # stays for a person
+    span = _span("p1", "s1", "Le chat dort.", flags=[_violation_flag()])
+    span = span.model_copy(update={"chosen_from": ELSEWHERE})
     result = await run_sweep(_ctx(make_runner), PROFILE, LOCKED, [span], SEGMENTS)
     assert result.spans == [span] and result.changes == [] and fake_backend.requests == []
 

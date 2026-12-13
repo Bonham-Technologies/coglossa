@@ -24,6 +24,7 @@ from coglossa.schema import (
     kept_formatting,
 )
 from coglossa.schema.guide import prompt_entry
+from coglossa.schema.translation import ELSEWHERE
 from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.rules import GuideViolation, guide_check
 from coglossa.segment.markup import formatting_flag
@@ -101,7 +102,9 @@ async def run_sweep(
     todo: list[tuple[int, list[GuideViolation]]] = []
     holding: list[int] = []
     for i, span in enumerate(spans):
-        if not span.text.strip() or span.kept is not None:  # text left as written (CGL-111)
+        # text left as written (CGL-111), or a translation made elsewhere, checked and never
+        # changed (CGL-145, CGL-203)
+        if not span.text.strip() or span.kept is not None or span.chosen_from == ELSEWHERE:
             continue
         if violations := _locked_violations(sources[i], span.text, guide):
             todo.append((i, violations))

@@ -53,6 +53,7 @@ from coglossa.schema import (
 )
 from coglossa.schema.guide import avoid_problem
 from coglossa.scoring.aggregate import any_scored, document_notices
+from coglossa.stages.elsewhere import holds_given
 from coglossa.stages.sweep import resolve_proposals
 from coglossa.storage import Storage, StorageError, display_name, safe_filename
 from coglossa.store import outputs, runs
@@ -780,6 +781,7 @@ async def build_report(
                 scored=any_scored(stored.spans),
                 unread=ingest_notices(rows),
                 elsewhere=elsewhere,
+                some_elsewhere=not elsewhere and holds_given(blocks),  # CGL-203
             ),
             *subtitle_notices(doc.format, blocks, segments, stored.spans),
         ],

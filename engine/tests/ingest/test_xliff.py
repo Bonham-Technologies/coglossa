@@ -1,7 +1,8 @@
 """A translation tool's own XLIFF file as a document (CGL-195): XLIFF 1.2 and 2.x read unit by
 unit (segment by segment), with inline codes as numbered tokens the literals check expects back,
-units marked not to translate, locked, final or already translated left as written, and DTDs,
-entities, Coglossa's own export and files in other languages refused in plain words."""
+units marked not to translate, locked or final left as written, the translations the file
+already holds given to be checked (CGL-203), and DTDs, entities, Coglossa's own export and files
+in other languages refused in plain words."""
 
 import codecs
 
@@ -103,14 +104,9 @@ def test_an_xliff_12_file_is_read_unit_by_unit(tmp_path):
         ("unit '3'", "ACME Turbo", KeepReason.NO_TRANSLATE, None, []),
         ("unit '4'", "Locked line.", KeepReason.LOCKED, "Gesperrte Zeile.", []),
         ("unit '5'", "Approved line.", KeepReason.FINAL, "Freigegebene Zeile.", []),
-        # the target's code is the source's, by its id: the same token
-        (
-            "unit '6'",
-            "Already ⟦1⟧done⟦/1⟧.",
-            KeepReason.TRANSLATED,
-            "Schon ⟦1⟧fertig⟦/1⟧.",
-            ["⟦1⟧", "⟦/1⟧"],
-        ),
+        # a translation the file holds is given, to be checked (CGL-203); the target's code is
+        # the source's, by its element and id: the same token
+        ("unit '6'", "Already ⟦1⟧done⟦/1⟧.", None, "Schon ⟦1⟧fertig⟦/1⟧.", ["⟦1⟧", "⟦/1⟧"]),
         # unit 7 has no letters: no passage
         ("unit '8'", "Inside a group not to translate.", KeepReason.NO_TRANSLATE, None, []),
         ("unit '9', segment '1'", "First sentence.", None, None, []),
@@ -126,7 +122,7 @@ def test_an_xliff_2_file_is_read_segment_by_segment(tmp_path):
         ("unit 'u1', segment 1", "Hello ⟦1⟧world⟦/1⟧⟦2⟧!", None, None, ["⟦1⟧", "⟦/1⟧", "⟦2⟧"]),
         ("unit 'u1', segment 's2'", "Done.", KeepReason.FINAL, "Fini.", []),
         ("unit 'u2'", "Brand name", KeepReason.NO_TRANSLATE, None, []),
-        ("unit 'u3'", "Yes", KeepReason.TRANSLATED, "Oui", []),
+        ("unit 'u3'", "Yes", None, "Oui", []),
         # a mark not to translate is a code: kept whole
         ("unit 'u4'", "Use ⟦1⟧bold⟦2⟧ and ⟦3⟧ now.", None, None, ["⟦1⟧", "⟦2⟧", "⟦3⟧"]),
     ]
@@ -155,22 +151,147 @@ def test_a_prefixed_namespace_and_utf16_are_read(tmp_path):
     assert [b.text for b in doc.blocks][0] == "Hello ⟦1⟧world⟦/1⟧⟦2⟧!"
 
 
-def test_a_seg_source_unit_with_a_partial_target_is_left_as_written(tmp_path):
+def test_a_seg_source_unit_s_segments_are_given_or_new_by_their_own_marks(tmp_path):
+    """CGL-203: a segment whose mark in the target has text is given; one whose mark is empty
+    is translated."""
     text = XLIFF12.replace(
         "</seg-source>",
-        '</seg-source><target><mrk mtype="seg" mid="1">Erster Satz.</mrk></target>',
+        '</seg-source><target><mrk mtype="seg" mid="1">Erster Satz.</mrk> '
+        '<mrk mtype="seg" mid="2"/></target>',
     )
     rows = _rows(_ingest(tmp_path, text))
     assert rows[-2:] == [
-        ("unit '9', segment '1'", "First sentence.", KeepReason.TRANSLATED, "Erster Satz.", []),
-        (
-            "unit '9', segment '2'",
-            "Second ⟦1⟧one⟦/1⟧.",
-            KeepReason.TRANSLATED,
-            None,
-            ["⟦1⟧", "⟦/1⟧"],
-        ),
+        ("unit '9', segment '1'", "First sentence.", None, "Erster Satz.", []),
+        ("unit '9', segment '2'", "Second ⟦1⟧one⟦/1⟧.", None, None, ["⟦1⟧", "⟦/1⟧"]),
     ]
+
+
+UNMATCHED = "1 unit whose translation doesn't match its segments."
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        # a mark for one segment only
+        '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk></target>',
+        # a translation with no marks at all
+        "<target>Erster Satz. Zweiter Satz.</target>",
+        # marks, and text outside them
+        '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk> Und <mrk mtype="seg" mid="2"/>'
+        "</target>",
+        # a mark for a segment the seg-source doesn't have
+        '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk> <mrk mtype="seg" mid="2"/> '
+        '<mrk mtype="seg" mid="3">Dritter.</mrk></target>',
+        # a segment's mark twice
+        '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk> <mrk mtype="seg" mid="1">Noch '
+        'einer.</mrk> <mrk mtype="seg" mid="2"/></target>',
+        # the marks in another order
+        '<target><mrk mtype="seg" mid="2"/> <mrk mtype="seg" mid="1">Erster Satz.</mrk></target>',
+        # a code of the target's own around a mark
+        '<target><g id="5"><mrk mtype="seg" mid="1">Erster Satz.</mrk></g> '
+        '<mrk mtype="seg" mid="2"/></target>',
+    ],
+)
+def test_a_translation_that_doesn_t_match_the_segments_is_left_out_and_counted(tmp_path, target):
+    """CGL-203: which text translates which segment is unknown, so the unit is neither checked
+    nor translated (and so never overwritten): it is left out, and the notice says so."""
+    doc = _ingest(tmp_path, XLIFF12.replace("</seg-source>", f"</seg-source>{target}"))
+    assert not [b for b in doc.blocks if b.provenance.locator.startswith("unit '9'")]
+    assert doc.notices == [
+        f"Some parts of this file couldn't be read, so they aren't translated: {UNMATCHED}"
+    ]
+
+
+def test_a_target_before_the_seg_source_is_left_out_too(tmp_path):
+    text = XLIFF12.replace(
+        "<seg-source>", "<target>Erster Satz. Zweiter Satz.</target><seg-source>"
+    )
+    doc = _ingest(tmp_path, text)
+    assert not [b for b in doc.blocks if b.provenance.locator.startswith("unit '9'")]
+    assert doc.notices[0].endswith(UNMATCHED)
+
+
+def test_a_target_code_with_no_match_in_the_source_has_a_number_of_its_own(tmp_path):
+    """CGL-203: a target's codes are the source's by element and id; one the source doesn't
+    have gets a number of its own, which the literals check then flags."""
+    text = XLIFF12.replace(
+        '<source>Click <g id="1">Save</g> to keep your work.</source>',
+        '<source>Click <g id="1">Save</g> to keep your work.</source>'
+        '<target>Klicken Sie <g id="1">Sichern</g><x id="9"/>.</target>',
+    )
+    row = _rows(_ingest(tmp_path, text))[0]
+    assert row == (
+        "unit '1'",
+        "Click ⟦1⟧Save⟦/1⟧ to keep your work.",
+        None,
+        "Klicken Sie ⟦1⟧Sichern⟦/1⟧⟦2⟧.",
+        ["⟦1⟧", "⟦/1⟧"],
+    )
+
+
+def test_a_target_with_the_token_brackets_in_its_text_is_left_out_and_counted(tmp_path):
+    text = XLIFF12.replace(
+        '<target state="translated">Schon <g id="7">fertig</g>.</target>',
+        '<target state="translated">Schon ⟦<g id="7">fertig</g>⟧.</target>',
+    )
+    doc = _ingest(tmp_path, text)
+    assert "unit '6'" not in [b.provenance.locator for b in doc.blocks]
+    assert doc.notices[0].endswith("1 unit with ⟦ or ⟧ in its text.")
+
+
+SAME_12 = "<source>Same text.</source><target{attrs}>{text}</target>"
+
+
+@pytest.mark.parametrize(
+    ("attrs", "text", "given"),
+    [
+        # a copy of the source a tool prefilled, in a state that says it isn't translated
+        (' state="new"', "Same text.", None),
+        (' state="needs-translation"', " Same text. ", None),
+        (' state="new"', "", None),  # an empty target
+        # with no state, or another one, the same text is a translation to check
+        ("", "Same text.", "Same text."),
+        (' state="translated"', "Same text.", "Same text."),
+        # a prefilled translation that isn't a copy is checked whatever its state
+        (' state="new"', "Autre texte.", "Autre texte."),
+        (' state="needs-translation"', "Autre texte.", "Autre texte."),
+    ],
+)
+def test_an_xliff_12_target_copied_from_the_source_counts_as_untranslated(
+    tmp_path, attrs, text, given
+):
+    unit = SAME_12.format(attrs=attrs, text=text)
+    doc = _ingest(
+        tmp_path,
+        XLIFF12.replace("<source>ACME Turbo</source>", unit, 1).replace(' translate="no"', "", 1),
+    )
+    row = next(r for r in _rows(doc) if r[0] == "unit '3'")
+    assert row[1:4] == ("Same text.", None, given)
+
+
+@pytest.mark.parametrize(
+    ("state", "text", "given"),
+    [
+        (' state="initial"', "Yes", None),
+        (' state="initial"', "", None),
+        ("", "Yes", "Yes"),  # no state: the same text is a translation to check
+        (' state="translated"', "Yes", "Yes"),
+        (' state="initial"', "Oui", "Oui"),
+    ],
+)
+def test_an_xliff_2_target_copied_from_the_source_counts_as_untranslated(
+    tmp_path, state, text, given
+):
+    unit = f"<segment{state}><source>Yes</source><target>{text}</target></segment>"
+    doc = _ingest(
+        tmp_path,
+        XLIFF20.replace(
+            '<segment state="translated"><source>Yes</source><target>Oui</target></segment>', unit
+        ),
+        name="job.xliff",
+    )
+    row = next(r for r in _rows(doc) if r[0] == "unit 'u3'")
+    assert row[1:4] == ("Yes", None, given)
 
 
 def test_a_unit_with_the_token_brackets_in_its_text_is_left_out_and_counted(tmp_path):
@@ -240,10 +361,14 @@ def test_coglossa_s_own_xliff_is_told_apart_from_a_translation_tool_s(tmp_path):
 
 
 def test_a_file_with_nothing_left_to_translate_says_why(tmp_path):
-    text = XLIFF20.replace('<unit id="u4">', '<unit id="u4" translate="no">').replace(
-        "<segment><source>Hello", '<segment state="final"><source>Hello'
+    # a translation to check is something to do (CGL-203): here every unit is final or not to
+    # translate
+    text = (
+        XLIFF20.replace('<unit id="u4">', '<unit id="u4" translate="no">')
+        .replace("<segment><source>Hello", '<segment state="final"><source>Hello')
+        .replace('state="translated"', 'state="final"')
     )
-    with pytest.raises(IngestError, match="already translated, final, locked or marked"):
+    with pytest.raises(IngestError, match="every unit is final, locked or marked not to"):
         _ingest(tmp_path, text)
 
 
@@ -328,7 +453,11 @@ def test_a_trados_target_of_empty_segment_marks_inside_a_code_is_no_translation(
         ("unit 'u1', segment '2'", "Two.", KeepReason.LOCKED, None),
         ("unit 'u1', segment '3'", "Three.", None, None),
     ]
-    # one segment with a translation: the unit is left whole
+    # one segment with a translation: that segment is given, the others are as they were
     filled = SDLXLIFF.replace('<mrk mtype="seg" mid="1"/>', '<mrk mtype="seg" mid="1">Eins.</mrk>')
-    keeps = [part.keep for part in xliff.scan(filled.encode(), "job.xlf").parts]
-    assert keeps == [KeepReason.TRANSLATED, KeepReason.LOCKED, KeepReason.TRANSLATED]
+    parts = xliff.scan(filled.encode(), "job.xlf").parts
+    assert [(p.keep, p.target_text) for p in parts] == [
+        (None, "Eins."),
+        (KeepReason.LOCKED, None),
+        (None, None),
+    ]

@@ -176,6 +176,11 @@ class SpanFormatting(BaseModel):
     marks: list[InlineMark]
 
 
+# A passage's chosen_from when its translation was made outside Coglossa and only checked: a
+# file of pairs (CGL-145) or a translation a translation tool's XLIFF file holds (CGL-203)
+ELSEWHERE = "elsewhere"
+
+
 class Span(BaseModel):
     id: str  # "p1", "p2", … in reading order
     chunk_id: str

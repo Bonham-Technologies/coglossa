@@ -65,6 +65,7 @@ export const keptLabel = lookup<KeepReason>({
   // CGL-195: a translation tool's file
   locked: "Your translation tool's file marks this passage as locked, so it was left as written.",
   final: "Your translation tool's file marks this passage as final, so it was left as written.",
+  // a file read before CGL-203; since then such a translation is checked, not left as written
   translated:
     "Your translation tool's file already has this translation, so it was left as written.",
 });

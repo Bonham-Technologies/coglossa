@@ -33,6 +33,7 @@ from coglossa.glossary_import import (
 )
 from coglossa.ingest.pairs import made_elsewhere
 from coglossa.ingest.subtitles import SRT, VTT
+from coglossa.ingest.xliff import is_xliff_format
 from coglossa.memory import TmxRead, read_tmx
 from coglossa.people import People, TeamFilter, nfc, team_key
 from coglossa.problems import run_problems
@@ -468,6 +469,8 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
             await runs.get_guide_version(s, run.guide_version_id) if run.guide_version_id else None
         )
         stats = await review_store.review_stats(s, run_id)
+        # CGL-203: a translation tool's file whose units came with translations to check
+        some_elsewhere = is_xliff_format(doc.format) and await runs.holds_given(s, doc.id)
         scored = await review_store.has_scores(s, run_id)
         rows = await runs.stage_rows(s, run_id)
         problems = run_problems(service.stage_errors(rows))
@@ -491,9 +494,10 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
             scored=scored,
             unread=unread,
             elsewhere=elsewhere,
+            some_elsewhere=some_elsewhere,
         )
         if profile is not None and tier is not None and stats.spans
-        else elsewhere_notices(elsewhere) + unread_notices(unread)
+        else elsewhere_notices(elsewhere, some_elsewhere) + unread_notices(unread)
     ) + subtitles
     return RunDetail(
         run=run_summary(run, doc),

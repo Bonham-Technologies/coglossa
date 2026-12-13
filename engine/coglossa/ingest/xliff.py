@@ -23,11 +23,21 @@ the document's notices count them.
 
 Left as written, each with its reason (`KeepReason`), and never written to by the download:
 a unit marked `translate="no"` (on it, its group or, in 2.x, its file); a unit memoQ or Trados
-marks as locked; one already final (a 1.2 target in state final or signed-off, a unit marked
-approved, a Trados segment confirmed as approved or signed off, a 2.x segment in state final);
-and one that already has a translation, whose text is kept as made elsewhere. Such a passage
-shows the file's translation when it has one. A 1.2 unit with segments that has any target
-text is left whole; a target of empty segment marks only, as Trados writes, is no translation.
+marks as locked; and one already final (a 1.2 target in state final or signed-off, a unit marked
+approved, a Trados segment confirmed as approved or signed off, a 2.x segment in state final).
+Such a passage shows the file's translation when it has one.
+
+A unit or segment that already has a translation is given, as made elsewhere (CGL-203): its
+block's `Provenance.translation` is checked and scored, not translated again, and the download
+writes it only when a person edits it. A target is no translation when it is empty (a target of
+empty segment marks only, as Trados writes, is empty), or when it is a copy of the source a tool
+prefilled and says so: a 1.2 target in state new or needs-translation, a 2.x segment in state
+initial. In a 1.2 unit with segments each segment is given by its own mark; a target with text
+that is not one mark per segment, in the seg-source's order and inside the same codes (a mark
+missing, repeated or not in the seg-source, text or a code of its own outside the marks, or no
+marks at all), can't be matched to the segments, so the unit is left out and the document's
+notices count it: the download, which writes such a target from the seg-source, never drops
+what the tool put there.
 
 Safety: the file is read with no document type declaration (DTD), no entities and no network.
 A file with a DOCTYPE or ENTITY declaration is refused before it is parsed, and the parser
@@ -59,6 +69,7 @@ _SDL_NS = "http://sdl.com/FileTypes/SdlXliff/1.0"  # Trados
 TOKEN = re.compile(r"⟦(/?)(\d+)⟧")
 MAX_DEPTH = 1000
 _FINAL_STATES = frozenset({"final", "signed-off"})
+_NEW_STATES = frozenset({"new", "needs-translation"})  # 1.2: not translated yet (CGL-203)
 _SDL_FINAL = frozenset({"ApprovedTranslation", "ApprovedSignOff"})
 _DECLARATION = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 _NAME = re.compile(rb"<([^\s/>]+)")
@@ -138,12 +149,15 @@ class Part:
     seg: str | None  # the segment's name in the locator; None for a whole unit
     source: Content
     keep: KeepReason | None
-    target_text: str | None  # the file's translation, shown in a kept passage
+    # the file's translation: shown in a kept passage, checked in any other (CGL-203)
+    target_text: str | None
     group: Group
     locator: str = ""
-    # a 1.2 segment's mark in the unit's existing <target>, which keeps its contents when the
-    # segment is not written
+    # the existing target (a 1.2 segment's: its mark in the unit's <target>, which keeps its
+    # contents when the segment is not written)
     target: Content | None = None
+    # in a unit whose target can't be matched to its segments (CGL-203): left out
+    unmatched: bool = False
 
 
 @dataclass
@@ -342,6 +356,9 @@ class _Scanner:
                     "target": None,
                     "target_attrs": {},
                     "target_segs": None,
+                    "target_outside": False,  # text outside a segmented target's marks
+                    "segsource_shape": None,
+                    "target_shape": None,
                     "segments": [],
                     "sdl": {},
                 }
@@ -413,6 +430,9 @@ class _Scanner:
             "segs": {},
             "elements": False,  # an element other than a segment mark
             "text": False,  # text outside the segment marks
+            # its marks and the elements around them, in order: (depth, mark id) for a mark,
+            # (depth, name, attributes) for another element (CGL-203)
+            "shape": [],
         }
 
     def _container_start(self, ns: str, local: str, attrs: dict[str, str], index: int) -> None:
@@ -420,8 +440,10 @@ class _Scanner:
         a code around the segments, copied as it is."""
         box = self.container
         assert box is not None
+        depth = self.depth - box["depth"]
         if ns == self.ns and local == "mrk" and attrs.get("mtype") == "seg":
             mid = attrs.get("mid", "")
+            box["shape"].append((depth, mid))
             known = None
             if box["role"] == "target":
                 seg = (self.unit or {}).get("segsource_segs", {}).get(mid)
@@ -429,6 +451,7 @@ class _Scanner:
             self._capture(index, lambda c: box["segs"].__setitem__(mid, c), known=known)
         else:
             box["elements"] = True
+            box["shape"].append((depth, f"{ns} {local}", tuple(sorted(attrs.items()))))
 
     def _cap_start(self, ns: str, local: str, attrs: dict[str, str], index: int) -> None:
         cap = self.cap
@@ -508,10 +531,13 @@ class _Scanner:
         if box["role"] == "segsource":
             self.unit["segsource"] = content
             self.unit["segsource_segs"] = box["segs"]
+            self.unit["segsource_shape"] = box["shape"]
         else:
             content.parts = [c.text for c in box["segs"].values()]
             self.unit["target"] = content
             self.unit["target_segs"] = box["segs"]
+            self.unit["target_outside"] = box["text"]
+            self.unit["target_shape"] = box["shape"]
         self.container = None
 
     def text(self, data: str) -> None:
@@ -560,6 +586,7 @@ class _Scanner:
         target: Content | None = unit["target"]
         has_target = target is not None and not target.empty
         state = unit["target_attrs"].get("state", "")
+        new = state in _NEW_STATES
         locked = attrs.get(f"{_MQ_NS} locked") == "locked"
         final = target is not None and (
             state in _FINAL_STATES or (has_target and attrs.get("approved") == "yes")
@@ -573,46 +600,55 @@ class _Scanner:
                 return KeepReason.LOCKED
             if final or sdl.get("conf") in _SDL_FINAL:
                 return KeepReason.FINAL
-            return KeepReason.TRANSLATED if has_target else None
+            return None
 
         segsource: Content | None = unit["segsource"]
         segs: dict[str, Content] = unit.get("segsource_segs") or {}
         if segsource is not None and segs:
             group = Group(after=segsource.end_end, prefix=source.prefix, target=target)
             group.template = segsource
-            target_segs: dict[str, Content] = unit["target_segs"] or {}
+            target_segs: dict[str, Content] | None = unit["target_segs"]
+            # a translation that is not one mark per segment, in the seg-source's order and
+            # within the same elements, can't be matched to them: the download would rewrite
+            # what lies outside the marks (a mark the seg-source lacks, a second mark with an
+            # id, a code of the target's own around them)
+            unmatched = has_target and (
+                target_segs is None
+                or unit["target_outside"]
+                or unit["target_shape"] != unit["segsource_shape"]
+            )
             for mid, content in segs.items():
-                shown = target_segs.get(mid)
+                shown = (target_segs or {}).get(mid)
                 keep = reason(unit["sdl"].get(mid))
-                text = (
-                    shown.text.strip() if keep and shown is not None and not shown.empty else None
-                )
-                self._part(unit, f"'{mid}'", content, keep, text, group, target=shown)
+                text = _shown(shown) if keep else _given(shown, content, new)
+                part = self._part(unit, f"'{mid}'", content, keep, text, group, target=shown)
+                part.unmatched = unmatched and keep is None
             return
         after = segsource.end_end if segsource is not None else source.end_end
         group = Group(after=after, prefix=source.prefix, target=target)
         keep = reason()
-        text = target.text.strip() if keep and target is not None and has_target else None
-        self._part(unit, None, source, keep, text, group)
+        text = _shown(target) if keep else _given(target, source, new)
+        self._part(unit, None, source, keep, text, group, target=target)
 
     def _unit_20(self, unit: dict) -> None:
         segments = [s for s in unit["segments"] if s["source"] is not None]
         for n, seg in enumerate(segments, start=1):
             source: Content = seg["source"]
             target: Content | None = seg["target"]
-            has_target = target is not None and not target.empty
+            state = seg["attrs"].get("state")
             if unit["no"]:
                 keep: KeepReason | None = KeepReason.NO_TRANSLATE
-            elif seg["attrs"].get("state") == "final":
+            elif state == "final":
                 keep = KeepReason.FINAL
             else:
-                keep = KeepReason.TRANSLATED if has_target else None
-            text = target.text.strip() if keep and target is not None and has_target else None
+                keep = None
+            # only an explicit initial state says a copy of the source isn't translated
+            text = _shown(target) if keep else _given(target, source, state == "initial")
             group = Group(after=source.end_end, prefix=source.prefix, target=target)
             label = None
             if len(segments) > 1:
                 label = f"'{seg['attrs']['id']}'" if seg["attrs"].get("id") else str(n)
-            self._part(unit, label, source, keep, text, group)
+            self._part(unit, label, source, keep, text, group, target=target)
 
     def _part(
         self,
@@ -623,10 +659,11 @@ class _Scanner:
         text: str | None,
         group: Group,
         target: Content | None = None,
-    ) -> None:
+    ) -> Part:
         part = Part(unit["file"], unit["id"], seg, source, keep, text, group, target=target)
         group.parts.append(part)
         self.parts.append(part)
+        return part
 
     # -- the whole file
 
@@ -657,6 +694,22 @@ class _Scanner:
                 f"is not a readable XLIFF file ({reason}, line {e.lineno}, column {e.offset})"
             ) from e
         self._tick(len(self.utf8))
+
+
+def _shown(target: Content | None) -> str | None:
+    """A kept unit's translation, shown in its passage."""
+    return target.text.strip() if target is not None and not target.empty else None
+
+
+def _given(target: Content | None, source: Content, new: bool) -> str | None:
+    """The translation a target holds, to be checked (CGL-203): None when it is empty or, in a
+    state that says it is not translated yet (`new`), a copy of the source a tool prefilled."""
+    if target is None or target.empty:
+        return None
+    text = target.text.strip()
+    if not text or (new and text == source.text.strip()):
+        return None
+    return text
 
 
 def declaration_error(name: str) -> XliffFileError:
@@ -745,20 +798,28 @@ def languages(data: bytes, name: str) -> tuple[str, str | None]:
     return found.source_lang, found.target_lang
 
 
-def passages(found: Scan) -> tuple[list[tuple[Part, str]], int]:
-    """The parts that are blocks, each with its text without the spaces at its ends, and how
-    many were left out for holding ⟦ or ⟧."""
+def passages(found: Scan, before_cgl_203: bool = False) -> tuple[list[tuple[Part, str]], int, int]:
+    """The parts that are blocks, each with its text without the spaces at its ends; how many
+    were left out for holding ⟦ or ⟧ (in the source, or in a translation to check); and how many
+    units were left out for a translation that doesn't match their segments (CGL-203).
+    `before_cgl_203`: the parts of a document read before CGL-203, which kept every unit with a
+    translation as already translated, so left none out for its translation."""
     out: list[tuple[Part, str]] = []
     brackets = 0
+    unmatched: set[int] = set()
     for part in found.parts:
         core = ends(part.source.text)[1]
         if not translatable(core):
             continue
-        if part.source.brackets:
+        given = part.keep is None and part.target_text is not None and not before_cgl_203
+        if part.source.brackets or (given and part.target is not None and part.target.brackets):
             brackets += 1
             continue
+        if part.unmatched and not before_cgl_203:
+            unmatched.add(id(part.group))
+            continue
         out.append((part, core))
-    return out, brackets
+    return out, brackets, len(unmatched)
 
 
 class XliffIngestor:
@@ -767,7 +828,7 @@ class XliffIngestor:
 
     def ingest(self, path: Path) -> SourceDocument:
         found = scan(read_bounded(path, "an XLIFF file"), path.name)
-        found_parts, brackets = passages(found)
+        found_parts, brackets, unmatched = passages(found)
         blocks = [
             Block(
                 id=f"b{i + 1}",
@@ -779,7 +840,7 @@ class XliffIngestor:
                     locator=part.locator,
                     keep=part.keep,
                     literals=[m.group() for m in TOKEN.finditer(core)],
-                    translation=part.target_text if part.keep is not None else None,
+                    translation=part.target_text,
                     separate=True,
                 ),
             )
@@ -792,6 +853,13 @@ class XliffIngestor:
             sha256=file_sha256(path),
             blocks=blocks,
             notices=unread_notices(
-                [(brackets, "unit with ⟦ or ⟧ in its text", "units with ⟦ or ⟧ in their text")]
+                [
+                    (brackets, "unit with ⟦ or ⟧ in its text", "units with ⟦ or ⟧ in their text"),
+                    (
+                        unmatched,
+                        "unit whose translation doesn't match its segments",
+                        "units whose translations don't match their segments",
+                    ),
+                ]
             ),
         )

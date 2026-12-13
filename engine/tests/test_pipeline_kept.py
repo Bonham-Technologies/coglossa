@@ -1,6 +1,7 @@
 """CGL-111 end to end: code blocks and text marked translate="no" reach every export unchanged
 without a model ever seeing them, and web addresses or placeholders a translation changes are
-flagged."""
+flagged. CGL-195, CGL-203: so are a translation tool's units left as written, beside the
+translations its units hold, which are checked."""
 
 import io
 import json
@@ -13,6 +14,8 @@ from coglossa.export.html import render_html
 from coglossa.export.rows import translated_blocks
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.schema import FlagCode, KeepReason, MarkKind, Report
+from coglossa.schema.translation import ELSEWHERE
+from coglossa.scoring.aggregate import SOME_ELSEWHERE_EXPLANATION
 
 CODE = "  for x in range(3):\n      print(x)  # https://example.com/x"
 FENCED = 'curl -X POST "https://api.example.com/v1/{id}" -d \'{"a": 1}\''
@@ -209,12 +212,13 @@ async def test_indented_and_quoted_fences_cost_no_model_call(tmp_path, make_conf
     assert all(f.code is not FlagCode.LITERAL_MISMATCH for s in report.spans for f in s.flags)
 
 
-async def test_an_xliff_file_keeps_its_own_translations_beside_new_ones(
+async def test_an_xliff_file_s_own_translations_are_checked_beside_new_ones(
     tmp_path, make_config, fake_backend
 ):
-    """CGL-195: a unit that already has a translation, one marked final and new units share a
-    chunk; the new ones are translated with their codes, the others show the file's text and
-    no model sees them."""
+    """CGL-203: a unit that already has a translation is checked, not translated again; one
+    marked final is left as written, and new units are translated with their codes. The checked
+    and the new units never share a chunk, and no translator or reviewer sees the units that
+    hold a translation."""
     path = tmp_path / "job.xlf"
     path.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -230,12 +234,19 @@ async def test_an_xliff_file_keeps_its_own_translations_beside_new_ones(
         encoding="utf-8",
     )
     report = await _translate(path, make_config(), fake_backend)
-    assert [(s.text, s.kept) for s in report.spans] == [
-        ("[en] Il pleut. Il fait ⟦1⟧froid⟦/1⟧.", None),
-        ("The cat sleeps.", KeepReason.TRANSLATED),
-        ("The end.", KeepReason.FINAL),
-        ("[en] Demain, le soleil.", None),
+    assert [(s.text, s.kept, s.chosen_from == ELSEWHERE) for s in report.spans] == [
+        ("[en] Il pleut. Il fait ⟦1⟧froid⟦/1⟧.", None, False),
+        ("The cat sleeps.", None, True),
+        ("The end.", KeepReason.FINAL, False),
+        ("[en] Demain, le soleil.", None, False),
     ]
-    assert len(report.chunks) == 1
-    assert "Le chat dort" not in _sent(fake_backend) and "Fin." not in _sent(fake_backend)
+    assert len(report.chunks) == 3
+    for request in fake_backend.requests:
+        content = "\n".join(m.content for m in request.messages)
+        assert "Fin." not in content and "The cat sleeps" not in content
+        task = json.loads(request.messages[1].content.split("INPUT_JSON:", 1)[1])
+        # its original may be a neighbour's context, but is never given to translate
+        assert "Le chat dort" not in json.dumps(task.get("segments", []), ensure_ascii=False)
     assert not any(f.code is FlagCode.LITERAL_MISMATCH for s in report.spans for f in s.flags)
+    notices = [n.explanation for n in report.notices if n.code is FlagCode.TRANSLATED_ELSEWHERE]
+    assert notices == [SOME_ELSEWHERE_EXPLANATION]
