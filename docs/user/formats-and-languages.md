@@ -138,29 +138,58 @@ people to read, not configuration files whose values are names a program looks f
 
 A Trados, memoQ or other CAT tool's XLIFF 1.2 or 2 file (`.xlf`, `.xliff`) uploads as a
 document. Each unit is one passage (a 1.2 unit with a `<seg-source>`, or a 2.x unit, one per
-segment), translated on its own, and the languages come from the file: an upload into another
-language is refused, the original's language is read from it, and the file is never translated
-into the set's other languages. Inline codes (1.2's `g`, `x`, `bx`, `ex`, `bpt`, `ept`, `ph`,
-`it`, `mrk`; 2.x's `pc`, `ph`, `sc`, `ec`, `cp`, `sm`, `em`, `mrk`) show as numbered tokens,
-`⟦1⟧Save⟦/1⟧` around text and `⟦2⟧` for a code on its own, and are checked like placeholders
-(`literal_mismatch`): each must come back once, with each pair opened before it closes and not
-crossing another. The tokens are text in the review screen and every other download, Coglossa's
-own XLIFF (`exports/xliff`) included. Left as written, never sent to a model and saying why:
-units marked `translate="no"`, units the tool marks locked (memoQ's `mq:locked`, a Trados
-segment's `locked`), final ones (a 1.2 target in state `final` or `signed-off`, an approved
-unit, a Trados segment confirmed as approved or signed off, a 2.x segment in state `final`), and
-units that already have a translation, whose passage shows it. The download (`exports/xliff-file`, named
-`<name>.<language>.translated.xlf`) is the same file with the targets filled in: an empty
-`<target>` keeps its attributes, a missing one is added after the `<source>` (or
-`<seg-source>`), and every byte outside the targets stays as it was; a unit left as written, or
-one with no letters, is not touched, so a reviewer's edit to a locked, final or already
-translated passage does not reach the file, which keeps its own text. Each code comes back as
-the original wrote it; a token that isn't the original's, or a repeat, is left out, a pair whose
-tokens are missing, reversed or crossing keeps its text without its tags, and a code still
-missing is added at the end of the target. A file with a document type or entity declaration is
-refused, as is XLIFF 1.0 or 1.1 and a 2.x file that doesn't name its target language. Coglossa's
-own XLIFF export is not a document: it goes back with "Bring back edits from a translation
-tool", and uploading it as a new file says so.
+segment), and the languages come from the file: an upload into another language is refused,
+the original's language is read from it, and the file is never translated into the set's other
+languages. Inline codes (1.2's `g`, `x`, `bx`, `ex`, `bpt`, `ept`, `ph`, `it`, `mrk`; 2.x's
+`pc`, `ph`, `sc`, `ec`, `cp`, `sm`, `em`, `mrk`) show as numbered tokens, `⟦1⟧Save⟦/1⟧` around
+text and `⟦2⟧` for a code on its own, and are checked like placeholders (`literal_mismatch`):
+each must come back once, with each pair opened before it closes and not crossing another. The
+tokens are text in the review screen and every other download, Coglossa's own XLIFF
+(`exports/xliff`) included.
+
+Left as written, never sent to a model and saying why: units marked `translate="no"`, units the
+tool marks locked (memoQ's `mq:locked`, a Trados segment's `locked`) and final ones (a 1.2
+target in state `final` or `signed-off`, an approved unit, a Trados segment confirmed as
+approved or signed off, a 2.x segment in state `final`). Such a passage shows the file's
+translation when it has one.
+
+A unit that already has a translation is checked, not translated again: the judge,
+back-translation, scorer and exact checks rate it as they rate any translation, with no
+translator or reviewer, and the run's notices say that some passages came with a translation.
+Its codes are matched to the original's by element and id; a code only the translation has is
+flagged (`literal_mismatch`). The consistency sweep never rewrites it. Units that are checked
+and units that are translated never share a chunk, so a file whose translated and new units
+alternate costs a chunk for each run of units.
+
+A target counts as no translation when it is empty, or when it is a copy of the original and
+the file says it isn't translated yet: a 1.2 target in state `new` or `needs-translation`, a
+2.x segment in state `initial`. Such a unit is translated. A copy with no state, or with any
+other state, is checked like any translation, and flagged if it is the original left
+untranslated. In a 1.2 unit with segments, each segment with text in its mark is checked and
+each with an empty mark is translated. Some units are left out, neither checked nor
+translated, and counted in the run's notices: a 1.2 unit whose target has text but can't be
+matched to its segments (one mark per segment, in the `<seg-source>`'s order and inside the
+same codes, with no text of its own outside the marks), and a unit whose target has ⟦ or ⟧ in
+its text.
+
+The download (`exports/xliff-file`, named `<name>.<language>.translated.xlf`) is the same file
+with the targets filled in: an empty `<target>` keeps its attributes, a missing one is added
+after the `<source>` (or `<seg-source>`), and every byte outside the targets stays as it was. A
+unit left as written, left out, or with no letters is not touched, so a reviewer's edit to a
+locked or final passage does not reach the file. A translation the file already held stays as
+the tool wrote it unless a person changed its passage, by editing it or with "Use this version
+everywhere" from a passage with the same original; then the edit is written with the target's
+own codes and the spaces at its ends. Each code comes back as the original wrote it; a token
+that isn't the original's, or a repeat, is left out, a pair whose tokens are missing, reversed
+or crossing keeps its text without its tags, and a code still missing is added at the end of
+the target.
+
+A file uploaded to an earlier version of Coglossa keeps its earlier reading on every new run,
+each unit that had a translation left as written: upload it again to have those translations
+checked. A file with a document type or entity declaration is refused, as is XLIFF 1.0 or 1.1
+and a 2.x file that doesn't name its target language. Coglossa's own XLIFF export is not a
+document: it goes back with "Bring back edits from a translation tool", and uploading it as a
+new file says so.
 
 ### Code and text marked not to translate
 
