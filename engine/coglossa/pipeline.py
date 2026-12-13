@@ -51,6 +51,7 @@ from coglossa.segment.keep import translatable
 from coglossa.segment.segmenter import segment_document
 from coglossa.stages.chunk import ChunkOutcome, process_chunk
 from coglossa.stages.context import StageContext
+from coglossa.stages.elsewhere import check_chunk, given_translations, holds_given, to_translate
 from coglossa.stages.guide import guide_was_built, run_guide
 from coglossa.stages.ocr import read_file
 from coglossa.stages.profile import run_profile
@@ -174,7 +175,15 @@ async def run_document(
 
     async def process(ci: ChunkInput) -> ChunkOutcome:
         nonlocal done
-        outcome = await process_chunk(ctx, scorer, profile, guide, ci, tier=tier, diverse=diverse)
+        given = given_translations(doc.blocks, ci.segments)
+        if given:  # a translation a translation tool's file holds is checked (CGL-203)
+            outcome = await check_chunk(
+                ctx, scorer, profile, guide, ci, given, tier=tier, diverse=diverse
+            )
+        else:
+            outcome = await process_chunk(
+                ctx, scorer, profile, guide, ci, tier=tier, diverse=diverse
+            )
         done += 1
         say(f"chunk {done}/{len(chunks)} done")
         return outcome
@@ -182,9 +191,9 @@ async def run_document(
     inputs = build_chunk_inputs(chunks, segments, doc.blocks)
     if with_memory:
         assert memory is not None
-        selection = await choose_examples(
-            scorer, cfg.memory, memory, chunk_texts(readable, readable_chunks)
-        )
+        # a chunk that is checked, not translated, needs no past translations (CGL-203)
+        wanted = to_translate(readable_chunks, readable, doc.blocks)
+        selection = await choose_examples(scorer, cfg.memory, memory, chunk_texts(readable, wanted))
         inputs = _with_examples(inputs, selection, memory)
         if selection.skipped:
             say(f"memory: {selection.skipped}")
@@ -325,6 +334,7 @@ def _assemble(
                 profile.target_lang,
                 scored=any_scored(spans),
                 unread=doc.notices,
+                some_elsewhere=holds_given(doc.blocks),  # CGL-203
             ),
             *subtitle_notices(doc.format, doc.blocks, segments, spans),
         ],

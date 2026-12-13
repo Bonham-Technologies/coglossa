@@ -2,27 +2,39 @@
 translations, one per pair, and they go straight to the score stage, the same judge,
 back-translation, scorer and exact checks a passage Coglossa translated gets. No translator or
 reviewer is called, so there are no candidates: the agreement signal is absent and `meaning` is
-weighted over the signals that are present."""
+weighted over the signals that are present.
+
+A translation tool's XLIFF file (CGL-203) gives the translations its units already hold the same
+way. Its units left as written (locked, final, not to translate) may share a chunk with them:
+they keep their own passages, as in a chunk Coglossa translates, and no model sees them.
+Chunking never puts a unit to translate in a chunk with a given translation
+(`segment.chunking.chunk_segments`)."""
 
 from collections.abc import Mapping, Sequence
 
 from coglossa.schema import (
     Agreement,
     Block,
+    Chunk,
     DocumentProfile,
     Guide,
     ReconciledSpan,
     Reliability,
     Segment,
 )
+from coglossa.schema.translation import ELSEWHERE
 from coglossa.scoring.client import Scorer
-from coglossa.stages.chunk import ChunkOutcome, StageHook, build_outcome
+from coglossa.stages.chunk import (
+    ChunkOutcome,
+    StageHook,
+    build_outcome,
+    translated_part,
+    with_kept,
+)
 from coglossa.stages.context import StageContext
 from coglossa.stages.reconcile import ReconcileResult
 from coglossa.stages.score import score_chunk
 from coglossa.stages.translate import ChunkInput
-
-ELSEWHERE = "elsewhere"  # a passage's chosen_from: its translation was made outside Coglossa
 
 
 def given_translations(blocks: Sequence[Block], segments: Sequence[Segment]) -> dict[str, str]:
@@ -32,6 +44,20 @@ def given_translations(blocks: Sequence[Block], segments: Sequence[Segment]) -> 
     its passage shows that translation (`ChunkKeep.texts`)."""
     by_block = {b.id: b.provenance.translation for b in blocks if b.provenance.keep is None}
     return {s.id: t for s in segments if (t := by_block.get(s.block_id)) is not None}
+
+
+def holds_given(blocks: Sequence[Block]) -> bool:
+    """Whether any block holds a translation made elsewhere to check (CGL-145, CGL-203)."""
+    return any(b.provenance.keep is None and b.provenance.translation is not None for b in blocks)
+
+
+def to_translate(
+    chunks: Sequence[Chunk], segments: Sequence[Segment], blocks: Sequence[Block]
+) -> list[Chunk]:
+    """The chunks Coglossa translates: without those that hold a translation to check
+    (CGL-203), which need no past translations as examples."""
+    given = given_translations(blocks, segments)
+    return [c for c in chunks if not any(i in given for i in c.segment_ids)]
 
 
 async def check_chunk(
@@ -46,6 +72,25 @@ async def check_chunk(
     diverse: bool,
     on_stage: StageHook | None = None,
 ) -> ChunkOutcome:
+    if any(s.id in ci.keep.kept for s in ci.segments):  # units left as written (CGL-203)
+        rest = translated_part(ci)
+        outcome = ChunkOutcome(chunk_id=ci.chunk.id)
+        if rest.segments:
+            outcome = await check_chunk(
+                ctx,
+                scorer,
+                profile,
+                guide,
+                rest,
+                given,
+                tier=tier,
+                diverse=diverse,
+                on_stage=on_stage,
+            )
+        return with_kept(ci, outcome)
+    missing = [s.id for s in ci.segments if s.id not in given]
+    if missing:
+        raise ValueError(f"no translation to check for {', '.join(missing)}")
     # nothing to translate or reconcile: those steps are done as soon as they start
     if on_stage is not None:
         await on_stage("translate")
@@ -55,7 +100,7 @@ async def check_chunk(
             ReconciledSpan(
                 start=s.id,
                 end=s.id,
-                text=given.get(s.id, ""),
+                text=given[s.id],
                 agreement=Agreement.UNKNOWN,
                 chosen_from=ELSEWHERE,
             )

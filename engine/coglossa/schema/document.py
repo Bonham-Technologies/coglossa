@@ -42,10 +42,12 @@ class KeepReason(StrEnum):
 
     CODE = "code"  # a Markdown fenced code block, an HTML <pre> or code-only block
     NO_TRANSLATE = "no_translate"  # HTML marked translate="no" (or class="notranslate")
-    # CGL-195: a translation tool's XLIFF unit it marks as locked, as final (or approved), or one
-    # that already has a translation; its passage shows that translation when it has one
+    # CGL-195: a translation tool's XLIFF unit it marks as locked, or as final (or approved); its
+    # passage shows the file's translation when it has one
     LOCKED = "locked"
     FINAL = "final"
+    # a unit that already had a translation: no longer read so since CGL-203, which checks such
+    # a translation (`Provenance.translation`); kept for documents read before
     TRANSLATED = "translated"
 
 
@@ -98,7 +100,9 @@ class Provenance(BaseModel):
     # of dumps when false, so other blocks are stored as before
     from_picture: bool = Field(False, exclude_if=lambda v: not v)
     # CGL-145: the translation of this block made outside Coglossa, from a file of pairs (TMX,
-    # CSV or Excel); a run of it checks this text instead of translating. None everywhere else.
+    # CSV or Excel) or (CGL-203) the target a translation tool's XLIFF unit already holds; a run
+    # checks this text instead of translating. A block left as written (`keep`, CGL-195) only
+    # shows it. None everywhere else.
     translation: str | None = None
     # CGL-148: how long a subtitle cue is on screen, in milliseconds, from its times; None for
     # every other block and for cues read before it was kept, and left out of dumps then

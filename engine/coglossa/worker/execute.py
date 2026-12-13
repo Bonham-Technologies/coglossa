@@ -52,7 +52,7 @@ from coglossa.service import (
 )
 from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_chunk
 from coglossa.stages.context import StageContext, StageError
-from coglossa.stages.elsewhere import check_chunk, given_translations
+from coglossa.stages.elsewhere import check_chunk, given_translations, to_translate
 from coglossa.stages.guide import carry_over, guide_was_built, run_guide
 from coglossa.stages.ocr import read_file
 from coglossa.stages.profile import run_profile
@@ -452,7 +452,8 @@ async def _memory(
         svc.scorer,
         svc.cfg.memory,
         units,
-        chunk_texts(readable, readable_chunks),
+        # a chunk that is checked, not translated, needs no past translations (CGL-203)
+        chunk_texts(readable, to_translate(readable_chunks, readable, blocks)),
         save_vectors=functools.partial(memory_store.save_vectors, svc.db),
     )
     del units  # the vectors go with them, before the chunks are queued
@@ -596,6 +597,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
 
     ci: ChunkInput | None = None
     ordinal = -1
+    given: dict[str, str] = {}
     try:
         ordinal = [c.id for c in chunks].index(chunk_id)
         kept = kept_segment_ids(segments, blocks)  # never a neighbour's context (CGL-111)
@@ -606,7 +608,8 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             ci = with_blocks(ci, {b.id: b for b in blocks})
         ci = dataclasses.replace(ci, memory=selection.examples(chunk_id, memory_units))
         given = given_translations(blocks, ci.segments)
-        if given:  # a translation made elsewhere is checked, not translated (CGL-145)
+        # a translation made elsewhere is checked, not translated (CGL-145, CGL-203)
+        if given:
             outcome = await check_chunk(
                 svc.context(calls, target_lang, profile.source_lang),
                 svc.scorer,
@@ -633,7 +636,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
         raise
     except Exception as e:
         log.exception("chunk failed", extra={"run_id": str(run_id), "chunk_id": chunk_id})
-        await _fail_chunk(svc, run_id, chunk_id, ci, ordinal, calls, _internal(e))
+        await _fail_chunk(svc, run_id, chunk_id, ci, ordinal, calls, _internal(e), given)
     else:
         try:
             await _save_chunk(svc, run_id, chunk_id, (ordinal, outcome), calls)
@@ -644,7 +647,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             log.exception(
                 "saving chunk failed", extra={"run_id": str(run_id), "chunk_id": chunk_id}
             )
-            await _fail_chunk(svc, run_id, chunk_id, ci, ordinal, calls, _internal(e))
+            await _fail_chunk(svc, run_id, chunk_id, ci, ordinal, calls, _internal(e), given)
     await _maybe_finish(svc, run_id)
 
 
@@ -656,10 +659,12 @@ async def _fail_chunk(
     ordinal: int,
     calls: CallLog,
     message: str,
+    given: dict[str, str] | None = None,
 ) -> None:
     """Fails the chunk's score row. Spec §7.3: the chunk's passages stay in the report, as
-    engine_error passages. If even that cannot be saved, the failure is recorded alone."""
-    failed = (ordinal, engine_error_outcome(ci, message)) if ci is not None else None
+    engine_error passages (a translation made elsewhere shows it, CGL-203). If even that cannot
+    be saved, the failure is recorded alone."""
+    failed = (ordinal, engine_error_outcome(ci, message, given=given)) if ci is not None else None
 
     async def record(full: bool) -> None:
         saved, log_ = (failed, calls) if full else (None, svc.call_log())

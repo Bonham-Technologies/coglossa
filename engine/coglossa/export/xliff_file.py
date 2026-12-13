@@ -7,9 +7,15 @@ bare `<target>` right after its `<source>`. A 1.2 unit with segments gets a copy
 `<seg-source>` with each segment's translation in its mark: in place of a target of empty
 segment marks (as Trados writes one), or after the `<seg-source>`; a segment not written keeps
 what its mark in that target held, or, with no target, its original text. A unit left as
-written (not to translate, locked, final, or already translated) is not touched, and nor is
-one with no letter in it or one nothing of which was translated; a reviewer's edit to a
-passage left as written does not reach the file.
+written (not to translate, locked or final) is not touched, and nor is one with no letter in it
+or one nothing of which was translated; a reviewer's edit to a passage left as written does not
+reach the file.
+
+A translation the file already held (CGL-203) was checked, not made here: it is written only
+when a person's edit changed its passage's text, and then with the target's own codes (a code
+only the target has included) and the spaces at the target's ends. Whether a passage held one
+is read from the block stored when the file was read, so a run from before CGL-203, which kept
+such a unit as already translated, leaves it as it was.
 
 Inline codes come back as the original wrote them, from the tokens in the translation
 (`coglossa.ingest.xliff`). A translation whose tokens are not the original's, one each and
@@ -20,14 +26,16 @@ added at the end of the target, in the original's order (a pair with nothing ins
 literals check flags such a passage (`coglossa.scoring.literals`)."""
 
 import hashlib
+from collections.abc import Container
 
 from coglossa.export.office import ExportError, blocks_in_order
 from coglossa.export.rows import source_name
 from coglossa.export.strings import string_translations
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.strings import ends
-from coglossa.ingest.xliff import TOKEN, Code, Content, Group, Part, is_xliff_format, passages, scan
-from coglossa.schema import Report
+from coglossa.ingest.xliff import TOKEN, Code, Group, Part, is_xliff_format, passages, scan
+from coglossa.schema import Report, RevisionSource
+from coglossa.text import clean_text
 
 APP = "XLIFF"
 
@@ -78,9 +86,9 @@ def _placed(text: str, codes: dict[int, Code]) -> list[tuple[int, int, bool, int
     return [t for t, kept in zip(found, keep, strict=True) if kept]
 
 
-def rebuild(text: str, source: Content, utf8: bytes) -> bytes:
-    """`text` as XLIFF: its tokens as the source's codes, as the module docstring says."""
-    codes = {c.number: c for c in source.codes}
+def rebuild(text: str, codes: dict[int, Code], required: list[Code], utf8: bytes) -> bytes:
+    """`text` as XLIFF: its tokens as `codes`, and each of `required` (the source's codes, in
+    order) once, as the module docstring says."""
     out: list[bytes] = []
     pos = 0
     written: set[int] = set()
@@ -96,7 +104,7 @@ def rebuild(text: str, source: Content, utf8: bytes) -> bytes:
         written.add(n)
         pos = end
     out.append(_escape(_unplaced(text[pos:])))
-    for code in source.codes:
+    for code in required:
         if code.number in written:
             continue
         if code.paired:
@@ -111,24 +119,35 @@ def _unplaced(text: str) -> str:
     return TOKEN.sub("", text)
 
 
-def _target_text(part: Part, translation: str, utf8: bytes) -> bytes:
-    lead, _, trail = ends(part.source.text)
-    return _escape(lead) + rebuild(translation.strip(), part.source, utf8) + _escape(trail)
+def _target_text(part: Part, translation: str, utf8: bytes, held: bool = False) -> bytes:
+    """A part's new target text. `held`: an edit of the translation the target held (CGL-203),
+    written with the target's codes (the source's for a number it lacks) and its end spaces."""
+    source = part.source
+    codes = {c.number: c for c in source.codes}
+    edge = source
+    if held and part.target is not None:
+        codes |= {c.number: c for c in part.target.codes}
+        edge = part.target
+    required = [codes[c.number] for c in source.codes]
+    lead, _, trail = ends(edge.text)
+    return _escape(lead) + rebuild(translation.strip(), codes, required, utf8) + _escape(trail)
 
 
-def _inside(group: Group, texts: dict[int, str], utf8: bytes) -> bytes | None:
+def _inside(
+    group: Group, texts: dict[int, str], utf8: bytes, held: Container[int] = frozenset()
+) -> bytes | None:
     """The new target's contents, or None when nothing of the group is written."""
     if not any(id(p) in texts for p in group.parts):
         return None
     if group.template is None:
         part = group.parts[0]
-        return _target_text(part, texts[id(part)], utf8)
+        return _target_text(part, texts[id(part)], utf8, id(part) in held)
     template = group.template
     out: list[bytes] = []
     pos = template.start_end
     for part in group.parts:  # each segment's mark, in order
         if id(part) in texts:
-            inner = _target_text(part, texts[id(part)], utf8)
+            inner = _target_text(part, texts[id(part)], utf8, id(part) in held)
         elif part.target is not None and part.source.end_end != part.source.end:
             inner = utf8[part.target.start_end : part.target.end]  # as the target had it
         else:
@@ -152,6 +171,13 @@ def _edit(group: Group, inside: bytes, utf8: bytes) -> tuple[int, int, bytes]:
     return target.start_end, target.end, inside
 
 
+def _edited_blocks(report: Report) -> set[str]:
+    """The blocks whose passage a person edited (CGL-203)."""
+    by_person = {r.span_id for r in report.revisions if r.source is RevisionSource.USER}
+    block_of = {s.id: s.block_id for s in report.segments}
+    return {block_of[span.start] for span in report.spans if span.id in by_person}
+
+
 def translated_xliff(report: Report, original: bytes) -> bytes:
     """The XLIFF file the run translated, with the targets of what it translated filled in."""
     name = source_name(report).name
@@ -171,11 +197,19 @@ def translated_xliff(report: Report, original: bytes) -> bytes:
             "that was translated"
         )
     translated = string_translations(report, APP)
-    texts = {
-        id(part): translated[block.id]
-        for part, block in zip(parts, blocks, strict=True)
-        if part.keep is None and block.id in translated
-    }
+    edited = _edited_blocks(report)
+    texts: dict[int, str] = {}
+    held: set[int] = set()
+    for part, block in zip(parts, blocks, strict=True):
+        # left as written, as stored when the file was read: never written
+        if block.provenance.keep is not None or block.id not in translated:
+            continue
+        made = block.provenance.translation
+        if made is not None:  # the file's own translation (CGL-203): only a person's edit
+            if block.id not in edited or translated[block.id].strip() == clean_text(made).strip():
+                continue
+            held.add(id(part))
+        texts[id(part)] = translated[block.id]
     utf8 = found.utf8
     edits: list[tuple[int, int, bytes]] = []
     seen: set[int] = set()
@@ -184,7 +218,7 @@ def translated_xliff(report: Report, original: bytes) -> bytes:
         if id(group) in seen:
             continue
         seen.add(id(group))
-        inside = _inside(group, texts, utf8)
+        inside = _inside(group, texts, utf8, held)
         if inside is not None:
             edits.append(_edit(group, inside, utf8))
     pieces: list[bytes] = []

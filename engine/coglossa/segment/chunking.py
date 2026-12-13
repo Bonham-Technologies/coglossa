@@ -131,6 +131,9 @@ def _budget(cfg: CoglossaConfig, extra_bytes: int) -> ChunkBudget:
 def chunk_segments(
     doc: SourceDocument, segments: list[Segment], budget: ChunkBudget
 ) -> list[Chunk]:
+    """A block that holds a translation made elsewhere (CGL-145, CGL-203) and one to translate
+    never share a chunk: a chunk is either checked or translated. A block left as written goes
+    with either."""
     by_block: dict[str, list[Segment]] = {}
     for seg in segments:
         by_block.setdefault(seg.block_id, []).append(seg)
@@ -138,12 +141,13 @@ def chunk_segments(
     chunks: list[Chunk] = []
     current: list[Segment] = []
     words = tokens = 0
+    given: bool | None = None  # whether the current chunk's blocks not kept hold a translation
 
     def flush() -> None:
-        nonlocal current, words, tokens
+        nonlocal current, words, tokens, given
         if current:
             chunks.append(Chunk(id=f"c{len(chunks) + 1}", segment_ids=[s.id for s in current]))
-        current, words, tokens = [], 0, 0
+        current, words, tokens, given = [], 0, 0, None
 
     pending_break = False
     for block in doc.blocks:
@@ -157,6 +161,11 @@ def chunk_segments(
         pending_break = False
         if section_start and words >= budget.target_words // 2:
             flush()
+        holds = (
+            None if block.provenance.keep is not None else block.provenance.translation is not None
+        )
+        if given is not None and holds is not None and holds != given:
+            flush()
         for seg in block_segments:
             w = count_words(seg.text)
             t = estimate_tokens(seg.text, budget.bytes_per_token)
@@ -165,6 +174,8 @@ def chunk_segments(
             current.append(seg)
             words += w
             tokens += t
+            if holds is not None:
+                given = holds
         if words >= budget.target_words:
             flush()
     flush()

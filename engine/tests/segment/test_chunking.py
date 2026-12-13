@@ -3,7 +3,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from coglossa.config import ConfigError
-from coglossa.schema import Block, BlockKind, Provenance, SourceDocument
+from coglossa.schema import Block, BlockKind, KeepReason, Provenance, SourceDocument
 from coglossa.segment.chunking import ChunkBudget, chunk_segments, compute_budget
 from coglossa.segment.segmenter import segment_document
 from coglossa.segment.text_metrics import count_words, estimate_tokens
@@ -265,3 +265,51 @@ def test_every_segment_lands_in_exactly_one_chunk_in_order(spec, target):
         assert sum(estimate_tokens(t, 2.5) for t in texts) <= budget.max_tokens
         if len(texts) > 1:
             assert sum(count_words(t) for t in texts) <= budget.max_words
+
+
+def _kinds_doc(kinds: str) -> SourceDocument:
+    """A translation tool's file of short units (CGL-203): g given (it holds a translation), n
+    new, k kept (locked: it shows its translation but is never checked)."""
+    blocks = []
+    for i, kind in enumerate(kinds):
+        provenance = Provenance(
+            source_path="x.xlf",
+            index=i,
+            translation="Done." if kind in "gk" else None,
+            keep=KeepReason.LOCKED if kind == "k" else None,
+            separate=True,
+        )
+        blocks.append(
+            Block(id=f"b{i + 1}", kind=BlockKind.PARAGRAPH, text=SENTENCE, provenance=provenance)
+        )
+    return SourceDocument(source_path="x.xlf", format="xlf", sha256="0", blocks=blocks)
+
+
+def _chunk_kinds(kinds: str) -> list[str]:
+    doc = _kinds_doc(kinds)
+    kind_of = {b.id: k for b, k in zip(doc.blocks, kinds, strict=True)}
+    segs = segment_document(doc)
+    block_of = {s.id: s.block_id for s in segs}
+    return [
+        "".join(kind_of[block_of[i]] for i in c.segment_ids) for c in chunk_segments(doc, segs, BIG)
+    ]
+
+
+def test_given_and_new_units_never_share_a_chunk():
+    """CGL-203: a chunk is checked or translated as a whole, so a unit holding a translation and
+    one without start a new chunk between them; a kept unit goes with either."""
+    assert _chunk_kinds("nngknkgg") == ["nn", "gk", "nk", "gg"]
+    assert _chunk_kinds("kgkn") == ["kgk", "n"]
+
+
+def test_a_file_that_alternates_makes_a_chunk_per_run_of_units():
+    # the cost of the rule: a file whose units alternate is one chunk per unit
+    assert _chunk_kinds("gn" * 4) == ["g", "n"] * 4
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.text(alphabet="gnk", min_size=1, max_size=40))
+def test_no_chunk_mixes_given_and_new_units(kinds):
+    chunks = _chunk_kinds(kinds)
+    assert "".join(chunks) == kinds
+    assert not any("g" in c and "n" in c for c in chunks)

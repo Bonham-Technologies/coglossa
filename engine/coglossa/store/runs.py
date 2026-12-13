@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
-from sqlalchemy import Table, delete, func, or_, select, update
+from sqlalchemy import String, Table, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -181,6 +181,17 @@ async def load_source(s: AsyncSession, document_id: uuid.UUID) -> tuple[list[Blo
         for r in segment_rows
     ]
     return blocks, segments
+
+
+async def holds_given(s: AsyncSession, document_id: uuid.UUID) -> bool:
+    """CGL-203: whether a block of the document holds a translation made elsewhere to check (a
+    translation tool's file's own translation of a unit not left as written)."""
+    translation = BlockRow.provenance.op("->>")(literal("translation", String))
+    keep = BlockRow.provenance.op("->>")(literal("keep", String))
+    found = select(BlockRow.ordinal).where(
+        BlockRow.document_id == document_id, translation.is_not(None), keep.is_(None)
+    )
+    return await s.scalar(found.limit(1)) is not None
 
 
 async def first_ingest_notices(s: AsyncSession, document_id: uuid.UUID) -> list[str]:

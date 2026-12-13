@@ -11,7 +11,7 @@ came back missing or broken."""
 import asyncio
 import dataclasses
 import itertools
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 from pydantic import BaseModel, Field
 
@@ -31,6 +31,7 @@ from coglossa.schema import (
     Span,
     SpanFormatting,
 )
+from coglossa.schema.translation import ELSEWHERE
 from coglossa.scoring.client import Scorer
 from coglossa.segment.markup import Unmarked, formatting_flag, strip_markers, unmark
 from coglossa.stages.context import StageContext
@@ -297,8 +298,8 @@ def translated_part(ci: ChunkInput) -> ChunkInput:
 
 def kept_span(ci: ChunkInput, segment: Segment) -> Span:
     """A segment left as written (CGL-111): its passage is its own text, unscored and with no
-    model call; it keeps the formatting it had. A translation tool's unit that already has a
-    translation shows that translation instead (CGL-195)."""
+    model call; it keeps the formatting it had. A translation tool's unit left as written with a
+    translation (locked or final, CGL-195) shows that translation instead."""
     marks = ci.keep.marks.get(segment.id, [])
     shown = ci.keep.texts.get(segment.id)
     if shown is not None:
@@ -381,20 +382,28 @@ def _too_large(ci: ChunkInput, message: str) -> ChunkOutcome:
     )
 
 
-def engine_error_outcome(ci: ChunkInput, error: str, stage: str = "translate") -> ChunkOutcome:
+def engine_error_outcome(
+    ci: ChunkInput,
+    error: str,
+    stage: str = "translate",
+    given: Mapping[str, str] | None = None,
+) -> ChunkOutcome:
     """Every segment becomes an empty engine_error passage, so a failed chunk is visible in
-    the report instead of silently missing (spec §7.3); one left as written stays as it is."""
+    the report instead of silently missing (spec §7.3); one left as written stays as it is, and
+    one with a translation made elsewhere (`given`, CGL-203) shows it, unscored."""
+    given = given or {}
     spans: list[Span] = []
     for k, segment in enumerate(ci.segments):
         if segment.id in ci.keep.kept:
             spans.append(kept_span(ci, segment).model_copy(update={"id": f"{ci.chunk.id}.{k + 1}"}))
             continue
+        made_elsewhere = segment.id in given
         rs = ReconciledSpan(
             start=segment.id,
             end=segment.id,
-            text="",
+            text=given.get(segment.id, ""),
             agreement=Agreement.UNKNOWN,
-            chosen_from="none",
+            chosen_from=ELSEWHERE if made_elsewhere else "none",
         )
         spans.append(
             Span(
@@ -402,9 +411,9 @@ def engine_error_outcome(ci: ChunkInput, error: str, stage: str = "translate") -
                 chunk_id=ci.chunk.id,
                 start=segment.id,
                 end=segment.id,
-                text="",
+                text=rs.text,
                 agreement=Agreement.UNKNOWN,
-                chosen_from="none",
+                chosen_from=rs.chosen_from,
                 score=unscored(),
                 flags=initial_flags(rs, engine_error=error, competing=[]),
             )

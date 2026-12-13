@@ -371,8 +371,8 @@ XLF = (
 
 async def test_a_translation_tool_s_xliff_comes_back_filled_in(db, tmp_path, monkeypatch, pg_url):
     """CGL-195: a CAT tool's XLIFF uploads as a document and downloads as the same file with
-    its targets filled in; Coglossa's own XLIFF (CGL-90) is still its own download, and is
-    refused as an upload."""
+    its targets filled in (the translation it held left as it was, CGL-203); Coglossa's own
+    XLIFF (CGL-90) is still its own download, and is refused as an upload."""
     monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
     with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
         path = tmp_path / "coglossa.yaml"
@@ -390,7 +390,8 @@ async def test_a_translation_tool_s_xliff_comes_back_filled_in(db, tmp_path, mon
             run_id = uploaded.json()["id"]
             await run_worker(cfg, burst=True, install_signal_handlers=False)
             spans = (await client.get(f"/api/runs/{run_id}/spans")).json()["spans"]
-            assert [(s["text"], s["kept"]) for s in spans][1] == ("It rains.", "translated")
+            # CGL-203: the file's own translation is checked, and left as it was in the download
+            assert [(s["text"], s["kept"]) for s in spans][1] == ("It rains.", None)
 
             got = await client.get(f"/api/runs/{run_id}/exports/xliff-file")
             assert got.status_code == 200, got.text

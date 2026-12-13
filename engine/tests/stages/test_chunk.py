@@ -19,6 +19,7 @@ from coglossa.schema import (
     Span,
     SpanText,
 )
+from coglossa.schema.translation import ELSEWHERE
 from coglossa.stages.chunk import (
     ChunkOutcome,
     engine_error_outcome,
@@ -270,11 +271,11 @@ def test_a_failed_chunk_keeps_its_kept_text():
 
 
 def _translated_ci():
-    """CGL-195: s2 is an XLIFF unit that already has a translation, left as written."""
+    """CGL-195: s2 is an XLIFF unit locked with its translation, left as written."""
     ci = _kept_ci()
     blocks = []
     for s in ci.segments:
-        keep = KeepReason.TRANSLATED if s.id == "s2" else None
+        keep = KeepReason.LOCKED if s.id == "s2" else None
         translation = "The cat sleeps." if s.id == "s2" else None
         provenance = Provenance(source_path="x", index=0, keep=keep, translation=translation)
         blocks.append(
@@ -288,13 +289,23 @@ async def test_a_kept_passage_shows_the_file_s_translation(make_runner, fake_bac
         _ctx(make_runner), None, PROFILE, GUIDE, _translated_ci(), tier=Reliability.A, diverse=False
     )
     kept = [(s.start, s.text, s.kept) for s in out.spans if s.kept is not None]
-    assert kept == [("s2", "The cat sleeps.", KeepReason.TRANSLATED)]
+    assert kept == [("s2", "The cat sleeps.", KeepReason.LOCKED)]
     assert all(s.text for s in out.spans)
 
 
 def test_a_failed_chunk_still_shows_the_file_s_translation():
     out = engine_error_outcome(_translated_ci(), "boom")
-    assert [(s.text, s.kept) for s in out.spans][1] == ("The cat sleeps.", KeepReason.TRANSLATED)
+    assert [(s.text, s.kept) for s in out.spans][1] == ("The cat sleeps.", KeepReason.LOCKED)
+
+
+def test_a_failed_check_still_shows_the_translation_made_elsewhere():
+    """CGL-203: a chunk whose check failed shows each given translation, flagged and unscored,
+    so the review shows what the file holds and the download leaves it alone."""
+    out = engine_error_outcome(_kept_ci(), "boom", given={"s1": "It rains."})
+    first, *_, last = out.spans
+    assert (first.text, first.chosen_from, first.score.meaning) == ("It rains.", ELSEWHERE, None)
+    assert [f.code for f in first.flags] == [FlagCode.ENGINE_ERROR]
+    assert (last.text, last.chosen_from) == ("", "none")
 
 
 def test_coverage_refuses_a_span_across_kept_text():

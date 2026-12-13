@@ -127,8 +127,8 @@ def finish_document(path: Path, doc: SourceDocument) -> SourceDocument:
         raise IngestError(f"{path.name} contains no translatable text")
     if all(b.provenance.keep is not None for b in texts) and is_xliff_format(doc.format):
         raise IngestError(
-            f"{path.name} contains nothing to translate: every unit is already translated, "
-            "final, locked or marked not to translate in the translation tool"
+            f"{path.name} contains nothing to translate: every unit is final, locked or marked "
+            "not to translate in the translation tool"
         )
     if all(b.provenance.keep is not None for b in texts):
         raise IngestError(

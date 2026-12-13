@@ -781,9 +781,11 @@ A job that **starts** in a CAT tool goes the other way (CGL-195): upload the too
 or 2 file (`.xlf`, `.xliff`) as a document, in the language it names, and download it from
 **Translation tool file, filled in (XLIFF)** (`GET /api/runs/{id}/exports/xliff-file`) to open
 in the tool again: the same file, with the targets of what Coglossa translated filled in and
-nothing else changed. Locked, final, already translated and `translate="no"` units are left as
-the tool wrote them. Coglossa's own XLIFF above is refused as such an upload, with a pointer to
-**Bring back edits**. The README's "XLIFF from a translation tool" says what is read.
+nothing else changed. Locked, final and `translate="no"` units are left as the tool wrote them.
+A unit that already has a translation is checked and scored, not translated again (CGL-203),
+and stays as the tool wrote it unless a reviewer edits it. Coglossa's own XLIFF above is refused
+as such an upload, with a pointer to **Bring back edits**. The README's "XLIFF from a
+translation tool" says what is read.
 
 ### Past translations (translation memory)
 
