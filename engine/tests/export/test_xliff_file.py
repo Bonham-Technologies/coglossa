@@ -4,6 +4,7 @@ written untouched; a translation the file held is written only when a person edi
 (CGL-203)."""
 
 import codecs
+import hashlib
 
 import pytest
 from lxml import etree
@@ -303,3 +304,35 @@ def test_a_run_from_before_cgl_203_keeps_the_file_s_translation(tmp_path):
     report = report.model_copy(update={"blocks": [old]})
     edited = _edited(report, {held.id: "Ganz anders."})
     assert translated_xliff(edited, original) == original
+
+
+_UNMARKED = """<?xml version="1.0" encoding="UTF-8"?>
+<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">
+<file original="a" source-language="en" target-language="de" datatype="plain"><body>
+<trans-unit id="1"><source>One. Two.</source><seg-source><mrk mtype="seg" mid="1">One.</mrk> <mrk mtype="seg" mid="2">Two.</mrk></seg-source><target>Eins. Zwei.</target></trans-unit>
+<trans-unit id="2"><source>Bad.</source><target>Schlecht ⟦1⟧.</target></trans-unit>
+<trans-unit id="3"><source>New line.</source></trans-unit>
+</body></file></xliff>
+"""  # noqa: E501
+
+
+def test_a_run_from_before_cgl_203_with_units_now_left_out_still_downloads(tmp_path):
+    """A document stored before CGL-203 has blocks, kept as already translated, for the units
+    CGL-203 leaves out (a target not one mark per segment; ⟦ or ⟧ only in the target): the
+    download still matches it, leaves those units as they were and fills in the rest."""
+    original = _UNMARKED.encode()
+    bare = _UNMARKED.replace("<target>Eins. Zwei.</target>", "")
+    bare = bare.replace("<target>Schlecht ⟦1⟧.</target>", "")
+    report, doc = _report(tmp_path, "job.xlf", bare.encode())
+    blocks = []
+    for b in doc.blocks:
+        if b.provenance.locator.startswith(("unit '1'", "unit '2'")):
+            old = b.provenance.model_copy(update={"keep": KeepReason.TRANSLATED})
+            b = b.model_copy(update={"provenance": old})
+        blocks.append(b)
+    document = report.document.model_copy(update={"sha256": hashlib.sha256(original).hexdigest()})
+    report = report.model_copy(update={"blocks": blocks, "document": document})
+    got = translated_xliff(report, original).decode()
+    assert got == _UNMARKED.replace(
+        "<source>New line.</source>", "<source>New line.</source><target>[en] New line.</target>"
+    )

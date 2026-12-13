@@ -15,7 +15,8 @@ A translation the file already held (CGL-203) was checked, not made here: it is 
 when a person's edit changed its passage's text, and then with the target's own codes (a code
 only the target has included) and the spaces at the target's ends. Whether a passage held one
 is read from the block stored when the file was read, so a run from before CGL-203, which kept
-such a unit as already translated, leaves it as it was.
+such a unit as already translated, leaves it as it was (and still matches the units CGL-203
+leaves out, which it read).
 
 Inline codes come back as the original wrote them, from the tokens in the translation
 (`coglossa.ingest.xliff`). A translation whose tokens are not the original's, one each and
@@ -34,7 +35,7 @@ from coglossa.export.strings import string_translations
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.strings import ends
 from coglossa.ingest.xliff import TOKEN, Code, Group, Part, is_xliff_format, passages, scan
-from coglossa.schema import Report, RevisionSource
+from coglossa.schema import KeepReason, Report, RevisionSource
 from coglossa.text import clean_text
 
 APP = "XLIFF"
@@ -189,8 +190,10 @@ def translated_xliff(report: Report, original: bytes) -> bytes:
         found = scan(original, name)
     except IngestError as e:  # pragma: no cover - the file the run read
         raise ExportError(f"{name} could not be read again ({e})") from e
-    parts = [part for part, _ in passages(found)[0]]
     blocks = blocks_in_order(report)
+    # a document read before CGL-203 kept such units as already translated, left out none
+    old = any(b.provenance.keep is KeepReason.TRANSLATED for b in blocks)
+    parts = [part for part, _ in passages(found, before_cgl_203=old)[0]]
     if [p.locator for p in parts] != [b.provenance.locator for b in blocks]:
         raise ExportError(
             f"{name} could not be written back as an XLIFF file: it does not match the text "

@@ -195,10 +195,11 @@ person changed its passage (an edit, or "Use this version everywhere" from a pas
 same original), with the target's own codes and the spaces at its ends; otherwise the target
 stays as the tool wrote it. Each code comes back as the original wrote it; a token that isn't
 the original's, or a repeat, is left out, a pair whose tokens are missing, reversed or crossing
-keeps its text without its tags, and a code still missing is added at the end of the target. A file with a document type or entity
-declaration is refused, as is XLIFF 1.0 or 1.1 and a 2.x file that doesn't name its target
-language. Coglossa's own XLIFF export is not a document: it goes back with "Bring back edits
-from a translation tool" (CGL-90), and uploading it as a new file says so.
+keeps its text without its tags, and a code still missing is added at the end of the target. A
+file with a document type or entity declaration is refused, as is XLIFF 1.0 or 1.1 and a 2.x
+file that doesn't name its target language. Coglossa's own XLIFF export is not a document: it
+goes back with "Bring back edits from a translation tool" (CGL-90), and uploading it as a new
+file says so.
 
 Code and text marked not to translate are left as written (CGL-111): a Markdown fenced code
 block (```, or ~~~ with a language; indented under a list item or inside a `>` blockquote too),

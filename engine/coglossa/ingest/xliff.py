@@ -782,10 +782,12 @@ def languages(data: bytes, name: str) -> tuple[str, str | None]:
     return found.source_lang, found.target_lang
 
 
-def passages(found: Scan) -> tuple[list[tuple[Part, str]], int, int]:
+def passages(found: Scan, before_cgl_203: bool = False) -> tuple[list[tuple[Part, str]], int, int]:
     """The parts that are blocks, each with its text without the spaces at its ends; how many
     were left out for holding ⟦ or ⟧ (in the source, or in a translation to check); and how many
-    units were left out for a translation that doesn't match their segments (CGL-203)."""
+    units were left out for a translation that doesn't match their segments (CGL-203).
+    `before_cgl_203`: the parts of a document read before CGL-203, which kept every unit with a
+    translation as already translated, so left none out for its translation."""
     out: list[tuple[Part, str]] = []
     brackets = 0
     unmatched: set[int] = set()
@@ -793,11 +795,11 @@ def passages(found: Scan) -> tuple[list[tuple[Part, str]], int, int]:
         core = ends(part.source.text)[1]
         if not translatable(core):
             continue
-        given = part.keep is None and part.target_text is not None
+        given = part.keep is None and part.target_text is not None and not before_cgl_203
         if part.source.brackets or (given and part.target is not None and part.target.brackets):
             brackets += 1
             continue
-        if part.unmatched:
+        if part.unmatched and not before_cgl_203:
             unmatched.add(id(part.group))
             continue
         out.append((part, core))
