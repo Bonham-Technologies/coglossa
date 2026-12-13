@@ -44,8 +44,9 @@ node check.mjs                   # node check.mjs --launch also fails on owner p
 ```
 
 It checks that every internal link, fragment and asset resolves; that each page has its title,
-description and `lang`, and the home page its canonical URL, Open Graph tags and a 1200 × 630
-OG image; that the home page has one JSON-LD block (`<script type="application/ld+json">`, data
+description and `lang`, and the home page a title under 60 characters that says "offline" or
+"air-gapped" and "AI translation" or "document translation", a description of 150-160
+characters (CGL-187), its canonical URL, Open Graph tags and a 1200 × 630 OG image; that the home page has one JSON-LD block (`<script type="application/ld+json">`, data
 the browser never runs, so the CSP needs nothing for it) that parses and describes Bonham
 Technologies (`Organization`) and Coglossa (`SoftwareApplication`, publisher, Apache-2.0
 licence) (CGL-85); that there is no other script, inline style or event handler; that
