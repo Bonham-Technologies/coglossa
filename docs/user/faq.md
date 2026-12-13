@@ -1,0 +1,81 @@
+# Questions about Coglossa
+
+## Does Coglossa need the internet?
+
+No. It installs from one offline bundle and runs on one Linux computer with Docker. Once
+installed, it sends nothing outside that computer except requests to the model servers you
+configure. See [Offline install](offline-install.md).
+
+## Which AI models does it use?
+
+Yours. Coglossa works with any model server that speaks the OpenAI-compatible API, such as vLLM,
+Ollama, TGI, the llama.cpp server or LM Studio, and you choose which model does each job: the
+two translators, the reviewer, the guide builder, and the optional judge, back-translator and
+picture reader. See [Your model servers](model-servers.md).
+
+## Does it need a graphics card?
+
+Coglossa itself doesn't. Its scorer runs on an ordinary processor with 16 GB of memory, or faster
+on an NVIDIA graphics card with at least 24 GB. The model servers are yours, and need whatever
+your models need.
+
+## Where do my documents go?
+
+They stay on the computer that runs Coglossa, in its database and its files volume, unless you
+choose to keep the files in an S3-compatible bucket. The only text that leaves that computer goes
+to your own model servers.
+
+## How does it know which passages to check?
+
+Two translators render every passage, a reviewer settles their differences, and independent
+checks score the result: a judge looks for errors, a back-translation shows whether the meaning
+survived, a scorer rates the quality, and exact checks compare numbers, links, names and terms.
+A passage that falls short is flagged, with the reason in plain words.
+
+## How far can I trust the scores?
+
+Scores are more trustworthy in some languages than others, so each language has a reliability
+tier. The thresholds were calibrated in October 2026 so that each tier flags about one correct
+passage in ten. At that rate they caught 86% of real errors in tier A, 84% in tier B and 68% in
+tier C, so passages in tier C deserve a closer look even when they are not flagged. The
+operator guide's [Benchmark your models](../operator-guide.md#12-benchmark-your-models) section
+shows how to measure this on your own models and languages. See
+[Formats and languages](formats-and-languages.md) for the tiers.
+
+## Which files and languages does it translate?
+
+Word, PowerPoint, Excel, OpenDocument, PDF, HTML, EPUB, plain text and Markdown, subtitles, app
+text files and translation tools' XLIFF files, between any languages your models handle. See
+[Formats and languages](formats-and-languages.md).
+
+## Can several people use it?
+
+Yes. Behind your own sign-in proxy, people see the translations of their teams. Without one,
+everyone on the network sees everything. The operator guide's
+[Users, access and the reverse proxy](../operator-guide.md#6-users-access-and-the-reverse-proxy)
+section sets it up.
+
+## How do I try it before I connect my models?
+
+Run the demo, which uses synthetic models: see [Install](install.md#try-it-without-model-servers).
+There is also a hosted preview for demonstrations, with accounts by invitation. It uses hosted
+models, so it is not the offline setup. To ask for an account, write to
+[support@bonham.tech](mailto:support@bonham.tech).
+
+## How do I upgrade?
+
+Back up with `./backup.sh`, build the new release's bundle, unpack it beside the old one, copy
+your settings and `.env` across, stop the old version and install the new one. The operator
+guide's [Upgrades](../operator-guide.md#10-upgrades) section has the steps.
+
+## What licence is it under?
+
+Coglossa is licensed under the Apache License 2.0. The source is on
+[GitHub](https://github.com/Bonham-Technologies/coglossa).
+
+## Something went wrong. Where do I start?
+
+Run `docker compose exec api coglossa doctor`. It checks the whole installation, from each model
+server to the database, and explains how to fix anything it finds. The operator guide's
+[Troubleshooting](../operator-guide.md#11-troubleshooting) section covers the rest. Questions and
+security reports: [support@bonham.tech](mailto:support@bonham.tech).

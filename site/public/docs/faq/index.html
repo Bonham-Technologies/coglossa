@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Questions about Coglossa · Coglossa docs</title>
+    <meta name="description" content="Answers about Coglossa: does it need the internet, which models and hardware it needs, where your documents go, how far to trust the scores, and how to get it." />
+    <link rel="canonical" href="https://coglossa.tech/docs/faq/" />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Coglossa" />
+    <meta property="og:url" content="https://coglossa.tech/docs/faq/" />
+    <meta property="og:title" content="Questions about Coglossa · Coglossa docs" />
+    <meta property="og:description" content="Answers about Coglossa: does it need the internet, which models and hardware it needs, where your documents go, how far to trust the scores, and how to get it." />
+    <meta property="og:image" content="https://coglossa.tech/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/archivo-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/">Docs</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap docs">
+        <nav class="docs-menu" aria-label="Docs">
+          <p class="label">Docs</p>
+          <ul>
+            <li><a href="/docs/">Overview</a></li>
+            <li><a href="/docs/install/">Install</a></li>
+            <li><a href="/docs/offline-install/">Offline install</a></li>
+            <li><a href="/docs/model-servers/">Your model servers</a></li>
+            <li><a href="/docs/quickstart/">Your first document</a></li>
+            <li><a href="/docs/formats-and-languages/">Formats and languages</a></li>
+            <li><a href="/docs/faq/" aria-current="page">Questions</a></li>
+          </ul>
+        </nav>
+        <article class="prose">
+<h1>Questions about Coglossa</h1>
+<h2 id="does-coglossa-need-the-internet">Does Coglossa need the internet?</h2>
+<p>No. It installs from one offline bundle and runs on one Linux computer with Docker. Once installed, it sends nothing outside that computer except requests to the model servers you configure. See <a href="/docs/offline-install/">Offline install</a>.</p>
+<h2 id="which-ai-models-does-it-use">Which AI models does it use?</h2>
+<p>Yours. Coglossa works with any model server that speaks the OpenAI-compatible API, such as vLLM, Ollama, TGI, the llama.cpp server or LM Studio, and you choose which model does each job: the two translators, the reviewer, the guide builder, and the optional judge, back-translator and picture reader. See <a href="/docs/model-servers/">Your model servers</a>.</p>
+<h2 id="does-it-need-a-graphics-card">Does it need a graphics card?</h2>
+<p>Coglossa itself doesn't. Its scorer runs on an ordinary processor with 16 GB of memory, or faster on an NVIDIA graphics card with at least 24 GB. The model servers are yours, and need whatever your models need.</p>
+<h2 id="where-do-my-documents-go">Where do my documents go?</h2>
+<p>They stay on the computer that runs Coglossa, in its database and its files volume, unless you choose to keep the files in an S3-compatible bucket. The only text that leaves that computer goes to your own model servers.</p>
+<h2 id="how-does-it-know-which-passages-to-check">How does it know which passages to check?</h2>
+<p>Two translators render every passage, a reviewer settles their differences, and independent checks score the result: a judge looks for errors, a back-translation shows whether the meaning survived, a scorer rates the quality, and exact checks compare numbers, links, names and terms. A passage that falls short is flagged, with the reason in plain words.</p>
+<h2 id="how-far-can-i-trust-the-scores">How far can I trust the scores?</h2>
+<p>Scores are more trustworthy in some languages than others, so each language has a reliability tier. The thresholds were calibrated in October 2026 so that each tier flags about one correct passage in ten. At that rate they caught 86% of real errors in tier A, 84% in tier B and 68% in tier C, so passages in tier C deserve a closer look even when they are not flagged. The operator guide's Benchmark your models section shows how to measure this on your own models and languages. See <a href="/docs/formats-and-languages/">Formats and languages</a> for the tiers.</p>
+<h2 id="which-files-and-languages-does-it-translate">Which files and languages does it translate?</h2>
+<p>Word, PowerPoint, Excel, OpenDocument, PDF, HTML, EPUB, plain text and Markdown, subtitles, app text files and translation tools' XLIFF files, between any languages your models handle. See <a href="/docs/formats-and-languages/">Formats and languages</a>.</p>
+<h2 id="can-several-people-use-it">Can several people use it?</h2>
+<p>Yes. Behind your own sign-in proxy, people see the translations of their teams. Without one, everyone on the network sees everything. The operator guide's Users, access and the reverse proxy section sets it up.</p>
+<h2 id="how-do-i-try-it-before-i-connect-my-models">How do I try it before I connect my models?</h2>
+<p>Run the demo, which uses synthetic models: see <a href="/docs/install/#try-it-without-model-servers">Install</a>. There is also a hosted preview for demonstrations, with accounts by invitation. It uses hosted models, so it is not the offline setup. To ask for an account, write to <a href="mailto:support@bonham.tech">support@bonham.tech</a>.</p>
+<h2 id="how-do-i-upgrade">How do I upgrade?</h2>
+<p>Back up with <code>./backup.sh</code>, build the new release's bundle, unpack it beside the old one, copy your settings and <code>.env</code> across, stop the old version and install the new one. The operator guide's Upgrades section has the steps.</p>
+<h2 id="what-licence-is-it-under">What licence is it under?</h2>
+<p>Coglossa is licensed under the Apache License 2.0. The source is on <a href="https://github.com/Bonham-Technologies/coglossa">GitHub</a>.</p>
+<h2 id="something-went-wrong-where-do-i-start">Something went wrong. Where do I start?</h2>
+<p>Run <code>docker compose exec api coglossa doctor</code>. It checks the whole installation, from each model server to the database, and explains how to fix anything it finds. The operator guide's Troubleshooting section covers the rest. Questions and security reports: <a href="mailto:support@bonham.tech">support@bonham.tech</a>.</p>
+<p class="docs-note">
+These pages are also in every release: the offline bundle has them in its <code>docs/</code> folder,
+beside the full operator guide, <code>operator-guide.md</code>.
+</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          <a href="/docs/">Documentation</a> · Coglossa is made by
+          <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
+        </p>
+        <p>
+          Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence
+          (<a href="/fonts/OFL-archivo.txt">1</a>, <a href="/fonts/OFL-ibm-plex-mono.txt">2</a>).
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

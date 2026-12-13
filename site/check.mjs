@@ -10,6 +10,9 @@
 // robots.txt and sitemap.xml agree with the canonical URL and robots.txt does not shut crawlers
 // out; the site is under its size budget; GitHub links go only to the repository and its latest
 // release, and the page names the release version the packages carry (CGL-167).
+// The docs (CGL-190): built from docs/user/ by tools/build-docs.mjs and committed, they match
+// their sources; each has its own title, description, slash-ended canonical URL served as it is,
+// and a place in the sitemap and the nav and footer; and they publish nothing internal.
 // In Chromium: public/ is served the way Vercel serves it (clean URLs and vercel.json's headers),
 // and each page runs axe-core at 1280 px and 360 px, in the light and the dark theme, with no
 // violations, no horizontal scrolling at 360 px, no failed request and no CSP violation.
@@ -338,7 +341,7 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
         // refused, as it should be
       }
     };
-    if (/<script/i.test(page("A <script>alert(1)</script> & b")) || !page("<b>x</b>").includes("&lt;b&gt;"))
+    if (/<script/i.test(page("A <script>alert(1)</script> & b")) || !page("Say <b>x</b>").includes("&lt;b&gt;"))
       fail("tools/build-docs.mjs: does not escape HTML in the text");
     refuses("> a quote", "a blockquote");
     refuses("[x](../m1-followups.md)", "a link to a file that is not published");
@@ -373,7 +376,7 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
     for (const file of fileSet)
       if (file.startsWith("docs/") && !built.has(file)) fail(`public/${file} is not built from docs/user/: remove it`);
     for (const d of gen.DOCS)
-      if (!/^[a-z-]+\.md$/.test(d.source)) fail(`tools/build-docs.mjs: source ${d.source} is not a file in docs/user/`);
+      if (!/^([a-z-]+|README)\.md$/.test(d.source)) fail(`tools/build-docs.mjs: source ${d.source} is not a file in docs/user/`);
   }
 
   // The docs home links every page.
@@ -387,16 +390,16 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
   const fenced = (md, lang = "[a-z]*") =>
     [...md.matchAll(new RegExp("^ *```(" + lang + ")\\n([\\s\\S]*?)^ *```$", "gm"))].map((m) => m[2]);
 
-  // The install pages give the operator guide's (or the README's) commands, word for word, so
-  // the short pages and the full guide cannot drift apart.
+  // The install pages give the commands of the operator guide, the README or the home page,
+  // word for word, so the short pages and the full guide cannot drift apart.
   const guideAndReadme = (await readFile(join(SITE, "..", "docs", "operator-guide.md"), "utf-8")) +
-    (await readFile(join(SITE, "..", "README.md"), "utf-8"));
+    (await readFile(join(SITE, "..", "README.md"), "utf-8")) + (await html("index.html"));
   for (const name of ["install.md", "offline-install.md"]) {
     for (const block of fenced(await user(name), "sh|bash|")) {
       for (let line of block.split("\n")) {
         line = line.replace(/\s{2,}#.*$/, "").trim();
         if (line && !line.startsWith("#") && !guideAndReadme.includes(line))
-          fail(`docs/user/${name}: the command "${line}" is in neither the operator guide nor the README`);
+          fail(`docs/user/${name}: the command "${line}" is not in the operator guide, the README or the home page`);
       }
     }
   }

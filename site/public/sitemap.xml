@@ -3,4 +3,25 @@
   <url>
     <loc>https://coglossa.tech/</loc>
   </url>
+  <url>
+    <loc>https://coglossa.tech/docs/</loc>
+  </url>
+  <url>
+    <loc>https://coglossa.tech/docs/install/</loc>
+  </url>
+  <url>
+    <loc>https://coglossa.tech/docs/offline-install/</loc>
+  </url>
+  <url>
+    <loc>https://coglossa.tech/docs/model-servers/</loc>
+  </url>
+  <url>
+    <loc>https://coglossa.tech/docs/quickstart/</loc>
+  </url>
+  <url>
+    <loc>https://coglossa.tech/docs/formats-and-languages/</loc>
+  </url>
+  <url>
+    <loc>https://coglossa.tech/docs/faq/</loc>
+  </url>
 </urlset>

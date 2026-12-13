@@ -88,6 +88,7 @@
             <li><a href="#demo">Demo</a></li>
             <li><a href="#run">Run it</a></li>
             <li><a href="#licence">Licence</a></li>
+            <li><a href="/docs/">Docs</a></li>
           </ul>
         </nav>
       </div>
@@ -615,9 +616,9 @@ gh attestation verify coglossa-0.1.1-source.tar.gz \
               </p>
               <p>
                 From the source, <code>make bundle</code> builds the offline bundle on a computer
-                with Docker and internet access; the
-                <a href="https://github.com/Bonham-Technologies/coglossa">README</a> lists what it
-                needs.
+                with Docker and internet access;
+                <a href="/docs/offline-install/">Offline install</a> lists what it needs and how
+                to carry the bundle onto a closed network.
               </p>
               <h3>Install</h3>
               <pre tabindex="0" role="region" aria-label="Install commands"><code>./install.sh                <span class="c"># checks the bundle and loads it</span>
@@ -626,7 +627,10 @@ docker compose up -d --wait
 docker compose exec api coglossa doctor</code></pre>
               <p>
                 <code>coglossa doctor</code> checks the whole installation, from each model
-                server to the database, and explains how to fix anything it finds.
+                server to the database, and explains how to fix anything it finds. The
+                <a href="/docs/install/">install guide</a> has every step, and
+                <a href="/docs/model-servers/">connecting your model servers</a> explains the
+                settings file.
               </p>
               <h3>Sign-in and teams</h3>
               <p>
@@ -663,8 +667,8 @@ docker compose exec api coglossa doctor</code></pre>
     <footer class="site-footer">
       <div class="wrap">
         <p>
-          Coglossa is made by <a href="https://bonham.tech/">Bonham Technologies</a>.
-          © 2026 Bonham Technologies, LLC.
+          <a href="/docs/">Documentation</a> · Coglossa is made by
+          <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
         </p>
         <p>
           Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Connect your model servers · Coglossa docs</title>
+    <meta name="description" content="Connect Coglossa to your own OpenAI-compatible model servers, such as vLLM, Ollama or llama.cpp: servers, models, the job each model does, and API keys." />
+    <link rel="canonical" href="https://coglossa.tech/docs/model-servers/" />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Coglossa" />
+    <meta property="og:url" content="https://coglossa.tech/docs/model-servers/" />
+    <meta property="og:title" content="Connect your model servers · Coglossa docs" />
+    <meta property="og:description" content="Connect Coglossa to your own OpenAI-compatible model servers, such as vLLM, Ollama or llama.cpp: servers, models, the job each model does, and API keys." />
+    <meta property="og:image" content="https://coglossa.tech/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/archivo-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/">Docs</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap docs">
+        <nav class="docs-menu" aria-label="Docs">
+          <p class="label">Docs</p>
+          <ul>
+            <li><a href="/docs/">Overview</a></li>
+            <li><a href="/docs/install/">Install</a></li>
+            <li><a href="/docs/offline-install/">Offline install</a></li>
+            <li><a href="/docs/model-servers/" aria-current="page">Your model servers</a></li>
+            <li><a href="/docs/quickstart/">Your first document</a></li>
+            <li><a href="/docs/formats-and-languages/">Formats and languages</a></li>
+            <li><a href="/docs/faq/">Questions</a></li>
+          </ul>
+        </nav>
+        <article class="prose">
+<h1>Connect your model servers</h1>
+<p>Coglossa does not ship a translation model. It uses the model servers you already run: any server that speaks the OpenAI-compatible API, such as vLLM, Ollama, TGI, the llama.cpp server or LM Studio. Coglossa sends its requests to those servers and nowhere else.</p>
+<p>You set them up in <code>config/coglossa.yaml</code>, which <code>install.sh</code> creates from the example. It has three parts that matter: your servers, their models, and which model does each job.</p>
+<h2 id="your-servers-backends">Your servers (backends)</h2>
+<pre tabindex="0" role="region" aria-label="Your servers (backends), example 1"><code>backends:
+  gpu-a:
+    base_url: http://&lt;server&gt;:8000/v1
+    max_concurrency: 4
+    timeout_s: 120</code></pre>
+<ul>
+<li><code>base_url</code> is the server's address, ending in <code>/v1</code>.</li>
+<li><code>max_concurrency</code> is the most requests Coglossa sends to the server at once.</li>
+<li><code>timeout_s</code> is the most time one request may take, from sending it to the last word of the answer. A request that takes longer is stopped and tried again.</li>
+</ul>
+<p>For a server on the same computer as Coglossa, use <code>http://host.docker.internal:&lt;port&gt;/v1</code>. Ollama listens only on 127.0.0.1 by default, which Coglossa's containers cannot reach: start it with <code>OLLAMA_HOST=0.0.0.0</code>.</p>
+<h2 id="their-models">Their models</h2>
+<pre tabindex="0" role="region" aria-label="Their models, example 1"><code>models:
+  main-model:
+    backend: gpu-a
+    name: Qwen/Qwen3-72B-Instruct
+    context_window: 32768
+    structured_output: json_schema</code></pre>
+<ul>
+<li>The first line is a name you choose; the jobs below refer to the model by it.</li>
+<li><code>backend</code> is the server it runs on.</li>
+<li><code>name</code> is the model's id exactly as the server lists it. Find it with <code>curl http://&lt;server&gt;:&lt;port&gt;/v1/models</code>.</li>
+<li><code>context_window</code> is how much text the model takes in at once, in tokens.</li>
+<li><code>structured_output</code> is <code>json_schema</code>, <code>json_object</code> or <code>none</code>, whichever the server supports.</li>
+</ul>
+<h2 id="which-model-does-each-job-roles">Which model does each job (roles)</h2>
+<pre tabindex="0" role="region" aria-label="Which model does each job (roles), example 1"><code>roles:
+  literal_translator:    { model: main-model }
+  contextual_translator: { model: main-model }
+  reviewer:              { model: main-model }
+  profiler_guide:        { model: main-model }
+  judge:                 { model: second-model }
+  roundtrip:             { model: second-model }</code></pre>
+<ul>
+<li>Two translators render every passage, one close to the words and one for the meaning in context. A model from a second family catches more.</li>
+<li>The reviewer settles their differences, and the guide builder (<code>profiler_guide</code>) writes the translation guide: the names, terms and style the translation follows.</li>
+<li>The judge, which scores errors, and the back-translator (<code>roundtrip</code>) are optional, but give them a model from a different family than the translators and the reviewer. A model that checks its own work shares its blind spots, so its scores flatter. Without a judge there is no style score, and passages keep a lower reliability tier.</li>
+<li>An optional <code>ocr</code> role names a vision model that reads scanned pages and pictures of text.</li>
+<li>Optional routes give some language pairs other models, for example a dedicated translation model that covers only some languages. See Other models for some languages in the operator guide.</li>
+</ul>
+<h2 id="api-keys">API keys</h2>
+<p>If a server needs a key, put it in <code>.env</code>, never in the settings file:</p>
+<pre tabindex="0" role="region" aria-label="API keys, example 1"><code>GPU_A_KEY=the-key</code></pre>
+<p>and name the variable in the backend:</p>
+<pre tabindex="0" role="region" aria-label="API keys, example 2"><code>backends:
+  gpu-a:
+    api_key_env: GPU_A_KEY</code></pre>
+<h2 id="models-that-think-before-they-answer">Models that think before they answer</h2>
+<p>Some models think before they answer, which costs many more tokens and time and can cut the answer short. Most servers let you turn thinking off with an option in the request: put it under <code>extra_body</code> in the model's entry, and Coglossa adds it to every request to that model. For vLLM serving Qwen3:</p>
+<pre tabindex="0" role="region" aria-label="Models that think before they answer, example 1"><code>models:
+  main-model:
+    extra_body:
+      chat_template_kwargs: { enable_thinking: false }</code></pre>
+<p>The operator guide's Model server options section has more, including what Coglossa does when a model repeats itself.</p>
+<h2 id="apply-the-change-and-check-it">Apply the change and check it</h2>
+<p>The services read the settings only when they start. After any change:</p>
+<pre tabindex="0" role="region" aria-label="Apply the change and check it, example 1"><code>docker compose up -d --wait --force-recreate migrate api worker
+docker compose exec api coglossa doctor</code></pre>
+<p><code>doctor</code> checks each server and model: that the server answers, that the model id is one it lists, and that it supports the structured output you set. When a check fails, it says how to fix it.</p>
+<p class="docs-note">
+These pages are also in every release: the offline bundle has them in its <code>docs/</code> folder,
+beside the full operator guide, <code>operator-guide.md</code>.
+</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          <a href="/docs/">Documentation</a> · Coglossa is made by
+          <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
+        </p>
+        <p>
+          Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence
+          (<a href="/fonts/OFL-archivo.txt">1</a>, <a href="/fonts/OFL-ibm-plex-mono.txt">2</a>).
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

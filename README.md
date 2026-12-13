@@ -51,151 +51,17 @@ register and pass it back with `--profile-file`.
 Exit codes: `0` complete, `1` failed, `2` usage error, `3` complete with errors, `130` interrupted (see `errors`
 and `engine_error` flags in the report).
 
-Supported input formats: plain text and Markdown (`.txt`, `.md`, `.markdown`), Word (`.docx`),
-PowerPoint (`.pptx`), Excel (`.xlsx`), OpenDocument text, spreadsheets and presentations
-(`.odt`, `.ods`, `.odp`, as LibreOffice saves them), HTML (`.html`, `.htm`, `.xhtml`), EPUB, PDF
-with a text layer, SRT and WebVTT subtitles (`.srt`, `.vtt`), and an app's text files in JSON
-and .NET RESX (`.json`, `.resx`), and a translation tool's XLIFF 1.2 or 2 file (`.xlf`,
-`.xliff`). A scanned PDF stops with
-`needs_ocr` and the pages that have no text, unless an optional `ocr` role names a vision model
-on one of your own model servers: then scanned pages, and pictures of text (`.png`, `.jpg`,
-`.jpeg`, `.tif`, `.tiff`), are read by that model, and every passage read this way says so (see
-"Reading scanned pages and pictures" in the operator guide). A password-protected Word,
-PowerPoint, Excel or OpenDocument file is refused with a message saying so. So is one that
-unpacks to more than 256 MB or holds more than 20,000
-parts, which keeps a small file built to fill the worker's memory (a "zip bomb") out.
+Supported input formats: Word, PowerPoint, Excel, OpenDocument (LibreOffice), PDF with a text
+layer, HTML, EPUB, plain text and Markdown, SRT and WebVTT subtitles, an app's text files (JSON
+and RESX) and a translation tool's XLIFF; scanned pages and pictures of text too, when an
+optional `ocr` role names a vision model. What each format translates and keeps, how it
+downloads, and the language tiers are in
+[Formats and languages](docs/user/formats-and-languages.md).
 
-PowerPoint: slide text (titles, text boxes, body text), table cells and speaker notes are
-translated; chart and SmartArt text, slide numbers and dates, and a paragraph that holds a
-slide number or date are not. Excel: only cells holding text are translated; formulas, numbers,
-dates, booleans and sheet names never change, and charts, comments, text boxes and the heading
-and totals rows of a table ("Format as Table", whose column names formulas refer to) keep their
-original text. Both download in their own format (`exports/pptx`, `exports/xlsx`): a copy of
-the original file with the translated text in place, so slides, layouts, pictures, formulas and
-sheets stay as they were. The document's properties and title, page headers and footers,
-data-validation lists, comments and text inside formulas also keep their original text; alt
-text is translated (see "Alt text" below). Translating a cell changes what formulas see in it: a formula that compares a cell with
-a fixed text or looks it up (`IF`, `VLOOKUP` keys), or a validation list that limits a cell to
-certain words, may give a different result or reject the translated text, so check those
-workbooks after downloading.
-
-OpenDocument (CGL-146): `.odt`, `.ods` and `.odp` files follow the same rules and download in
-their own format (`exports/odt`, `exports/ods`, `exports/odp`): a copy of the original with
-the translated text in place, in which only the text of the paragraphs and cells that were
-translated changes; styles, pictures, charts, page layout, formulas, numbers and dates are
-byte for byte as they were. Text documents: headings, paragraphs, lists, table cells, text
-boxes, footnotes and endnotes are translated; a table cell holding a number, a date or a
-formula is not. Spreadsheets: only cells holding text, as for Excel. Presentations: slide
-text, tables, shapes and speaker notes. Bold, italic, underlined, superscript and subscript
-words and links come back on the translated words (or the passage is flagged
-`formatting_lost`). Not translated, and named in the file's notices: charts, embedded
-objects, comments, page headers and footers (printed headers and footers of a spreadsheet
-too), a presentation's footer text, a spreadsheet's text boxes and shapes, tables of contents
-and indexes (update them in LibreOffice after downloading, and they take the translated
-headings), a paragraph holding a field (a page number, a date, a cross-reference) or a link
-to another place in the document, and a paragraph holding a tracked change (accept or reject
-the changes in LibreOffice before uploading to have it translated); these keep their original
-text. Slide and
-sheet names, validation messages, the document's properties and title, master pages and
-deleted text kept by tracked changes are not translated either. In a translated paragraph,
-pictures, comments and bookmarks move to its start and footnotes to its end; a paragraph keeps
-its own style and the look of its first words. Right-to-left target languages are not marked
-right-to-left in the download.
-
-Alt text (CGL-197): the description and title of a picture, chart, shape or group (what screen
-readers read aloud in place of it) are translated in Word, PowerPoint, Excel, OpenDocument, HTML
-and EPUB files (`descr` and `title` in Office files, `svg:desc` and `svg:title` in OpenDocument
-files, `alt` on HTML images). Each is a passage of its own, never joined with the text around
-it, and the review screen, the web page download and the side-by-side Word file call it a
-picture description. The PowerPoint, Excel and OpenDocument downloads write the translation in
-its place; an alt text left without a translation keeps its words. The clean Word download has
-no pictures, so it leaves them out. Not read: an empty description, one that is only a file
-name, and a picture marked decorative (or an HTML image with `role="presentation"`, an empty
-`alt` or marked not to translate). Still left as written: pictures only in old-style (VML)
-markup in Word files, pictures on PowerPoint layouts, masters and notes pages, pictures in an
-OpenDocument file's master pages, charts on an Excel chartsheet, Markdown image alt text and
-HTML `title` attributes; and everything the paragraphs above list as keeping its original text
-(such as the text inside charts and SmartArt, and comments) still does. A file uploaded before
-this change keeps its earlier reading: upload it again to have its alt text translated.
-
-Subtitles (SRT and WebVTT, UTF-8; an SRT file also UTF-16 with its byte order mark, or
-Windows-1252, CGL-138): a cue's lines are read together, so a sentence written over
-two lines of a cue is translated as one sentence, and the file downloads in its own format
-(`exports/srt`, `exports/vtt`) with the same cues, numbers, times and cue settings, and every
-character outside the cues' text unchanged (a WebVTT file's heading and its NOTE, STYLE and
-REGION blocks too). Line breaks inside a cue are kept where the translation keeps them; a
-two-line cue translated as one line is broken again at the space closest to the original break.
-`<b>`, `<i>` and `<u>` come back around the translated words
-(or the passage is flagged `formatting_lost`); a voice (`<v Name>`) or other tag around the
-whole cue stays outside the text, and tags inside it (`<c.loud>`, a karaoke time, `{\an8}`)
-are kept as written and checked like code (`literal_mismatch`). A sentence the models
-translate together over several cues is shared out between them by the length of their
-original text, at spaces. A file whose times cannot be read (a missing or broken timing line)
-is refused with the line named. A subtitle download is written in the original's encoding;
-when a Windows-1252 file's translation has letters Windows-1252 can't hold, the download is
-UTF-8 with a byte order mark instead, and the run says so (`subtitles_as_utf8`). A cue whose
-translation is over 42 characters a line, 2 lines or 20 characters a second (the config file's
-`subtitles` section sets or turns off each limit) is flagged "This subtitle may be too long to
-read", unless its original was already as far over (`subtitle_too_long`, CGL-148). Subtitle files
-are read as text: audio and video are not.
-
-App text files (CGL-163): a JSON file (such as an app's `en.json`) has only its string values
-translated: keys, numbers, `true`, `false` and `null` never change, and the download
-(`exports/json-file`; `exports/json` is still the report) is the same file with each string's
-translation in its quotes, so it reads as the same structure; spacing, key order and escapes
-outside the translated strings stay as they were. A RESX file has only its string resources
-translated (the `<value>` of each `<data>`); pictures and other non-text resources, a Windows
-Forms designer's `>>` entries, `<resheader>`, `<assembly>`, the schema and each resource's
-`<comment>` (a note to translators, kept as written) stay as they were, and the download
-(`exports/resx`) keeps comments, CDATA sections, `xml:space`, the encoding (UTF-8 or UTF-16)
-and the line breaks. A RESX file with a document type or entity declaration is refused, so
-nothing outside the file is ever read. Each string is translated on its own, never joined
-with the next, and keeps the spaces at its ends; a string with no letters outside its
-placeholders (`{0}`, `%s`) is left as written. Placeholders (`{0}`, `{name}`, `%s`, `%1$s`,
-`{{x}}`, `${x}`, and .NET's `{0,-10}`) are checked like links and code (`literal_mismatch`).
-Every string value is translated, so upload files of text for people to read, not
-configuration files whose values are names a program looks for.
-
-XLIFF from a translation tool (CGL-195): a Trados, memoQ or other CAT tool's XLIFF 1.2 or 2
-file (`.xlf`, `.xliff`) uploads as a document. Each unit is one passage (a 1.2 unit with a
-`<seg-source>`, or a 2.x unit, one per segment), translated on its own, and the languages come
-from the file: an upload into another language is refused, the original's language is read
-from it, and the file is never translated into the set's other languages. Inline codes (1.2's
-`g`, `x`, `bx`, `ex`, `bpt`, `ept`, `ph`, `it`, `mrk`; 2.x's `pc`, `ph`, `sc`, `ec`, `cp`, `sm`,
-`em`, `mrk`) show as numbered tokens, `⟦1⟧Save⟦/1⟧` around text and `⟦2⟧` for a code on its
-own, and are checked like placeholders (`literal_mismatch`): each must come back once, with
-each pair opened before it closes and not crossing another. The tokens are text in the review
-screen and every other download, Coglossa's own XLIFF (`exports/xliff`) included. Left as
-written, never sent to a model and saying why: units marked `translate="no"`, units the tool
-marks locked (memoQ's `mq:locked`, a Trados segment's `locked`), final ones (a 1.2 target in
-state `final` or `signed-off`, an approved unit, a Trados segment confirmed as approved or
-signed off, a 2.x segment in state `final`), and units that already have a translation, whose
-passage shows it (scoring them as a translation made elsewhere is a later change). The download
-(`exports/xliff-file`, named `<name>.<language>.translated.xlf`) is the same file with the
-targets filled in: an empty `<target>` keeps its attributes, a missing one is added after the
-`<source>` (or `<seg-source>`), and every byte outside the targets stays as it was; a unit left
-as written, or one with no letters, is not touched, so a reviewer's edit to a locked, final or
-already translated passage does not reach the file, which keeps its own text. Each code comes
-back as the original wrote it; a token that isn't the original's, or a repeat, is left out, a
-pair whose tokens are missing, reversed or crossing keeps its text without its tags, and a code
-still missing is added at the end of the target. A file with a document type or entity
-declaration is refused, as is XLIFF 1.0 or 1.1 and a 2.x file that doesn't name its target
-language. Coglossa's own XLIFF export is not a document: it goes back with "Bring back edits
-from a translation tool" (CGL-90), and uploading it as a new file says so.
-
-Code and text marked not to translate are left as written (CGL-111): a Markdown fenced code
-block (```, or ~~~ with a language; indented under a list item or inside a `>` blockquote too),
-an HTML `<pre>` block, a block whose text is all `<code>` or `<samp>`, and HTML marked
-`translate="no"` (or `class="notranslate"`, until a `translate="yes"` inside it) are never sent
-to a model and come back unchanged in every export; the review screen says so in plain words.
-Key names in `<kbd>` are translated, since they are localised ("Ctrl" is "Strg" in German). A
-`<pre>` that holds prose, such as verse, is translated when marked `<pre translate="yes">`. Code
-or no-translate text inside a sentence stays part of the sentence, so the sentence still reads
-whole, and the `literal_mismatch` check expects it back as written. Limits: a fence must be
-closed inside the blockquote it opens in; a fence inside more than 8 `>` markers, a fence on the
-same line as a list marker (`` 1. ``` ``) and a code block indented without a fence are
-translated as text. A file uploaded before this change keeps its earlier reading, code included,
-for every new run: upload it again to have its code left as written.
+The user docs in [`docs/user/`](docs/user/README.md) (install, offline install, model servers,
+a first document, formats and languages, questions) are published at coglossa.tech/docs/
+(`site/tools/build-docs.mjs` builds the pages from them) and ship in the offline bundle's
+`docs/`.
 
 ## Scoring
 
@@ -667,7 +533,7 @@ and runs bench in the worker container (operator guide, "Benchmark your models")
 Coglossa ships as one offline bundle, `coglossa-<version>-linux-amd64.tar`, with its `.sha256`.
 It holds the app, scorer and Postgres images, the scorer weights, FLORES-200 for `coglossa bench`,
 the compose files, the example configs, the operator scripts (`install.sh`, `backup.sh`, `restore.sh`), the operator
-guide, SBOMs and a manifest. Nothing in it reaches the internet, so it installs on an
+guide, the user docs (`docs/`, from `docs/user/`), SBOMs and a manifest. Nothing in it reaches the internet, so it installs on an
 air-gapped host that has Docker with the Compose plugin 2.24 or newer.
 
 ```bash
@@ -678,7 +544,10 @@ docker compose exec api coglossa doctor
 ```
 
 `docs/operator-guide.md` (also `operator-guide.md` in the bundle) covers the requirements,
-configuration, the reverse proxy, backups, restore, upgrades and troubleshooting.
+configuration, the reverse proxy, backups, restore, upgrades and troubleshooting. The shorter
+user docs ([Install](docs/user/install.md), [Offline install](docs/user/offline-install.md) and
+the rest of `docs/user/`, also `docs/` in the bundle and coglossa.tech/docs/) walk through the
+first install, connecting the model servers and a first document.
 
 Building the bundle needs Docker and internet access:
 

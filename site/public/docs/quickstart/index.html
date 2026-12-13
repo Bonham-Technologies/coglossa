@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Translate your first document · Coglossa docs</title>
+    <meta name="description" content="Translate your first document with Coglossa: start a translation in the web app, check the passages it flags, fix names and terms, and download the result." />
+    <link rel="canonical" href="https://coglossa.tech/docs/quickstart/" />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Coglossa" />
+    <meta property="og:url" content="https://coglossa.tech/docs/quickstart/" />
+    <meta property="og:title" content="Translate your first document · Coglossa docs" />
+    <meta property="og:description" content="Translate your first document with Coglossa: start a translation in the web app, check the passages it flags, fix names and terms, and download the result." />
+    <meta property="og:image" content="https://coglossa.tech/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/archivo-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/">Docs</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap docs">
+        <nav class="docs-menu" aria-label="Docs">
+          <p class="label">Docs</p>
+          <ul>
+            <li><a href="/docs/">Overview</a></li>
+            <li><a href="/docs/install/">Install</a></li>
+            <li><a href="/docs/offline-install/">Offline install</a></li>
+            <li><a href="/docs/model-servers/">Your model servers</a></li>
+            <li><a href="/docs/quickstart/" aria-current="page">Your first document</a></li>
+            <li><a href="/docs/formats-and-languages/">Formats and languages</a></li>
+            <li><a href="/docs/faq/">Questions</a></li>
+          </ul>
+        </nav>
+        <article class="prose">
+<h1>Translate your first document</h1>
+<p>Once Coglossa is running (<a href="/docs/install/">Install</a>), open <code>http://&lt;host&gt;:8080</code> in a browser. With the demo, every screen works, but the translations are placeholders; with your own model servers (<a href="/docs/model-servers/">Your model servers</a>), they are real.</p>
+<h2 id="start-a-translation">Start a translation</h2>
+<ol>
+<li>Choose <strong>New translation</strong>.</li>
+<li>Under <strong>Files</strong>, drop one or more files on the page, or click to choose them. You can also paste text under <strong>Paste text</strong>. <a href="/docs/formats-and-languages/">Formats and languages</a> lists the files Coglossa reads.</li>
+<li>Under <strong>To</strong>, choose the language to translate into. <strong>From</strong> is set to <strong>Detect automatically</strong>; choose the language yourself if you know it.</li>
+<li>Choose <strong>Translate</strong>.</li>
+</ol>
+<p>The files you add together make one translation, with one translation guide, so names and terms come out the same in every file. Each file gets a tab of its own.</p>
+<h2 id="watch-it-work">Watch it work</h2>
+<p>The translation's page shows each step live: Coglossa reads the document, builds the translation guide, has two translators render every passage, has a reviewer settle their differences, and checks the result. For a long document it may stop once the guide is built and wait for you: <strong>Continue as is</strong>, or <strong>Look at the guide first</strong> to correct names and terms before the translation starts.</p>
+<p>When it finishes, the page says in plain words how it went, and how many passages are worth a look before you download.</p>
+<h2 id="check-the-passages-it-flags">Check the passages it flags</h2>
+<p>The original and the translation stand side by side. A flagged passage says why, in plain words: the meaning may have shifted, a number differs, the translation doesn't follow your guide. Choose <strong>Next to check →</strong> to go from one flagged passage to the next. On each one you can:</p>
+<ul>
+<li>choose <strong>Edit</strong> and change the translation;</li>
+<li>choose <strong>Pick a better version</strong>, to use another translator's version instead;</li>
+<li>choose <strong>It's fine</strong>, to mark the passage checked and move on;</li>
+<li>use <strong>Always translate</strong> to fix how a name or a term is translated, everywhere in the translation.</li>
+</ul>
+<p>The <strong>Translation guide</strong> holds the names, terms and style the translation follows. Edit it, and Coglossa brings the translations up to date to match.</p>
+<h2 id="download-the-result">Download the result</h2>
+<p><strong>Download</strong> gives the translation as a web page, a Word file, or a side-by-side Word file with the reviewer's notes. A PowerPoint, Excel, OpenDocument or subtitle file also comes back as the same file, translated. A translation memory (TMX), of every passage or only the ones a person checked, takes the translation to other translation tools.</p>
+<h2 id="already-have-a-translation">Already have a translation?</h2>
+<p><strong>Check a translation</strong>, on the same page as <strong>New translation</strong>, checks a translation made elsewhere, by a contractor, another team or an older tool: a TMX file, or a CSV or Excel file with the original in the first column and the translation in the second. Each pair gets the same scores and flags as a passage Coglossa translated, and nothing is changed.</p>
+<p class="docs-note">
+These pages are also in every release: the offline bundle has them in its <code>docs/</code> folder,
+beside the full operator guide, <code>operator-guide.md</code>.
+</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          <a href="/docs/">Documentation</a> · Coglossa is made by
+          <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
+        </p>
+        <p>
+          Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence
+          (<a href="/fonts/OFL-archivo.txt">1</a>, <a href="/fonts/OFL-ibm-plex-mono.txt">2</a>).
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

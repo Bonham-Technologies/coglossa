@@ -1,8 +1,9 @@
 # coglossa.tech
 
-The public site for Coglossa: one static page (plain HTML and CSS, no JavaScript) with the
-writeup, a recorded walkthrough and sample output from a real run. Its own Vercel project
-deploys it, with `site/` as the root directory; nothing else in the repository is part of it.
+The public site for Coglossa: static pages (plain HTML and CSS, no JavaScript): the home page,
+with the writeup, a recorded walkthrough and sample output from a real run, and the docs under
+`/docs/`, built from the user docs in `docs/user/`. Its own Vercel project deploys it, with
+`site/` as the root directory; nothing else in the repository is served.
 
 | Path | What it is |
 |---|---|
@@ -11,9 +12,10 @@ deploys it, with `site/` as the root directory; nothing else in the repository i
 | `public/assets/demo/` | The walkthrough (WebM, with captions) and the screenshots (WebP) |
 | `public/sample/` | The run's quality report (`report.json`, sanitised) and its web-page export |
 | `public/fonts/` | Archivo and IBM Plex Mono (Latin subsets, SIL Open Font Licence) |
+| `public/docs/` | The docs pages, built by `tools/build-docs.mjs` from `docs/user/`; never edit them by hand (below) |
 | `vercel.json` | Security headers, the CSP, `noindex` for the licence, data and caption files, clean URLs, and the Ignored Build Step |
 | `check.mjs` | The pre-launch check (below) |
-| `tools/` | How the demo and the fixed images are made (below); not deployed |
+| `tools/` | How the docs, the demo and the fixed images are made (below); not deployed |
 
 ## Design
 
@@ -46,7 +48,12 @@ node check.mjs                   # node check.mjs --launch also fails on owner p
 It checks that every internal link, fragment and asset resolves; that each page has its title,
 description and `lang`, and the home page a title under 60 characters that says "offline" or
 "air-gapped" and "AI translation" or "document translation", a description of 150-160
-characters (CGL-187), its canonical URL, Open Graph tags and a 1200 × 630 OG image; that the home page has one JSON-LD block (`<script type="application/ld+json">`, data
+characters (CGL-187), its canonical URL, Open Graph tags and a 1200 × 630 OG image; that each
+docs page has a description of 140-160 characters, a canonical URL with a trailing slash that is
+served as it is, Open Graph tags and a place in the sitemap, that every page with the site's
+navigation links `/docs/` from its nav and its footer, that no two pages share a title or a
+description, and that the docs match what `tools/build-docs.mjs` builds from `docs/user/` (see
+"The docs" below) (CGL-190); that the home page has one JSON-LD block (`<script type="application/ld+json">`, data
 the browser never runs, so the CSP needs nothing for it) that parses and describes Bonham
 Technologies (`Organization`) and Coglossa (`SoftwareApplication`, publisher, Apache-2.0
 licence) (CGL-85); that there is no other script, inline style or event handler; that
@@ -57,12 +64,51 @@ disallow the site (only the private preview does that); that the sample export i
 `sitemap.xml` lists only indexable pages, with no hand-typed `lastmod`; that the export's one inline `<style>` matches the hash its CSP
 allows; that the sample passage on the page still matches `sample/report.json`; that nothing
 links to GitHub yet (CGL-78); and that `public/` stays under 3 MB. Then it serves `public/` the
-way Vercel does (clean URLs and the headers from `vercel.json`) and, in Chromium at 1280 px and
+way Vercel does (clean URLs, both forms of each page, and the headers from `vercel.json`) and, in Chromium at 1280 px and
 360 px and in both themes, runs axe-core (0 violations), checks there is no sideways scrolling,
 and fails on any failed request or CSP violation.
 
 Chromium: `CHROMIUM=/path/to/chrome`, else `/opt/pw-browsers/chromium` when it exists, else
 Playwright's own (`pnpm exec playwright-core install chromium`).
+
+## The docs
+
+`coglossa.tech/docs/` is built from the user docs in `docs/user/`: the same Markdown files
+every release bundle ships in its `docs/` folder (`deploy/bundle.sh`, checked by
+`deploy/tests/check-bundle.sh`), so readers on a closed network have the same pages. After
+changing a file there, rebuild the pages and commit them with it:
+
+```bash
+cd site
+node tools/build-docs.mjs        # writes public/docs/; check.mjs fails while they differ
+```
+
+The generator needs nothing installed. It renders a strict subset of Markdown (headings, paragraphs,
+lists one level deep, fenced code, tables, inline code, bold and links) and stops with the file
+and line on anything else; all text is escaped, so no source can add a script or a style. Links
+go to `https:` or `mailto:`, to another page (`install.md#part`), or to the operator guide
+(`../operator-guide.md#part`), which works in the repository and in the bundle but is not
+published, so on the site it is plain text. Any other link stops the build, so nothing from the
+internal notes (`docs/m*-followups.md`, `docs/superpowers/`, bench notes) can be linked or
+published; `check.mjs` also refuses ticket keys and similar internal markers on the pages. Each
+page's search description is in the page list at the top of the generator.
+
+`check.mjs` also holds the pages to their sources: the install pages' commands must appear word
+for word in the operator guide, the README or the home page; the settings on the model servers
+page must be in `deploy/config/coglossa.example.yaml`; the language tiers must match
+`engine/coglossa/scoring/tiers.yaml`; and the web app's labels in bold on the first-document page
+must be strings in `web/src`.
+
+**URLs.** Each page is a folder's `index.html` (`public/docs/install/index.html`), and its
+canonical URL ends with a slash (`https://coglossa.tech/docs/install/`). `vercel.json` leaves
+`trailingSlash` unset: then Vercel redirects neither form, serves a static page at both `/about`
+and `/about/`, and matches header sources against the exact path
+([vercel.json, trailingSlash](https://vercel.com/docs/project-configuration/vercel-json#trailingslash)).
+So `/docs/install/` is served as it is, with no redirect away from its canonical URL, the
+existing URLs (`/`, `/sample/export`) are unchanged, and the canonical tag tells search engines
+which form counts. `trailingSlash: false` would redirect `/docs/install/` to `/docs/install`, and
+`true` would move `/sample/export` to `/sample/export/`. Links to docs pages always use the slash
+form, and every page uses absolute paths, so both forms render the same.
 
 ## Owner steps before launch
 
