@@ -336,3 +336,37 @@ def test_a_run_from_before_cgl_203_with_units_now_left_out_still_downloads(tmp_p
     assert got == _UNMARKED.replace(
         "<source>New line.</source>", "<source>New line.</source><target>[en] New line.</target>"
     )
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        '<mrk mtype="seg" mid="1">Eins.</mrk> <mrk mtype="seg" mid="2"/> '
+        '<mrk mtype="seg" mid="3">Drei.</mrk>',
+        '<mrk mtype="seg" mid="1">Eins.</mrk> <mrk mtype="seg" mid="1">Uno.</mrk> '
+        '<mrk mtype="seg" mid="2"/>',
+        '<g id="5"><mrk mtype="seg" mid="1">Eins.</mrk></g> <mrk mtype="seg" mid="2"/>',
+    ],
+)
+def test_a_target_that_doesn_t_match_its_segments_comes_back_as_it_was(tmp_path, target):
+    """CGL-203: a unit whose target holds a mark the seg-source lacks, a mark twice, or a code
+    of its own around the marks is left out, so the download never rebuilds that target from
+    the seg-source (which would drop what lies outside the segments' marks); the other units
+    are filled in, and that one comes back byte for byte."""
+    text = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">'
+        '<file original="a" source-language="en" target-language="de" datatype="plain"><body>'
+        '<trans-unit id="1"><source>One. Two.</source><seg-source><mrk mtype="seg" mid="1">One.'
+        '</mrk> <mrk mtype="seg" mid="2">Two.</mrk></seg-source>'
+        f"<target>{target}</target></trans-unit>"
+        '<trans-unit id="2"><source>New line.</source></trans-unit>'
+        "</body></file></xliff>"
+    )
+    original = text.encode()
+    report, doc = _report(tmp_path, "job.xlf", original)
+    assert [b.provenance.locator for b in doc.blocks] == ["unit '2'"]
+    got = translated_xliff(report, original).decode()
+    assert got == text.replace(
+        "<source>New line.</source>", "<source>New line.</source><target>[en] New line.</target>"
+    )

@@ -182,9 +182,11 @@ the source a tool prefilled: a 1.2 target in state `new` or `needs-translation`,
 in state `initial`. A copy with no state, or another state, is checked like any translation
 (and flagged if it is the source left untranslated). In a 1.2 unit with segments, each segment
 with text in its mark is checked and each with an empty mark is translated; a target with text
-that isn't one mark per segment can't be matched to them, so the unit is left out, and so is a
-target with ⟦ or ⟧ in it, each counted in the notices. A document uploaded before CGL-203 keeps
-such units as already translated on a rerun; upload the file again to have them checked.
+that isn't one mark per segment, in the seg-source's order and inside the same codes (a mark
+missing, repeated or not in the seg-source, or text or a code of its own outside the marks),
+can't be matched to them, so the unit is left out, and so is a target with ⟦ or ⟧ in it, each
+counted in the notices. A document uploaded before CGL-203 keeps such units as already
+translated on a rerun; upload the file again to have them checked.
 
 The download (`exports/xliff-file`, named `<name>.<language>.translated.xlf`) is the same file
 with the targets filled in: an empty `<target>` keeps its attributes, a missing one is added

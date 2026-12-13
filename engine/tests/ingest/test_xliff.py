@@ -179,6 +179,17 @@ UNMATCHED = "1 unit whose translation doesn't match its segments."
         # marks, and text outside them
         '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk> Und <mrk mtype="seg" mid="2"/>'
         "</target>",
+        # a mark for a segment the seg-source doesn't have
+        '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk> <mrk mtype="seg" mid="2"/> '
+        '<mrk mtype="seg" mid="3">Dritter.</mrk></target>',
+        # a segment's mark twice
+        '<target><mrk mtype="seg" mid="1">Erster Satz.</mrk> <mrk mtype="seg" mid="1">Noch '
+        'einer.</mrk> <mrk mtype="seg" mid="2"/></target>',
+        # the marks in another order
+        '<target><mrk mtype="seg" mid="2"/> <mrk mtype="seg" mid="1">Erster Satz.</mrk></target>',
+        # a code of the target's own around a mark
+        '<target><g id="5"><mrk mtype="seg" mid="1">Erster Satz.</mrk></g> '
+        '<mrk mtype="seg" mid="2"/></target>',
     ],
 )
 def test_a_translation_that_doesn_t_match_the_segments_is_left_out_and_counted(tmp_path, target):

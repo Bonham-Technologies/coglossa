@@ -33,8 +33,11 @@ writes it only when a person edits it. A target is no translation when it is emp
 empty segment marks only, as Trados writes, is empty), or when it is a copy of the source a tool
 prefilled and says so: a 1.2 target in state new or needs-translation, a 2.x segment in state
 initial. In a 1.2 unit with segments each segment is given by its own mark; a target with text
-that is not one mark per segment (a mark missing, text outside the marks, or no marks at all)
-can't be matched to the segments, so the unit is left out and the document's notices count it.
+that is not one mark per segment, in the seg-source's order and inside the same codes (a mark
+missing, repeated or not in the seg-source, text or a code of its own outside the marks, or no
+marks at all), can't be matched to the segments, so the unit is left out and the document's
+notices count it: the download, which writes such a target from the seg-source, never drops
+what the tool put there.
 
 Safety: the file is read with no document type declaration (DTD), no entities and no network.
 A file with a DOCTYPE or ENTITY declaration is refused before it is parsed, and the parser
@@ -354,6 +357,8 @@ class _Scanner:
                     "target_attrs": {},
                     "target_segs": None,
                     "target_outside": False,  # text outside a segmented target's marks
+                    "segsource_shape": None,
+                    "target_shape": None,
                     "segments": [],
                     "sdl": {},
                 }
@@ -425,6 +430,9 @@ class _Scanner:
             "segs": {},
             "elements": False,  # an element other than a segment mark
             "text": False,  # text outside the segment marks
+            # its marks and the elements around them, in order: (depth, mark id) for a mark,
+            # (depth, name, attributes) for another element (CGL-203)
+            "shape": [],
         }
 
     def _container_start(self, ns: str, local: str, attrs: dict[str, str], index: int) -> None:
@@ -432,8 +440,10 @@ class _Scanner:
         a code around the segments, copied as it is."""
         box = self.container
         assert box is not None
+        depth = self.depth - box["depth"]
         if ns == self.ns and local == "mrk" and attrs.get("mtype") == "seg":
             mid = attrs.get("mid", "")
+            box["shape"].append((depth, mid))
             known = None
             if box["role"] == "target":
                 seg = (self.unit or {}).get("segsource_segs", {}).get(mid)
@@ -441,6 +451,7 @@ class _Scanner:
             self._capture(index, lambda c: box["segs"].__setitem__(mid, c), known=known)
         else:
             box["elements"] = True
+            box["shape"].append((depth, f"{ns} {local}", tuple(sorted(attrs.items()))))
 
     def _cap_start(self, ns: str, local: str, attrs: dict[str, str], index: int) -> None:
         cap = self.cap
@@ -520,11 +531,13 @@ class _Scanner:
         if box["role"] == "segsource":
             self.unit["segsource"] = content
             self.unit["segsource_segs"] = box["segs"]
+            self.unit["segsource_shape"] = box["shape"]
         else:
             content.parts = [c.text for c in box["segs"].values()]
             self.unit["target"] = content
             self.unit["target_segs"] = box["segs"]
             self.unit["target_outside"] = box["text"]
+            self.unit["target_shape"] = box["shape"]
         self.container = None
 
     def text(self, data: str) -> None:
@@ -595,11 +608,14 @@ class _Scanner:
             group = Group(after=segsource.end_end, prefix=source.prefix, target=target)
             group.template = segsource
             target_segs: dict[str, Content] | None = unit["target_segs"]
-            # a translation that is not one mark per segment can't be matched to them
+            # a translation that is not one mark per segment, in the seg-source's order and
+            # within the same elements, can't be matched to them: the download would rewrite
+            # what lies outside the marks (a mark the seg-source lacks, a second mark with an
+            # id, a code of the target's own around them)
             unmatched = has_target and (
                 target_segs is None
                 or unit["target_outside"]
-                or any(mid not in target_segs for mid in segs)
+                or unit["target_shape"] != unit["segsource_shape"]
             )
             for mid, content in segs.items():
                 shown = (target_segs or {}).get(mid)
