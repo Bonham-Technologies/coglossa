@@ -41,14 +41,14 @@ can:
 - use **Always translate** to fix how a name or a term is translated, everywhere in the
   translation.
 
-The **Translation guide** holds the names, terms and style the translation follows. Edit it, and
-Coglossa brings the translations up to date to match.
+The **Translation guide** holds the names, terms and style the translation follows. After you edit
+it, choose **Update the translations** to bring the finished translations in line with it.
 
 ## Download the result
 
 **Download** gives the translation as a web page, a Word file, or a side-by-side Word file with
-the reviewer's notes. A PowerPoint, Excel, OpenDocument or subtitle file also comes back as the
-same file, translated. A translation memory (TMX), of every passage or only the ones a person
+the reviewer's notes. A PowerPoint, Excel, OpenDocument, subtitle, app text or XLIFF file also
+comes back as the same file, translated. A translation memory (TMX), of every passage or only the ones a person
 checked, takes the translation to other translation tools.
 
 ## Already have a translation?

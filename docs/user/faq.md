@@ -2,8 +2,9 @@
 
 ## Does Coglossa need the internet?
 
-No. It installs from one offline bundle and runs on one Linux computer with Docker. Once
-installed, it sends nothing outside that computer except requests to the model servers you
+No. It installs from one offline bundle and runs on one Linux computer with Docker. You build
+the bundle once on a computer that has internet access and carry it in. Once installed,
+Coglossa sends nothing outside that computer except requests to the model servers you
 configure. See [Offline install](offline-install.md).
 
 ## Which AI models does it use?
@@ -15,15 +16,14 @@ picture reader. See [Your model servers](model-servers.md).
 
 ## Does it need a graphics card?
 
-Coglossa itself doesn't. Its scorer runs on an ordinary processor with 16 GB of memory, or faster
-on an NVIDIA graphics card with at least 24 GB. The model servers are yours, and need whatever
-your models need.
+Coglossa itself doesn't. Its scorer runs on the processor of a computer with at least 16 GB of
+memory, or faster on an NVIDIA graphics card with at least 24 GB of memory. The model servers are
+yours, and need whatever your models need.
 
 ## Where do my documents go?
 
-They stay on the computer that runs Coglossa, in its database and its files volume, unless you
-choose to keep the files in an S3-compatible bucket. The only text that leaves that computer goes
-to your own model servers.
+They stay on the computer that runs Coglossa, in its database and its files volume. The only
+text that leaves that computer goes to your own model servers, to be translated and checked.
 
 ## How does it know which passages to check?
 

@@ -78,7 +78,7 @@ Right-to-left target languages are not marked right-to-left in the download.
 
 ### Alt text
 
-the description and title of a picture, chart, shape or group (what screen readers read aloud in
+The description and title of a picture, chart, shape or group (what screen readers read aloud in
 place of it) are translated in Word, PowerPoint, Excel, OpenDocument, HTML and EPUB files
 (`descr` and `title` in Office files, `svg:desc` and `svg:title` in OpenDocument files, `alt` on
 HTML images). Each is a passage of its own, never joined with the text around it, and the review
@@ -91,7 +91,7 @@ translate). Still left as written: pictures only in old-style (VML) markup in Wo
 pictures on PowerPoint layouts, masters and notes pages, pictures in an OpenDocument file's
 master pages, charts on an Excel chartsheet, Markdown image alt text and HTML `title`
 attributes; and everything the paragraphs above list as keeping its original text (such as the
-text inside charts and SmartArt, and comments) still does. A file uploaded before this change
+text inside charts and SmartArt, and comments) still does. A file uploaded to an earlier version of Coglossa
 keeps its earlier reading: upload it again to have its alt text translated.
 
 ### Subtitles
@@ -118,7 +118,7 @@ flagged "This subtitle may be too long to read", unless its original was already
 
 ### App text files (JSON and RESX)
 
-a JSON file (such as an app's `en.json`) has only its string values translated: keys, numbers,
+A JSON file (such as an app's `en.json`) has only its string values translated: keys, numbers,
 `true`, `false` and `null` never change, and the download (`exports/json-file`; `exports/json`
 is still the report) is the same file with each string's translation in its quotes, so it reads
 as the same structure; spacing, key order and escapes outside the translated strings stay as
@@ -136,7 +136,7 @@ people to read, not configuration files whose values are names a program looks f
 
 ### XLIFF from a translation tool
 
-a Trados, memoQ or other CAT tool's XLIFF 1.2 or 2 file (`.xlf`, `.xliff`) uploads as a
+A Trados, memoQ or other CAT tool's XLIFF 1.2 or 2 file (`.xlf`, `.xliff`) uploads as a
 document. Each unit is one passage (a 1.2 unit with a `<seg-source>`, or a 2.x unit, one per
 segment), translated on its own, and the languages come from the file: an upload into another
 language is refused, the original's language is read from it, and the file is never translated
@@ -149,8 +149,7 @@ own XLIFF (`exports/xliff`) included. Left as written, never sent to a model and
 units marked `translate="no"`, units the tool marks locked (memoQ's `mq:locked`, a Trados
 segment's `locked`), final ones (a 1.2 target in state `final` or `signed-off`, an approved
 unit, a Trados segment confirmed as approved or signed off, a 2.x segment in state `final`), and
-units that already have a translation, whose passage shows it (scoring them as a translation
-made elsewhere is a later change). The download (`exports/xliff-file`, named
+units that already have a translation, whose passage shows it. The download (`exports/xliff-file`, named
 `<name>.<language>.translated.xlf`) is the same file with the targets filled in: an empty
 `<target>` keeps its attributes, a missing one is added after the `<source>` (or
 `<seg-source>`), and every byte outside the targets stays as it was; a unit left as written, or
@@ -176,7 +175,7 @@ translate="yes">`. Code or no-translate text inside a sentence stays part of the
 the sentence still reads whole, and the `literal_mismatch` check expects it back as written.
 Limits: a fence must be closed inside the blockquote it opens in; a fence inside more than 8 `>`
 markers, a fence on the same line as a list marker and a code block indented without a fence are
-translated as text. A file uploaded before this change keeps its earlier reading, code included,
+translated as text. A file uploaded to an earlier version of Coglossa keeps its earlier reading, code included,
 for every new run: upload it again to have its code left as written.
 
 ## Languages
@@ -201,5 +200,5 @@ them in `config/tiers.yaml`, for example to move a pair your models are strong o
 [Language tiers](../operator-guide.md#language-tiers) and
 [Benchmark your models](../operator-guide.md#12-benchmark-your-models) in the operator guide.
 
-The web app shows text in every living-language script without the internet: its fonts come
-with it.
+The web app shows text in nearly every script in use today without the internet: its fonts
+come with it.

@@ -549,9 +549,13 @@ user docs ([Install](docs/user/install.md), [Offline install](docs/user/offline-
 the rest of `docs/user/`, also `docs/` in the bundle and coglossa.tech/docs/) walk through the
 first install, connecting the model servers and a first document.
 
-Building the bundle needs Docker and internet access:
+Building the bundle needs a git checkout of the release's tag (`make bundle` names the bundle after
+the tag and refuses uncommitted changes, so it does not build from the release's source archive),
+Docker and internet access:
 
 ```bash
+git clone --branch v<version> https://github.com/Bonham-Technologies/coglossa.git
+cd coglossa
 make weights        # once: fetch the scorer weights into ~/coglossa-weights (about 25 GB)
 make flores         # once: fetch FLORES-200 into ~/coglossa-flores (FLORES_DIR=...)
 make bundle         # dist/coglossa-<version>-linux-amd64.tar; SCORER=cpu for the CPU-only scorer;
@@ -562,6 +566,15 @@ make demo-down      # stop the demo and delete its data
 make airgap-test    # build a bundle without weights and install, run, bench, back up, upgrade
                     # and restore it on a Docker network with no route out
 make deploy-check   # shellcheck and the tests of the operator scripts and compose files
+```
+
+Each release on GitHub has the source archive, an SPDX SBOM, `SHA256SUMS` and a signed build
+provenance attestation for each file (`.github/workflows/release.yml`). Check a download with:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+gh attestation verify coglossa-<version>-source.tar.gz \
+  --repo Bonham-Technologies/coglossa
 ```
 
 ## Development

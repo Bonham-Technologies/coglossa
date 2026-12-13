@@ -709,7 +709,7 @@ more than 20,000 parts, or whose text would expand to a paragraph of more than a
 characters or to more than a million spaces stored as a count (a run of spaces is kept to 100).
 What is not translated (charts, comments, page headers and footers,
 tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
-and listed in the README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
+and listed in "OpenDocument files (LibreOffice)" in [Formats and languages](user/formats-and-languages.md#opendocument-files-libreoffice) (`docs/formats-and-languages.md` in the bundle). Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
 
 ### App text files (JSON and RESX)
@@ -785,7 +785,7 @@ or 2 file (`.xlf`, `.xliff`) as a document, in the language it names, and downlo
 in the tool again: the same file, with the targets of what Coglossa translated filled in and
 nothing else changed. Locked, final, already translated and `translate="no"` units are left as
 the tool wrote them. Coglossa's own XLIFF above is refused as such an upload, with a pointer to
-**Bring back edits**. The README's "XLIFF from a translation tool" says what is read.
+**Bring back edits**. "XLIFF from a translation tool" in [Formats and languages](user/formats-and-languages.md#xliff-from-a-translation-tool) (`docs/formats-and-languages.md` in the bundle) says what is read.
 
 ### Past translations (translation memory)
 

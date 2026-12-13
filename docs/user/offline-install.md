@@ -9,25 +9,37 @@ onto the closed network, and install it there.
 The bundle is not attached to the release on GitHub: with its scoring models it is far over
 GitHub's 2 GB limit for one file. Each release has the source you build it from.
 
-## 1. Download and check a release
+## 1. Get a release's source
 
-On a computer with internet access, download the source archive
-(`coglossa-<version>-source.tar.gz`) and `SHA256SUMS` from
-[the latest release](https://github.com/Bonham-Technologies/coglossa/releases/latest), and check
-the download:
+On a computer with internet access, check out the release you want with git, at its tag (the
+latest is on [the releases page](https://github.com/Bonham-Technologies/coglossa/releases/latest)):
+
+```sh
+git clone --branch v<version> https://github.com/Bonham-Technologies/coglossa.git
+cd coglossa
+```
+
+`make bundle` needs this git checkout: it names the bundle after the release's tag, and it
+refuses a checkout with uncommitted changes. It does not build from the release's source
+archive, which is not a git checkout.
+
+Each release also has the source archive (`coglossa-<version>-source.tar.gz`), a `SHA256SUMS`
+file, a list of the packages Coglossa depends on (an SPDX software bill of materials) and, for
+each file, a signed record of how GitHub built it. To check them, download them from the release
+and run:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
+gh attestation verify coglossa-<version>-source.tar.gz \
+  --repo Bonham-Technologies/coglossa
 ```
 
-The release also has a list of the packages Coglossa depends on (an SPDX software bill of
-materials) and, for each file, a signed record of how GitHub built it, which
-`gh attestation verify` checks.
+The second command needs the GitHub command-line tool, `gh`, signed in.
 
 ## 2. Build the bundle
 
 Build it on the same connected computer. It needs Docker with internet access, git, make, and
-Python 3.12 with uv. Unpack the source archive, and in its folder run:
+Python 3.12 with uv. In the checkout, run:
 
 ```sh
 make weights
@@ -60,9 +72,8 @@ again before it loads anything.
 
 Once installed, Coglossa sends nothing outside the computer except requests to the model servers
 you configure. Your documents, translations and reviews stay in its database and its files
-volume on that computer, unless you choose to keep the files in an S3-compatible bucket. The web
-app needs nothing from the internet either: its fonts, for every living-language script, come
-with it.
+volume on that computer. The web app needs nothing from the internet either: its fonts come with
+it, for nearly every script in use today.
 
 Upgrades work the same way: build the new release's bundle on the connected computer, carry it
 in, and follow [Upgrades](../operator-guide.md#10-upgrades) in the operator guide.
