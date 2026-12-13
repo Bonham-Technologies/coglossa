@@ -367,8 +367,8 @@ ${menu}
         <article class="prose">
 ${body}
 <p class="docs-note">
-These pages are also in every release: the offline bundle has them in its <code>docs/</code> folder,
-beside the full operator guide, <code>operator-guide.md</code>.
+These pages also come in every offline bundle, in its <code>docs/</code> folder, beside the full
+operator guide, <code>operator-guide.md</code>.
 </p>
         </article>
       </div>
