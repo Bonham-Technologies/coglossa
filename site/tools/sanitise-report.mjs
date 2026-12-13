@@ -65,10 +65,12 @@ refuseLeaks("report.json", json);
 // output rather than a page to rank (CGL-186). Both go after </title>, outside the <style>.
 const CANONICAL = '<link rel="canonical" href="https://coglossa.tech/sample/export">';
 const NOINDEX = '<meta name="robots" content="noindex">';
+// The leak check runs on the app's page before the site's own tags go in: the canonical URL is
+// https:// and would trip the address pattern.
 const raw = await readFile(join(IN, "export.html"), "utf-8");
-let html = raw.includes('rel="canonical"') ? raw : raw.replace("</title>", `</title>\n${CANONICAL}`);
-if (!html.includes('name="robots"')) html = html.replace(CANONICAL, `${CANONICAL}\n${NOINDEX}`);
-refuseLeaks("export.html", html);
+refuseLeaks("export.html", raw);
+const tags = [raw.includes('rel="canonical"') ? "" : CANONICAL, raw.includes('name="robots"') ? "" : NOINDEX];
+const html = raw.replace("</title>", ["</title>", ...tags.filter(Boolean)].join("\n"));
 
 await mkdir(OUT, { recursive: true });
 await writeFile(join(OUT, "report.json"), json);
