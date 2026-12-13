@@ -4,7 +4,9 @@
 // Static: every internal link, fragment and asset resolves; each page has its metadata; the
 // Open Graph image is 1200 × 630; the home page has one JSON-LD block that parses and names the
 // Organization and the SoftwareApplication with their fields (CGL-85); vercel.json sends the
-// security headers and a CSP that allows no inline or eval'd script, and no X-Robots-Tag;
+// security headers and a CSP that allows no inline or eval'd script, and X-Robots-Tag: noindex
+// only on the licence, data and caption files (CGL-186); the sample export is noindex and out of
+// the sitemap, and the sitemap has no hand-typed lastmod;
 // robots.txt and sitemap.xml agree with the canonical URL and robots.txt does not shut crawlers
 // out; the site is under its size budget; GitHub links go only to the repository and its latest
 // release, and the page names the release version the packages carry (CGL-167).
@@ -290,6 +292,19 @@ if (!robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`)) fail("robots.txt does no
 if (/^\s*Disallow:\s*\/\s*$/im.test(robots)) fail("robots.txt disallows the whole site");
 const sitemap = await readFile(join(PUBLIC, "sitemap.xml"), "utf-8").catch(() => "");
 if (!sitemap.includes(`<loc>${ORIGIN}/</loc>`)) fail("sitemap.xml does not list the canonical URL");
+// No hand-typed dates (CGL-186): they go stale the day after they are typed.
+if (/<lastmod>/i.test(sitemap)) fail("sitemap.xml has a <lastmod>: leave it out rather than type a date by hand");
+// Every listed URL is a page of the site that search engines may index.
+for (const [, loc] of sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)) {
+  if (!loc.startsWith(`${ORIGIN}/`)) {
+    fail(`sitemap.xml lists ${loc}, not a page on ${ORIGIN}`);
+    continue;
+  }
+  const file = served(new URL(loc).pathname);
+  if (!file?.endsWith(".html")) fail(`sitemap.xml lists ${loc}, which is not a page of the site`);
+  else if (/<meta name="robots" content="[^"]*noindex/i.test(await html(file)))
+    fail(`sitemap.xml lists ${loc}, which is marked noindex`);
+}
 
 let total = 0;
 for (const f of files) total += (await stat(f)).size;
@@ -326,6 +341,9 @@ if (!/git diff --quiet HEAD\^ HEAD -- \./.test(config.ignoreCommand ?? ""))
 const exportHtml = await html("sample/export.html");
 if ((exportHtml.match(/<link rel="canonical"[^>]*>/g) ?? []).join() !== '<link rel="canonical" href="https://coglossa.tech/sample/export">')
   fail("sample/export.html: needs exactly one canonical tag for https://coglossa.tech/sample/export");
+// The sample export is a demo of the app's output, not a page to rank (CGL-186).
+if ((exportHtml.split(/<\/head>/i)[0].match(/<meta name="robots"[^>]*>/g) ?? []).join() !== '<meta name="robots" content="noindex">')
+  fail('sample/export.html: needs exactly one <meta name="robots" content="noindex"> in its head');
 const styleHashes = [...exportHtml.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(
   (m) => `'sha256-${createHash("sha256").update(m[1], "utf-8").digest("base64")}'`,
 );
@@ -355,7 +373,22 @@ for (const path of ["/", "/404", "/styles.css", "/sample/export", "/sample/repor
   if (!h["referrer-policy"]) fail(`vercel.json: no Referrer-Policy on ${path}`);
   if (!h["permissions-policy"]) fail(`vercel.json: no Permissions-Policy on ${path}`);
   if (h["cross-origin-opener-policy"] !== "same-origin") fail(`vercel.json: no COOP same-origin on ${path}`);
-  if (h["x-robots-tag"]) fail(`vercel.json: X-Robots-Tag on ${path}: only the private preview sends one`);
+  if (path !== "/sample/report.json" && h["x-robots-tag"])
+    fail(`vercel.json: X-Robots-Tag on ${path}: a page of the site must stay indexable`);
+}
+
+// X-Robots-Tag (CGL-186): the font licences (stock text found on thousands of sites), the sample's
+// data and the captions are linked from the page but are not pages to rank. Exactly those files
+// get noindex; every other file the site serves gets none.
+const NOINDEX = /^(fonts\/[^/]+\.txt|sample\/[^/]+\.json|.+\.vtt)$/;
+for (const f of fileSet) {
+  const path = `/${f}`.replace(/\.html$/, "").replace(/\/index$/, "/");
+  const h = headersFor(path);
+  if (NOINDEX.test(f)) {
+    if (h["x-robots-tag"] !== "noindex") fail(`vercel.json: ${path} needs X-Robots-Tag: noindex`);
+  } else if (h["x-robots-tag"]) fail(`vercel.json: X-Robots-Tag on ${path}, which is not a licence, data or caption file`);
+  if (f.startsWith("fonts/") && !/immutable/.test(h["cache-control"] ?? ""))
+    fail(`vercel.json: ${path} lost its immutable Cache-Control`);
 }
 
 // ---------------------------------------------------------------- in a browser

@@ -11,7 +11,7 @@ deploys it, with `site/` as the root directory; nothing else in the repository i
 | `public/assets/demo/` | The walkthrough (WebM, with captions) and the screenshots (WebP) |
 | `public/sample/` | The run's quality report (`report.json`, sanitised) and its web-page export |
 | `public/fonts/` | Archivo and IBM Plex Mono (Latin subsets, SIL Open Font Licence) |
-| `vercel.json` | Security headers, the CSP, clean URLs, and the Ignored Build Step |
+| `vercel.json` | Security headers, the CSP, `noindex` for the licence, data and caption files, clean URLs, and the Ignored Build Step |
 | `check.mjs` | The pre-launch check (below) |
 | `tools/` | How the demo and the fixed images are made (below); not deployed |
 
@@ -50,8 +50,10 @@ the browser never runs, so the CSP needs nothing for it) that parses and describ
 Technologies (`Organization`) and Coglossa (`SoftwareApplication`, publisher, Apache-2.0
 licence) (CGL-85); that there is no other script, inline style or event handler; that
 `vercel.json` sends HSTS, nosniff, Referrer-Policy, Permissions-Policy and COOP, a CSP with no
-`unsafe-inline` or `unsafe-eval` for scripts, and no `X-Robots-Tag`; that `robots.txt` does not
-disallow the site (only the private preview does that); that the export's one inline `<style>` matches the hash its CSP
+`unsafe-inline` or `unsafe-eval` for scripts, and `X-Robots-Tag: noindex` on the font licences,
+the sample's JSON and the captions and on nothing else (CGL-186); that `robots.txt` does not
+disallow the site (only the private preview does that); that the sample export is `noindex` and
+`sitemap.xml` lists only indexable pages, with no hand-typed `lastmod`; that the export's one inline `<style>` matches the hash its CSP
 allows; that the sample passage on the page still matches `sample/report.json`; that nothing
 links to GitHub yet (CGL-78); and that `public/` stays under 3 MB. Then it serves `public/` the
 way Vercel does (clean URLs and the headers from `vercel.json`) and, in Chromium at 1280 px and
