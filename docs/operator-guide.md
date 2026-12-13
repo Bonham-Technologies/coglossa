@@ -16,6 +16,7 @@ coglossa-<version>/
   bench/flores200/flores200_dataset/  bench/flores200/LICENSE.txt  bench/flores200/ATTRIBUTION.txt
   sbom/app.cdx.json  sbom/scorer.cdx.json  sbom/postgres.cdx.json  sbom/web.cdx.json
   manifest.json  VERSION  SHA256SUMS  operator-guide.md
+  docs/README.md  docs/install.md  docs/offline-install.md  docs/model-servers.md  docs/quickstart.md  docs/formats-and-languages.md  docs/faq.md
 ```
 
 | Entry | What it is |
@@ -38,6 +39,7 @@ coglossa-<version>/
 | `VERSION` | The bundle's version. |
 | `SHA256SUMS` | Checksums of every file in the bundle. |
 | `operator-guide.md` | This guide. |
+| `docs/` | The short user docs, the same pages as coglossa.tech/docs/: install, offline install, your model servers, your first document, formats and languages, and questions. |
 
 A bundle with the CUDA scorer is roughly 35 GB.
 
@@ -707,7 +709,7 @@ more than 20,000 parts, or whose text would expand to a paragraph of more than a
 characters or to more than a million spaces stored as a count (a run of spaces is kept to 100).
 What is not translated (charts, comments, page headers and footers,
 tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
-and listed in the README. Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
+and listed in "OpenDocument files (LibreOffice)" in [Formats and languages](user/formats-and-languages.md#opendocument-files-libreoffice) (`docs/formats-and-languages.md` in the bundle). Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
 
 ### App text files (JSON and RESX)
@@ -784,8 +786,7 @@ in the tool again: the same file, with the targets of what Coglossa translated f
 nothing else changed. Locked, final and `translate="no"` units are left as the tool wrote them.
 A unit that already has a translation is checked and scored, not translated again (CGL-203),
 and stays as the tool wrote it unless a reviewer edits it. Coglossa's own XLIFF above is refused
-as such an upload, with a pointer to **Bring back edits**. The README's "XLIFF from a
-translation tool" says what is read.
+as such an upload, with a pointer to **Bring back edits**. "XLIFF from a translation tool" in [Formats and languages](user/formats-and-languages.md#xliff-from-a-translation-tool) (`docs/formats-and-languages.md` in the bundle) says what is read.
 
 ### Past translations (translation memory)
 
