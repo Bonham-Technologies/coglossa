@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Formats and languages · Coglossa docs</title>
+    <meta name="description" content="The files Coglossa translates, from Word, PDF and Excel to subtitles, XLIFF and app strings, what each download keeps, and how far scores go for each language." />
+    <link rel="canonical" href="https://coglossa.tech/docs/formats-and-languages/" />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Coglossa" />
+    <meta property="og:url" content="https://coglossa.tech/docs/formats-and-languages/" />
+    <meta property="og:title" content="Formats and languages · Coglossa docs" />
+    <meta property="og:description" content="The files Coglossa translates, from Word, PDF and Excel to subtitles, XLIFF and app strings, what each download keeps, and how far scores go for each language." />
+    <meta property="og:image" content="https://coglossa.tech/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/archivo-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/">Docs</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap docs">
+        <nav class="docs-menu" aria-label="Docs">
+          <p class="label">Docs</p>
+          <ul>
+            <li><a href="/docs/">Overview</a></li>
+            <li><a href="/docs/install/">Install</a></li>
+            <li><a href="/docs/offline-install/">Offline install</a></li>
+            <li><a href="/docs/model-servers/">Your model servers</a></li>
+            <li><a href="/docs/quickstart/">Your first document</a></li>
+            <li><a href="/docs/formats-and-languages/" aria-current="page">Formats and languages</a></li>
+            <li><a href="/docs/faq/">Questions</a></li>
+          </ul>
+        </nav>
+        <article class="prose">
+<h1>Formats and languages</h1>
+<h2 id="files-coglossa-translates">Files Coglossa translates</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Files Coglossa translates, table 1"><table>
+<thead><tr><th scope="col">Kind</th><th scope="col">Files</th></tr></thead>
+<tbody>
+<tr><td>Word</td><td><code>.docx</code></td></tr>
+<tr><td>PowerPoint</td><td><code>.pptx</code></td></tr>
+<tr><td>Excel</td><td><code>.xlsx</code></td></tr>
+<tr><td>OpenDocument (LibreOffice)</td><td><code>.odt</code>, <code>.ods</code>, <code>.odp</code></td></tr>
+<tr><td>PDF with a text layer</td><td><code>.pdf</code></td></tr>
+<tr><td>Web pages</td><td><code>.html</code>, <code>.htm</code>, <code>.xhtml</code></td></tr>
+<tr><td>E-books</td><td><code>.epub</code></td></tr>
+<tr><td>Plain text and Markdown</td><td><code>.txt</code>, <code>.md</code>, <code>.markdown</code></td></tr>
+<tr><td>Subtitles</td><td><code>.srt</code>, <code>.vtt</code></td></tr>
+<tr><td>App text files</td><td><code>.json</code>, <code>.resx</code></td></tr>
+<tr><td>XLIFF from a translation tool</td><td><code>.xlf</code>, <code>.xliff</code></td></tr>
+<tr><td>Scanned pages and pictures of text, with a vision model</td><td><code>.pdf</code>, <code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.tif</code>, <code>.tiff</code></td></tr>
+</tbody>
+</table></div>
+<p>Coglossa reads plain text and Markdown (<code>.txt</code>, <code>.md</code>, <code>.markdown</code>), Word (<code>.docx</code>), PowerPoint (<code>.pptx</code>), Excel (<code>.xlsx</code>), OpenDocument text, spreadsheets and presentations (<code>.odt</code>, <code>.ods</code>, <code>.odp</code>, as LibreOffice saves them), HTML (<code>.html</code>, <code>.htm</code>, <code>.xhtml</code>), EPUB, PDF with a text layer, SRT and WebVTT subtitles (<code>.srt</code>, <code>.vtt</code>), and an app's text files in JSON and .NET RESX (<code>.json</code>, <code>.resx</code>), and a translation tool's XLIFF 1.2 or 2 file (<code>.xlf</code>, <code>.xliff</code>). A scanned PDF stops with <code>needs_ocr</code> and the pages that have no text, unless an optional <code>ocr</code> role names a vision model on one of your own model servers: then scanned pages, and pictures of text (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.tif</code>, <code>.tiff</code>), are read by that model, and every passage read this way says so (see &quot;Reading scanned pages and pictures&quot; in the operator guide). A password-protected Word, PowerPoint, Excel or OpenDocument file is refused with a message saying so. So is one that unpacks to more than 256 MB or holds more than 20,000 parts, which keeps a small file built to fill the worker's memory (a &quot;zip bomb&quot;) out.</p>
+<p>Every translation downloads as a web page, a Word file, or a side-by-side Word file with the reviewer's notes, and as a translation memory (TMX) for other translation tools. A PowerPoint, Excel, OpenDocument, subtitle, app text or XLIFF file also comes back as the same file with the translated text in place.</p>
+<h2 id="what-each-format-keeps">What each format keeps</h2>
+<h3 id="powerpoint-and-excel">PowerPoint and Excel</h3>
+<p>PowerPoint: slide text (titles, text boxes, body text), table cells and speaker notes are translated; chart and SmartArt text, slide numbers and dates, and a paragraph that holds a slide number or date are not. Excel: only cells holding text are translated; formulas, numbers, dates, booleans and sheet names never change, and charts, comments, text boxes and the heading and totals rows of a table (&quot;Format as Table&quot;, whose column names formulas refer to) keep their original text. Both download in their own format (<code>exports/pptx</code>, <code>exports/xlsx</code>): a copy of the original file with the translated text in place, so slides, layouts, pictures, formulas and sheets stay as they were. The document's properties and title, page headers and footers, data-validation lists, comments and text inside formulas also keep their original text; alt text is translated (see &quot;Alt text&quot; below). Translating a cell changes what formulas see in it: a formula that compares a cell with a fixed text or looks it up (<code>IF</code>, <code>VLOOKUP</code> keys), or a validation list that limits a cell to certain words, may give a different result or reject the translated text, so check those workbooks after downloading.</p>
+<h3 id="opendocument-files-libreoffice">OpenDocument files (LibreOffice)</h3>
+<p><code>.odt</code>, <code>.ods</code> and <code>.odp</code> files follow the same rules and download in their own format (<code>exports/odt</code>, <code>exports/ods</code>, <code>exports/odp</code>): a copy of the original with the translated text in place, in which only the text of the paragraphs and cells that were translated changes; styles, pictures, charts, page layout, formulas, numbers and dates are byte for byte as they were. Text documents: headings, paragraphs, lists, table cells, text boxes, footnotes and endnotes are translated; a table cell holding a number, a date or a formula is not. Spreadsheets: only cells holding text, as for Excel. Presentations: slide text, tables, shapes and speaker notes. Bold, italic, underlined, superscript and subscript words and links come back on the translated words (or the passage is flagged <code>formatting_lost</code>). Not translated, and named in the file's notices: charts, embedded objects, comments, page headers and footers (printed headers and footers of a spreadsheet too), a presentation's footer text, a spreadsheet's text boxes and shapes, tables of contents and indexes (update them in LibreOffice after downloading, and they take the translated headings), a paragraph holding a field (a page number, a date, a cross-reference) or a link to another place in the document, and a paragraph holding a tracked change (accept or reject the changes in LibreOffice before uploading to have it translated); these keep their original text. Slide and sheet names, validation messages, the document's properties and title, master pages and deleted text kept by tracked changes are not translated either. In a translated paragraph, pictures, comments and bookmarks move to its start and footnotes to its end; a paragraph keeps its own style and the look of its first words. Right-to-left target languages are not marked right-to-left in the download.</p>
+<h3 id="alt-text">Alt text</h3>
+<p>The description and title of a picture, chart, shape or group (what screen readers read aloud in place of it) are translated in Word, PowerPoint, Excel, OpenDocument, HTML and EPUB files (<code>descr</code> and <code>title</code> in Office files, <code>svg:desc</code> and <code>svg:title</code> in OpenDocument files, <code>alt</code> on HTML images). Each is a passage of its own, never joined with the text around it, and the review screen, the web page download and the side-by-side Word file call it a picture description. The PowerPoint, Excel and OpenDocument downloads write the translation in its place; an alt text left without a translation keeps its words. The clean Word download has no pictures, so it leaves them out. Not read: an empty description, one that is only a file name, and a picture marked decorative (or an HTML image with <code>role=&quot;presentation&quot;</code>, an empty <code>alt</code> or marked not to translate). Still left as written: pictures only in old-style (VML) markup in Word files, pictures on PowerPoint layouts, masters and notes pages, pictures in an OpenDocument file's master pages, charts on an Excel chartsheet, Markdown image alt text and HTML <code>title</code> attributes; and everything the paragraphs above list as keeping its original text (such as the text inside charts and SmartArt, and comments) still does. A file uploaded to an earlier version of Coglossa keeps its earlier reading: upload it again to have its alt text translated.</p>
+<h3 id="subtitles">Subtitles</h3>
+<p>Subtitles (SRT and WebVTT, UTF-8; an SRT file also UTF-16 with its byte order mark, or Windows-1252): a cue's lines are read together, so a sentence written over two lines of a cue is translated as one sentence, and the file downloads in its own format (<code>exports/srt</code>, <code>exports/vtt</code>) with the same cues, numbers, times and cue settings, and every character outside the cues' text unchanged (a WebVTT file's heading and its NOTE, STYLE and REGION blocks too). Line breaks inside a cue are kept where the translation keeps them; a two-line cue translated as one line is broken again at the space closest to the original break. <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code> and <code>&lt;u&gt;</code> come back around the translated words (or the passage is flagged <code>formatting_lost</code>); a voice (<code>&lt;v Name&gt;</code>) or other tag around the whole cue stays outside the text, and tags inside it (<code>&lt;c.loud&gt;</code>, a karaoke time, <code>{\an8}</code>) are kept as written and checked like code (<code>literal_mismatch</code>). A sentence the models translate together over several cues is shared out between them by the length of their original text, at spaces. A file whose times cannot be read (a missing or broken timing line) is refused with the line named. A subtitle download is written in the original's encoding; when a Windows-1252 file's translation has letters Windows-1252 can't hold, the download is UTF-8 with a byte order mark instead, and the run says so (<code>subtitles_as_utf8</code>). A cue whose translation is over 42 characters a line, 2 lines or 20 characters a second (the config file's <code>subtitles</code> section sets or turns off each limit) is flagged &quot;This subtitle may be too long to read&quot;, unless its original was already as far over (<code>subtitle_too_long</code>). Subtitle files are read as text: audio and video are not.</p>
+<h3 id="app-text-files-json-and-resx">App text files (JSON and RESX)</h3>
+<p>A JSON file (such as an app's <code>en.json</code>) has only its string values translated: keys, numbers, <code>true</code>, <code>false</code> and <code>null</code> never change, and the download (<code>exports/json-file</code>; <code>exports/json</code> is still the report) is the same file with each string's translation in its quotes, so it reads as the same structure; spacing, key order and escapes outside the translated strings stay as they were. A RESX file has only its string resources translated (the <code>&lt;value&gt;</code> of each <code>&lt;data&gt;</code>); pictures and other non-text resources, a Windows Forms designer's <code>&gt;&gt;</code> entries, <code>&lt;resheader&gt;</code>, <code>&lt;assembly&gt;</code>, the schema and each resource's <code>&lt;comment&gt;</code> (a note to translators, kept as written) stay as they were, and the download (<code>exports/resx</code>) keeps comments, CDATA sections, <code>xml:space</code>, the encoding (UTF-8 or UTF-16) and the line breaks. A RESX file with a document type or entity declaration is refused, so nothing outside the file is ever read. Each string is translated on its own, never joined with the next, and keeps the spaces at its ends; a string with no letters outside its placeholders (<code>{0}</code>, <code>%s</code>) is left as written. Placeholders (<code>{0}</code>, <code>{name}</code>, <code>%s</code>, <code>%1$s</code>, <code>{{x}}</code>, <code>${x}</code>, and .NET's <code>{0,-10}</code>) are checked like links and code (<code>literal_mismatch</code>). Every string value is translated, so upload files of text for people to read, not configuration files whose values are names a program looks for.</p>
+<h3 id="xliff-from-a-translation-tool">XLIFF from a translation tool</h3>
+<p>A Trados, memoQ or other CAT tool's XLIFF 1.2 or 2 file (<code>.xlf</code>, <code>.xliff</code>) uploads as a document. Each unit is one passage (a 1.2 unit with a <code>&lt;seg-source&gt;</code>, or a 2.x unit, one per segment), translated on its own, and the languages come from the file: an upload into another language is refused, the original's language is read from it, and the file is never translated into the set's other languages. Inline codes (1.2's <code>g</code>, <code>x</code>, <code>bx</code>, <code>ex</code>, <code>bpt</code>, <code>ept</code>, <code>ph</code>, <code>it</code>, <code>mrk</code>; 2.x's <code>pc</code>, <code>ph</code>, <code>sc</code>, <code>ec</code>, <code>cp</code>, <code>sm</code>, <code>em</code>, <code>mrk</code>) show as numbered tokens, <code>⟦1⟧Save⟦/1⟧</code> around text and <code>⟦2⟧</code> for a code on its own, and are checked like placeholders (<code>literal_mismatch</code>): each must come back once, with each pair opened before it closes and not crossing another. The tokens are text in the review screen and every other download, Coglossa's own XLIFF (<code>exports/xliff</code>) included. Left as written, never sent to a model and saying why: units marked <code>translate=&quot;no&quot;</code>, units the tool marks locked (memoQ's <code>mq:locked</code>, a Trados segment's <code>locked</code>), final ones (a 1.2 target in state <code>final</code> or <code>signed-off</code>, an approved unit, a Trados segment confirmed as approved or signed off, a 2.x segment in state <code>final</code>), and units that already have a translation, whose passage shows it. The download (<code>exports/xliff-file</code>, named <code>&lt;name&gt;.&lt;language&gt;.translated.xlf</code>) is the same file with the targets filled in: an empty <code>&lt;target&gt;</code> keeps its attributes, a missing one is added after the <code>&lt;source&gt;</code> (or <code>&lt;seg-source&gt;</code>), and every byte outside the targets stays as it was; a unit left as written, or one with no letters, is not touched, so a reviewer's edit to a locked, final or already translated passage does not reach the file, which keeps its own text. Each code comes back as the original wrote it; a token that isn't the original's, or a repeat, is left out, a pair whose tokens are missing, reversed or crossing keeps its text without its tags, and a code still missing is added at the end of the target. A file with a document type or entity declaration is refused, as is XLIFF 1.0 or 1.1 and a 2.x file that doesn't name its target language. Coglossa's own XLIFF export is not a document: it goes back with &quot;Bring back edits from a translation tool&quot;, and uploading it as a new file says so.</p>
+<h3 id="code-and-text-marked-not-to-translate">Code and text marked not to translate</h3>
+<p>Code and text marked not to translate are left as written: a Markdown fenced code block (three backticks, or three tildes with a language; indented under a list item or inside a <code>&gt;</code> blockquote too), an HTML <code>&lt;pre&gt;</code> block, a block whose text is all <code>&lt;code&gt;</code> or <code>&lt;samp&gt;</code>, and HTML marked <code>translate=&quot;no&quot;</code> (or <code>class=&quot;notranslate&quot;</code>, until a <code>translate=&quot;yes&quot;</code> inside it) are never sent to a model and come back unchanged in every export; the review screen says so in plain words. Key names in <code>&lt;kbd&gt;</code> are translated, since they are localised (&quot;Ctrl&quot; is &quot;Strg&quot; in German). A <code>&lt;pre&gt;</code> that holds prose, such as verse, is translated when marked <code>&lt;pre translate=&quot;yes&quot;&gt;</code>. Code or no-translate text inside a sentence stays part of the sentence, so the sentence still reads whole, and the <code>literal_mismatch</code> check expects it back as written. Limits: a fence must be closed inside the blockquote it opens in; a fence inside more than 8 <code>&gt;</code> markers, a fence on the same line as a list marker and a code block indented without a fence are translated as text. A file uploaded to an earlier version of Coglossa keeps its earlier reading, code included, for every new run: upload it again to have its code left as written.</p>
+<h2 id="languages">Languages</h2>
+<p>Coglossa translates between any languages your models handle. How far its scores can be trusted depends on the language, so each language has a reliability tier:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Languages, table 1"><table>
+<thead><tr><th scope="col">Tier</th><th scope="col">Languages</th></tr></thead>
+<tbody>
+<tr><td>A</td><td>English (<code>en</code>), German (<code>de</code>), Spanish (<code>es</code>), French (<code>fr</code>), Italian (<code>it</code>), Portuguese (<code>pt</code>), Dutch (<code>nl</code>), Russian (<code>ru</code>), Chinese (<code>zh</code>), Japanese (<code>ja</code>)</td></tr>
+<tr><td>B</td><td>Arabic (<code>ar</code>), Bulgarian (<code>bg</code>), Czech (<code>cs</code>), Danish (<code>da</code>), Greek (<code>el</code>), Persian (<code>fa</code>), Finnish (<code>fi</code>), Hebrew (<code>he</code>), Hindi (<code>hi</code>), Hungarian (<code>hu</code>), Indonesian (<code>id</code>), Korean (<code>ko</code>), Malay (<code>ms</code>), Norwegian Bokmål (<code>nb</code>), Norwegian (<code>no</code>), Polish (<code>pl</code>), Romanian (<code>ro</code>), Slovak (<code>sk</code>), Swedish (<code>sv</code>), Thai (<code>th</code>), Turkish (<code>tr</code>), Ukrainian (<code>uk</code>), Vietnamese (<code>vi</code>)</td></tr>
+<tr><td>C</td><td>Every other language, including low-resource languages</td></tr>
+</tbody>
+</table></div>
+<p>A pair of languages gets the lower tier of the two. Each tier weighs the checks differently and has its own threshold. The thresholds were calibrated in October 2026 so that each tier flags about one correct passage in ten; at that rate they caught 86% of the meaning errors planted in test translations in tier A, 84% in tier B and 68% in tier C, so passages in tier C deserve a closer look even when they are not flagged.</p>
+<p>The tiers are defaults. Check them on your own models with the built-in benchmark, and change them in <code>config/tiers.yaml</code>, for example to move a pair your models are strong on up a tier: see Language tiers and Benchmark your models in the operator guide.</p>
+<p>The web app shows text in nearly every script in use today without the internet: its fonts come with it.</p>
+<p class="docs-note">
+These pages also come in every offline bundle, in its <code>docs/</code> folder, beside the full
+operator guide, <code>operator-guide.md</code>.
+</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          <a href="/docs/">Documentation</a> · Coglossa is made by
+          <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
+        </p>
+        <p>
+          Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence
+          (<a href="/fonts/OFL-archivo.txt">1</a>, <a href="/fonts/OFL-ibm-plex-mono.txt">2</a>).
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

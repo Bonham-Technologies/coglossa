@@ -738,6 +738,149 @@ pre .c {
   color: var(--ink-subtle);
 }
 
+/* Docs (CGL-190): a menu of the pages beside the page, one column on a narrow screen. The
+   pages are built from docs/user/ by tools/build-docs.mjs. */
+
+.docs {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  gap: var(--space-12);
+  padding-top: var(--space-12);
+  padding-bottom: var(--space-24);
+  align-items: start;
+}
+
+.docs-menu {
+  position: sticky;
+  top: var(--space-24);
+}
+
+.docs-menu ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-left: 1px solid var(--line-hairline);
+}
+
+.docs-menu a {
+  display: block;
+  padding: var(--space-1) var(--space-4);
+  margin-left: -1px;
+  border-left: 2px solid transparent;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.docs-menu a:hover {
+  color: var(--ink-primary);
+}
+
+.docs-menu a[aria-current="page"] {
+  color: var(--ink-primary);
+  font-weight: 600;
+  border-left-color: var(--product-accent);
+}
+
+.prose {
+  max-width: 760px;
+}
+
+.prose h1 {
+  font-size: clamp(32px, 5vw, 48px);
+  max-width: none;
+  margin-bottom: var(--space-8);
+}
+
+.prose h2 {
+  font-size: clamp(24px, 3vw, 30px);
+  max-width: none;
+  margin: var(--space-12) 0 var(--space-4);
+}
+
+.prose h3 {
+  margin: var(--space-8) 0 var(--space-2);
+}
+
+.prose p,
+.prose li {
+  color: var(--ink-primary);
+}
+
+.prose p {
+  margin: 0 0 var(--space-4);
+}
+
+.prose ul,
+.prose ol {
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-6);
+}
+
+.prose li + li {
+  margin-top: var(--space-2);
+}
+
+.prose li > p:last-child,
+.prose li > pre:last-child {
+  margin-bottom: 0;
+}
+
+.prose code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+.prose pre code {
+  font-size: 14px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  margin: 0 0 var(--space-6);
+}
+
+.table-wrap table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.table-wrap th,
+.table-wrap td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.table-wrap th {
+  font-weight: 600;
+  border-bottom-color: var(--line-strong);
+}
+
+.docs-note {
+  margin-top: var(--space-12);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line-hairline);
+  font-size: 15px;
+  color: var(--ink-muted);
+}
+
+@media (max-width: 760px) {
+  .docs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+    padding-top: var(--space-8);
+  }
+
+  .docs-menu {
+    position: static;
+  }
+}
+
 /* Footer */
 
 .site-footer {

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Install Coglossa · Coglossa docs</title>
+    <meta name="description" content="Install Coglossa on a Linux host with Docker: what the host needs, unpacking and checking the bundle, the settings file, starting it and the health check." />
+    <link rel="canonical" href="https://coglossa.tech/docs/install/" />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Coglossa" />
+    <meta property="og:url" content="https://coglossa.tech/docs/install/" />
+    <meta property="og:title" content="Install Coglossa · Coglossa docs" />
+    <meta property="og:description" content="Install Coglossa on a Linux host with Docker: what the host needs, unpacking and checking the bundle, the settings file, starting it and the health check." />
+    <meta property="og:image" content="https://coglossa.tech/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/archivo-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/">Docs</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap docs">
+        <nav class="docs-menu" aria-label="Docs">
+          <p class="label">Docs</p>
+          <ul>
+            <li><a href="/docs/">Overview</a></li>
+            <li><a href="/docs/install/" aria-current="page">Install</a></li>
+            <li><a href="/docs/offline-install/">Offline install</a></li>
+            <li><a href="/docs/model-servers/">Your model servers</a></li>
+            <li><a href="/docs/quickstart/">Your first document</a></li>
+            <li><a href="/docs/formats-and-languages/">Formats and languages</a></li>
+            <li><a href="/docs/faq/">Questions</a></li>
+          </ul>
+        </nav>
+        <article class="prose">
+<h1>Install Coglossa</h1>
+<p>Coglossa installs from one offline bundle, <code>coglossa-&lt;version&gt;-linux-amd64.tar</code>, on a Linux computer with Docker. Nothing in the bundle reaches the internet. To build the bundle and carry it onto a network with no internet access, start with <a href="/docs/offline-install/">Offline install</a>.</p>
+<h2 id="what-the-computer-needs">What the computer needs</h2>
+<ul>
+<li><strong>System:</strong> Linux on a 64-bit Intel or AMD processor (x86_64), with Docker Engine 24 or newer and the Compose plugin 2.24 or newer. Check with <code>docker compose version</code>. It also needs bash, coreutils and tar.</li>
+<li><strong>Memory:</strong> at least 16 GB with the scorer on the processor, which is the default; 32 GB to run the larger scoring model (MetricX XL) on the processor.</li>
+<li><strong>Disk:</strong> twice the bundle's size during the install (a bundle with the CUDA scorer is roughly 35 GB), plus the images Docker loads from it (about 3 GB with the CPU scorer, about 12 GB with the CUDA scorer), plus room for your documents and backups.</li>
+<li><strong>Graphics card (optional):</strong> the scorer runs faster on an NVIDIA graphics card with at least 24 GB of memory, the NVIDIA driver 525 or newer and the NVIDIA Container Toolkit.</li>
+<li><strong>Network:</strong> the computer must reach your model servers. It never needs the internet.</li>
+</ul>
+<p>The operator guide's Requirements section has the details.</p>
+<h2 id="install-it">Install it</h2>
+<ol>
+<li><p>Check the copy, then unpack it:</p>
+<pre tabindex="0" role="region" aria-label="Install it, example 1"><code>sha256sum -c coglossa-&lt;version&gt;-linux-amd64.tar.sha256
+tar -xf coglossa-&lt;version&gt;-linux-amd64.tar
+cd coglossa-&lt;version&gt;</code></pre></li>
+<li><p>Run the installer. Add <code>--gpu</code> to run the scorer on an NVIDIA graphics card.</p>
+<pre tabindex="0" role="region" aria-label="Install it, example 2"><code>./install.sh</code></pre>
+<p>It checks every file against <code>SHA256SUMS</code>, loads the images into Docker, and creates <code>config/coglossa.yaml</code>, <code>config/tiers.yaml</code> and <code>.env</code>, which holds a random database password. It never overwrites them, so it is safe to run again. Keep <code>.env</code>: the database was created with that password.</p></li>
+<li>Edit <code>config/coglossa.yaml</code>: your model servers, their models and the model that does each job. <a href="/docs/model-servers/">Your model servers</a> explains each part.</li>
+<li><p>Start Coglossa and check it:</p>
+<pre tabindex="0" role="region" aria-label="Install it, example 3"><code>docker compose up -d --wait
+docker compose exec api coglossa doctor</code></pre>
+<p>Every check in <code>doctor</code> must pass. A warning explains itself and says what to do.</p></li>
+<li>Open <code>http://&lt;host&gt;:8080</code> in a browser and <a href="/docs/quickstart/">translate your first document</a>.</li>
+</ol>
+<p>The first start of the scorer takes minutes, because it loads its scoring model into memory, and <code>up -d --wait</code> waits for it. On a slow computer it may need more than the 15 minutes it is given; the operator guide's Install section says how to give it longer.</p>
+<h2 id="try-it-without-model-servers">Try it without model servers</h2>
+<p>The demo replaces the model servers and the scorer with synthetic ones. The translations are placeholders, but every screen works:</p>
+<pre tabindex="0" role="region" aria-label="Try it without model servers, example 1"><code>docker compose -p coglossa-demo -f compose.yaml -f compose.demo.yaml up -d --wait</code></pre>
+<p>Open <code>http://&lt;host&gt;:8080</code>. The demo keeps its data apart from the real installation's. Stop it, and delete its data, before you start the real installation, because both use port 8080:</p>
+<pre tabindex="0" role="region" aria-label="Try it without model servers, example 2"><code>docker compose -p coglossa-demo -f compose.yaml -f compose.demo.yaml down -v</code></pre>
+<h2 id="after-the-install">After the install</h2>
+<ul>
+<li><strong>People and teams:</strong> behind your own sign-in proxy, people see the translations of their teams; without one, everyone on the network sees everything. The operator guide's Users, access and the reverse proxy section sets it up.</li>
+<li><strong>Backups and upgrades:</strong> <code>./backup.sh</code> saves the database and the uploaded files. The operator guide covers backups, restore and upgrades.</li>
+<li><strong>When something goes wrong:</strong> run <code>doctor</code> again, then see Troubleshooting in the operator guide.</li>
+</ul>
+<p class="docs-note">
+These pages also come in every offline bundle, in its <code>docs/</code> folder, beside the full
+operator guide, <code>operator-guide.md</code>.
+</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          <a href="/docs/">Documentation</a> · Coglossa is made by
+          <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
+        </p>
+        <p>
+          Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence
+          (<a href="/fonts/OFL-archivo.txt">1</a>, <a href="/fonts/OFL-ibm-plex-mono.txt">2</a>).
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

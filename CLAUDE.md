@@ -29,7 +29,9 @@ a worker; the REST API and web app read and drive them. The design is in
   `src/api/schema.d.ts` is generated from it and CI checks it matches).
 - `deploy/`: Dockerfiles, compose files, install/backup/restore, the offline bundle and their
   tests; `deploy/hosted/` is the hosted preview (Modal app, Vercel site, smoke test).
-- `bench/`: calibration inputs and results. `docs/`: operator guide, specs, plans, follow-ups.
+- `bench/`: calibration inputs and results. `docs/`: operator guide, specs, plans, follow-ups;
+  `docs/user/` holds the user docs, which the bundle ships and coglossa.tech/docs/ is built from
+  (`site/tools/build-docs.mjs`).
 
 ## Commands
 

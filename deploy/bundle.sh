@@ -110,6 +110,10 @@ cp "$repo/engine/coglossa/scoring/tiers.yaml" "$stage/config/tiers.example.yaml"
 cp "$repo/deploy/install.sh" "$repo/deploy/backup.sh" "$repo/deploy/restore.sh" "$stage/"
 chmod 755 "$stage"/*.sh
 cp "$repo/docs/operator-guide.md" "$stage/operator-guide.md"
+# the user docs, the same pages as coglossa.tech/docs/ (site/tools/build-docs.mjs builds those
+# from them), so a closed network has them too
+mkdir "$stage/docs"
+cp "$repo"/docs/user/*.md "$stage/docs/"
 echo "$version" >"$stage/VERSION"
 if ! $no_weights; then
   mkdir "$stage/models"
