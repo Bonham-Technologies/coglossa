@@ -191,9 +191,9 @@ trusted depends on the language, so each language has a reliability tier:
 
 A pair of languages gets the lower tier of the two. Each tier weighs the checks differently and
 has its own threshold. The thresholds were calibrated in October 2026 so that each tier flags
-about one correct passage in ten; at that rate they caught 86% of real errors in tier A, 84% in
-tier B and 68% in tier C, so passages in tier C deserve a closer look even when they are not
-flagged.
+about one correct passage in ten; at that rate they caught 86% of the meaning errors planted in
+test translations in tier A, 84% in tier B and 68% in tier C, so passages in tier C deserve a
+closer look even when they are not flagged.
 
 The tiers are defaults. Check them on your own models with the built-in benchmark, and change
 them in `config/tiers.yaml`, for example to move a pair your models are strong on up a tier: see

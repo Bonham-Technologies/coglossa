@@ -36,8 +36,9 @@ A passage that falls short is flagged, with the reason in plain words.
 
 Scores are more trustworthy in some languages than others, so each language has a reliability
 tier. The thresholds were calibrated in October 2026 so that each tier flags about one correct
-passage in ten. At that rate they caught 86% of real errors in tier A, 84% in tier B and 68% in
-tier C, so passages in tier C deserve a closer look even when they are not flagged. The
+passage in ten. At that rate they caught 86% of the meaning errors planted in test translations
+in tier A, 84% in tier B and 68% in tier C, so passages in tier C deserve a closer look even when
+they are not flagged. The
 operator guide's [Benchmark your models](../operator-guide.md#12-benchmark-your-models) section
 shows how to measure this on your own models and languages. See
 [Formats and languages](formats-and-languages.md) for the tiers.
