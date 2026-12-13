@@ -157,20 +157,21 @@ A unit that already has a translation is checked, not translated again: the judg
 back-translation, scorer and exact checks rate it as they rate any translation, with no
 translator or reviewer, and the run's notices say that some passages came with a translation.
 Its codes are matched to the original's by element and id; a code only the translation has is
-flagged (`literal_mismatch`). The consistency sweep never rewrites it. Units that are checked
-and units that are translated never share a chunk, so a file whose translated and new units
-alternate costs a chunk for each run of units.
+flagged (`literal_mismatch`). Coglossa never rewrites it, not even to put in a term locked in
+the translation guide. Units that are checked and units that are translated are never sent in
+the same batch, so a file whose translated and new units alternate takes at least one batch
+for each run of units.
 
 A target counts as no translation when it is empty, or when it is a copy of the original and
 the file says it isn't translated yet: a 1.2 target in state `new` or `needs-translation`, a
 2.x segment in state `initial`. Such a unit is translated. A copy with no state, or with any
-other state, is checked like any translation, and flagged if it is the original left
-untranslated. In a 1.2 unit with segments, each segment with text in its mark is checked and
+other state, is checked like any translation, so a copy of a sentence can be flagged as not
+translated. In a 1.2 unit with segments, each segment with text in its mark is checked and
 each with an empty mark is translated. Some units are left out, neither checked nor
-translated, and counted in the run's notices: a 1.2 unit whose target has text but can't be
-matched to its segments (one mark per segment, in the `<seg-source>`'s order and inside the
-same codes, with no text of its own outside the marks), and a unit whose target has ⟦ or ⟧ in
-its text.
+translated, and counted in the run's notices: a unit whose original has ⟦ or ⟧ in its text;
+and, unless it is left as written, a unit whose translation has ⟦ or ⟧ in its text, or a 1.2
+unit whose target has text but can't be matched to its segments (one mark per segment, in the
+`<seg-source>`'s order and inside the same codes, with no text of its own outside the marks).
 
 The download (`exports/xliff-file`, named `<name>.<language>.translated.xlf`) is the same file
 with the targets filled in: an empty `<target>` keeps its attributes, a missing one is added
