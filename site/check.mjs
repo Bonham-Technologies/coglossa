@@ -29,8 +29,22 @@ const REPO_URL = "https://github.com/Bonham-Technologies/coglossa";
 const RELEASE_URL = `${REPO_URL}/releases/latest`;
 const BUDGET_BYTES = 3 * 1024 * 1024;
 const LAUNCH = process.argv.includes("--launch");
-const PAGES = ["index.html", "404.html"]; // the site's own pages; sample/export.html is the app's
+// The docs pages (CGL-190): built from the user docs in docs/user/ by tools/build-docs.mjs.
+const DOC_PAGES = [
+  "docs/index.html",
+  "docs/install/index.html",
+  "docs/offline-install/index.html",
+  "docs/model-servers/index.html",
+  "docs/quickstart/index.html",
+  "docs/formats-and-languages/index.html",
+  "docs/faq/index.html",
+];
+// The site's own pages; sample/export.html is the app's.
+const PAGES = ["index.html", "404.html", ...DOC_PAGES];
+// The pages with the site's navigation, and their own canonical URL and Open Graph tags.
+const NAV_PAGES = ["index.html", ...DOC_PAGES];
 const failures = [];
+const pageMeta = []; // each page's title and description, for the uniqueness check
 const notes = [];
 const fail = (msg) => failures.push(msg);
 
@@ -69,10 +83,17 @@ function attributes(text) {
 // the one <script> the site may have.
 const jsonLd = (text) => [...text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
 
-/** The file Vercel serves for a path, with cleanUrls: /a → a.html, / → index.html. */
+/** The file Vercel serves for a path, with cleanUrls and trailingSlash unset (neither form
+ * redirects): /a → a.html or a/index.html, /a/ → a/index.html or a.html, / → index.html. */
 function served(pathname) {
-  let p = decodeURIComponent(pathname).replace(/^\/+/, "");
-  if (p === "" || p.endsWith("/")) p += "index.html";
+  const p = decodeURIComponent(pathname).replace(/^\/+/, "");
+  if (p === "") return fileSet.has("index.html") ? "index.html" : null;
+  if (p.endsWith("/")) {
+    const dir = p.slice(0, -1);
+    if (fileSet.has(`${dir}/index.html`)) return `${dir}/index.html`;
+    if (fileSet.has(`${dir}.html`)) return `${dir}.html`;
+    return null;
+  }
   if (fileSet.has(p)) return p;
   if (fileSet.has(`${p}.html`)) return `${p}.html`;
   if (fileSet.has(`${p}/index.html`)) return `${p}/index.html`;
@@ -135,6 +156,47 @@ async function checkPage(file) {
   if (/<style\b/i.test(text) || /\sstyle="/i.test(text))
     fail(`${file}: inline style: the CSP allows only styles.css`);
   if (/\son[a-z]+="/i.test(text)) fail(`${file}: an inline event handler`);
+  pageMeta.push({ file, title, description: meta("name", "description")?.trim() });
+
+  if (NAV_PAGES.includes(file)) {
+    // The docs are a click away from every page with the site's navigation (CGL-190).
+    const nav = text.match(/<header class="site-header">[\s\S]*?<\/header>/)?.[0] ?? "";
+    if (!tags(nav, "a").some((a) => a.href === "/docs/")) fail(`${file}: the site nav does not link /docs/`);
+    const footer = text.match(/<footer class="site-footer">[\s\S]*?<\/footer>/)?.[0] ?? "";
+    if (!tags(footer, "a").some((a) => a.href === "/docs/")) fail(`${file}: the site footer does not link /docs/`);
+    // A link to a docs page uses its canonical form, with the trailing slash, so a link never
+    // leads to the other form of the same page.
+    for (const a of tags(text, "a")) {
+      const m = (a.href ?? "").match(/^(?:https:\/\/coglossa\.tech)?(\/docs(?:\/[^#?]*)?)(?:[#?].*)?$/);
+      if (m && !m[1].endsWith("/")) fail(`${file}: links ${a.href}; docs links end with a slash`);
+    }
+  }
+
+  if (DOC_PAGES.includes(file)) {
+    const path = `/${file.replace(/index\.html$/, "")}`;
+    const canonical = tags(head, "link").find((l) => l.rel === "canonical")?.href;
+    // Canonical URLs end with a slash (CGL-190); the slash form is served as it is, with no
+    // redirect, because vercel.json leaves trailingSlash unset.
+    if (canonical !== `${ORIGIN}${path}`) fail(`${file}: canonical is ${canonical}, not ${ORIGIN}${path}`);
+    if (served(path) !== file) fail(`${file}: its canonical path ${path} serves ${served(path)}`);
+    if (meta("property", "og:url") !== canonical) fail(`${file}: og:url is not the canonical URL`);
+    for (const p of ["og:title", "og:description", "og:type", "og:image"]) {
+      if (!meta("property", p)) fail(`${file}: no ${p}`);
+    }
+    const description = meta("name", "description")?.trim() ?? "";
+    if (description.length < 140 || description.length > 160)
+      fail(`${file}: meta description is ${description.length} characters, not 140-160`);
+    if (jsonLd(text).length) fail(`${file}: has a JSON-LD block; only the home page has one`);
+    if (!/<h1\b/.test(text)) fail(`${file}: no <h1>`);
+    // Only the user docs are published: nothing from the internal notes may leak in.
+    for (const marker of [/\bCGL-\d+/, /superpowers/i, /followups/i, /atlassian\.net/i, /bonham-ops/i, /autopilot/i]) {
+      if (marker.test(text)) fail(`${file}: contains ${marker}, which belongs to the internal notes`);
+    }
+    // Every <pre> and table that scrolls is a region with a label of its own (axe landmark-unique).
+    const labels = [...text.matchAll(/role="region" aria-label="([^"]*)"/g)].map((m) => m[1]);
+    for (const l of new Set(labels.filter((l, i) => labels.indexOf(l) !== i)))
+      fail(`${file}: two regions are labelled "${l}"`);
+  }
 
   if (file === "index.html") {
     // Search terms (CGL-187): the title names what Coglossa is for and fits in a result; the
@@ -237,10 +299,137 @@ for (const page of [...PAGES, "sample/export.html"]) {
   if (!fileSet.has(page)) fail(`public/${page} is missing`);
   else if (PAGES.includes(page)) await checkPage(page);
 }
+// Titles and descriptions say what each page is, so no two pages share one.
+for (const key of ["title", "description"]) {
+  const seen = new Map();
+  for (const m of pageMeta) {
+    if (!m[key]) continue;
+    if (seen.has(m[key])) fail(`${m.file} and ${seen.get(m[key])} have the same ${key}`);
+    seen.set(m[key], m.file);
+  }
+}
 for (const css of files.filter((f) => f.endsWith(".css"))) {
   const text = await readFile(css, "utf-8");
   for (const m of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) {
     if (!m[1].startsWith("data:")) await reference(rel(css), m[1], "url()");
+  }
+}
+
+// ---------------------------------------------------------------- the docs (CGL-190)
+
+// coglossa.tech/docs/ is built from the user docs in docs/user/ (which every release bundle
+// ships too) by tools/build-docs.mjs, and the result is committed: it must match its sources.
+{
+  let gen = null;
+  try {
+    gen = await import("./tools/build-docs.mjs");
+  } catch (e) {
+    fail(`tools/build-docs.mjs does not load: ${e.message}`);
+  }
+  if (gen) {
+    // The generator itself: escapes everything, refuses what it doesn't support, and links only
+    // to the published pages.
+    const page = (md) => gen.render(`# Test\n\n${md}\n`, "test.md").body;
+    const refuses = (md, why) => {
+      try {
+        page(md);
+        fail(`tools/build-docs.mjs: accepts ${why}`);
+      } catch {
+        // refused, as it should be
+      }
+    };
+    if (/<script/i.test(page("A <script>alert(1)</script> & b")) || !page("<b>x</b>").includes("&lt;b&gt;"))
+      fail("tools/build-docs.mjs: does not escape HTML in the text");
+    refuses("> a quote", "a blockquote");
+    refuses("[x](../m1-followups.md)", "a link to a file that is not published");
+    refuses("[x](javascript:alert(1))", "a javascript: link");
+    refuses("[x](http://example.com/)", "a plain http: link");
+    if (!page("[x](install.md#a-b)").includes('href="/docs/install/#a-b"'))
+      fail("tools/build-docs.mjs: does not turn install.md#a-b into /docs/install/#a-b");
+    if (/<a\b/.test(page("[the operator guide](../operator-guide.md#3-install)")))
+      fail("tools/build-docs.mjs: links the operator guide, which the site does not publish");
+    for (const [text, id] of [
+      ["3. Install", "3-install"],
+      ["App text files (JSON and RESX)", "app-text-files-json-and-resx"],
+      ["What runs where — and why", "what-runs-where--and-why"],
+      ["`coglossa doctor` says no", "coglossa-doctor-says-no"],
+    ]) {
+      if (gen.slugify(text) !== id) fail(`tools/build-docs.mjs: "${text}" gets the id ${gen.slugify(text)}, not ${id} as on GitHub`);
+    }
+    if (!/id="a"[\s\S]*id="a-1"/.test(page("## A\n\nx\n\n## A\n\ny")))
+      fail("tools/build-docs.mjs: a repeated heading does not get -1, as on GitHub");
+
+    let built = new Map();
+    try {
+      built = await gen.build();
+    } catch (e) {
+      fail(`tools/build-docs.mjs: ${e.message}`);
+    }
+    for (const file of DOC_PAGES) if (!built.has(file)) fail(`tools/build-docs.mjs does not build ${file}`);
+    for (const [file, text] of built) {
+      if (!fileSet.has(file)) fail(`public/${file} is missing: run node tools/build-docs.mjs`);
+      else if ((await html(file)) !== text) fail(`public/${file} is out of date with docs/user/: run node tools/build-docs.mjs`);
+    }
+    for (const file of fileSet)
+      if (file.startsWith("docs/") && !built.has(file)) fail(`public/${file} is not built from docs/user/: remove it`);
+    for (const d of gen.DOCS)
+      if (!/^[a-z-]+\.md$/.test(d.source)) fail(`tools/build-docs.mjs: source ${d.source} is not a file in docs/user/`);
+  }
+
+  // The docs home links every page.
+  const home = tags(await html("docs/index.html").catch(() => ""), "a").map((a) => a.href);
+  for (const file of DOC_PAGES.slice(1)) {
+    const path = `/${file.replace(/index\.html$/, "")}`;
+    if (!home.includes(path)) fail(`docs/index.html does not link ${path}`);
+  }
+
+  const user = (name) => readFile(join(SITE, "..", "docs", "user", name), "utf-8").catch(() => "");
+  const fenced = (md, lang = "[a-z]*") =>
+    [...md.matchAll(new RegExp("^ *```(" + lang + ")\\n([\\s\\S]*?)^ *```$", "gm"))].map((m) => m[2]);
+
+  // The install pages give the operator guide's (or the README's) commands, word for word, so
+  // the short pages and the full guide cannot drift apart.
+  const guideAndReadme = (await readFile(join(SITE, "..", "docs", "operator-guide.md"), "utf-8")) +
+    (await readFile(join(SITE, "..", "README.md"), "utf-8"));
+  for (const name of ["install.md", "offline-install.md"]) {
+    for (const block of fenced(await user(name), "sh|bash|")) {
+      for (let line of block.split("\n")) {
+        line = line.replace(/\s{2,}#.*$/, "").trim();
+        if (line && !line.startsWith("#") && !guideAndReadme.includes(line))
+          fail(`docs/user/${name}: the command "${line}" is in neither the operator guide nor the README`);
+      }
+    }
+  }
+
+  // The settings shown on the model servers page exist in the example config.
+  const example = await readFile(join(SITE, "..", "deploy", "config", "coglossa.example.yaml"), "utf-8");
+  for (const block of fenced(await user("model-servers.md"), "yaml")) {
+    for (const [, key] of block.matchAll(/^\s*([a-z_]+):/gm)) {
+      if (!new RegExp(`\\b${key}:`).test(example))
+        fail(`docs/user/model-servers.md: the setting ${key} is not in deploy/config/coglossa.example.yaml`);
+    }
+  }
+
+  // The languages page lists the tiers exactly as the shipped tiers file has them.
+  const tiers = await readFile(join(SITE, "..", "engine", "coglossa", "scoring", "tiers.yaml"), "utf-8");
+  const formats = await user("formats-and-languages.md");
+  for (const tier of ["A", "B"]) {
+    const want = (tiers.match(new RegExp(`^\\s+${tier}: \\[([^\\]]*)\\]`, "m"))?.[1] ?? "")
+      .split(",").map((c) => c.trim().replace(/"/g, "")).filter(Boolean).sort();
+    const row = formats.match(new RegExp(`^\\| ${tier} \\|.*$`, "m"))?.[0] ?? "";
+    const got = [...row.matchAll(/`([a-z]{2,3})`/g)].map((m) => m[1]).sort();
+    if (want.join() !== got.join())
+      fail(`docs/user/formats-and-languages.md: tier ${tier} lists ${got.join(" ") || "nothing"}, not ${want.join(" ")} (tiers.yaml)`);
+  }
+
+  // The quickstart names the web app's buttons and labels as the app writes them.
+  const appText = [];
+  for (const f of await walk(join(SITE, "..", "web", "src")).catch(() => []))
+    if (/\.tsx?$/.test(f) && !/\.test\./.test(f)) appText.push(await readFile(f, "utf-8"));
+  const app = appText.join("\n");
+  for (const [, label] of (await user("quickstart.md")).matchAll(/\*\*([^*]+)\*\*/g)) {
+    if (!app.includes(label) && !app.includes(label.replace(/'/g, "&apos;")))
+      fail(`docs/user/quickstart.md: "${label}" is not a label in web/src`);
   }
 }
 
@@ -300,6 +489,15 @@ if (!robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`)) fail("robots.txt does no
 if (/^\s*Disallow:\s*\/\s*$/im.test(robots)) fail("robots.txt disallows the whole site");
 const sitemap = await readFile(join(PUBLIC, "sitemap.xml"), "utf-8").catch(() => "");
 if (!sitemap.includes(`<loc>${ORIGIN}/</loc>`)) fail("sitemap.xml does not list the canonical URL");
+// Every docs page is in the sitemap, by its canonical URL with the trailing slash (CGL-190).
+const locs = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
+for (const file of DOC_PAGES) {
+  const loc = `${ORIGIN}/${file.replace(/index\.html$/, "")}`;
+  if (!locs.includes(loc)) fail(`sitemap.xml does not list ${loc}`);
+}
+for (const loc of locs)
+  if (loc.startsWith(`${ORIGIN}/docs`) && !DOC_PAGES.includes(`${loc.slice(ORIGIN.length + 1)}index.html`))
+    fail(`sitemap.xml lists ${loc}, which is not a docs page's canonical URL`);
 // No hand-typed dates (CGL-186): they go stale the day after they are typed.
 if (/<lastmod>/i.test(sitemap)) fail("sitemap.xml has a <lastmod>: leave it out rather than type a date by hand");
 // Every listed URL is a page of the site that search engines may index.
@@ -342,6 +540,10 @@ function directives(csp) {
 }
 
 if (config.cleanUrls !== true) fail("vercel.json: cleanUrls is not on");
+// Unset, Vercel serves a page with and without the trailing slash and redirects neither: the docs'
+// canonical URLs end with a slash and are served as they are, and /sample/export keeps its URL.
+// false would redirect /docs/install/ to /docs/install, away from its canonical URL (CGL-190).
+if ("trailingSlash" in config) fail("vercel.json: trailingSlash must stay unset (site/README.md, URLs)");
 if (config.outputDirectory !== "public") fail("vercel.json: outputDirectory is not public");
 if (!/git diff --quiet HEAD\^ HEAD -- \./.test(config.ignoreCommand ?? ""))
   fail("vercel.json: ignoreCommand does not skip deploys without a change under site/");
@@ -355,7 +557,9 @@ if ((exportHtml.split(/<\/head>/i)[0].match(/<meta name="robots"[^>]*>/g) ?? [])
 const styleHashes = [...exportHtml.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(
   (m) => `'sha256-${createHash("sha256").update(m[1], "utf-8").digest("base64")}'`,
 );
-for (const path of ["/", "/404", "/styles.css", "/sample/export", "/sample/report.json"]) {
+// Header rules match the exact path, so both forms of a page are checked.
+for (const path of ["/", "/404", "/styles.css", "/sample/export", "/sample/export/", "/sample/report.json",
+  "/docs/", "/docs/install/", "/docs/install"]) {
   const h = headersFor(path);
   const csp = h["content-security-policy"];
   if (!csp) {
@@ -371,7 +575,7 @@ for (const path of ["/", "/404", "/styles.css", "/sample/export", "/sample/repor
     fail(`vercel.json: default-src is not 'none' or 'self' on ${path}`);
   if (d["frame-ancestors"]?.join(" ") !== "'none'") fail(`vercel.json: frame-ancestors is not 'none' on ${path}`);
   if ((d["style-src"] ?? []).includes("'unsafe-inline'")) fail(`vercel.json: style-src allows 'unsafe-inline' on ${path}`);
-  if (path === "/sample/export") {
+  if (path.startsWith("/sample/export")) {
     for (const hash of styleHashes)
       if (!(d["style-src"] ?? []).includes(hash))
         fail(`vercel.json: the export's <style> needs ${hash} in style-src (the export changed?)`);
@@ -445,7 +649,13 @@ const browser = await chromium.launch({ executablePath });
 const browserVersion = browser.version();
 const results = [];
 try {
-  for (const path of ["/", "/404", "/no-such-page", "/sample/export"]) {
+  // Both forms of a page answer, as on Vercel with trailingSlash unset.
+  for (const path of ["/docs/install", "/docs/install/", "/sample/export", "/sample/export/"]) {
+    const r = await fetch(base + path, { redirect: "manual" });
+    if (r.status !== 200) fail(`${path} answers ${r.status}, not 200`);
+  }
+  const docPaths = DOC_PAGES.map((f) => `/${f.replace(/index\.html$/, "")}`);
+  for (const path of ["/", "/404", "/no-such-page", "/sample/export", ...docPaths]) {
     for (const width of [1280, 360]) {
       for (const scheme of ["light", "dark"]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
@@ -502,7 +712,7 @@ console.log(`  public/: ${files.length} files, ${(total / 1048576).toFixed(2)} M
 console.log(`  axe-core ${axeVersion} in Chromium ${browserVersion}:`);
 for (const r of results) {
   console.log(
-    `    ${r.path.padEnd(14)} ${String(r.width).padStart(4)} px ${r.scheme.padEnd(5)}  ` +
+    `    ${r.path.padEnd(28)} ${String(r.width).padStart(4)} px ${r.scheme.padEnd(5)}  ` +
       `${r.violations === null ? "axe not run (app export)" : `axe violations ${r.violations}`}  ` +
       `sideways scroll ${Math.max(0, r.overflow)} px`,
   );
