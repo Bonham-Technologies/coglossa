@@ -137,6 +137,14 @@ async function checkPage(file) {
   if (/\son[a-z]+="/i.test(text)) fail(`${file}: an inline event handler`);
 
   if (file === "index.html") {
+    // Search terms (CGL-187): the title names what Coglossa is for and fits in a result; the
+    // description is long enough to say it and short enough not to be cut.
+    if (title && !(title.length < 60)) fail(`index.html: title is ${title.length} characters, not under 60`);
+    if (title && !(/offline|air-gapped/i.test(title) && /AI translation|document translation/i.test(title)))
+      fail('index.html: title does not say "offline" or "air-gapped" and "AI translation" or "document translation"');
+    const description = meta("name", "description")?.trim() ?? "";
+    if (description.length < 150 || description.length > 160)
+      fail(`index.html: meta description is ${description.length} characters, not 150-160`);
     const canonical = tags(head, "link").find((l) => l.rel === "canonical")?.href;
     if (canonical !== `${ORIGIN}/`) fail(`index.html: canonical is ${canonical}, not ${ORIGIN}/`);
     for (const p of ["og:title", "og:description", "og:url", "og:image", "og:type"]) {
