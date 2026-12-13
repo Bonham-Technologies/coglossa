@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks a built bundle: its transfer checksum, its own SHA256SUMS, every file the operator
-# guide promises, the versions in the compose files, the images' tags and platforms (read from
-# each image), the SBOMs, and that compose.yaml resolves alone and with each shipped overlay and
-# names only shipped images. Usage: deploy/tests/check-bundle.sh coglossa-V-linux-amd64.tar
+# guide promises (the user docs too, as they are in docs/user/), the versions in the compose
+# files, the images' tags and platforms (read from each image), the SBOMs, and that compose.yaml
+# resolves alone and with each shipped overlay and names only shipped images. Usage: deploy/tests/check-bundle.sh coglossa-V-linux-amd64.tar
 set -euo pipefail
 tar_file=$(cd "$(dirname "${1:?usage: check-bundle.sh TAR}")" && pwd)/$(basename "$1")
 work=$(mktemp -d)
@@ -26,6 +26,15 @@ for f in compose.yaml compose.gpu.yaml compose.demo.yaml config/coglossa.example
   operator-guide.md manifest.json images/app.tar images/scorer.tar images/postgres.tar \
   sbom/app.cdx.json sbom/scorer.cdx.json sbom/postgres.cdx.json sbom/web.cdx.json; do
   [ -s "$b/$f" ] || fail "$f is missing or empty"
+done
+# the user docs (coglossa.tech/docs/ is built from them): exactly the files in docs/user/, as they are
+user_docs=$(cd "$(dirname "$0")/../../docs/user" && pwd)
+for f in README.md install.md offline-install.md model-servers.md quickstart.md formats-and-languages.md faq.md; do
+  [ -s "$b/docs/$f" ] || fail "docs/$f is missing or empty"
+done
+[ "$(cd "$b/docs" && ls)" = "$(cd "$user_docs" && ls)" ] || fail "docs/ does not hold exactly the files in docs/user/"
+for f in "$user_docs"/*.md; do
+  cmp -s "$f" "$b/docs/$(basename "$f")" || fail "docs/$(basename "$f") differs from docs/user/"
 done
 # the files install.sh creates and the operator edits are not shipped, so SHA256SUMS never names them
 for f in config/coglossa.yaml config/tiers.yaml config/bench.yaml .env; do [ ! -e "$b/$f" ] || fail "$f must not be in the bundle"; done

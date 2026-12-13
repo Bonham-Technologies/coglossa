@@ -2,7 +2,8 @@
 # Tests bundle.sh and check-bundle.sh with a stub `docker` that writes fake image archives (with a
 # chosen platform) and SBOMs; its `compose` calls go to the real docker, whose `config` needs no
 # daemon. A failed build must leave nothing under --out; CPU and CUDA bundles must pass
-# check-bundle with their own scorer tags; an arm64 image must fail it.
+# check-bundle with their own scorer tags; a docs/ other than docs/user/ and an arm64 image must
+# fail it.
 # Usage: deploy/tests/test-bundle.sh (Docker with the Compose plugin; no daemon, no images)
 set -euo pipefail
 deploy=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,6 +22,7 @@ cp "$deploy"/*.sh "$deploy"/compose*.yaml "$repo/deploy/"
 cp -R "$deploy/config" "$deploy/docker" "$repo/deploy/"
 cp "$deploy/../engine/coglossa/scoring/tiers.yaml" "$repo/engine/coglossa/scoring/"
 cp "$deploy/../docs/operator-guide.md" "$repo/docs/"
+cp -R "$deploy/../docs/user" "$repo/docs/"
 for f in check-app-image.sh check-scorer-image.sh; do
   printf '#!/bin/sh\nexit 0\n' >"$repo/deploy/tests/$f"
   chmod +x "$repo/deploy/tests/$f"
@@ -100,6 +102,14 @@ check "$work/cuda" || fail "CUDA bundle: $(cat "$work/out")"
 tar -xOf "$work/cuda/coglossa-1.0.0-test-linux-amd64.tar" coglossa-1.0.0-test/compose.yaml \
   | grep -qx '    image: coglossa/scorer:1.0.0-test-cuda' || fail "CUDA bundle: compose.yaml does not name the -cuda tag"
 echo "ok - a CUDA bundle tags its scorer coglossa/scorer:1.0.0-test-cuda and passes check-bundle"
+
+# the bundle's docs/ is exactly docs/user/: a page that isn't one of them fails check-bundle
+echo "# not a user doc" >"$repo/docs/user/notes.md"
+build "$work/extra-doc" --scorer cpu || fail "extra doc bundle: $(cat "$work/out")"
+rm "$repo/docs/user/notes.md"
+if check "$work/extra-doc"; then fail "check-bundle accepted a docs/ that is not docs/user/"; fi
+grep -q "docs/ does not hold exactly the files in docs/user/" "$work/out" || fail "extra doc: $(cat "$work/out")"
+echo "ok - check-bundle refuses a docs/ that is not exactly docs/user/"
 
 STUB_ARCH=arm64 build "$work/arm" --scorer cpu || fail "arm64 bundle: $(cat "$work/out")"
 if check "$work/arm"; then fail "check-bundle accepted arm64 images"; fi

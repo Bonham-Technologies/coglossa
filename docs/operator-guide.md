@@ -16,6 +16,7 @@ coglossa-<version>/
   bench/flores200/flores200_dataset/  bench/flores200/LICENSE.txt  bench/flores200/ATTRIBUTION.txt
   sbom/app.cdx.json  sbom/scorer.cdx.json  sbom/postgres.cdx.json  sbom/web.cdx.json
   manifest.json  VERSION  SHA256SUMS  operator-guide.md
+  docs/README.md  docs/install.md  docs/offline-install.md  docs/model-servers.md  docs/quickstart.md  docs/formats-and-languages.md  docs/faq.md
 ```
 
 | Entry | What it is |
@@ -38,6 +39,7 @@ coglossa-<version>/
 | `VERSION` | The bundle's version. |
 | `SHA256SUMS` | Checksums of every file in the bundle. |
 | `operator-guide.md` | This guide. |
+| `docs/` | The short user docs, the same pages as coglossa.tech/docs/: install, offline install, your model servers, your first document, formats and languages, and questions. |
 
 A bundle with the CUDA scorer is roughly 35 GB.
 
