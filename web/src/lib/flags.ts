@@ -22,6 +22,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   empty_cues: "Some subtitles came back empty",
   subtitles_as_utf8: "Subtitles saved as UTF-8",
   read_from_picture: "Read from a picture of the page",
+  transcribed_from_audio: "Transcribed from the recording",
   translated_elsewhere: "Translated outside Coglossa",
   subtitle_too_long: "This subtitle may be too long to read",
 };

@@ -30,11 +30,14 @@ _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"
 # CGL-197: how the downloads people read (the HTML report, the bilingual Word file) name a
 # passage that is a picture's description or title, as the web app does
 PICTURE_DESCRIPTION = "Picture description"
+# CGL-202: how they name a passage that is a comment someone left on the file
+COMMENT = "Comment"
 # CGL-201: and a passage that is text in a chart or a SmartArt diagram
 KIND_LABELS = {
     BlockKind.ALT_TEXT: PICTURE_DESCRIPTION,
     BlockKind.CHART_TEXT: "Chart text",
     BlockKind.DIAGRAM_TEXT: "Diagram text",
+    BlockKind.COMMENT: COMMENT,
 }
 
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
@@ -60,6 +63,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.EMPTY_CUES: "Some subtitles came back empty",
     FlagCode.SUBTITLES_AS_UTF8: "Subtitles saved as UTF-8",
     FlagCode.READ_FROM_PICTURE: "Read from a picture of the page",
+    FlagCode.TRANSCRIBED_FROM_AUDIO: "Transcribed from the recording",
     FlagCode.TRANSLATED_ELSEWHERE: "Translated outside Coglossa",
     FlagCode.SUBTITLE_TOO_LONG: "This subtitle may be too long to read",
 }
@@ -71,6 +75,7 @@ class ExportRow:
     source: str
     span: Span
     picture: bool = False  # the passage is a picture's description or title (CGL-197)
+    comment: bool = False  # the passage is a comment left on the file (CGL-202)
     label: str | None = None  # what kind of passage it is, when not body text (`KIND_LABELS`)
 
     @property
@@ -91,6 +96,7 @@ def export_rows(report: Report) -> list[ExportRow]:
                 source=source,
                 span=span,
                 picture=kind is BlockKind.ALT_TEXT,
+                comment=kind is BlockKind.COMMENT,
                 label=KIND_LABELS.get(kind) if kind is not None else None,
             )
         )

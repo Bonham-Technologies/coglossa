@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from coglossa.ingest import registry
+from coglossa.ingest.audio import AudioNeedsSpeechModelError
 from coglossa.ingest.base import IngestError, UnsupportedFormatError
 from coglossa.schema import SourceDocument
 
@@ -40,12 +41,15 @@ def test_powerpoint_and_excel_files_are_accepted():
 
 
 def test_subtitle_files_are_accepted():
-    """CGL-131: subtitle files are text, read by their own ingestor; speech is not."""
+    """CGL-131: subtitle files are text, read by their own ingestor; speech is not (CGL-198: a
+    recording needs a speech model)."""
     registry.check_extension("Film.SRT")
     registry.check_extension("film.vtt")
-    for name in ("film.ass", "film.mp4", "film.wav"):
+    for name in ("film.ass", "film.mp4"):
         with pytest.raises(UnsupportedFormatError):
             registry.check_extension(name)
+    with pytest.raises(AudioNeedsSpeechModelError):
+        registry.check_extension("film.wav")
 
 
 def test_software_string_files_are_accepted():

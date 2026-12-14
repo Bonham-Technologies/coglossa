@@ -21,12 +21,15 @@ import io
 from copy import deepcopy
 from typing import Any
 
+from lxml import etree
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.opc.oxml import serialize_part_xml
+from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 
 from coglossa.export.office import (
     ExportError,
+    ZipPackage,
     alt_translation,
     blocks_in_order,
     check_original,
@@ -41,13 +44,16 @@ from coglossa.ingest.pptx import (
     _FLD,
     _HLINK,
     _P,
+    _PML,
     _R,
     _RPR,
     APP,
     EXTENSION,
     PptxAlt,
+    PptxComment,
     PptxLabel,
     _paragraph_text,
+    is_added,
     open_deck,
     walk,
 )
@@ -188,18 +194,27 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
     name = source_name(report).name
     try:
         presentation = open_deck(io.BytesIO(original), name)
-        paragraphs, _ = walk(presentation, name)
+        paragraphs, _, comment_parts = walk(presentation, name)
     except IngestError as e:
         raise ExportError(str(e)) from e
     blocks = blocks_in_order(report)
-    paragraphs = present_alt(paragraphs, report, lambda p: p.kind in _OWN)
+    # what a run from before alt text, a chart's or diagram's text, comments, headers and
+    # footers were read has no block for keeps its words (CGL-197, CGL-201, CGL-202)
+    paragraphs = present_alt(paragraphs, report, is_added)
     if [p.locator for p in paragraphs] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, APP)
     texts = translations(report)
     lang = report.profile.target_lang
     diagrams: dict[Any, tuple[Any, Any, dict[str, TranslatedBlock]]] = {}
+    changed: set[str] = set()  # the comments parts written to
     for paragraph, block in zip(paragraphs, blocks, strict=True):
         item = texts.get(block.id)
+        if isinstance(paragraph, PptxComment):
+            text = alt_translation(item)
+            if text is not None:
+                _write_comment(paragraph.element, text)
+                changed.add(paragraph.partname)
+            continue
         if isinstance(paragraph, (PptxAlt, PptxLabel)):
             text = alt_translation(item)  # None: it keeps its words
             if text is not None and isinstance(paragraph, PptxAlt):
@@ -219,4 +234,44 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
             _save_diagram(*cache)
     out = io.BytesIO()
     presentation.save(out)
-    return out.getvalue()
+    if not changed:
+        return out.getvalue()
+    # python-pptx keeps a comments part as the bytes it read: the translated ones go in after
+    package = ZipPackage(out.getvalue())
+    for partname in changed:
+        package.changed[partname.lstrip("/")] = etree.tostring(
+            comment_parts[partname], xml_declaration=True, encoding="UTF-8", standalone=True
+        )
+    return package.save()
+
+
+def _write_comment(element: Any, text: str) -> None:
+    """A comment's text in place: a p:text's whole text, or a modern comment's lines in its first
+    paragraph, which keeps its settings and its first run's look."""
+    if element.tag == f"{{{_PML}}}text":
+        element.text = text
+        return
+    paragraphs = element.findall(qn("a:p"))
+    first = paragraphs[0]
+    for p in paragraphs[1:]:
+        element.remove(p)
+    run = first.find(_R)
+    rpr = run.find(_RPR) if run is not None else None
+    for child in list(first):
+        if child.tag in (_R, _BR):
+            first.remove(child)
+    end = first.find(qn("a:endParaRPr"))
+    for n, line in enumerate(text.split("\n")):
+        pieces = []
+        if n:
+            pieces.append(etree.Element(_BR))
+        r = etree.Element(_R)
+        if rpr is not None:
+            r.append(deepcopy(rpr))
+        etree.SubElement(r, qn("a:t")).text = line
+        pieces.append(r)
+        for piece in pieces:
+            if end is not None:
+                end.addprevious(piece)
+            else:
+                first.append(piece)

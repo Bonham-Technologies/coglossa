@@ -26,14 +26,38 @@ export const ACCEPTED = [
 /** CGL-160: pictures of text, taken only when the server has a model that reads them. */
 export const PICTURES = [".png", ".jpg", ".jpeg", ".tif", ".tiff"];
 
+/** CGL-198: recordings of speech, taken only when the server has a speech model. */
+export const AUDIO = [".wav", ".mp3", ".m4a"];
+
+/** CGL-198: videos are never taken; their sound, saved as a recording, can be. */
+export const VIDEO = [
+  ".mp4",
+  ".m4v",
+  ".mov",
+  ".mkv",
+  ".webm",
+  ".avi",
+  ".wmv",
+  ".flv",
+  ".mpg",
+  ".mpeg",
+  ".3gp",
+];
+
 /** The kinds of file Coglossa reads, in words. */
 export const FILE_KINDS =
   "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or translation tool files (XLIFF)";
 
-/** The same, with pictures of text when the server reads them. */
-export function fileKinds(pictures: boolean): string {
-  if (!pictures) return FILE_KINDS;
-  return `${FILE_KINDS.replace(/ or translation tool/, ", translation tool")} or pictures of text (PNG, JPEG, TIFF)`;
+/** The same, with pictures of text and recordings when the server reads them. */
+export function fileKinds(pictures: boolean, audio = false): string {
+  const extra = [
+    ...(pictures ? ["pictures of text (PNG, JPEG, TIFF)"] : []),
+    ...(audio ? ["recordings of speech (WAV, MP3, M4A)"] : []),
+  ];
+  if (extra.length === 0) return FILE_KINDS;
+  const last = extra.pop();
+  const listed = [FILE_KINDS.replace(/ or translation tool/, ", translation tool"), ...extra];
+  return `${listed.join(", ")} or ${last}`;
 }
 
 /** CGL-145: a translation made elsewhere, to check: a translation memory or a sheet of pairs. */
@@ -57,6 +81,7 @@ function extension(name: string): string {
  * Spec §4.1: what is wrong with a file, before it is uploaded; null when nothing is.
  * `types` and `kinds`: the files taken and their name in words (CGL-145: a translation to
  * check). `pictures`: pictures of text are taken too, since the server reads them (CGL-160).
+ * `audio`: recordings are taken too, since the server has a speech model (CGL-198).
  */
 export function fileProblem(
   file: File,
@@ -64,13 +89,24 @@ export function fileProblem(
   types: readonly string[] = ACCEPTED,
   kinds: string = FILE_KINDS,
   pictures = false,
+  audio = false,
 ): string | null {
   const ext = extension(file.name);
-  if (!types.includes(ext) && !(pictures && PICTURES.includes(ext))) {
+  const extra = (pictures && PICTURES.includes(ext)) || (audio && AUDIO.includes(ext));
+  if (!types.includes(ext) && !extra) {
     if (types === ACCEPTED && PICTURES.includes(ext)) {
       return `${file.name} is a picture, and reading text in pictures isn't set up here.`;
     }
-    return `${file.name} isn't a file type Coglossa reads (${pictures ? fileKinds(true) : kinds}).`;
+    if (types === ACCEPTED && AUDIO.includes(ext)) {
+      return `${file.name} is a recording, and turning speech into text isn't set up here.`;
+    }
+    if (types === ACCEPTED && VIDEO.includes(ext)) {
+      return audio
+        ? `${file.name} is a video. Save its sound as an audio file (WAV, MP3 or M4A) and add that instead.`
+        : `${file.name} is a video, and videos aren't read here.`;
+    }
+    const named = pictures || audio ? fileKinds(pictures, audio) : kinds;
+    return `${file.name} isn't a file type Coglossa reads (${named}).`;
   }
   if (file.size === 0) return `${file.name} is empty.`;
   if (maxMb !== null && file.size > maxMb * MB) {
@@ -95,6 +131,8 @@ type Props = {
   chooseLabel?: string;
   /** CGL-160: the server reads pictures of text, so they are taken too. */
   pictures?: boolean;
+  /** CGL-198: the server has a speech model, so recordings are taken too. */
+  audio?: boolean;
 };
 
 export function DropArea({
@@ -106,6 +144,7 @@ export function DropArea({
   kinds = FILE_KINDS,
   chooseLabel = "Choose files",
   pictures = false,
+  audio = false,
 }: Props) {
   const [over, setOver] = useState(false);
   const inputId = useId();
@@ -150,7 +189,7 @@ export function DropArea({
       >
         <strong>Drop files here, or click to choose</strong>
         <span className="muted">
-          {pictures ? fileKinds(true) : kinds}
+          {pictures || audio ? fileKinds(pictures, audio) : kinds}
           {maxMb !== null ? ` · up to ${maxMb} MB each` : ""}
         </span>
       </label>
@@ -158,7 +197,7 @@ export function DropArea({
         id={inputId}
         type="file"
         multiple
-        accept={(pictures ? [...types, ...PICTURES] : types).join(",")}
+        accept={[...types, ...(pictures ? PICTURES : []), ...(audio ? AUDIO : [])].join(",")}
         aria-label={chooseLabel}
         className="visually-hidden"
         onChange={(e) => {
@@ -172,7 +211,7 @@ export function DropArea({
       </p>
       <ul aria-label="Chosen files" aria-live="polite" aria-relevant="additions" className="chips">
         {files.map((file, i) => {
-          const problem = fileProblem(file, maxMb, types, kinds, pictures);
+          const problem = fileProblem(file, maxMb, types, kinds, pictures, audio);
           return (
             <li key={`${file.name}-${i}`} className={problem ? "chip bad" : "chip"}>
               <span dir="auto">{file.name}</span>{" "}

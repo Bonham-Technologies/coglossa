@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.config import CoglossaConfig
-from coglossa.ingest.subtitles import SRT, VTT
+from coglossa.ingest.subtitles import is_timed
 from coglossa.schema import FlagCode
 from coglossa.stages.subtitle_length import long_cue_flags
 from coglossa.store import outputs, runs
@@ -25,7 +25,7 @@ async def refresh(s: AsyncSession, run: Run) -> None:
     """Flags each passage of `run` whose translation is in a subtitle too long to read, and
     takes the open flag off one that no longer is. Nothing for a run of another format."""
     doc = await runs.get_document(s, run.document_id)
-    if doc.format not in (SRT, VTT):
+    if not is_timed(doc.format):
         return
     limits = CoglossaConfig.model_validate(run.config_snapshot).subtitles
     blocks, segments = await runs.load_source(s, doc.id)

@@ -5,6 +5,7 @@ import re
 import zipfile
 
 import pytest
+import xlsxwriter
 from lxml import etree
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
@@ -18,7 +19,9 @@ from tests.ingest.office_files import (
     OLE_HEADER,
     alt_workbook,
     chart_workbook,
+    notes_workbook,
     table_workbook,
+    views_workbook,
     workbook,
 )
 
@@ -83,8 +86,9 @@ def test_text_cells_are_translated_and_nothing_else_changes(tmp_path):
     assert _shape(data) == _shape(original)
     with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(data)) as b:
         assert a.namelist() == b.namelist()
-        for name in a.namelist():  # the chart, the drawing, the comment, the styles...
-            if not re.fullmatch(r"xl/worksheets/sheet\d\.xml|xl/sharedStrings\.xml", name):
+        for name in a.namelist():  # the chart, the drawing, the styles...
+            # the comment is translated too (CGL-202)
+            if not re.fullmatch(r"xl/(worksheets/sheet\d|sharedStrings|comments1)\.xml", name):
                 assert a.read(name) == b.read(name), name
     strings = _part(data, "xl/sharedStrings.xml")
     assert "Loyer du bureau" not in strings  # the original text does not stay hidden
@@ -529,3 +533,185 @@ def test_parts_of_a_chart_or_diagram_that_are_not_written_are_copied_as_they_are
         assert _part(data, name) == _part(original, name)
     assert _strings(_part(data, "xl/other/chart9.xml"))[0] == "[en] Évolution"
     assert _strings(_part(data, "xl/diagrams/data1.xml"))[0] == "[en] Planifier"
+
+
+def _xml(data: bytes, name: str):
+    return etree.fromstring(_part(data, name).encode())
+
+
+_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_TC = "{http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments}"
+
+
+def _notes(data: bytes) -> list[tuple[str, list[tuple[str, bool, bool]]]]:
+    """Each note's cell and its runs: (text, bold, italic)."""
+    out = []
+    for c in _xml(data, "xl/comments1.xml").iter(f"{_MAIN}comment"):
+        runs = []
+        for r in c.find(f"{_MAIN}text"):
+            if r.tag == f"{_MAIN}t":
+                runs.append((r.text, False, False))
+            elif r.tag == f"{_MAIN}r":
+                rpr = r.find(f"{_MAIN}rPr")
+                bold = rpr is not None and rpr.find(f"{_MAIN}b") is not None
+                italic = rpr is not None and rpr.find(f"{_MAIN}i") is not None
+                runs.append((r.find(f"{_MAIN}t").text, bold, italic))
+        out.append((c.get("ref"), runs))
+    return out
+
+
+def test_comments_and_printed_headers_are_written_back_and_nothing_else_changes(tmp_path):
+    """CGL-202: notes keep their author's name and get their translation after it, with its
+    words' formatting; threaded comments and replies get theirs; each header or footer section
+    gets its translation with its codes as written; everything else is as it was."""
+    original = notes_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="notes")
+    italic = [InlineMark(start=16, end=27, kind=MarkKind.ITALIC)]
+    report = _with_text(report, "À vérifier avant lundi", "[en] À vérifier avant lundi", italic)
+    data = translated_xlsx(report, original)
+    assert _notes(data) == [
+        (
+            "A1",
+            [
+                ("Marie:", True, False),
+                ("\n[en] À vérifier ", False, False),
+                ("avant lundi", False, True),
+            ],
+        ),
+        ("A2", [("[en] Prix hors taxes", False, False)]),
+        ("B1", [("123", False, False)]),
+        ("C1", [("[Threaded comment]\n\nComment:\n    Qui paie ?", False, False)]),  # a copy
+    ]
+    threads = _xml(data, "xl/threadedComments/threadedComment1.xml")
+    assert [t.text for t in threads.iter(f"{_TC}text")] == [
+        "[en] Qui paie ?",
+        "[en] La mairie.",
+        "@Paul peux-tu voir ?",  # mentions someone
+    ]
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    printed = {e.tag.removeprefix(_MAIN): e.text for e in sheet.find(f"{_MAIN}headerFooter")}
+    assert printed == {
+        "oddHeader": '&L&"Arial,Bold"[en] Confidentiel&C[en] Page &P sur &N&R&D',
+        "oddFooter": "&C[en] R&&D interne &A",
+        "firstHeader": "&C&14 2026",
+    }
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(data)) as b:
+        assert a.namelist() == b.namelist()
+        changed = {n for n in a.namelist() if a.read(n) != b.read(n)}
+        assert changed == {
+            "xl/worksheets/sheet1.xml",
+            "xl/comments1.xml",
+            "xl/threadedComments/threadedComment1.xml",
+            "xl/sharedStrings.xml",
+        }
+        # in the sheet, only the cells and the headers and footers changed
+        before, after = etree.fromstring(a.read("xl/worksheets/sheet1.xml")), sheet
+        for tag in ("sheetData", "headerFooter"):
+            before.remove(before.find(f"{_MAIN}{tag}"))
+            after.remove(after.find(f"{_MAIN}{tag}"))
+        assert etree.tostring(before, method="c14n") == etree.tostring(after, method="c14n")
+        chartsheet = "xl/chartsheets/sheet1.xml"
+        assert a.read(chartsheet) == b.read(chartsheet)
+    load_workbook(io.BytesIO(data))  # still opens
+
+
+def test_a_header_section_whose_translation_loses_a_code_or_is_too_long_keeps_its_words(
+    tmp_path,
+):
+    original = notes_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="notes")
+    texts = {"[en] Page &P sur &N": "[en] Page &P", "[en] R&D interne &A": "x" * 300}
+    spans = [s.model_copy(update={"text": texts.get(s.text, s.text)}) for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    printed = {e.tag.removeprefix(_MAIN): e.text for e in sheet.find(f"{_MAIN}headerFooter")}
+    assert printed["oddHeader"] == '&L&"Arial,Bold"[en] Confidentiel&CPage &P sur &N&R&D'
+    assert printed["oddFooter"] == "&CR&&D interne &A"
+
+
+def test_comments_and_headers_of_a_run_from_before_or_that_do_not_match(tmp_path):
+    """A workbook translated before CGL-202 downloads with its comments and headers as
+    written; a block the file has no comment or section for is refused."""
+    original = notes_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="notes")
+    cells = [b for b in report.blocks if b.kind is BlockKind.TABLE_CELL]
+    data = translated_xlsx(report.model_copy(update={"blocks": cells}), original)
+    for name in ("xl/comments1.xml", "xl/threadedComments/threadedComment1.xml"):
+        assert _part(data, name) == _part(original, name)
+    header = _xml(data, "xl/worksheets/sheet1.xml").find(f"{_MAIN}headerFooter")
+    assert header[0].text == '&L&"Arial,Bold"Confidentiel&CPage &P sur &N&R&D'
+    comment = next(b for b in report.blocks if b.kind is BlockKind.COMMENT)
+    for locator in (
+        "sheet 'Budget', comment on cell B1",  # no words to translate
+        "sheet 'Budget', comment on cell Z9",
+        "sheet 'Budget', threaded comment 3",  # mentions someone
+        "sheet 'Budget', threaded comment 9",
+        "sheet 'Budget', oddHeader section 4",  # the date: no words
+        "sheet 'Budget', oddHeader section 9",
+        "sheet 'Budget', evenFooter section 1",
+        "sheet 'Graphique', oddHeader section 2",  # a chart sheet
+        "sheet 'Nowhere', comment on cell A1",
+    ):
+        moved = comment.model_copy(
+            update={"provenance": comment.provenance.model_copy(update={"locator": locator})}
+        )
+        blocks = [moved if b is comment else b for b in report.blocks]
+        with pytest.raises(ExportError, match="does not match the text that was translated"):
+            translated_xlsx(report.model_copy(update={"blocks": blocks}), original)
+
+
+def test_a_header_section_whose_codes_would_read_differently_keeps_its_words(tmp_path):
+    """A translated digit right after a font size code (&14) would be read as part of it, so
+    that section keeps its words; the other sections still take their translations."""
+    raw = tmp_path / "sizes.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Budget")
+    ws.write("A1", "Bonjour")
+    ws.set_header("&L&14Rapport annuel&CTotal &12 annuel&RBonjour")
+    wb.close()
+    original = raw.read_bytes()
+    report = _report_of(original, tmp_path, name="sizes")
+    texts = {
+        "[en] Rapport annuel": "2026 report",  # would join the lead's &14
+        "[en] Total &12 annuel": "Total &125 times",  # would join the &12 inside the words
+    }
+    spans = [s.model_copy(update={"text": texts.get(s.text, s.text)}) for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    header = _xml(data, "xl/worksheets/sheet1.xml").find(f"{_MAIN}headerFooter")[0].text
+    assert header == "&L&14Rapport annuel&CTotal &12 annuel&R[en] Bonjour"
+
+
+@pytest.mark.parametrize(
+    "view_header",
+    [
+        "&amp;LVue de Marie&amp;CFeuille &amp;P&amp;R&amp;D",  # the same sections
+        "&amp;CVue de Marie",  # other sections
+    ],
+)
+def test_a_custom_views_printed_header_stays_as_written(tmp_path, view_header):
+    """A saved custom view's printed header is not the sheet's: it stays as written, and the
+    sheet's own header takes its translation."""
+    original = views_workbook(tmp_path, view_header).read_bytes()
+    report = _report_of(original, tmp_path, name="views")
+    data = translated_xlsx(report, original)
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    view = sheet.find(f"{_MAIN}customSheetViews/{_MAIN}customSheetView/{_MAIN}headerFooter")
+    before = _xml(original, "xl/worksheets/sheet1.xml")
+    kept = before.find(f"{_MAIN}customSheetViews/{_MAIN}customSheetView/{_MAIN}headerFooter")
+    assert etree.tostring(view, method="c14n") == etree.tostring(kept, method="c14n")
+    own = sheet.find(f"{_MAIN}headerFooter/{_MAIN}oddHeader").text
+    assert own == "&L[en] Rapport annuel&C[en] Page &P&R&D"
+    chartsheet = "xl/chartsheets/sheet1.xml"
+    assert _part(data, chartsheet) == _part(original, chartsheet)
+
+
+def test_a_page_number_offset_a_translation_would_add_keeps_the_sections_words(tmp_path):
+    """+n or -n written straight after &P or &N adds to or takes from the page number."""
+    original = notes_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="notes")
+    texts = {"[en] Page &P sur &N": "Page &P+1 of &N"}
+    spans = [s.model_copy(update={"text": texts.get(s.text, s.text)}) for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    header = sheet.find(f"{_MAIN}headerFooter/{_MAIN}oddHeader").text
+    assert header == '&L&"Arial,Bold"[en] Confidentiel&CPage &P sur &N&R&D'

@@ -4,6 +4,7 @@ import io
 import zipfile
 
 import pytest
+from lxml import etree
 from pptx import Presentation
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls
@@ -11,7 +12,7 @@ from pptx.util import Inches
 
 from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pptx import PptxIngestor, chart_text
+from coglossa.ingest.pptx import PptxIngestor, _mentions, chart_text
 from coglossa.schema import BlockKind, InlineMark, MarkKind
 from tests.ingest.office_files import (
     BROKEN_CHARTS,
@@ -19,6 +20,7 @@ from tests.ingest.office_files import (
     alt_deck,
     broken_chart_deck,
     chart_deck,
+    comments_deck,
     deck,
     odd_deck,
 )
@@ -277,3 +279,45 @@ def test_a_chart_the_deck_does_not_hold_is_named_in_the_notices(tmp_path, how):
     texts = [b.text for b in doc.blocks]
     assert "Bonjour" in texts and "Habitants" in texts and "Planifier" in texts
     assert "Ventes par région" not in texts
+
+
+def test_comments_and_the_decks_footers_are_read(tmp_path):
+    """CGL-202: each comment and reply is a passage of its own after the slide's notes; the
+    footer, header and date of the master and layouts come after the slides; a slide's date
+    or slide number is read when it has words. A comment that mentions someone and the
+    handout pages' footer are named."""
+    doc = registry.ingest_file(comments_deck(tmp_path))
+    found = [(b.kind, b.provenance.locator, b.text, b.provenance.separate) for b in doc.blocks]
+    assert [(k, t, sep) for k, _, t, sep in found] == [
+        (BlockKind.PARAGRAPH, "Bonjour", False),
+        (BlockKind.PARAGRAPH, "Brouillon de décembre", True),
+        (BlockKind.COMMENT, "Vérifier le titre.", True),
+        (BlockKind.COMMENT, "Le chiffre est faux.\nVoir page 3.", True),
+        (BlockKind.COMMENT, "D'accord.", True),
+        (BlockKind.PARAGRAPH, "Confidentiel", True),
+        (BlockKind.PARAGRAPH, "Usage interne", True),
+    ]
+    locators = [loc for _, loc, _, _ in found]
+    assert locators[2:5] == [
+        "slide 1, comment 1",
+        "slide 1, comment 3",
+        "slide 1, comment 3 reply 1",
+    ]
+    assert locators[5].startswith("master 1, shape ")
+    assert locators[6].startswith("master 1 layout 7, shape ")
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: "
+        "1 comment that mentions someone and 1 header or footer of the handout pages."
+    ]
+
+
+def test_a_reply_that_mentions_someone_leaves_its_comment_readable():
+    """CGL-202: a mention in a reply names that reply only, not the comment it answers."""
+    p188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+    cm = etree.fromstring(
+        f'<p188:cm xmlns:p188="{p188}"><p188:replyLst><p188:reply><p188:txBody/>'
+        "<p188:extLst><p188:ext><x:userMention xmlns:x='urn:x'/></p188:ext></p188:extLst>"
+        "</p188:reply></p188:replyLst><p188:txBody/></p188:cm>"
+    )
+    assert not _mentions(cm)
+    assert _mentions(cm.find(f"{{{p188}}}replyLst/{{{p188}}}reply"))

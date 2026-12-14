@@ -19,6 +19,8 @@ class BlockKind(StrEnum):
     # category label) and in a SmartArt diagram (PowerPoint, Excel); always `separate`
     CHART_TEXT = "chart_text"
     DIAGRAM_TEXT = "diagram_text"
+    # CGL-202: a comment (or a reply to one) someone left on the file; always `separate`
+    COMMENT = "comment"
 
 
 class Region(StrEnum):
@@ -103,6 +105,9 @@ class Provenance(BaseModel):
     # CGL-160: the block was read by a model from a picture of its page (the ocr role); left out
     # of dumps when false, so other blocks are stored as before
     from_picture: bool = Field(False, exclude_if=lambda v: not v)
+    # CGL-198: the block is a cue a speech model heard in a recording (the transcribe role);
+    # left out of dumps when false, so other blocks are stored as before
+    from_audio: bool = Field(False, exclude_if=lambda v: not v)
     # CGL-145: the translation of this block made outside Coglossa, from a file of pairs (TMX,
     # CSV or Excel) or (CGL-203) the target a translation tool's XLIFF unit already holds; a run
     # checks this text instead of translating. A block left as written (`keep`, CGL-195) only
@@ -112,8 +117,9 @@ class Provenance(BaseModel):
     # every other block and for cues read before it was kept, and left out of dumps then
     duration_ms: int | None = Field(None, exclude_if=lambda v: v is None)
     # CGL-163: a block translated on its own: no passage may join it with another block's text.
-    # One string of a software string file (JSON, RESX), and (CGL-197) every picture
-    # description. Left out of dumps when false, so other blocks are stored as before
+    # One string of a software string file (JSON, RESX), (CGL-197) every picture description
+    # and (CGL-202) every comment and part of a printed header or footer. Left out of dumps when
+    # false, so other blocks are stored as before
     separate: bool = Field(False, exclude_if=lambda v: not v)
 
 

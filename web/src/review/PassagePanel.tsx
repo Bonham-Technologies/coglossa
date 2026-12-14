@@ -7,7 +7,13 @@ import { Loading } from "../components/Loading";
 import { flagExplanation, flagTitle } from "../lib/flags";
 import { AlwaysTranslate } from "./AlwaysTranslate";
 import { byTranslator, type Choice } from "./byTranslator";
-import { CHART_TEXT_NOTE, DIAGRAM_TEXT_NOTE, keptLabel, PICTURE_DESCRIPTION_NOTE } from "./labels";
+import {
+  CHART_TEXT_NOTE,
+  COMMENT_NOTE,
+  DIAGRAM_TEXT_NOTE,
+  keptLabel,
+  PICTURE_DESCRIPTION_NOTE,
+} from "./labels";
 import { useRunLanguages } from "./languages";
 import { MoreDetails } from "./MoreDetails";
 import { UseEverywhere } from "./UseEverywhere";
@@ -421,6 +427,11 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
       {d.diagram_text ? (
         <p className="muted" role="note">
           {DIAGRAM_TEXT_NOTE}
+        </p>
+      ) : null}
+      {d.comment ? (
+        <p className="muted" role="note">
+          {COMMENT_NOTE}
         </p>
       ) : null}
       {d.approved_before ? (

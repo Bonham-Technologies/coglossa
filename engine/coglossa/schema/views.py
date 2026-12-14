@@ -235,6 +235,8 @@ class ReviewSpan(BaseModel):
     # in a SmartArt diagram, from the kind of the block it starts in
     chart_text: bool = False
     diagram_text: bool = False
+    # CGL-202: the passage is a comment (or a reply) someone left on the file, likewise
+    comment: bool = False
 
 
 class SpanPage(BaseModel):

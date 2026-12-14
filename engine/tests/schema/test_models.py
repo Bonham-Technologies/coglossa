@@ -70,6 +70,7 @@ def test_flag_codes_match_spec():
         "inconsistent_repeat",
         "subtitles_as_utf8",
         "read_from_picture",
+        "transcribed_from_audio",
         "translated_elsewhere",
         "avoided_term",
         "subtitle_too_long",

@@ -71,6 +71,7 @@ function PassageRow({
         {span.picture_description ? <span className="tag">picture description</span> : null}
         {span.chart_text ? <span className="tag">chart text</span> : null}
         {span.diagram_text ? <span className="tag">diagram text</span> : null}
+        {span.comment ? <span className="tag">comment</span> : null}
         {span.kept ? (
           <span className="tag">
             {span.kept === "translated" ? "already translated" : "left as written"}

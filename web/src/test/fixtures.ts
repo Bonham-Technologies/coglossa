@@ -184,6 +184,7 @@ export const reviewSpans: ReviewSpan[] = [
     picture_description: false,
     chart_text: false,
     diagram_text: false,
+    comment: false,
     score: score(92, 88),
     flags: [],
   },
@@ -200,6 +201,7 @@ export const reviewSpans: ReviewSpan[] = [
     picture_description: false,
     chart_text: false,
     diagram_text: false,
+    comment: false,
     score: score(55, 70),
     flags: [
       {
@@ -233,6 +235,7 @@ export const reviewSpans: ReviewSpan[] = [
     picture_description: false,
     chart_text: false,
     diagram_text: false,
+    comment: false,
     score: score(null, null),
     flags: [
       {
@@ -352,4 +355,5 @@ export const me: Me = {
   max_upload_mb: 200,
   logout_url: null,
   reads_pictures: false,
+  reads_audio: false,
 };

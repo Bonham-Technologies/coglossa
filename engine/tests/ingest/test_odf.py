@@ -43,6 +43,7 @@ def test_a_text_document_is_read_in_order(tmp_path):
         (BlockKind.ALT_TEXT, "Un chat"),  # the picture's alt text (CGL-197)
         (BlockKind.PARAGRAPH, "Une note à côté."),  # the text box after its paragraph
         (BlockKind.PARAGRAPH, "Texte commenté."),
+        (BlockKind.COMMENT, "Un commentaire."),  # after the paragraph it is in (CGL-202)
         (BlockKind.PARAGRAPH, "* * *"),
         (BlockKind.FOOTNOTE, "Une note de bas de page."),  # notes after the body
     ]
@@ -68,7 +69,7 @@ def test_a_text_document_is_read_in_order(tmp_path):
     )
     assert by_text["Une note à côté."].locator == "text box 2, paragraph 11"
     assert doc.notices == [
-        UNREAD + "1 chart, 1 comment, 1 table of contents or index, 1 page header or footer and "
+        UNREAD + "1 chart, 1 table of contents or index, 1 page header or footer and "
         "1 paragraph with a field (such as a page number or date)."
     ]
 
@@ -82,15 +83,14 @@ def test_a_spreadsheet_reads_only_its_text_cells(tmp_path):
         (BlockKind.TABLE_CELL, "sheet 'Ventes', cell A2", "Le nord du pays"),
         # repeated rows and cells are counted; the cell's two paragraphs are its lines
         (BlockKind.TABLE_CELL, "sheet 'Ventes', cell C5", "Ligne un\nLigne deux"),
+        (BlockKind.COMMENT, "sheet 'Ventes', cell D1, comment 1", "Vérifier."),  # CGL-202
         (BlockKind.TABLE_CELL, "sheet 'Résumé', cell A1", "Total annuel"),
     ]
     assert doc.blocks[2].provenance.marks == [InlineMark(start=3, end=7, kind=MarkKind.BOLD)]
     assert doc.blocks[3].provenance.marks == [InlineMark(start=15, end=19, kind=MarkKind.ITALIC)]
     assert all(b.provenance.cell is None for b in doc.blocks)  # a sheet is no table to rebuild
     # the validation message, the hidden footer and the code "00123" are not named
-    assert doc.notices == [
-        UNREAD + "1 chart, 1 comment, 1 text box or shape and 1 page header or footer."
-    ]
+    assert doc.notices == [UNREAD + "1 chart, 1 text box or shape and 1 page header or footer."]
 
 
 def test_a_presentation_is_read_slide_by_slide(tmp_path):
@@ -106,6 +106,7 @@ def test_a_presentation_is_read_slide_by_slide(tmp_path):
         (BlockKind.TABLE_CELL, "slide 2, table 1 row 2 col 1, paragraph 8", "Nord"),
         (BlockKind.TABLE_CELL, "slide 2, table 1 row 2 col 2, paragraph 9", "Sud"),
         (BlockKind.PARAGRAPH, "slide 2 notes, paragraph 11", "Parler lentement."),
+        (BlockKind.COMMENT, "slide 2, comment 1", "À revoir."),  # CGL-202
     ]
     assert doc.blocks[0].provenance.level == 1
     assert doc.blocks[3].provenance.marks == [
@@ -114,7 +115,7 @@ def test_a_presentation_is_read_slide_by_slide(tmp_path):
     ]
     assert doc.blocks[5].provenance.cell.col_span == 2
     assert doc.notices == [
-        UNREAD + "1 chart, 1 embedded object, 1 comment, 1 slide footer and "
+        UNREAD + "1 chart, 1 embedded object, 1 slide footer and "
         "1 paragraph with a field (such as a page number or date)."
     ]
 
@@ -459,3 +460,24 @@ def test_alt_text_is_read_as_passages_of_its_own(tmp_path):
         (BlockKind.PARAGRAPH, "Parler lentement."),
     ]
     assert slides.blocks[1].provenance.locator == "slide 1, alt title 1"
+
+
+def test_a_comments_paragraphs_are_one_passage_and_what_it_cannot_hold_is_named(tmp_path):
+    """CGL-202: a comment's paragraphs are its lines; its author and date stay as written; a
+    comment holding a list is left as written and named."""
+    body = (
+        "<text:p>Début<office:annotation><dc:creator>Marie</dc:creator>"
+        "<dc:date>2026-12-01T10:00:00</dc:date><text:p>Première ligne.</text:p>"
+        '<text:p>Deuxième <text:span text:style-name="T2">ligne</text:span>.</text:p>'
+        "</office:annotation> du texte.</text:p>"
+        "<text:p>Suite<office:annotation><text:list><text:list-item><text:p>Un point"
+        "</text:p></text:list-item></text:list></office:annotation>.</text:p>"
+    )
+    doc = OdtIngestor().ingest(_write(tmp_path, "c.odt", package("odt", body)))
+    assert [(b.kind, b.provenance.locator, b.text) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "paragraph 1", "Début du texte."),
+        (BlockKind.COMMENT, "comment 1", "Première ligne.\nDeuxième ligne."),
+        (BlockKind.PARAGRAPH, "paragraph 2", "Suite."),
+    ]
+    assert doc.blocks[1].provenance.separate
+    assert doc.notices == [UNREAD + "1 comment."]

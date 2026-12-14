@@ -8,9 +8,14 @@ the two ways a server that cannot stream behaves. `loop="phrase"` plays a model 
 repetition loop: every answer is that phrase, one event per token, until the output limit.
 A request without INPUT_JSON is a plain-text prompt (CGL-91), answered as a dedicated translation
 model would (synthetic.synthetic_plain). A request with a picture (CGL-160) is read by `pictures`;
-without it the server refuses pictures with HTTP 400, as a text-only model's server does."""
+without it the server refuses pictures with HTTP 400, as a text-only model's server does.
+A recording posted to /audio/transcriptions (CGL-198) is heard by `transcripts`, which gives its
+segments; without it the server refuses it with HTTP 400, as vLLM does for a model that is not a
+speech model. Those requests are kept apart, in `transcriptions`."""
 
 import base64
+import email.parser
+import email.policy
 import json
 import threading
 import time
@@ -36,6 +41,8 @@ class _Server(ThreadingHTTPServer):
     loop: str | None
     loop_events: int
     pictures: Callable[[bytes], str] | None
+    transcripts: Callable[[bytes], list[dict[str, Any]]] | None
+    transcriptions: list[dict[str, Any]]
     lock: threading.Lock
     in_flight: int
     max_in_flight: int
@@ -55,6 +62,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
 
     def do_POST(self) -> None:
+        if self.path.rstrip("/").endswith("/audio/transcriptions"):
+            self._transcription()
+            return
         if not self.path.rstrip("/").endswith("/chat/completions"):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
             return
@@ -71,6 +81,39 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             with self.server.lock:
                 self.server.in_flight -= 1
+
+    def _transcription(self) -> None:
+        """CGL-198: a multipart form with the recording (`file`) and the other fields."""
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        head = f"Content-Type: {self.headers.get('Content-Type', '')}\r\n\r\n".encode()
+        form = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + raw)
+        fields: dict[str, str] = {}
+        audio, filename, media_type = b"", None, None
+        for part in form.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            payload = part.get_payload(decode=True) or b""
+            if name == "file":
+                audio, filename = payload, part.get_filename()
+                media_type = part.get_content_type()
+            else:
+                fields[str(name)] = payload.decode("utf-8")
+        with self.server.lock:
+            self.server.transcriptions.append(
+                {
+                    "fields": fields,
+                    "filename": filename,
+                    "media_type": media_type,
+                    "audio": audio,
+                }
+            )
+        hear = self.server.transcripts
+        if hear is None:
+            self._send(400, {"error": {"message": "The model does not support Transcriptions API"}})
+            return
+        segments = hear(audio)
+        text = "".join(str(seg["text"]) for seg in segments)
+        end = max((float(seg["end"]) for seg in segments), default=0.0)
+        self._send(200, {"task": "transcribe", "text": text, "duration": end, "segments": segments})
 
     def _reply(self, body: dict[str, Any]) -> None:
         window = self.server.context_window
@@ -190,6 +233,7 @@ class FakeOpenAIServer:
         streaming: Streaming = "sse",
         loop: str | None = None,
         pictures: Callable[[bytes], str] | None = None,
+        transcripts: Callable[[bytes], list[dict[str, Any]]] | None = None,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
@@ -201,6 +245,8 @@ class FakeOpenAIServer:
         self._server.loop = loop
         self._server.loop_events = 0
         self._server.pictures = pictures
+        self._server.transcripts = transcripts
+        self._server.transcriptions = []
         self._server.lock = threading.Lock()
         self._server.in_flight = 0
         self._server.max_in_flight = 0
@@ -214,6 +260,12 @@ class FakeOpenAIServer:
     @property
     def requests(self) -> list[dict[str, Any]]:
         return self._server.requests
+
+    @property
+    def transcriptions(self) -> list[dict[str, Any]]:
+        """The recordings posted to /audio/transcriptions (CGL-198): each one's form fields,
+        file name, media type and bytes."""
+        return self._server.transcriptions
 
     @property
     def max_in_flight(self) -> int:

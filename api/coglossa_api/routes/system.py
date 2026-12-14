@@ -27,6 +27,9 @@ class Me(BaseModel):
     # CGL-160: an ocr role is set, so pictures of text (PNG, JPEG, TIFF) can be uploaded; with
     # routes (CGL-196), for the languages whose seats include one
     reads_pictures: bool = False
+    # CGL-198: a transcribe role is set, so recordings (WAV, MP3, M4A) can be uploaded and are
+    # translated as subtitles; with routes, for the languages whose seats include one
+    reads_audio: bool = False
 
 
 class ConfigView(BaseModel):
@@ -44,6 +47,7 @@ async def get_me(viewer: ViewerDep, ctx: Ctx) -> Me:
         max_upload_mb=ctx.cfg.api.max_upload_mb,
         logout_url=ctx.cfg.auth.logout_url,
         reads_pictures=ctx.cfg.reads_pictures(),
+        reads_audio=ctx.cfg.reads_audio(),
     )
 
 

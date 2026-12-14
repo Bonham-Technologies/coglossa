@@ -78,6 +78,8 @@ class FlagCode(StrEnum):
     SUBTITLES_AS_UTF8 = "subtitles_as_utf8"
     # the passage was read by a model from a picture of its page, so it may misread (CGL-160)
     READ_FROM_PICTURE = "read_from_picture"
+    # the passage was heard by a speech model in a recording, so it may mishear (CGL-198)
+    TRANSCRIBED_FROM_AUDIO = "transcribed_from_audio"
     # a document notice: the translation was made outside Coglossa, which checked it (CGL-145)
     TRANSLATED_ELSEWHERE = "translated_elsewhere"
     AVOIDED_TERM = "avoided_term"  # uses a rendering the guide says to avoid (CGL-147)

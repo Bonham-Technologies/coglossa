@@ -15,7 +15,14 @@ from typing import Any
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coglossa.config import CoglossaConfig, ConfigError, config_hash, read_by_ocr
+from coglossa.config import (
+    CoglossaConfig,
+    ConfigError,
+    config_hash,
+    read_by_ocr,
+    read_by_transcribe,
+)
+from coglossa.ingest.audio import is_audio_format
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import made_elsewhere, read_pairs
 from coglossa.llm.agent import AgentRunner, CallLog
@@ -252,9 +259,11 @@ async def _ingest(
         memory = await _memory_pair(svc, s, doc, run.source_lang, run.target_lang) is not None
         reader: tuple[str | None, str] = (run.source_lang, run.target_lang)
         if not blocks and svc.cfg.routes:
-            reader = _picture_reader_pair(svc, await runs.document_pairs(s, doc.id), reader)
+            pairs = await runs.document_pairs(s, doc.id)
+            reader = _reader_pair(svc, pairs, reader, heard=is_audio_format(doc.format))
     fresh = not blocks
     read_with: str | None = None
+    heard_by: str | None = None
     if fresh:
         with svc.storage.local_file(doc.storage_key) as path:
             try:
@@ -265,7 +274,8 @@ async def _ingest(
                         target_lang=run.target_lang,
                         name=doc.filename,
                     )
-                else:  # with an ocr role, pictures of text are read by its model (CGL-160)
+                else:  # with an ocr role, pictures of text are read by its model (CGL-160);
+                    # with a transcribe role, recordings are heard by its model (CGL-198)
                     ctx = dataclasses.replace(
                         svc.context(calls, run.target_lang, run.source_lang),
                         cfg=svc.cfg.for_pair(*reader),
@@ -273,6 +283,7 @@ async def _ingest(
                     source = await read_file(path, ctx)
                     if svc.cfg.routes:  # the model that read it, if a route chose it (CGL-196)
                         read_with = read_by_ocr(ctx.cfg, source.blocks)
+                        heard_by = read_by_transcribe(ctx.cfg, source.blocks)
             except IngestError as e:  # name the uploaded file, not its safe storage key
                 message = str(e).replace(path.name, doc.filename)
                 raise IngestError(message, retryable=e.retryable) from e
@@ -309,17 +320,29 @@ async def _ingest(
     }
     if read_with is not None:
         output["ocr_model"] = read_with
+    if heard_by is not None:
+        output["transcribe_model"] = heard_by
     return output, save
 
 
-def _picture_reader_pair(
-    svc: WorkerServices, pairs: list[tuple[str | None, str]], own: tuple[str | None, str]
+def _reader_pair(
+    svc: WorkerServices,
+    pairs: list[tuple[str | None, str]],
+    own: tuple[str | None, str],
+    *,
+    heard: bool = False,
 ) -> tuple[str | None, str]:
     """CGL-196: the pair whose seats read a document's file. Its runs (a set's languages) share
     one reading, and may read it at the same time; so that each reads it with the same picture
     reader, whichever is first, it is the ocr seat of the oldest run whose pair has one. With
-    none, the run's own pair."""
-    return next((p for p in pairs if svc.cfg.for_pair(*p).roles.ocr is not None), own)
+    none, the run's own pair. `heard`: the file is a recording (CGL-198), so it is the
+    transcribe seat instead."""
+
+    def reads(pair: tuple[str | None, str]) -> bool:
+        roles = svc.cfg.for_pair(*pair).roles
+        return (roles.transcribe if heard else roles.ocr) is not None
+
+    return next((p for p in pairs if reads(p)), own)
 
 
 async def _profile(

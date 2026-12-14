@@ -142,6 +142,18 @@ it("marks a chart's and a diagram's text in plain words", async () => {
   expect(document.body).not.toHaveTextContent("chart_text");
 });
 
+it("marks a comment in plain words", async () => {
+  // CGL-202
+  const comment = { ...plain(1), source: "À vérifier", text: "To check", comment: true };
+  serveSpans([comment, plain(2)]);
+  renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  const [first, second] = rows();
+  expect(first).toHaveTextContent("comment");
+  expect(first).not.toHaveTextContent("picture description");
+  expect(second).not.toHaveTextContent("comment");
+});
+
 it("leaves the source unmarked when the run has no source language", async () => {
   serveSpans(reviewSpans);
   renderAt(

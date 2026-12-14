@@ -119,6 +119,7 @@ async def _review_spans(
                 picture_description=kinds.get(span.seg_start) is BlockKind.ALT_TEXT,
                 chart_text=kinds.get(span.seg_start) is BlockKind.CHART_TEXT,
                 diagram_text=kinds.get(span.seg_start) is BlockKind.DIAGRAM_TEXT,
+                comment=kinds.get(span.seg_start) is BlockKind.COMMENT,
             )
         )
     return spans

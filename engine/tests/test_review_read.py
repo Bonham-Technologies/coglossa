@@ -160,6 +160,24 @@ async def test_chart_and_diagram_text_say_so(db):
     assert (detail.chart_text, detail.diagram_text) == (False, True)
 
 
+async def test_a_comment_says_so(db):
+    """CGL-202: likewise for a passage that is a comment left on the file."""
+    seeded = await seed_run(db)
+    page = await review.span_page(db, seeded.run_id)
+    assert [s.comment for s in page.spans] == [False, False, False]
+    async with db.session() as s, s.begin():
+        await s.execute(
+            update(BlockRow)
+            .where(BlockRow.document_id == seeded.document_id, BlockRow.block_id == "b3")
+            .values(kind="comment")
+        )
+    page = await review.span_page(db, seeded.run_id)
+    assert [(s.comment, s.picture_description) for s in page.spans][2] == (True, False)
+    assert [s.comment for s in page.spans] == [False, False, True]
+    detail = await review.span_detail(db, seeded.run_id, seeded.span_ids[2])
+    assert detail.comment is True
+
+
 async def test_span_detail(db):
     seeded = await seed_run(db)
     detail = await review.span_detail(db, seeded.run_id, seeded.span_ids[1])
