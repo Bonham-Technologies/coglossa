@@ -5,7 +5,7 @@ import { me, project, tiers } from "../test/fixtures";
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
 import { enqueueUploads } from "../upload/queue";
-import { NewTranslationPage, readsPictures, uploadLimit } from "./NewTranslationPage";
+import { NewTranslationPage, readsAudio, readsPictures, uploadLimit } from "./NewTranslationPage";
 
 vi.mock("../upload/queue", () => ({ enqueueUploads: vi.fn() }));
 
@@ -341,4 +341,25 @@ it("checks a translation made elsewhere in the two languages chosen", async () =
     { target_lang: "en", source_lang: "fr", pipeline_profile: null, check: true },
     expect.anything(),
   );
+});
+
+it("translates a recording when the server has a speech model (CGL-198)", async () => {
+  server.use(http.get("*/api/me", () => HttpResponse.json({ ...me, reads_audio: true })));
+  const { user } = renderAt(<NewTranslationPage />);
+  await screen.findByText(/or recordings of speech \(WAV, MP3, M4A\)/);
+  await user.upload(screen.getByLabelText("Choose files"), [new File(["x"], "talk.mp3")]);
+  await screen.findAllByRole("option", { name: "English" });
+  await user.selectOptions(screen.getByLabelText("To"), "en");
+  await user.click(screen.getByRole("button", { name: "Translate" }));
+  await vi.waitFor(() =>
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      "p-9",
+      [expect.objectContaining({ name: "talk.mp3" })],
+      expect.anything(),
+      expect.anything(),
+    ),
+  );
+  expect(readsAudio({ ...me, reads_audio: true })).toBe(true);
+  expect(readsAudio(me)).toBe(false);
+  expect(readsAudio(undefined)).toBe(false);
 });

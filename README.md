@@ -54,7 +54,10 @@ and `engine_error` flags in the report).
 Supported input formats: Word, PowerPoint, Excel, OpenDocument (LibreOffice), PDF with a text
 layer, HTML, EPUB, plain text and Markdown, SRT and WebVTT subtitles, an app's text files (JSON
 and RESX) and a translation tool's XLIFF; scanned pages and pictures of text too, when an
-optional `ocr` role names a vision model. What each format translates and keeps, how it
+optional `ocr` role names a vision model; and recordings of speech (WAV, MP3, M4A), translated
+as subtitles, when an optional `transcribe` role names a speech-to-text model on your own model
+server (videos are not read: save their sound as an audio file first). What each format
+translates and keeps, how it
 downloads, and the language tiers are in
 [Formats and languages](docs/user/formats-and-languages.md).
 

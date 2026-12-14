@@ -67,8 +67,10 @@ package: `cd engine && uv run pytest tests/stages -q`; `cd web && pnpm test`.
 - Branches off `main`, one pull request each; `main` is protected: the `ci-status` check must
   pass, and merges are squash only. Conventional-commit style subjects (`feat:`, `fix(web):`).
 - Every new CI job goes into `ci-status`'s `needs` in the same commit.
-- After a merge the hosted preview is redeployed by hand (`deploy/hosted/README.md`), then
-  checked with `deploy/hosted/smoke.py`.
+- After a merge to `main`, `.github/workflows/hosted.yml` redeploys the hosted preview once
+  `ci` passes on that push (migrations, Modal, Vercel, then `deploy/hosted/smoke.py`), in the
+  `hosted-preview` environment; it skips itself when the deploy secrets are unset. Deploy by
+  hand (Actions tab, or the steps in `deploy/hosted/README.md`) only when that run didn't.
 
 ## Record
 

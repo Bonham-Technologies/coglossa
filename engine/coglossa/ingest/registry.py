@@ -1,13 +1,23 @@
 """Pick an ingestor by file extension; third parties add formats via coglossa.ingestors
-(entry point value: an Ingestor class). Speech-to-text may arrive this way later; subtitle
-files (CGL-131) are text, read by their own ingestor, not speech. Pictures of text (CGL-160)
-are read by a model, with an ocr role only (coglossa.stages.ocr): without one they are refused
-as needing OCR. Software string files (CGL-163) are JSON and .NET RESX; a translation tool's
-XLIFF file (CGL-195) is read unit by unit; RTF and other XML are not read."""
+(entry point value: an Ingestor class). Subtitle files (CGL-131) are text, read by their own
+ingestor. Recordings of speech (CGL-198, WAV, MP3, M4A) are heard by a speech model, with a
+transcribe role only (coglossa.stages.transcribe): without one they are refused as needing a
+speech model; a video is always refused, with a hint to save its sound as an audio file.
+Pictures of text (CGL-160) are read by a model, with an ocr role only (coglossa.stages.ocr):
+without one they are refused as needing OCR. Software string files (CGL-163) are JSON and .NET
+RESX; a translation tool's XLIFF file (CGL-195) is read unit by unit; RTF and other XML are not
+read."""
 
 from importlib.metadata import entry_points
 from pathlib import Path, PurePosixPath
 
+from coglossa.ingest.audio import (
+    AUDIO_EXTENSIONS,
+    AudioNeedsSpeechModelError,
+    VideoNotReadError,
+    is_audio,
+    is_video,
+)
 from coglossa.ingest.base import IngestError, Ingestor, UnsupportedFormatError
 from coglossa.ingest.docx import DocxIngestor
 from coglossa.ingest.epub import EpubIngestor
@@ -64,10 +74,17 @@ class PictureNeedsOCRError(IngestError):
         )
 
 
-def check_extension(name: str, *, pictures: bool = False) -> None:
+def check_extension(name: str, *, pictures: bool = False, audio: bool = False) -> None:
     """Fail fast on a file name no ingestor handles (uploads have no path to check).
-    `pictures`: an ocr role reads pictures of text (CGL-160); without one they are refused."""
+    `pictures`: an ocr role reads pictures of text (CGL-160); without one they are refused.
+    `audio`: a transcribe role hears recordings (CGL-198); without one they are refused."""
     ext = PurePosixPath(name).suffix.lower()
+    if is_video(name):
+        raise VideoNotReadError(PurePosixPath(name).name, audio=audio)
+    if is_audio(name):
+        if not audio:
+            raise AudioNeedsSpeechModelError(PurePosixPath(name).name)
+        return
     if is_picture(name):
         if not pictures:
             raise PictureNeedsOCRError(PurePosixPath(name).name)
@@ -77,16 +94,18 @@ def check_extension(name: str, *, pictures: bool = False) -> None:
         supported = sorted({e for i in ingestors for e in i.extensions})
         if pictures:
             supported = sorted({*supported, *PICTURE_EXTENSIONS})
+        if audio:
+            supported = sorted({*supported, *AUDIO_EXTENSIONS})
         raise UnsupportedFormatError(
             f"unsupported file type '{ext or name}'; supported: {', '.join(supported)}"
         )
 
 
-def check_supported(path: Path, *, pictures: bool = False) -> None:
+def check_supported(path: Path, *, pictures: bool = False, audio: bool = False) -> None:
     """Fail fast on a missing file or an extension no ingestor handles."""
     if not path.is_file():
         raise IngestError(f"input file not found: {path}")
-    check_extension(path.name, pictures=pictures)
+    check_extension(path.name, pictures=pictures, audio=audio)
 
 
 def _cleaned(block: Block) -> Block:

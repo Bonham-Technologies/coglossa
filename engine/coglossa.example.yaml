@@ -29,6 +29,8 @@ roles:
   # extra_translators:
   #   - { name: second-opinion, prompt: contextual, model: other-model }
   # ocr: { model: vision-model }   # reads scanned PDF pages and pictures of text (a vision model)
+  # transcribe: { model: speech-model }  # hears WAV, MP3 and M4A recordings as subtitle cues
+  #                                      # (a speech-to-text model, such as Whisper on vLLM)
 
 # Other models for some language pairs (any role): the first route a run's pair matches replaces
 # the seats it names; other pairs use roles. source and/or target; a bare code (pt) covers its

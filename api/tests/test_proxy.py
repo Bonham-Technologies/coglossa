@@ -112,4 +112,5 @@ async def test_without_the_setting_nothing_changes(api):
         "max_upload_mb": 200,
         "logout_url": None,
         "reads_pictures": False,
+        "reads_audio": False,
     }
