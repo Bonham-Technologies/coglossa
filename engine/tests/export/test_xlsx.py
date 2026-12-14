@@ -5,6 +5,7 @@ import re
 import zipfile
 
 import pytest
+import xlsxwriter
 from lxml import etree
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
@@ -479,3 +480,24 @@ def test_comments_and_headers_of_a_run_from_before_or_that_do_not_match(tmp_path
         blocks = [moved if b is comment else b for b in report.blocks]
         with pytest.raises(ExportError, match="does not match the text that was translated"):
             translated_xlsx(report.model_copy(update={"blocks": blocks}), original)
+
+
+def test_a_header_section_whose_codes_would_read_differently_keeps_its_words(tmp_path):
+    """A translated digit right after a font size code (&14) would be read as part of it, so
+    that section keeps its words; the other sections still take their translations."""
+    raw = tmp_path / "sizes.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Budget")
+    ws.write("A1", "Bonjour")
+    ws.set_header("&L&14Rapport annuel&CTotal &12 annuel&RBonjour")
+    wb.close()
+    original = raw.read_bytes()
+    report = _report_of(original, tmp_path, name="sizes")
+    texts = {
+        "[en] Rapport annuel": "2026 report",  # would join the lead's &14
+        "[en] Total &12 annuel": "Total &125 times",  # would join the &12 inside the words
+    }
+    spans = [s.model_copy(update={"text": texts.get(s.text, s.text)}) for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    header = _xml(data, "xl/worksheets/sheet1.xml").find(f"{_MAIN}headerFooter")[0].text
+    assert header == "&L&14Rapport annuel&CTotal &12 annuel&R[en] Bonjour"

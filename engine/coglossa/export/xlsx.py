@@ -43,6 +43,8 @@ from coglossa.ingest.xlsx import (
     parse_print_locator,
     parse_thread_locator,
     part_rels,
+    print_codes,
+    print_length,
     print_sections,
     print_text,
     sheet_notes,
@@ -302,12 +304,15 @@ class _Extras:
                     raise mismatch(self.report, APP)
                 text = wanted.get(n)
                 core = print_text(text, section.codes) if text is not None else None
-                out.append(section.written(section.written_core if core is None else core))
+                original = section.written(section.written_core)
+                if core is not None and print_codes(section.written(core)) != print_codes(original):
+                    core = None  # a translated digit would join a font size's code (&14), …
+                out.append(original if core is None else section.written(core))
             for n in wanted:
                 if not 1 <= n <= len(sections):
                     raise mismatch(self.report, APP)
             value = "".join(out)
-            if value != element.text and len(value) <= MAX_PRINT_CHARS:
+            if value != element.text and print_length(value) <= MAX_PRINT_CHARS:
                 element.text = value
                 self.package.changed[part] = b""
 

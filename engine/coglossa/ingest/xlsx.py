@@ -437,6 +437,18 @@ def print_text(translation: str, codes: list[str]) -> str | None:
     return "".join(out) if used == Counter(codes) else None
 
 
+def print_codes(value: str) -> Counter[str]:
+    """The codes a header's or footer's text holds, as Excel reads them, && (an ampersand) aside.
+    A translated section whose codes read differently from the original's (a digit right after a
+    font size, &14, would be read as part of it) keeps its original words."""
+    return Counter(m.group() for m in _PRINT_CODE.finditer(value) if m.group() != "&&")
+
+
+def print_length(value: str) -> int:
+    """A header's or footer's length as Excel counts it (MAX_PRINT_CHARS): in UTF-16 units."""
+    return len(value.encode("utf-16-le")) // 2
+
+
 def header_footers(parts: Parts, sheet: str) -> list[tuple[Any, str]]:
     """(element, name) of each printed header and footer of sheet part `sheet` that has text."""
     root = parts.xml(sheet)

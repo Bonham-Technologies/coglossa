@@ -211,7 +211,14 @@ def modern_text(tx_body: Any) -> str | None:
 
 
 def _mentions(element: Any) -> bool:
-    return any("mention" in etree.QName(e).localname.lower() for e in element.iter("{*}*"))
+    """A comment or reply that mentions someone; a comment's replies are not looked into, since
+    each says so for itself."""
+    return any(
+        "mention" in etree.QName(e).localname.lower()
+        for child in element
+        if child.tag != f"{{{_P188}}}replyLst"
+        for e in child.iter("{*}*")
+    )
 
 
 class _Walker:

@@ -4,6 +4,7 @@ import io
 import zipfile
 
 import pytest
+from lxml import etree
 from pptx import Presentation
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls
@@ -11,7 +12,7 @@ from pptx.util import Inches
 
 from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pptx import PptxIngestor
+from coglossa.ingest.pptx import PptxIngestor, _mentions
 from coglossa.schema import BlockKind, InlineMark, MarkKind
 from tests.ingest.office_files import OLE_HEADER, alt_deck, comments_deck, deck, odd_deck
 
@@ -226,3 +227,15 @@ def test_comments_and_the_decks_footers_are_read(tmp_path):
         "Some parts of this file couldn't be read, so they aren't translated: "
         "1 comment that mentions someone and 1 header or footer of the handout pages."
     ]
+
+
+def test_a_reply_that_mentions_someone_leaves_its_comment_readable():
+    """CGL-202: a mention in a reply names that reply only, not the comment it answers."""
+    p188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+    cm = etree.fromstring(
+        f'<p188:cm xmlns:p188="{p188}"><p188:replyLst><p188:reply><p188:txBody/>'
+        "<p188:extLst><p188:ext><x:userMention xmlns:x='urn:x'/></p188:ext></p188:extLst>"
+        "</p188:reply></p188:replyLst><p188:txBody/></p188:cm>"
+    )
+    assert not _mentions(cm)
+    assert _mentions(cm.find(f"{{{p188}}}replyLst/{{{p188}}}reply"))
