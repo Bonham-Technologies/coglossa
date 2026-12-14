@@ -44,7 +44,9 @@
         "list_item",
         "table_cell",
         "footnote",
-        "alt_text"
+        "alt_text",
+        "chart_text",
+        "diagram_text"
       ],
       "title": "BlockKind",
       "type": "string"

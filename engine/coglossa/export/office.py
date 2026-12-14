@@ -59,8 +59,9 @@ class _Located(Protocol):
 def present_alt[T: _Located](
     items: list[T], report: Report, is_alt: Callable[[T], bool]
 ) -> list[T]:
-    """The items a download walks, without the alt text the run has no block for (CGL-197): a
-    file translated before alt text was read keeps it as written. Every other item must still
+    """The items a download walks, without the alt text (CGL-197), or a chart's or diagram's
+    text (CGL-201), the run has no block for (`is_alt`): a file translated before such text was
+    read keeps it as written. Every other item must still
     match a block, and every block an item."""
     located = {b.provenance.locator for b in report.blocks}
     return [i for i in items if not is_alt(i) or i.locator in located]

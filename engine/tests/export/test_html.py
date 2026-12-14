@@ -196,3 +196,13 @@ def test_a_picture_description_says_so(report):
     ) in page
     assert page.count("Picture description") == 1
     assert "Picture description" not in render_html(report)
+
+
+def test_chart_and_diagram_text_say_so(report):
+    """CGL-201: a passage of a chart's or a diagram's text is named in plain words."""
+    chart = report.blocks[0].model_copy(update={"kind": BlockKind.CHART_TEXT})
+    diagram = report.blocks[3].model_copy(update={"kind": BlockKind.DIAGRAM_TEXT})
+    page = render_html(report.model_copy(update={"blocks": [chart, *report.blocks[1:3], diagram]}))
+    assert '<span class="kind">Chart text:</span> Chapitre un</td>' in page
+    assert '<span class="kind">Diagram text:</span> Fin &lt;du&gt; &amp; monde.</td>' in page
+    assert "chart_text" not in page and "diagram_text" not in page

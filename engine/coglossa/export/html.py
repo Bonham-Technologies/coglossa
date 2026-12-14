@@ -5,7 +5,7 @@ has dir="auto" so right-to-left scripts display correctly (spec §8)."""
 
 from html import escape
 
-from coglossa.export.rows import FLAG_TITLES, PICTURE_DESCRIPTION, export_rows, source_name
+from coglossa.export.rows import FLAG_TITLES, export_rows, source_name
 from coglossa.schema import Report
 
 _STYLE = """
@@ -76,8 +76,8 @@ def render_html(report: Report) -> str:
         score = row.span.score
         # text left as written keeps its spacing: code is indented (CGL-111)
         kept = ' class="kept"' if row.span.kept is not None else ""
-        # a picture's description says so (CGL-197)
-        kind = f'<span class="kind">{PICTURE_DESCRIPTION}:</span> ' if row.picture else ""
+        # a picture's description, or a chart's or diagram's text, says so (CGL-197, CGL-201)
+        kind = f'<span class="kind">{escape(row.label)}:</span> ' if row.label else ""
         parts.append(
             f'<tr id="p{row.number}"{flagged}><td>{row.number}</td>'
             f'<td dir="auto" lang="{src}"{kept}>{kind}{_text(row.source)}</td>'

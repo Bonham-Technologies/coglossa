@@ -16,7 +16,7 @@ from coglossa.ingest import registry
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
-from tests.ingest.office_files import OLE_HEADER, alt_deck, deck, odd_deck
+from tests.ingest.office_files import OLE_HEADER, alt_deck, chart_deck, deck, odd_deck
 
 
 async def _no_sleep(_):
@@ -92,7 +92,8 @@ async def test_a_deck_comes_back_as_the_same_deck_translated(tmp_path, make_conf
     )
     assert picture.image.blob == source_picture.image.blob
     chart = next(s for s in slide.shapes if s.has_chart).chart
-    assert list(chart.plots[0].categories) == ["Nord", "Sud"]  # charts keep their own text
+    assert list(chart.plots[0].categories) == ["[en] Nord", "[en] Sud"]  # CGL-201
+    assert [s.values for s in chart.plots[0].series] == [(12.0, 7.0)]  # the numbers stay
     body = slide.placeholders[1].text_frame.paragraphs
     assert body[1].level == 1  # the paragraph keeps its own settings
     runs = [(r.text, r.font.bold, r.hyperlink.address) for r in body[1].runs]
@@ -379,3 +380,147 @@ async def test_a_run_translates_alt_text_as_passages_of_its_own(
         assert len(blocks) == 1 or not blocks & alt  # never joined with another block
     data = translated_pptx(report, original)
     assert _alt_of(data)[2] == ("[en] Le chat", "[en] Un chat dort\nsur un toit rouge.")
+
+
+_C = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
+
+def _chart_strings(xml: bytes) -> list[str]:
+    """Every text of a chart or a diagram, paragraph by paragraph, then every value it caches."""
+    root = etree.fromstring(xml)
+    paragraphs = ["".join(t.text or "" for t in p.iter(f"{_A}t")) for p in root.iter(f"{_A}p")]
+    return [p for p in paragraphs if p] + [v.text for v in root.iter(f"{_C}v")]
+
+
+def _skeleton(xml: bytes) -> bytes:
+    """A chart or diagram part without its words: no runs or line breaks, and no text in a
+    cache of words (numbers stay)."""
+    root = etree.fromstring(xml)
+    for p in root.iter(f"{_A}p"):
+        for child in list(p):
+            if child.tag in (f"{_A}r", f"{_A}br"):
+                p.remove(child)
+    for v in root.iter(f"{_C}v"):
+        if v.getparent().getparent().tag != f"{_C}numCache":
+            v.text = ""
+    return etree.tostring(root, method="c14n")
+
+
+def test_chart_and_diagram_text_is_written_back_and_nothing_else_changes(tmp_path):
+    """CGL-201: a chart's titles, data label, series names and categories (in every series that
+    repeats them) and a diagram's text, in its data model and in the drawing PowerPoint caches,
+    come back translated; numbers, number formats and every other part stay as they were."""
+    original = chart_deck(tmp_path).read_bytes()
+    data = translated_pptx(_report_of(original, tmp_path), original)
+    before, after = _xml_parts(original), _xml_parts(data)
+    assert before.keys() == after.keys()
+    changed = {n for n in before if before[n] != after[n]}
+    assert changed == {
+        "ppt/slides/slide1.xml",
+        "ppt/charts/chart1.xml",
+        "ppt/charts/chart2.xml",
+        "ppt/diagrams/data20.xml",
+        "ppt/diagrams/drawing20.xml",
+    }
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(data)) as b:
+        parts = {n: (a.read(n), b.read(n)) for n in changed}
+    for name in changed - {"ppt/slides/slide1.xml"}:
+        assert _skeleton(parts[name][0]) == _skeleton(parts[name][1])
+    assert _chart_strings(parts["ppt/charts/chart1.xml"][1]) == [
+        "[en] Ventes par région",
+        "[en] Record",
+        "[en] Région",
+        "[en] Part",
+        "[en] Ventes",
+        *("[en] Nord", "[en] Sud", "2026"),
+        *("0.1", "0.2", "0.3"),
+        "[en] Coûts",
+        *("[en] Nord", "[en] Sud", "2026"),
+        *("0.05", "0.1", "0.2"),
+    ]
+    assert _chart_strings(parts["ppt/charts/chart2.xml"][1]) == [
+        "[en] Habitants",
+        *("[en] Lille", "[en] Amiens", "[en] Nice", "[en] Nord", "[en] Sud"),
+        *("1", "2", "3"),
+    ]
+    assert _chart_strings(parts["ppt/diagrams/data20.xml"][1]) == [
+        "[en] Planifier",
+        "[en] Agir vite",
+        "[en] 2026",
+    ]
+    assert _chart_strings(parts["ppt/diagrams/drawing20.xml"][1]) == [
+        "[en] Planifier",
+        "[en] Agir vite",
+        "[en] 2026",
+    ]
+    chart = next(s for s in Presentation(io.BytesIO(data)).slides[0].shapes if s.has_chart).chart
+    assert chart.chart_title.text_frame.text == "[en] Ventes par région"
+    assert chart.plots[0].series[0].values == (0.1, 0.2, 0.3)
+    assert chart.plots[0].series[0].name == "[en] Ventes"
+
+
+def test_chart_and_diagram_text_keep_their_formatting(tmp_path):
+    """A bold word of a data label or of a diagram's point stays bold in the translation, in
+    the drawing PowerPoint caches of the diagram too, which keeps its own size."""
+    original = chart_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    bold = [InlineMark(start=0, end=3, kind=MarkKind.BOLD)]
+    spans = [
+        s.model_copy(
+            update={"text": "Act fast", "formatting": SpanFormatting(text="Act fast", marks=bold)}
+        )
+        if s.text == "[en] Agir vite"
+        else s
+        for s in report.spans
+    ]
+    data = translated_pptx(report.model_copy(update={"spans": spans}), original)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        drawing = etree.fromstring(z.read("ppt/diagrams/drawing20.xml"))
+        model = etree.fromstring(z.read("ppt/diagrams/data20.xml"))
+    for root in (model, drawing):
+        runs = [
+            (r.findtext(f"{_A}t"), r.find(f"{_A}rPr").get("b"))
+            for p in root.iter(f"{_A}p")
+            for r in p.iter(f"{_A}r")
+            if r.findtext(f"{_A}t") in ("Act", " fast")
+        ]
+        assert runs == [("Act", "1"), (" fast", None)]
+    sizes = {r.get("sz") for r in drawing.iter(f"{_A}rPr")}
+    assert sizes == {"2400"}
+
+
+def test_chart_and_diagram_text_without_a_translation_keep_their_words(tmp_path):
+    original = chart_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    keep = {"[en] Ventes par région", "[en] Coûts", "[en] Planifier"}
+    spans = [s for s in report.spans if s.text not in keep]
+    data = translated_pptx(report.model_copy(update={"spans": spans}), original)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        chart = _chart_strings(z.read("ppt/charts/chart1.xml"))
+        drawing = _chart_strings(z.read("ppt/diagrams/drawing20.xml"))
+    assert chart[0] == "Ventes par région"
+    assert "Coûts" in chart
+    assert drawing[:2] == ["Planifier", "[en] Agir vite"]
+
+
+def test_a_run_from_before_chart_text_was_read_still_downloads(tmp_path):
+    """A deck translated before CGL-201 has no chart or diagram blocks: its download works and
+    the charts and diagrams keep their words; a chart block the deck does not have is refused."""
+    original = chart_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    own = (BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+    old = report.model_copy(update={"blocks": [b for b in report.blocks if b.kind not in own]})
+    data = translated_pptx(old, original)
+    before, after = _xml_parts(original), _xml_parts(data)
+    assert {n for n in before if before[n] != after[n]} == {"ppt/slides/slide1.xml"}
+    stray = report.blocks[1].model_copy(
+        update={
+            "provenance": report.blocks[1].provenance.model_copy(
+                update={"locator": "slide 1, shape 3, chart text 9, paragraph 1"}
+            )
+        }
+    )
+    blocks = [stray if b is report.blocks[1] else b for b in report.blocks]
+    with pytest.raises(ExportError, match="does not match the text that was translated"):
+        translated_pptx(report.model_copy(update={"blocks": blocks}), original)

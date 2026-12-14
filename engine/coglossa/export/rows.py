@@ -30,6 +30,12 @@ _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"
 # CGL-197: how the downloads people read (the HTML report, the bilingual Word file) name a
 # passage that is a picture's description or title, as the web app does
 PICTURE_DESCRIPTION = "Picture description"
+# CGL-201: and a passage that is text in a chart or a SmartArt diagram
+KIND_LABELS = {
+    BlockKind.ALT_TEXT: PICTURE_DESCRIPTION,
+    BlockKind.CHART_TEXT: "Chart text",
+    BlockKind.DIAGRAM_TEXT: "Diagram text",
+}
 
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
 # downloads never show an engine code to the people who read them.
@@ -65,6 +71,7 @@ class ExportRow:
     source: str
     span: Span
     picture: bool = False  # the passage is a picture's description or title (CGL-197)
+    label: str | None = None  # what kind of passage it is, when not body text (`KIND_LABELS`)
 
     @property
     def open_flags(self) -> list[Flag]:
@@ -73,12 +80,21 @@ class ExportRow:
 
 def export_rows(report: Report) -> list[ExportRow]:
     sources = span_sources(report.spans, report.segments, report.profile.source_lang)
-    alt = {b.id for b in report.blocks if b.kind is BlockKind.ALT_TEXT}
+    kinds = {b.id: b.kind for b in report.blocks}
     block_of = {seg.id: seg.block_id for seg in report.segments}
-    return [
-        ExportRow(number=n, source=source, span=span, picture=block_of.get(span.start) in alt)
-        for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1)
-    ]
+    rows = []
+    for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1):
+        kind = kinds.get(block_of.get(span.start, ""))
+        rows.append(
+            ExportRow(
+                number=n,
+                source=source,
+                span=span,
+                picture=kind is BlockKind.ALT_TEXT,
+                label=KIND_LABELS.get(kind) if kind is not None else None,
+            )
+        )
+    return rows
 
 
 @dataclass(frozen=True)

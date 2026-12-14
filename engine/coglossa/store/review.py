@@ -464,14 +464,19 @@ async def segment_texts(
     return dict(rows.all())
 
 
-async def alt_text_segments(
+# The kinds of block the review screen names (CGL-197, CGL-201)
+NAMED_KINDS = (BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+
+
+async def named_kind_segments(
     s: AsyncSession, document_id: uuid.UUID, segment_ids: Collection[str]
-) -> set[str]:
-    """Those of `segment_ids` that are in a picture's alt text (CGL-197), in one query."""
+) -> dict[str, BlockKind]:
+    """Those of `segment_ids` that are in a picture's alt text (CGL-197) or a chart's or a
+    diagram's text (CGL-201), with the kind of their block, in one query."""
     if not segment_ids:
-        return set()
-    rows = await s.scalars(
-        select(SegmentRow.segment_id)
+        return {}
+    rows = await s.execute(
+        select(SegmentRow.segment_id, BlockRow.kind)
         .join(
             BlockRow,
             (BlockRow.document_id == SegmentRow.document_id)
@@ -480,10 +485,10 @@ async def alt_text_segments(
         .where(
             SegmentRow.document_id == document_id,
             SegmentRow.segment_id.in_(list(segment_ids)),
-            BlockRow.kind == BlockKind.ALT_TEXT.value,
+            BlockRow.kind.in_([k.value for k in NAMED_KINDS]),
         )
     )
-    return set(rows)
+    return {segment: BlockKind(kind) for segment, kind in rows.all()}
 
 
 async def chunk_candidates(s: AsyncSession, run_id: uuid.UUID, chunk_id: str) -> list[CandidateRow]:

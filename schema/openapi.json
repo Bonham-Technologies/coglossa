@@ -128,7 +128,9 @@
           "list_item",
           "table_cell",
           "footnote",
-          "alt_text"
+          "alt_text",
+          "chart_text",
+          "diagram_text"
         ],
         "title": "BlockKind",
         "type": "string"
@@ -3021,9 +3023,19 @@
           "agreement": {
             "$ref": "#/components/schemas/Agreement"
           },
+          "chart_text": {
+            "default": false,
+            "title": "Chart Text",
+            "type": "boolean"
+          },
           "chunk_id": {
             "title": "Chunk Id",
             "type": "string"
+          },
+          "diagram_text": {
+            "default": false,
+            "title": "Diagram Text",
+            "type": "boolean"
           },
           "edited": {
             "title": "Edited",
@@ -4148,6 +4160,11 @@
             "title": "Candidates",
             "type": "array"
           },
+          "chart_text": {
+            "default": false,
+            "title": "Chart Text",
+            "type": "boolean"
+          },
           "chosen_from": {
             "title": "Chosen From",
             "type": "string"
@@ -4155,6 +4172,11 @@
           "chunk_id": {
             "title": "Chunk Id",
             "type": "string"
+          },
+          "diagram_text": {
+            "default": false,
+            "title": "Diagram Text",
+            "type": "boolean"
           },
           "edited": {
             "title": "Edited",

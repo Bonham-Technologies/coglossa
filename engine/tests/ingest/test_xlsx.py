@@ -17,7 +17,13 @@ from coglossa.ingest.xlsx import (
     parse_locator,
 )
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, alt_workbook, table_workbook, workbook
+from tests.ingest.office_files import (
+    OLE_HEADER,
+    alt_workbook,
+    chart_workbook,
+    table_workbook,
+    workbook,
+)
 
 
 def test_only_text_cells_are_read(tmp_path):
@@ -37,9 +43,8 @@ def test_only_text_cells_are_read(tmp_path):
     assert all(b.provenance.cell is None for b in doc.blocks)
     assert doc.blocks[4].provenance.marks == [InlineMark(start=6, end=13, kind=MarkKind.BOLD)]
     assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: "
-        "1 chart and 1 comment."
-    ]
+        "Some parts of this file couldn't be read, so they aren't translated: 1 comment."
+    ]  # the chart has no text of its own (CGL-201)
 
 
 def test_rich_text_formatting_and_text_boxes(tmp_path):
@@ -179,3 +184,29 @@ def test_cell_and_alt_text_locators_never_read_as_each_other():
     assert parse_alt_locator(alt) == (tricky, 3, "descr")
     assert parse_locator(alt) is None
     assert parse_alt_locator(alt_locator("x", 2, "title")) == ("x", 2, "title")
+
+
+def test_chart_and_diagram_text_are_read_as_their_own_passages(tmp_path):
+    """CGL-201: a chart's titles and the series names typed in the chart are blocks of their
+    own after the sheet's cells, and so is the text of a SmartArt diagram; categories and
+    series names the chart takes from cells are not (the cells are translated), and a
+    chartsheet's chart is read too."""
+    doc = XlsxIngestor().ingest(chart_workbook(tmp_path))
+    chart, diagram = "sheet 'Ventes', chart 1", "sheet 'Ventes', diagram 1"
+    assert [(b.kind, b.text, b.provenance.locator) for b in doc.blocks] == [
+        (BlockKind.TABLE_CELL, "Région", "sheet 'Ventes', cell A1"),
+        (BlockKind.TABLE_CELL, "Ventes", "sheet 'Ventes', cell B1"),
+        (BlockKind.TABLE_CELL, "Nord", "sheet 'Ventes', cell A2"),
+        (BlockKind.TABLE_CELL, "Sud", "sheet 'Ventes', cell A3"),
+        (BlockKind.CHART_TEXT, "Ventes par région", f"{chart}, text 1, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Prévision", f"{chart}, label 1"),
+        (BlockKind.CHART_TEXT, "Région", f"{chart}, text 2, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Montant", f"{chart}, text 3, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "Planifier", f"{diagram}, text 2, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "Agir vite", f"{diagram}, text 4, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "2026", f"{diagram}, text 5, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Évolution", "sheet 'Graphique', chart 1, text 1, paragraph 1"),
+    ]
+    assert [b.provenance.separate for b in doc.blocks] == [False] * 4 + [True] * 8
+    assert doc.blocks[9].provenance.marks == [InlineMark(start=0, end=4, kind=MarkKind.BOLD)]
+    assert doc.notices == []

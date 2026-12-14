@@ -11,6 +11,7 @@ from docx.shared import Pt
 from docx.table import Table
 
 from coglossa.export.docx import COMMENT_AUTHOR, bilingual_docx, clean_docx
+from coglossa.ingest import registry
 from coglossa.ingest.docx import DocxIngestor
 from coglossa.schema import (
     Block,
@@ -29,8 +30,9 @@ from coglossa.schema import (
 from coglossa.scoring.avoided import avoided_check
 from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
-from tests.export.conftest import make_cjk_report, make_report, make_span
+from tests.export.conftest import make_cjk_report, make_report, make_span, translated_report
 from tests.ingest.docx_parts import full_document
+from tests.ingest.office_files import chart_deck
 from tests.ingest.test_docx import alt_document
 
 
@@ -601,3 +603,20 @@ def test_the_bilingual_document_names_a_picture_description(tmp_path):
         "Picture description: Un chat dort sur un toit."
     )
     assert rows["[en] Le chat dort."] == "Le chat dort."
+
+
+def test_chart_text_is_left_out_of_the_clean_document_and_named_in_the_bilingual_one(tmp_path):
+    """CGL-201: the clean document has no charts, so a chart's text adds nothing to it; a
+    diagram's text reads as paragraphs and stays. The bilingual document names both."""
+    original = chart_deck(tmp_path).read_bytes()
+    path = tmp_path / "source.pptx"
+    path.write_bytes(original)
+    report = translated_report(registry.ingest_file(path).blocks, original, fmt="pptx")
+    clean = [p.text for p in _open(clean_docx(report)).paragraphs]
+    assert "[en] Ventes par région" not in clean and "[en] Nord" not in clean
+    assert "[en] Bonjour" in clean and "[en] Planifier" in clean
+    table = _open(bilingual_docx(report)).tables[0]
+    rows = {r.cells[2].text: r.cells[1].text for r in table.rows[1:]}
+    assert rows["[en] Ventes par région"] == "Chart text: Ventes par région"
+    assert rows["[en] Planifier"] == "Diagram text: Planifier"
+    assert rows["[en] Bonjour"] == "Bonjour"

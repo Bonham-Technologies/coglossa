@@ -10,14 +10,20 @@ underlined, superscript and subscript words inside a cell are the block's marks 
 formatting of the whole cell stays on the cell. The title and description (alt text, CGL-197) of
 each picture, chart, shape and group on a sheet are blocks of their own after the sheet's cells,
 unless the object is marked decorative or the description is only a file name; a chartsheet's
-chart keeps its alt text. Charts, comments and text boxes cannot be read,
-and the document's notices name them. Neither are the heading and totals rows of a table
-("Format as Table"), which Excel requires to match the table's own column names; the notices
-name them too."""
+chart keeps its alt text. The text of each chart and SmartArt diagram on a sheet (CGL-201) is read
+as PowerPoint's is (`coglossa.ingest.pptx.chart_text`, `diagram_text`), in blocks of their own
+after the sheet's alt text, and a chartsheet's chart after every sheet; a chart's series names and
+categories taken from cells are not, since the cells are read (the download makes the chart show
+their translation). Charts of the newer kinds (waterfall, treemap and the like), comments and text
+boxes cannot be read, and the document's notices name them. Neither are the heading and totals
+rows of a table ("Format as Table"), which Excel requires to match the table's own column names;
+the notices name them too."""
 
+import dataclasses
 import posixpath
 import re
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -37,12 +43,21 @@ from coglossa.ingest.base import (
     unread_notices,
     xml_parser,
 )
+from coglossa.ingest.pptx import (
+    DGM_REL_IDS,
+    DIAGRAM_DATA_RID,
+    ChartLabel,
+    chart_text,
+    diagram_drawing_rid,
+    diagram_text,
+    in_fallback,
+)
 from coglossa.schema import Block, BlockKind, InlineMark, MarkKind, Provenance, SourceDocument
 from coglossa.segment.markup import MarkKey, marks_from_keys, strip_marked
 
 APP, EXTENSION = "Excel", ".xlsx"
 _LOCATOR = re.compile(r"sheet '(.*)', cell ([A-Z]+[0-9]+)")
-_CHART_PART = re.compile(r"xl/charts/chart[^/]*\.xml")
+_CHART_PART = re.compile(r"xl/charts/chartEx[^/]*\.xml")  # a newer kind of chart, not read
 _DRAWING_PART = re.compile(r"xl/drawings/[^/]*\.xml")
 _SHAPE_WITH_TEXT = etree.XPath(
     "//xdr:sp[.//a:t[normalize-space()]]",
@@ -60,7 +75,14 @@ _PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RT_DOCUMENT = f"{_REL}/officeDocument"
 RT_SHEET = f"{_REL}/worksheet"
+RT_CHARTSHEET = f"{_REL}/chartsheet"
 _RT_DRAWING = f"{_REL}/drawing"
+_GRAPHIC_DATA = "{http://schemas.openxmlformats.org/drawingml/2006/main}graphicData"
+_C_CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}chart"
+_RID = f"{{{_REL}}}id"
+_DRAWING_LOCATOR = re.compile(
+    r"sheet '(.*)', (?:chart|diagram) [0-9]+, (?:text [0-9]+, paragraph [0-9]+|label [0-9]+)"
+)
 # A drawing object's non-visual properties, which hold its alt text; not a fallback copy
 _DRAWING_OBJECTS = etree.XPath(
     "//xdr:cNvPr[not(ancestor::mc:Fallback)]",
@@ -118,6 +140,100 @@ def worksheets(parts: Parts) -> dict[str, str | None]:
         s.get("name"): by_id.get(s.get(f"{{{_REL}}}id", ""))
         for s in parts.xml(workbook).iter(f"{{{_MAIN}}}sheet")
     }
+
+
+def chartsheets(parts: Parts) -> dict[str, str]:
+    """Each chartsheet's name and part."""
+    workbook = workbook_part(parts)
+    by_id = {rid: path for rid, t, path in part_rels(parts, workbook) if t == RT_CHARTSHEET}
+    sheets = (
+        (s.get("name"), by_id.get(s.get(_RID, "")))
+        for s in parts.xml(workbook).iter(f"{{{_MAIN}}}sheet")
+    )
+    return {name: part for name, part in sheets if part is not None}
+
+
+@dataclasses.dataclass(frozen=True)
+class DrawingText:
+    """Text of a chart or a diagram on a sheet (CGL-201): a paragraph or a chart's label."""
+
+    locator: str
+    kind: BlockKind
+    text: str
+    marks: list[InlineMark]
+    part: str  # the chart's, or the diagram's data model's, part
+    p: Any = None  # the a:p element of a paragraph
+    values: list[Any] = dataclasses.field(default_factory=list)  # the c:v elements of a label
+    cache: str | None = None  # the part of the drawing Excel caches of a diagram
+
+
+def sheet_graphics(parts: Parts, sheet: str) -> list[tuple[str, str, str | None]]:
+    """("chart" or "diagram", its part, the part of the drawing cached of a diagram) of each
+    chart and SmartArt diagram on sheet part `sheet` (a worksheet or a chartsheet), in the order
+    its drawings hold them; a fallback copy (mc:Fallback) is not one."""
+    names = set(parts.zip.namelist())
+    out: list[tuple[str, str, str | None]] = []
+    for _, t, drawing in part_rels(parts, sheet):
+        if t != _RT_DRAWING or drawing not in names:
+            continue
+        rels = {rid: path for rid, _, path in part_rels(parts, drawing)}
+        for data in parts.xml(drawing).iter(_GRAPHIC_DATA):
+            if in_fallback(data):
+                continue
+            chart, ids = data.find(_C_CHART), data.find(DGM_REL_IDS)
+            if chart is not None and rels.get(chart.get(_RID, "")) in names:
+                out.append(("chart", rels[chart.get(_RID, "")], None))
+            elif ids is not None and rels.get(ids.get(DIAGRAM_DATA_RID, "")) in names:
+                part = rels[ids.get(DIAGRAM_DATA_RID, "")]
+                cache = rels.get(diagram_drawing_rid(parts.xml(part)) or "")
+                out.append(("diagram", part, cache if cache in names else None))
+    return out
+
+
+def sheet_drawing_text(parts: Parts, name: str, sheet: str) -> list[DrawingText]:
+    """The text of the charts and diagrams on sheet part `sheet`, named `name` (CGL-201)."""
+    out: list[DrawingText] = []
+    counts: Counter[str] = Counter()
+    for kind, part, cache in sheet_graphics(parts, sheet):
+        counts[kind] += 1
+        where = f"sheet '{name}', {kind} {counts[kind]}"
+        root = parts.xml(part)
+        if kind == "diagram":
+            out += [
+                DrawingText(
+                    f"{where}, text {item.number}, paragraph {item.paragraph}",
+                    BlockKind.DIAGRAM_TEXT,
+                    item.text,
+                    item.marks,
+                    part,
+                    p=item.p,
+                    cache=cache,
+                )
+                for item in diagram_text(root, None)
+            ]
+            continue
+        for item in chart_text(root, None, from_cells=False):
+            if isinstance(item, ChartLabel):
+                locator = f"{where}, label {item.number}"
+                out.append(
+                    DrawingText(
+                        locator, BlockKind.CHART_TEXT, item.text, [], part, values=item.values
+                    )
+                )
+            else:
+                locator = f"{where}, text {item.number}, paragraph {item.paragraph}"
+                out.append(
+                    DrawingText(
+                        locator, BlockKind.CHART_TEXT, item.text, item.marks, part, p=item.p
+                    )
+                )
+    return out
+
+
+def parse_drawing_locator(locator: str | None) -> str | None:
+    """The sheet name of a chart's or a diagram's text block (CGL-201); None for any other."""
+    match = _DRAWING_LOCATOR.fullmatch(locator or "")
+    return None if match is None else match.group(1)
 
 
 def drawing_objects(parts: Parts, sheet: str) -> list[tuple[str, Any]]:
@@ -242,15 +358,35 @@ def _unread(path: Path, workbook: Any, headings: int) -> list[str]:
     )
 
 
-def _alt_texts(path: Path) -> dict[str, list[tuple[int, str, str]]]:
-    """Each worksheet's alt texts (`sheet_alt_texts`) by its name."""
+def _drawings(
+    path: Path,
+) -> tuple[dict[str, list[tuple[int, str, str]]], dict[str, list[DrawingText]], list[str]]:
+    """Each worksheet's alt texts (`sheet_alt_texts`) by its name; the text of the charts and
+    diagrams of each sheet (`sheet_drawing_text`) by its name; and the chartsheets' names."""
     with zipfile.ZipFile(path) as z:
         parts = PartReader(z)
-        return {
-            name: sheet_alt_texts(parts, part)
-            for name, part in worksheets(parts).items()
-            if part is not None
+        sheets = {name: part for name, part in worksheets(parts).items() if part is not None}
+        charts = chartsheets(parts)
+        alts = {name: sheet_alt_texts(parts, part) for name, part in sheets.items()}
+        texts = {
+            name: sheet_drawing_text(parts, name, part) for name, part in (sheets | charts).items()
         }
+        return alts, texts, list(charts)
+
+
+def _add_drawing_text(blocks: list[Block], source: str, texts: list[DrawingText]) -> None:
+    for item in texts:
+        index = len(blocks)
+        provenance = Provenance(
+            source_path=source,
+            index=index,
+            locator=item.locator,
+            marks=item.marks,
+            separate=True,
+        )
+        blocks.append(
+            Block(id=f"b{index + 1}", kind=item.kind, text=item.text, provenance=provenance)
+        )
 
 
 class XlsxIngestor:
@@ -267,7 +403,7 @@ class XlsxIngestor:
         blocks: list[Block] = []
         headings = 0
         try:
-            alts = _alt_texts(path)
+            alts, texts, charts = _drawings(path)
             for sheet in workbook.worksheets:
                 labels = _table_labels(sheet)
                 # the cells that exist, row by row; iter_rows would make every empty cell of a
@@ -312,6 +448,9 @@ class XlsxIngestor:
                             provenance=provenance,
                         )
                     )
+                _add_drawing_text(blocks, str(path), texts.get(sheet.title, []))
+            for name in charts:
+                _add_drawing_text(blocks, str(path), texts.get(name, []))
             notices = _unread(path, workbook, headings)
         except Exception as e:  # malformed content in a file that opens
             raise IngestError(

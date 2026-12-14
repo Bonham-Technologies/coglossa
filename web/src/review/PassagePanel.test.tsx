@@ -258,6 +258,28 @@ it("says in plain words that a passage describes a picture", async () => {
   expect(document.body).not.toHaveTextContent("picture_description");
 });
 
+it("says in plain words that a passage is a chart's or a diagram's text", async () => {
+  // CGL-201
+  const chart: SpanDetail = { ...spanDetail, chart_text: true };
+  server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(chart)));
+  renderPanel();
+  expect(await screen.findByText(/This is text in a chart/)).toHaveAttribute("role", "note");
+  expect(screen.queryByText(/This is text in a diagram/)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("chart_text");
+});
+
+it("says in plain words that a passage is a diagram's text", async () => {
+  // CGL-201
+  const diagram: SpanDetail = { ...spanDetail, diagram_text: true };
+  server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(diagram)));
+  renderPanel();
+  expect(await screen.findByText(/This is text in a diagram \(SmartArt\)/)).toHaveAttribute(
+    "role",
+    "note",
+  );
+  expect(document.body).not.toHaveTextContent("diagram_text");
+});
+
 it("says in plain words when the original matches a translation approved before", async () => {
   // CGL-92
   const before: SpanDetail = { ...spanDetail, approved_before: "The cat sleeps." };

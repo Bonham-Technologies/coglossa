@@ -139,6 +139,27 @@ async def test_a_picture_description_says_so(db):
     assert detail.picture_description is True
 
 
+async def test_chart_and_diagram_text_say_so(db):
+    """CGL-201: the review screen is told which passages are a chart's or a diagram's text."""
+    seeded = await seed_run(db)
+    async with db.session() as s, s.begin():
+        for block, kind in (("b2", "chart_text"), ("b3", "diagram_text")):
+            await s.execute(
+                update(BlockRow)
+                .where(BlockRow.document_id == seeded.document_id, BlockRow.block_id == block)
+                .values(kind=kind)
+            )
+    page = await review.span_page(db, seeded.run_id)
+    assert [(s.chart_text, s.diagram_text) for s in page.spans] == [
+        (False, False),
+        (True, False),
+        (False, True),
+    ]
+    assert not any(s.picture_description for s in page.spans)
+    detail = await review.span_detail(db, seeded.run_id, seeded.span_ids[2])
+    assert (detail.chart_text, detail.diagram_text) == (False, True)
+
+
 async def test_span_detail(db):
     seeded = await seed_run(db)
     detail = await review.span_detail(db, seeded.run_id, seeded.span_ids[1])

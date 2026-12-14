@@ -203,6 +203,11 @@ def trim_blank_lines(lines: Sequence[str]) -> str:
     return "\n".join(lines[start:end])
 
 
+# The kinds of block translated on their own, never joined with the text around them: a
+# picture's description (CGL-197) and the text of a chart or a diagram (CGL-201)
+OWN_PASSAGE_KINDS = frozenset({BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT})
+
+
 # Text a file marks to leave as written (CGL-111): the whole block, or pieces inside it
 Protection = tuple[KeepReason | None, list[str]]
 NO_PROTECTION: Protection = (None, [])
@@ -227,7 +232,7 @@ def make_blocks(
                 marks=marks[i] if marks is not None else [],
                 keep=protect[i][0],
                 literals=protect[i][1],
-                separate=kind is BlockKind.ALT_TEXT,  # CGL-197
+                separate=kind in OWN_PASSAGE_KINDS,  # CGL-197, CGL-201
             ),
         )
         for i, (kind, text, locator) in enumerate(items)
