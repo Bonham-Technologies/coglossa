@@ -134,6 +134,46 @@ async def test_a_malformed_transcript_is_a_permanent_error():
     await backend.aclose()
 
 
+@pytest.mark.parametrize(
+    "segment",
+    [
+        {"start": "nan", "end": 1, "text": "a"},
+        {"start": 0, "end": "inf", "text": "a"},
+        {"start": 1e300, "end": 1e301, "text": "a"},
+        {"start": True, "end": 2, "text": "a"},
+        {"start": None, "end": 2, "text": "a"},
+        {"start": 0, "end": 2, "text": None},
+        {"start": 0, "end": 2, "text": 7},
+    ],
+)
+async def test_a_time_or_text_a_subtitle_cannot_show_is_a_permanent_error(segment):
+    backend = _backend(lambda _: httpx.Response(200, json={"segments": [segment]}))
+    with pytest.raises(PermanentBackendError, match="malformed transcription response"):
+        await backend.transcribe(_request())
+    await backend.aclose()
+
+
+async def test_times_before_the_start_or_ends_before_starts_are_tidied():
+    segments = [{"start": -0.5, "end": 1.0, "text": "a"}, {"start": 3.0, "end": 2.0, "text": "b"}]
+    backend = _backend(lambda _: httpx.Response(200, json={"segments": segments}))
+    resp = await backend.transcribe(_request())
+    await backend.aclose()
+    assert [(s.start, s.end) for s in resp.segments] == [(0.0, 1.0), (3.0, 3.0)]
+
+
+async def test_a_server_that_answers_in_plain_text_gives_one_segment():
+    answers = iter(["Bonjour à tous.", "  "])
+    backend = _backend(
+        lambda _: httpx.Response(
+            200, text=next(answers), headers={"content-type": "text/plain; charset=utf-8"}
+        )
+    )
+    whole = await backend.transcribe(_request())
+    assert [(s.start, s.end, s.text) for s in whole.segments] == [(0.0, 0.0, "Bonjour à tous.")]
+    assert (await backend.transcribe(_request())).segments == []
+    await backend.aclose()
+
+
 def test_the_speech_model_is_recorded_only_for_a_file_it_heard():
     from coglossa.schema import Block, BlockKind, Provenance
 

@@ -100,8 +100,10 @@ export function fileProblem(
     if (types === ACCEPTED && AUDIO.includes(ext)) {
       return `${file.name} is a recording, and turning speech into text isn't set up here.`;
     }
-    if (types === ACCEPTED && audio && VIDEO.includes(ext)) {
-      return `${file.name} is a video. Save its sound as an audio file (WAV, MP3 or M4A) and add that instead.`;
+    if (types === ACCEPTED && VIDEO.includes(ext)) {
+      return audio
+        ? `${file.name} is a video. Save its sound as an audio file (WAV, MP3 or M4A) and add that instead.`
+        : `${file.name} is a video, and videos aren't read here.`;
     }
     const named = pictures || audio ? fileKinds(pictures, audio) : kinds;
     return `${file.name} isn't a file type Coglossa reads (${named}).`;

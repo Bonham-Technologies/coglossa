@@ -15,6 +15,7 @@ from pathlib import Path
 from coglossa.ingest.audio import AUDIO_TYPES, srt_time
 from coglossa.ingest.base import IngestError, file_sha256
 from coglossa.ingest.registry import check_supported, finish_document
+from coglossa.ingest.subtitles import SRT, read_cues
 from coglossa.llm.agent import AGENT_FAILURES
 from coglossa.llm.types import TranscriptSegment, TransientBackendError
 from coglossa.schema import Block, BlockKind, Flag, FlagCode, Provenance, SourceDocument
@@ -38,12 +39,19 @@ def cue_text(text: str) -> str:
     return " ".join(text.split()).replace("-->", "->")
 
 
+def _shows_text(text: str) -> bool:
+    """A cue of `text` has something to read in an SRT file: not only formatting tags such as
+    `<i></i>` or `{\\an8}`, which a subtitle file's reader drops, so that the download written
+    from the cues (coglossa.export.subtitles) has a cue for every block."""
+    return bool(read_cues(f"1\n00:00:00,000 --> 00:00:01,000\n{text}\n", "heard", SRT))
+
+
 def cue_blocks(path: Path, segments: list[TranscriptSegment]) -> list[Block]:
     """One block per segment with words, numbered as cues from 1 in the order heard."""
     blocks: list[Block] = []
     for seg in sorted(segments, key=lambda s: s.start):
         text = cue_text(seg.text)
-        if not text:
+        if not text or not _shows_text(text):
             continue
         n = len(blocks) + 1
         start, end = round(seg.start * 1000), round(seg.end * 1000)

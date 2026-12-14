@@ -152,6 +152,26 @@ async def test_segments_are_tidied_into_one_line_cues(tmp_path, ctx, fake_backen
     ]
 
 
+async def test_a_segment_of_only_formatting_tags_is_no_cue_and_still_downloads(
+    tmp_path, ctx, fake_backend
+):
+    fake_backend.script(
+        "transcribe",
+        json.dumps(
+            [
+                {"start": 0.0, "end": 1.0, "text": "<i></i>"},
+                {"start": 1.0, "end": 2.0, "text": "{\\an8}"},
+                {"start": 2.0, "end": 3.0, "text": "Merci."},
+            ]
+        ),
+    )
+    doc = await read_file(_recording(tmp_path), ctx)
+    assert [(b.text, b.provenance.locator) for b in doc.blocks] == [
+        ("Merci.", "cue 1 at 00:00:02,000")
+    ]
+    assert heard_subtitles(doc.blocks, "srt") == "1\n00:00:02,000 --> 00:00:03,000\nMerci.\n\n"
+
+
 async def test_a_recording_with_no_speech_is_refused(tmp_path, ctx, fake_backend):
     fake_backend.script("transcribe", "[]")
     with pytest.raises(IngestError, match=r"^talk.wav: no speech was heard in the recording$"):

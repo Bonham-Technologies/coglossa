@@ -6,6 +6,7 @@ without streaming, and that is remembered for the model."""
 
 import asyncio
 import json
+import math
 import time
 from typing import Any
 
@@ -331,20 +332,45 @@ def _parse_chat(name: str, resp: httpx.Response, latency_ms: int) -> ChatRespons
 
 def _parse_transcription(name: str, resp: httpx.Response, latency_ms: int) -> TranscriptionResponse:
     """The timed segments of a transcription. A server that sends the text without segments
-    gives one segment for the whole recording; silence gives none."""
+    (or, ignoring `verbose_json`, as plain text) gives one segment for the whole recording;
+    silence gives none. A time before the start is the start, and an end before its start is
+    that start; a time that is not a number of seconds a subtitle can show is malformed."""
+    if resp.headers.get("content-type", "").startswith("text/plain"):
+        text = resp.text
+        segments = [TranscriptSegment(start=0.0, end=0.0, text=text)] if text.strip() else []
+        return TranscriptionResponse(segments=segments, latency_ms=latency_ms)
     try:
         data = resp.json()
         raw = data.get("segments") or []
-        segments = [
-            TranscriptSegment(start=float(seg["start"]), end=float(seg["end"]), text=seg["text"])
-            for seg in raw
-        ]
+        segments = []
+        for seg in raw:
+            start = _seconds(seg["start"])
+            text = seg["text"]
+            if not isinstance(text, str):
+                raise TypeError("segment text is not a string")
+            segments.append(
+                TranscriptSegment(start=start, end=max(start, _seconds(seg["end"])), text=text)
+            )
         if not raw and isinstance(data.get("text"), str) and data["text"].strip():
-            end = float(data.get("duration") or 0.0)
+            end = _seconds(data.get("duration") or 0.0)
             segments = [TranscriptSegment(start=0.0, end=end, text=data["text"])]
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         raise PermanentBackendError(f"{name}: malformed transcription response") from e
     return TranscriptionResponse(segments=segments, latency_ms=latency_ms)
+
+
+# CGL-198: the latest time a subtitle file's two-digit hours can show, 99:59:59.999
+_LAST_SECOND = 360_000.0
+
+
+def _seconds(value: object) -> float:
+    """A time in a transcription, in seconds from the start: a finite number, at least 0."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise TypeError(f"not a time: {value!r}")
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds >= _LAST_SECOND:
+        raise ValueError(f"not a time a subtitle can show: {value!r}")
+    return max(0.0, seconds)
 
 
 def _count(value: object) -> int | None:

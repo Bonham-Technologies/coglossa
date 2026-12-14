@@ -211,9 +211,7 @@ it("takes recordings only when the server has a speech model, and never videos (
   expect(fileProblem(film, null, ACCEPTED, FILE_KINDS, false, true)).toBe(
     "film.mov is a video. Save its sound as an audio file (WAV, MP3 or M4A) and add that instead.",
   );
-  expect(fileProblem(film, null)).toBe(
-    `film.mov isn't a file type Coglossa reads (${FILE_KINDS}).`,
-  );
+  expect(fileProblem(film, null)).toBe("film.mov is a video, and videos aren't read here.");
   expect(fileProblem(new File(["x"], "a.ogg"), null, ACCEPTED, FILE_KINDS, false, true)).toBe(
     `a.ogg isn't a file type Coglossa reads (${fileKinds(false, true)}).`,
   );
