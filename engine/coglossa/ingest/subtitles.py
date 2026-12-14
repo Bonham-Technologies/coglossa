@@ -31,6 +31,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from coglossa.ingest.audio import is_audio_format
 from coglossa.ingest.base import IngestError, file_sha256, make_blocks
 from coglossa.schema import BlockKind, InlineMark, MarkKind, SourceDocument
 from coglossa.segment.markup import MarkKey, marks_from_keys
@@ -58,6 +59,13 @@ _TAG = {
 _FORMATTING = {"b": MarkKind.BOLD, "i": MarkKind.ITALIC, "u": MarkKind.UNDERLINE}
 _VTT_BLOCK = re.compile(r"(?:NOTE|STYLE|REGION)(?:[ \t]|$)")  # WebVTT blocks with no cue text
 _SHOWN = 60  # characters of a broken line an error message shows
+
+
+def is_timed(fmt: str) -> bool:
+    """A document of subtitle cues: an SRT or WebVTT file, or (CGL-198) a recording a speech
+    model heard as cues."""
+    return fmt in (SRT, VTT) or is_audio_format(fmt)
+
 
 UTF8, WINDOWS_1252 = "utf-8", "cp1252"
 _BOMS = (  # a file that starts with one of these is written in its codec; WebVTT only UTF-8

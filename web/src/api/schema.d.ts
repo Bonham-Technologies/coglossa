@@ -514,10 +514,12 @@ export interface paths {
          *     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
          *     xlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or
          *     OpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of
-         *     a subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a
-         *     run of a JSON or RESX string file: the same file with its strings translated (`json` is the
-         *     report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
-         *     open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file
+         *     a subtitle file: the same cues with their times unchanged, or (CGL-198) for a run of a
+         *     recording heard by a speech model: its cues with the times they were heard; json-file and
+         *     resx (CGL-163) for a run of a JSON or RESX string file: the same file with its strings
+         *     translated (`json` is the report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one
+         *     unit per passage with its open flags as notes, to upload again with
+         *     `POST /runs/{run_id}/imports/xliff`; xliff-file
          *     (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
          *     the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
          *     (or `.xliff`, as uploaded).
@@ -1507,7 +1509,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -2084,6 +2086,11 @@ export interface components {
             /** Max Upload Mb */
             max_upload_mb: number;
             /**
+             * Reads Audio
+             * @default false
+             */
+            reads_audio: boolean;
+            /**
              * Reads Pictures
              * @default false
              */
@@ -2179,6 +2186,11 @@ export interface components {
             duration_ms?: number | null;
             /** Encoding */
             encoding?: string | null;
+            /**
+             * From Audio
+             * @default false
+             */
+            from_audio: boolean;
             /**
              * From Picture
              * @default false

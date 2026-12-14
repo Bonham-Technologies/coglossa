@@ -17,7 +17,11 @@ cue none of whose text was translated keeps its original text.
 The file is written as the original was (CGL-138): UTF-8, or an SRT file's UTF-16 with its byte
 order mark or Windows-1252. A translation with letters Windows-1252 has no place for (Russian,
 Greek, Chinese) is written as UTF-8 instead, with its byte order mark so players know it, and
-the run says so in a document notice (`subtitle_notices`)."""
+the run says so in a document notice (`subtitle_notices`).
+
+A recording a speech model heard as cues (CGL-198) has no subtitle file to write into: its SRT or
+WebVTT download is written new, one numbered cue per block with the times it was heard, and
+each cue's translation in place of what was heard, as UTF-8."""
 
 import codecs
 import hashlib
@@ -28,6 +32,7 @@ from bisect import bisect_left
 from collections.abc import Sequence
 
 from coglossa.export.office import ExportError, blocks_in_order, mismatch
+from coglossa.ingest.audio import is_audio_format, srt_ms, srt_time
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.subtitles import (
     A_FILE,
@@ -38,6 +43,7 @@ from coglossa.ingest.subtitles import (
     Cue,
     Encoding,
     decode,
+    is_timed,
     read_cues,
 )
 from coglossa.schema import (
@@ -357,7 +363,7 @@ def subtitle_notices(
     """The document notices of a subtitle run about its download: the cues it leaves empty
     (CGL-136), and a download written as UTF-8 because the original's Windows-1252 can't hold
     the translation (CGL-138). None for a run of another format."""
-    if fmt not in (SRT, VTT):
+    if not is_timed(fmt):
         return []
     return [
         *empty_cue_notices(fmt, blocks, segments, spans),
@@ -402,7 +408,7 @@ def empty_cue_notices(
     """A document notice naming the cues with text that the subtitle download leaves empty
     (CGL-136): a sentence shared by several cues whose translation was too short for all of
     them. None for a run of another format, or when every cue has text."""
-    if fmt not in (SRT, VTT):
+    if not is_timed(fmt):
         return []
     texts = _cue_texts(blocks, segments, spans)
     empty = [
@@ -428,20 +434,27 @@ def empty_cue_notices(
 
 def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
     """The SRT (`fmt` "srt") or WebVTT ("vtt") file the run translated, with the translation
-    of each cue in place of its text."""
+    of each cue in place of its text. A recording heard as cues (CGL-198) downloads as either,
+    written new from its cues: `original` is not needed for it."""
     name = report.document.source_path.replace("\\", "/").rsplit("/", 1)[-1]
-    if report.document.format != fmt:
-        raise ExportError(f"only a translation of {A_FILE[fmt]} can be downloaded as one")
-    if hashlib.sha256(original).hexdigest() != report.document.sha256:
-        raise ExportError(f"the stored copy of {name} is not the file that was translated")
-    try:
-        decoded, encoding = decode(original, name, fmt)
-        cues = read_cues(decoded, name, fmt)
-    except IngestError as e:  # pragma: no cover - the file the run read
-        raise ExportError(f"{name} could not be read again ({e})") from e
     blocks: list[Block] = blocks_in_order(report)
-    if [c.locator for c in cues] != [b.provenance.locator for b in blocks]:
-        raise mismatch(report, "subtitle")
+    if is_audio_format(report.document.format):
+        decoded, encoding = heard_subtitles(blocks, fmt), Encoding()
+        cues = read_cues(decoded, name, fmt)
+        if len(cues) != len(blocks):  # pragma: no cover - the blocks were made to be cues
+            raise mismatch(report, "subtitle")
+    else:
+        if report.document.format != fmt:
+            raise ExportError(f"only a translation of {A_FILE[fmt]} can be downloaded as one")
+        if hashlib.sha256(original).hexdigest() != report.document.sha256:
+            raise ExportError(f"the stored copy of {name} is not the file that was translated")
+        try:
+            decoded, encoding = decode(original, name, fmt)
+            cues = read_cues(decoded, name, fmt)
+        except IngestError as e:  # pragma: no cover - the file the run read
+            raise ExportError(f"{name} could not be read again ({e})") from e
+        if [c.locator for c in cues] != [b.provenance.locator for b in blocks]:
+            raise mismatch(report, "subtitle")
     texts = downloaded_cues(report.blocks, report.segments, report.spans)
     out: list[str] = []
     pos = 0
@@ -456,3 +469,25 @@ def translated_subtitles(report: Report, original: bytes, fmt: str) -> bytes:
     if encoding.codec == WINDOWS_1252 and not _holds(text, WINDOWS_1252):
         encoding = Encoding(UTF8, codecs.BOM_UTF8)  # CGL-138: the run's notice says so
     return encoding.encode(text)
+
+
+_CUE_START = re.compile(r" at (\d+:\d\d:\d\d,\d{3})$")
+
+
+def heard_subtitles(blocks: Sequence[Block], fmt: str) -> str:
+    """CGL-198: the subtitle file of a recording's cues as they were heard, in SRT or WebVTT:
+    each block's start from its locator ("cue 3 at 00:01:02,500"), its end that plus its
+    duration (a cue heard with no length gets one millisecond). The translation is written into
+    it as into an uploaded subtitle file's."""
+    out = ["WEBVTT\n\n"] if fmt == VTT else []
+    for n, block in enumerate(blocks, 1):
+        found = _CUE_START.search(block.provenance.locator or "")
+        start = found.group(1) if found else "00:00:00,000"
+        end = srt_time(srt_ms(start) + (block.provenance.duration_ms or 1))
+        text = block.text if fmt == SRT else "".join(_VTT_ESCAPES.get(c, c) for c in block.text)
+        times = f"{start} --> {end}"
+        if fmt == VTT:
+            out.append(f"{times.replace(',', '.')}\n{text}\n\n")
+        else:
+            out.append(f"{n}\n{times}\n{text}\n\n")
+    return "".join(out)

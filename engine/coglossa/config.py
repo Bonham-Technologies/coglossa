@@ -166,6 +166,11 @@ class RolesConfig(_Strict):
     # pages of a PDF are read by it. Unset: those files are refused as needing OCR. Left out of
     # dumps when unset, so a config without it keeps its hash and snapshot.
     ocr: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
+    # CGL-198: a speech-to-text model (such as Whisper) on a server with the OpenAI
+    # Transcriptions API: WAV, MP3 and M4A recordings are heard by it as timed subtitle cues.
+    # Unset: those files are refused as needing a speech model. Left out of dumps when unset, so
+    # a config without it keeps its hash and snapshot.
+    transcribe: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
     # CGL-159: corrects what the judge found when profiles.refine is on; unset: the reviewer's
     # model. Left out of dumps when unset, so a config without it keeps its hash and snapshot.
     refine: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
@@ -200,6 +205,8 @@ class RolesConfig(_Strict):
             roles.append(("roundtrip", self.roundtrip))
         if self.ocr is not None:
             roles.append(("ocr", self.ocr))
+        if self.transcribe is not None:
+            roles.append(("transcribe", self.transcribe))
         if self.refine is not None:
             roles.append(("refine", self.refine))
         return roles
@@ -229,7 +236,7 @@ def _unset() -> Any:
 class RouteRoles(_Strict):
     """The seats a route gives other models (CGL-196): each one set replaces that seat of
     `roles`; one left out keeps it. `extra_translators` replaces the whole list ([] clears it).
-    A route can't remove a seat `roles` sets (judge, roundtrip, ocr, refine)."""
+    A route can't remove a seat `roles` sets (judge, roundtrip, ocr, transcribe, refine)."""
 
     literal_translator: RoleConfig | None = _unset()
     contextual_translator: RoleConfig | None = _unset()
@@ -239,6 +246,7 @@ class RouteRoles(_Strict):
     judge: RoleConfig | None = _unset()
     roundtrip: RoleConfig | None = _unset()
     ocr: RoleConfig | None = _unset()
+    transcribe: RoleConfig | None = _unset()
     refine: RoleConfig | None = _unset()
 
     def overrides(self) -> dict[str, Any]:
@@ -846,6 +854,12 @@ class CoglossaConfig(_Strict):
         """Some seat reads pictures of text: `roles`' ocr or a route's (CGL-160, CGL-196)."""
         return self.roles.ocr is not None or any(r.roles.ocr is not None for r in self.routes)
 
+    def reads_audio(self) -> bool:
+        """Some seat hears recordings: `roles`' transcribe or a route's (CGL-198)."""
+        return self.roles.transcribe is not None or any(
+            r.roles.transcribe is not None for r in self.routes
+        )
+
     def target_configs(self, target: str) -> list["CoglossaConfig"]:
         """`roles` and every route a run into `target` may take, whatever its source."""
         return [self.with_route(None)] + [
@@ -887,19 +901,25 @@ def refine_role(cfg: CoglossaConfig) -> RoleConfig:
 
 
 def report_roles(
-    cfg: CoglossaConfig, *, ocr: str | None = None, profiler: str | None = None
+    cfg: CoglossaConfig,
+    *,
+    ocr: str | None = None,
+    transcribe: str | None = None,
+    profiler: str | None = None,
 ) -> dict[str, str]:
     """The model of each role a run's report names, by label. Refine (CGL-159) is named only when
     a pipeline profile refines, with the model it uses, so a run without it names what it did
-    before. `cfg`: the config the run's pair resolved to (CGL-196); `ocr` and `profiler`: the
-    models that read its file and profiled it, recorded when a route may have changed them
-    (they ran before the source was known); the profiler is named apart from profiler_guide
-    only when it differed."""
+    before. `cfg`: the config the run's pair resolved to (CGL-196); `ocr`, `transcribe` (CGL-198)
+    and `profiler`: the models that read its file and profiled it, recorded when a route may
+    have changed them (they ran before the source was known); the profiler is named apart from
+    profiler_guide only when it differed."""
     roles = {label: model for label, model in cfg.roles.all_roles() if label != "refine"}
     if cfg.profiles.refine_on():
         roles["refine"] = refine_role(cfg).model
     if ocr is not None:
         roles["ocr"] = ocr
+    if transcribe is not None:
+        roles["transcribe"] = transcribe
     if profiler is not None and profiler != roles["profiler_guide"]:
         roles["profiler"] = profiler
     return roles
@@ -925,6 +945,14 @@ def read_by_ocr(cfg: CoglossaConfig, blocks: list[Any]) -> str | None:
     if cfg.roles.ocr is None or not any(b.provenance.from_picture for b in blocks):
         return None
     return cfg.roles.ocr.model
+
+
+def read_by_transcribe(cfg: CoglossaConfig, blocks: list[Any]) -> str | None:
+    """The speech model to record for a file read with `cfg` (CGL-198), as read_by_ocr: its
+    model when the file's text was heard in a recording; None otherwise."""
+    if cfg.roles.transcribe is None or not any(b.provenance.from_audio for b in blocks):
+        return None
+    return cfg.roles.transcribe.model
 
 
 # The name of the earlier, reviewed text a kept refine fix leaves as a version to pick
@@ -1169,6 +1197,17 @@ def _plain_issues(roles: RolesConfig) -> list[str]:
         problems.append(
             "roles.ocr: output, prompt and segments_per_call are settings of a translator; the "
             "ocr role takes only model and max_output_tokens"
+        )
+    transcribe = roles.transcribe
+    if transcribe is not None and (
+        transcribe.output != TranslatorOutput.JSON
+        or transcribe.prompt is not None
+        or transcribe.segments_per_call is not None
+        or transcribe.max_output_tokens is not None
+    ):
+        problems.append(
+            "roles.transcribe: output, prompt, segments_per_call and max_output_tokens are "
+            "settings of a model that writes; the transcribe role takes only model"
         )
     for name in ("literal_translator", "contextual_translator"):
         role = getattr(roles, name)

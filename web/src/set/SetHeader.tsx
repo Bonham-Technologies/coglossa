@@ -17,13 +17,30 @@ import { MemoryImportDialog } from "./MemoryImport";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
-/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195: a PowerPoint, Excel, OpenDocument, subtitle, app
- * text or translation tool (XLIFF) file also downloads in its own format, translated in place. */
-function ownFormat(filename: string): {
+type OwnFormat = {
   kind:
     "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt" | "json-file" | "resx" | "xliff-file";
   label: string;
-} | null {
+};
+
+/** CGL-198: a recording, translated as subtitles, downloads as either kind of subtitle file. */
+const RECORDING = /\.(wav|mp3|m4a)$/;
+
+/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195, CGL-198: a PowerPoint, Excel, OpenDocument,
+ * subtitle, app text or translation tool (XLIFF) file also downloads in its own format, translated
+ * in place; a recording, as subtitles. */
+function ownFormats(filename: string): OwnFormat[] {
+  if (RECORDING.test(filename.toLowerCase())) {
+    return [
+      { kind: "srt", label: "Subtitle file (SRT)" },
+      { kind: "vtt", label: "Subtitle file (WebVTT)" },
+    ];
+  }
+  const own = ownFormat(filename);
+  return own ? [own] : [];
+}
+
+function ownFormat(filename: string): OwnFormat | null {
   const name = filename.toLowerCase();
   if (name.endsWith(".pptx")) return { kind: "pptx", label: "PowerPoint file" };
   if (name.endsWith(".xlsx")) return { kind: "xlsx", label: "Excel file" };
@@ -48,7 +65,7 @@ export function DownloadMenu({ runId }: { runId: string }) {
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
   // CGL-145: a file of pairs checked here (say pairs.xlsx) is not translated in place, so it
   // has no own-format download
-  const own = run.data.run.translated_elsewhere ? null : ownFormat(run.data.run.filename);
+  const owns = run.data.run.translated_elsewhere ? [] : ownFormats(run.data.run.filename);
   // CGL-121: with nothing checked the memory would have no passages. A run detail without the
   // count (an older server) offers it as before.
   const unchecked = run.data.stats.approved_spans === 0;
@@ -65,11 +82,17 @@ export function DownloadMenu({ runId }: { runId: string }) {
       >
         {(close) => (
           <>
-            {own ? (
-              <a role="menuitem" href={exportUrl(runId, own.kind)} download onClick={close}>
+            {owns.map((own) => (
+              <a
+                key={own.kind}
+                role="menuitem"
+                href={exportUrl(runId, own.kind)}
+                download
+                onClick={close}
+              >
                 {own.label}
               </a>
-            ) : null}
+            ))}
             <a role="menuitem" href={exportUrl(runId, "docx")} download onClick={close}>
               Word document
             </a>

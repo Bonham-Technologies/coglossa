@@ -99,6 +99,9 @@ class Provenance(BaseModel):
     # CGL-160: the block was read by a model from a picture of its page (the ocr role); left out
     # of dumps when false, so other blocks are stored as before
     from_picture: bool = Field(False, exclude_if=lambda v: not v)
+    # CGL-198: the block is a cue a speech model heard in a recording (the transcribe role);
+    # left out of dumps when false, so other blocks are stored as before
+    from_audio: bool = Field(False, exclude_if=lambda v: not v)
     # CGL-145: the translation of this block made outside Coglossa, from a file of pairs (TMX,
     # CSV or Excel) or (CGL-203) the target a translation tool's XLIFF unit already holds; a run
     # checks this text instead of translating. A block left as written (`keep`, CGL-195) only

@@ -346,4 +346,5 @@ export const me: Me = {
   max_upload_mb: 200,
   logout_url: null,
   reads_pictures: false,
+  reads_audio: false,
 };

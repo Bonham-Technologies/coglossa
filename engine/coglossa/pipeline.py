@@ -15,6 +15,7 @@ from coglossa.config import (
     ConfigError,
     config_hash,
     read_by_ocr,
+    read_by_transcribe,
     report_roles,
     route_names,
 )
@@ -121,9 +122,11 @@ async def run_document(
     log = CallLog(store_io=cfg.audit.store_llm_io)
     runner = AgentRunner(cfg, backends, prompts, log, sleep=sleep)
     ctx = StageContext(cfg=before, runner=runner, target_lang=opts.target_lang)
-    doc = await read_file(path, ctx)  # pictures of text too, with an ocr role (CGL-160)
+    # pictures of text too, with an ocr role (CGL-160); recordings with a transcribe role
+    doc = await read_file(path, ctx)
     # what read the file and what profiles it, when a route may make them others (CGL-196)
     ocr_model = read_by_ocr(before, doc.blocks) if cfg.routes else None
+    heard_by = read_by_transcribe(before, doc.blocks) if cfg.routes else None
     profiler_model = None
     segments = segment_document(doc)
     chunks = chunk_segments(doc, segments, budget)
@@ -234,7 +237,9 @@ async def run_document(
         now(),
         scorer_health,
         _RunConfig(
-            roles=report_roles(run_cfg, ocr=ocr_model, profiler=profiler_model),
+            roles=report_roles(
+                run_cfg, ocr=ocr_model, transcribe=heard_by, profiler=profiler_model
+            ),
             routes=route_names(cfg, opts.source_lang, profile.source_lang, opts.target_lang),
         ),
     )

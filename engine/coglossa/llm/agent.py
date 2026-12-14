@@ -20,11 +20,24 @@ from pydantic import BaseModel, ValidationError
 from coglossa.config import CoglossaConfig, ModelConfig, StructuredOutput
 from coglossa.llm.payload import render_input
 from coglossa.llm.retry import RetryPolicy, call_with_retry
-from coglossa.llm.types import OVERSIZE_ERRORS, Backend, BackendError, ChatMessage, ChatRequest
+from coglossa.llm.types import (
+    OVERSIZE_ERRORS,
+    Backend,
+    BackendError,
+    ChatMessage,
+    ChatRequest,
+    PermanentBackendError,
+    TranscriptionRequest,
+    TranscriptionResponse,
+    TranscriptSegment,
+)
 from coglossa.prompts.library import PromptLibrary, RenderedPrompt
 from coglossa.schema import LLMCallRecord, Usage
 
 MEMORY_PROMPT = "memory"  # CGL-92: added to a prompt given past translations
+# CGL-198: a speech model is sent the recording alone, with no prompt; its call records name
+# this in place of a prompt, with version 0
+NO_PROMPT = "none"
 
 
 class StructuredOutputError(Exception):
@@ -245,6 +258,59 @@ class AgentRunner:
         backend = self._backends[model.backend]
         content, _ = await self._call(role, backend, request, prompt, itertools.count(1))
         return content
+
+    async def run_transcription(
+        self,
+        *,
+        role: str,
+        model_key: str,
+        audio: bytes,
+        filename: str,
+        media_type: str,
+    ) -> list[TranscriptSegment]:
+        """One recording heard by a speech model (CGL-198, the transcribe role): its timed
+        segments. Transient failures are retried as any call's; the call record keeps the
+        file's name and size, never the recording."""
+        model = self.cfg.models[model_key]
+        backend = self._backends[model.backend]
+        transcribe = getattr(backend, "transcribe", None)
+        if transcribe is None:
+            raise PermanentBackendError(
+                f"{backend.name}: this kind of backend can't send recordings to a speech model"
+            )
+        request = TranscriptionRequest(
+            model=model.name or model_key, filename=filename, audio=audio, media_type=media_type
+        )
+        asked = {"file": filename, "bytes": len(audio)} if self.log.store_io else None
+        attempts = itertools.count(1)
+
+        async def once() -> TranscriptionResponse:
+            attempt = next(attempts)
+            record = LLMCallRecord(
+                role=role,
+                backend=backend.name,
+                model=request.model,
+                prompt_id=NO_PROMPT,
+                prompt_version=0,
+                attempt=attempt,
+                ok=False,
+                request=asked,
+            )
+            self.log.add(record)
+            try:
+                resp: TranscriptionResponse = await transcribe(request)
+            except BackendError as e:
+                record.error = str(e)
+                raise
+            record.ok, record.latency_ms = True, resp.latency_ms
+            if self.log.store_io:
+                record.response = json.dumps(
+                    [seg.model_dump() for seg in resp.segments], ensure_ascii=False
+                )
+            return resp
+
+        resp = await call_with_retry(once, self._policy, sleep=self._sleep, rng=self._rng)
+        return resp.segments
 
     async def _call(
         self,

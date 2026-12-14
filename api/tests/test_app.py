@@ -88,6 +88,7 @@ async def test_me_without_auth(api):
         "max_upload_mb": 200,
         "logout_url": None,
         "reads_pictures": False,
+        "reads_audio": False,
     }
 
 
@@ -107,6 +108,7 @@ async def test_trusted_header_auth(make_api):
         "max_upload_mb": 200,
         "logout_url": None,
         "reads_pictures": False,
+        "reads_audio": False,
     }
 
 

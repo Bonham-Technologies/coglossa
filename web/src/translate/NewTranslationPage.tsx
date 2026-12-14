@@ -42,6 +42,11 @@ export function readsPictures(me: Me | undefined): boolean {
   return me?.reads_pictures ?? false;
 }
 
+/** CGL-198: whether the server turns recordings of speech into text; an older server never does. */
+export function readsAudio(me: Me | undefined): boolean {
+  return me?.reads_audio ?? false;
+}
+
 type Mode = "files" | "paste" | "check";
 const MODES: Mode[] = ["files", "paste", "check"];
 const MODE_LABELS: Record<Mode, string> = {
@@ -91,10 +96,11 @@ export function NewTranslationPage() {
   // (en-US to en-GB) are different codes, so they stay allowed; "Detect automatically" is empty.
   const sameLang = source !== "" && target !== "" && sameLanguage(source, target);
   const pictures = readsPictures(me.data);
+  const audio = readsAudio(me.data);
   const usable = chosen.filter((file) =>
     checking
       ? fileProblem(file, maxMb, CHECK_ACCEPTED, CHECK_KINDS) === null
-      : fileProblem(file, maxMb, ACCEPTED, FILE_KINDS, pictures) === null,
+      : fileProblem(file, maxMb, ACCEPTED, FILE_KINDS, pictures, audio) === null,
   );
   // CGL-31: the team to send comes from /api/me, so wait for it.
   const ready =
@@ -149,6 +155,7 @@ export function NewTranslationPage() {
           maxMb={maxMb}
           active={mode === "files"}
           pictures={pictures}
+          audio={audio}
         />
       </div>
       <div {...panelProps("check")}>
