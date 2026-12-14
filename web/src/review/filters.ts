@@ -21,6 +21,7 @@ export const FLAG_CODES: FlagCode[] = [
   "empty_cues",
   "subtitles_as_utf8",
   "read_from_picture",
+  "transcribed_from_audio",
   "translated_elsewhere",
   "subtitle_too_long",
 ];

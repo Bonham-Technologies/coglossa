@@ -21,6 +21,9 @@ from coglossa.llm.types import (
     OutputTruncatedError,
     PermanentBackendError,
     RepetitionLoopError,
+    TranscriptionRequest,
+    TranscriptionResponse,
+    TranscriptSegment,
     TransientBackendError,
 )
 
@@ -33,6 +36,7 @@ _OVERFLOW_MARKERS = (
     "prompt is too long",
 )
 _CHAT = "chat/completions"
+_TRANSCRIPTIONS = "audio/transcriptions"  # CGL-198: as vLLM serves it for speech models
 
 
 class _StreamRefused(Exception):
@@ -81,6 +85,21 @@ class OpenAICompatBackend:
                 resp = await self._send("POST", _CHAT, json=_payload(request))
             latency_ms = _since(started)
         return _parse_chat(self.name, resp, latency_ms)
+
+    async def transcribe(self, request: TranscriptionRequest) -> TranscriptionResponse:
+        """A recording heard by a speech model (CGL-198): the OpenAI Transcriptions API, its
+        timed segments asked for (`verbose_json`). The recording's bytes go as they are."""
+        files = {"file": (request.filename, request.audio, request.media_type)}
+        data = {
+            "model": request.model,
+            "response_format": "verbose_json",
+            "timestamp_granularities[]": "segment",
+        }
+        async with self._sem:
+            started = time.monotonic()
+            resp = await self._send("POST", _TRANSCRIPTIONS, files=files, data=data)
+            latency_ms = _since(started)
+        return _parse_transcription(self.name, resp, latency_ms)
 
     async def list_models(self) -> list[str]:
         resp = await self._send("GET", "models")
@@ -308,6 +327,24 @@ def _parse_chat(name: str, resp: httpx.Response, latency_ms: int) -> ChatRespons
         tokens_out=_count(usage.get("completion_tokens")),
         latency_ms=latency_ms,
     )
+
+
+def _parse_transcription(name: str, resp: httpx.Response, latency_ms: int) -> TranscriptionResponse:
+    """The timed segments of a transcription. A server that sends the text without segments
+    gives one segment for the whole recording; silence gives none."""
+    try:
+        data = resp.json()
+        raw = data.get("segments") or []
+        segments = [
+            TranscriptSegment(start=float(seg["start"]), end=float(seg["end"]), text=seg["text"])
+            for seg in raw
+        ]
+        if not raw and isinstance(data.get("text"), str) and data["text"].strip():
+            end = float(data.get("duration") or 0.0)
+            segments = [TranscriptSegment(start=0.0, end=end, text=data["text"])]
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise PermanentBackendError(f"{name}: malformed transcription response") from e
+    return TranscriptionResponse(segments=segments, latency_ms=latency_ms)
 
 
 def _count(value: object) -> int | None:

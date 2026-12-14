@@ -94,6 +94,23 @@ it("opens a single file straight into its document", async () => {
   expect(within(menu).getByText("Other formats")).toBeInTheDocument();
 });
 
+it("offers a recording back as either kind of subtitle file (CGL-198)", async () => {
+  server.use(
+    http.get("*/api/runs/r-9", () => {
+      const run = complete("r-9");
+      return HttpResponse.json({ ...run, run: { ...run.run, filename: "Réunion.M4A" } });
+    }),
+  );
+  const { user } = renderAt(<DownloadMenu runId="r-9" />);
+  await user.click(await screen.findByRole("button", { name: "Download" }));
+  const items = within(screen.getByRole("menu", { name: "Download" })).getAllByRole("menuitem");
+  expect(items.slice(0, 3).map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    ["Subtitle file (SRT)", "/api/runs/r-9/exports/srt"],
+    ["Subtitle file (WebVTT)", "/api/runs/r-9/exports/vtt"],
+    ["Word document", "/api/runs/r-9/exports/docx"],
+  ]);
+});
+
 it.each([
   ["Rapport annuel.PPTX", "PowerPoint file", "pptx"],
   ["Budget.xlsx", "Excel file", "xlsx"],

@@ -7,7 +7,7 @@ import { languageOk } from "../components/LanguageInput";
 import { languageName } from "../lib/languages";
 import { ACCEPTED, DropArea, FILE_KINDS, fileProblem } from "../translate/DropArea";
 import { LanguagePicker } from "../translate/LanguagePicker";
-import { readsPictures, uploadLimit } from "../translate/NewTranslationPage";
+import { readsAudio, readsPictures, uploadLimit } from "../translate/NewTranslationPage";
 import { enqueueUploads } from "../upload/queue";
 import { languagesOf, listLanguages } from "./languages";
 
@@ -26,8 +26,9 @@ function AddFilesForm({ project, lang, onClose }: Omit<Props, "open">) {
   const [target, setTarget] = useState(known);
   const maxMb = uploadLimit(me.data);
   const pictures = readsPictures(me.data);
+  const audio = readsAudio(me.data);
   const usable = files.filter(
-    (f) => fileProblem(f, maxMb, ACCEPTED, FILE_KINDS, pictures) === null,
+    (f) => fileProblem(f, maxMb, ACCEPTED, FILE_KINDS, pictures, audio) === null,
   );
   const ready = usable.length > 0 && languageOk(target, true);
   return (
@@ -36,7 +37,7 @@ function AddFilesForm({ project, lang, onClose }: Omit<Props, "open">) {
       <p className="muted">
         New files start from this set&apos;s translation guide, so names stay the same.
       </p>
-      <DropArea files={files} onFiles={setFiles} maxMb={maxMb} pictures={pictures} />
+      <DropArea files={files} onFiles={setFiles} maxMb={maxMb} pictures={pictures} audio={audio} />
       {every ? (
         <p>Translated into {listLanguages(languages)}.</p>
       ) : known ? (

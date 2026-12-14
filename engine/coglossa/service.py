@@ -217,7 +217,7 @@ async def submit_bytes(
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
-    check_extension(name, pictures=_reads_pictures(cfg, opts))  # CGL-160
+    check_extension(name, pictures=_reads_pictures(cfg, opts), audio=_hears(cfg, opts))
     if is_xliff(name):  # CGL-195: a translation tool's file, in its own two languages only
         opts = await asyncio.to_thread(_xliff_options, name, data, opts)
         all_languages = False
@@ -240,6 +240,11 @@ def _reads_pictures(cfg: CoglossaConfig, opts: RunOptions) -> bool:
     """CGL-160: an ocr role reads pictures of text; the run's file is read with the seats its
     pair has before profiling (CGL-196)."""
     return cfg.for_pair(opts.source_lang, opts.target_lang).roles.ocr is not None
+
+
+def _hears(cfg: CoglossaConfig, opts: RunOptions) -> bool:
+    """CGL-198: a transcribe role hears recordings, chosen by the run's pair as the ocr role."""
+    return cfg.for_pair(opts.source_lang, opts.target_lang).roles.transcribe is not None
 
 
 def _upload_name(filename: str, data: bytes) -> str:
@@ -389,7 +394,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path, pictures=_reads_pictures(cfg, opts))  # CGL-160
+    check_supported(path, pictures=_reads_pictures(cfg, opts), audio=_hears(cfg, opts))
     try:
         data = path.read_bytes()
     except OSError as e:
@@ -792,6 +797,7 @@ async def build_report(
             roles=report_roles(
                 snapshot.for_pair(profile.source_lang, run.target_lang),
                 ocr=read_with.get("ocr_model"),
+                transcribe=read_with.get("transcribe_model"),
                 profiler=profiled_with,
             ),
             route=route,

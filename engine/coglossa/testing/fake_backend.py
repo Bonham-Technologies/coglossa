@@ -1,6 +1,8 @@
 """In-process Backend for tests: scripted faults first, synthetic answers otherwise. A request
 with a picture (CGL-160) is the task "picture", read by `pictures` (default: by the colour at
-its centre, coglossa.testing.pictures.read_colour)."""
+its centre, coglossa.testing.pictures.read_colour). A recording (CGL-198) is the task
+"transcribe", heard by `transcripts` (default: coglossa.testing.audio.hear); a scripted reply
+for it is the segments as JSON."""
 
 import base64
 import json
@@ -8,7 +10,14 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 
 from coglossa.llm.payload import has_input, parse_input
-from coglossa.llm.types import ChatRequest, ChatResponse
+from coglossa.llm.types import (
+    ChatRequest,
+    ChatResponse,
+    TranscriptionRequest,
+    TranscriptionResponse,
+    TranscriptSegment,
+)
+from coglossa.testing.audio import hear
 from coglossa.testing.pictures import read_colour
 from coglossa.testing.synthetic import synthetic_plain, synthetic_response
 
@@ -21,9 +30,12 @@ class FakeBackend:
         name: str = "fake",
         models: tuple[str, ...] = ("fake-model",),
         pictures: Callable[[bytes], str] = read_colour,
+        transcripts: Callable[[bytes], list[dict[str, object]]] = hear,
     ) -> None:
         self.name = name
         self.pictures = pictures
+        self.transcripts = transcripts
+        self.transcriptions: list[TranscriptionRequest] = []
         self._models = list(models)
         self._scripts: dict[str, deque[Scripted]] = defaultdict(deque)
         self.requests: list[ChatRequest] = []
@@ -55,6 +67,20 @@ class FakeBackend:
         else:
             content = json.dumps(synthetic_response(payload), ensure_ascii=False)
         return ChatResponse(content=content, tokens_in=10, tokens_out=10)
+
+    async def transcribe(self, request: TranscriptionRequest) -> TranscriptionResponse:
+        self.transcriptions.append(request)
+        queue = self._scripts.get("transcribe")
+        if queue:
+            item = queue.popleft()
+            if isinstance(item, BaseException):
+                raise item
+            segments = json.loads(item)
+        else:
+            segments = self.transcripts(request.audio)
+        return TranscriptionResponse(
+            segments=[TranscriptSegment.model_validate(seg) for seg in segments]
+        )
 
     async def list_models(self) -> list[str]:
         return list(self._models)
