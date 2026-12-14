@@ -14,10 +14,10 @@ chart keeps its alt text. Then (CGL-202) the sheet's notes (each a comment of it
 the author's name Excel writes at its start), its threaded comments and replies, and each section
 of its printed headers and footers that has words, with the codes inside the words (&P, &N, …)
 kept as written (`print_sections`). Charts, text boxes, a threaded comment that mentions someone,
-the copy of a threaded comment Excel keeps for its older versions, and a chart sheet's printed
-headers and footers cannot be read, and the document's notices name them. Neither are the
-heading and totals rows of a table ("Format as Table"), which Excel requires to match the
-table's own column names; the notices name them too."""
+the copy of a threaded comment Excel keeps for its older versions, a chart sheet's printed
+headers and footers, and those a sheet's saved custom views keep cannot be read, and the
+document's notices name them. Neither are the heading and totals rows of a table ("Format as
+Table"), which Excel requires to match the table's own column names; the notices name them too."""
 
 import dataclasses
 import posixpath
@@ -440,8 +440,20 @@ def print_text(translation: str, codes: list[str]) -> str | None:
 def print_codes(value: str) -> Counter[str]:
     """The codes a header's or footer's text holds, as Excel reads them, && (an ampersand) aside.
     A translated section whose codes read differently from the original's (a digit right after a
-    font size, &14, would be read as part of it) keeps its original words."""
-    return Counter(m.group() for m in _PRINT_CODE.finditer(value) if m.group() != "&&")
+    font size, &14, would be read as part of it; +2 right after &P would add to the page number)
+    keeps its original words."""
+    codes: Counter[str] = Counter()
+    for m in _PRINT_CODE.finditer(value):
+        code = m.group()
+        if code.upper() in ("&P", "&N"):  # a page number with +n or -n is another number
+            offset = _PAGE_OFFSET.match(value, m.end())
+            code += offset.group() if offset else ""
+        if code != "&&":
+            codes[code] += 1
+    return codes
+
+
+_PAGE_OFFSET = re.compile(r"[+-][0-9]+")
 
 
 def print_length(value: str) -> int:
@@ -449,11 +461,13 @@ def print_length(value: str) -> int:
     return len(value.encode("utf-16-le")) // 2
 
 
-def header_footers(parts: Parts, sheet: str) -> list[tuple[Any, str]]:
-    """(element, name) of each printed header and footer of sheet part `sheet` that has text."""
+def header_footers(parts: Parts, sheet: str, *, views: bool = False) -> list[tuple[Any, str]]:
+    """(element, name) of each printed header and footer of sheet part `sheet` that has text:
+    the sheet's own; with `views`, those its saved custom views keep (left as written)."""
     root = parts.xml(sheet)
+    path = "customSheetViews/customSheetView/headerFooter" if views else "headerFooter"
     out = []
-    for hf in root.iter(f"{{{_MAIN}}}headerFooter"):
+    for hf in root.findall("/".join(f"{{{_MAIN}}}{tag}" for tag in path.split("/"))):
         for name in HEADER_FOOTERS:
             element = hf.find(f"{{{_MAIN}}}{name}")
             if element is not None and element.text:
@@ -470,6 +484,16 @@ def sheet_print_texts(parts: Parts, sheet: str) -> list[tuple[str, int, PrintSec
         for n, section in enumerate(print_sections(element.text), 1)
         if section.has_words
     ]
+
+
+def _printed_with_words(parts: Parts, sheet: str, *, views: bool = False) -> int:
+    """How many of sheet part `sheet`'s printed headers and footers (`header_footers`) have
+    words."""
+    return sum(
+        1
+        for element, _ in header_footers(parts, sheet, views=views)
+        if any(section.has_words for section in print_sections(element.text))
+    )
 
 
 def print_locator(sheet: str, name: str, number: int) -> str:
@@ -555,6 +579,11 @@ def _unread(path: Path, headings: int, left: Counter[str]) -> list[str]:
                 "printed header or footer of a chart sheet",
                 "printed headers and footers of chart sheets",
             ),
+            (
+                left["view"],
+                "printed header or footer of a custom view",
+                "printed headers and footers of custom views",
+            ),
         ]
     )
 
@@ -595,8 +624,10 @@ def _extras(path: Path) -> tuple[dict[str, list[_Extra]], Counter[str]]:
                 for hf, n, sec in sheet_print_texts(parts, part)
             ]
             out[name] = items
+            left["view"] += _printed_with_words(parts, part, views=True)
         for chartsheet in _chartsheets(parts):
-            left["chartsheet"] += len(sheet_print_texts(parts, chartsheet))
+            left["chartsheet"] += _printed_with_words(parts, chartsheet)
+            left["view"] += _printed_with_words(parts, chartsheet, views=True)
     return out, left
 
 

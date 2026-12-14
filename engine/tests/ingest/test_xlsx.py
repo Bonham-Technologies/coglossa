@@ -19,6 +19,7 @@ from coglossa.ingest.xlsx import (
     parse_note_locator,
     parse_print_locator,
     parse_thread_locator,
+    print_codes,
     print_locator,
     print_sections,
     print_text,
@@ -30,6 +31,7 @@ from tests.ingest.office_files import (
     alt_workbook,
     notes_workbook,
     table_workbook,
+    views_workbook,
     workbook,
 )
 
@@ -254,3 +256,25 @@ def test_printed_header_codes_round_trip():
     assert print_text("&N pages, page &P", ["&P", "&N"]) == "&N pages, page &P"
     assert print_text("Page &P", ["&P", "&N"]) is None  # a code lost
     assert print_text("R&D", []) == "R&&D"
+
+
+def test_custom_views_printed_headers_are_named_not_read(tmp_path):
+    """CGL-202: a saved custom view's printed header (of a sheet or a chart sheet) is left as
+    written and named; it is never read as the sheet's own."""
+    doc = registry.ingest_file(views_workbook(tmp_path, "&amp;LVue de Marie&amp;CFeuille"))
+    printed = [b.provenance.locator for b in doc.blocks if "Header" in b.provenance.locator]
+    assert printed == ["sheet 'Budget', oddHeader section 2", "sheet 'Budget', oddHeader section 3"]
+    assert [b.text for b in doc.blocks if "Header" in b.provenance.locator] == [
+        "Rapport annuel",
+        "Page &P",
+    ]
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: 1 chart, "
+        "1 printed header or footer of a chart sheet and 2 printed headers and footers of "
+        "custom views."
+    ]
+
+
+def test_print_codes_see_a_page_number_offset():
+    assert print_codes("Page &P+1 of &N") != print_codes("Page &P of &N")
+    assert print_codes("&P-2 &14 R&&D") == print_codes("&P-2 &14 RD")

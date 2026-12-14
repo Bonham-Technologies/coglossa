@@ -20,6 +20,7 @@ from tests.ingest.office_files import (
     alt_workbook,
     notes_workbook,
     table_workbook,
+    views_workbook,
     workbook,
 )
 
@@ -501,3 +502,39 @@ def test_a_header_section_whose_codes_would_read_differently_keeps_its_words(tmp
     data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
     header = _xml(data, "xl/worksheets/sheet1.xml").find(f"{_MAIN}headerFooter")[0].text
     assert header == "&L&14Rapport annuel&CTotal &12 annuel&R[en] Bonjour"
+
+
+@pytest.mark.parametrize(
+    "view_header",
+    [
+        "&amp;LVue de Marie&amp;CFeuille &amp;P&amp;R&amp;D",  # the same sections
+        "&amp;CVue de Marie",  # other sections
+    ],
+)
+def test_a_custom_views_printed_header_stays_as_written(tmp_path, view_header):
+    """A saved custom view's printed header is not the sheet's: it stays as written, and the
+    sheet's own header takes its translation."""
+    original = views_workbook(tmp_path, view_header).read_bytes()
+    report = _report_of(original, tmp_path, name="views")
+    data = translated_xlsx(report, original)
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    view = sheet.find(f"{_MAIN}customSheetViews/{_MAIN}customSheetView/{_MAIN}headerFooter")
+    before = _xml(original, "xl/worksheets/sheet1.xml")
+    kept = before.find(f"{_MAIN}customSheetViews/{_MAIN}customSheetView/{_MAIN}headerFooter")
+    assert etree.tostring(view, method="c14n") == etree.tostring(kept, method="c14n")
+    own = sheet.find(f"{_MAIN}headerFooter/{_MAIN}oddHeader").text
+    assert own == "&L[en] Rapport annuel&C[en] Page &P&R&D"
+    chartsheet = "xl/chartsheets/sheet1.xml"
+    assert _part(data, chartsheet) == _part(original, chartsheet)
+
+
+def test_a_page_number_offset_a_translation_would_add_keeps_the_sections_words(tmp_path):
+    """+n or -n written straight after &P or &N adds to or takes from the page number."""
+    original = notes_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="notes")
+    texts = {"[en] Page &P sur &N": "Page &P+1 of &N"}
+    spans = [s.model_copy(update={"text": texts.get(s.text, s.text)}) for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    header = sheet.find(f"{_MAIN}headerFooter/{_MAIN}oddHeader").text
+    assert header == '&L&"Arial,Bold"[en] Confidentiel&CPage &P sur &N&R&D'

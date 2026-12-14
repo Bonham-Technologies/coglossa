@@ -71,10 +71,11 @@ comments out, and the side-by-side Word file names them. Word headers and footer
 translated. Still left as written, and named in the file's notices: comments in Word files, a
 comment that mentions someone (Excel and PowerPoint) or that holds a list, a field or a tracked
 change (OpenDocument), the copy of a threaded comment Excel keeps for its older versions, the
-printed headers and footers of Excel chart sheets, the headers and footers of PowerPoint handout
-pages, and OpenDocument page headers and footers and slide footers. A note's author name, which
-Excel writes at its start, stays as written. A file uploaded before this change keeps its
-earlier reading: upload it again to have its comments, headers and footers translated.
+printed headers and footers of Excel chart sheets and of Excel's saved custom views, the headers
+and footers of PowerPoint handout pages, and OpenDocument page headers and footers and slide
+footers. A note's author name, which Excel writes at its start, stays as written. A file
+uploaded before this change keeps its earlier reading: upload it again to have its comments,
+headers and footers translated.
 
 The user docs in [`docs/user/`](docs/user/README.md) (install, offline install, model servers,
 a first document, formats and languages, questions) are published at coglossa.tech/docs/

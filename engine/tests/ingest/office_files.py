@@ -453,3 +453,35 @@ def comments_deck(path: Path) -> Path:
         w.writestr("ppt/comments/modernComment_100_1.xml", _MODERN_COMMENTS)
         w.writestr("ppt/handoutMasters/handoutMaster1.xml", _HANDOUT)
     return out
+
+
+def views_workbook(path: Path, view_header: str) -> Path:
+    """CGL-202: a sheet and a chart sheet, each with a printed header and a saved custom view
+    that keeps a printed header of its own (`view_header`, as the file writes it)."""
+    raw = path / "raw.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Budget")
+    ws.write("A1", "Bonjour")
+    ws.write("B1", 1)
+    ws.set_header("&LRapport annuel&CPage &P&R&D")
+    sheet = wb.add_chartsheet("Graphique")
+    line = wb.add_chart({"type": "line"})
+    line.add_series({"values": "=Budget!$B$1:$B$1"})
+    sheet.set_chart(line)
+    sheet.set_header("&CVentes")
+    wb.close()
+    view = (
+        "<customSheetViews>"
+        '<customSheetView guid="{11111111-1111-1111-1111-111111111111}" scale="100">'
+        '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" '
+        f'footer="0.3"/><headerFooter><oddHeader>{view_header}</oddHeader></headerFooter>'
+        "</customSheetView></customSheetViews>"
+    ).encode()
+    out = path / "views.xlsx"
+    with zipfile.ZipFile(raw) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename in ("xl/worksheets/sheet1.xml", "xl/chartsheets/sheet1.xml"):
+                data = data.replace(b"<pageMargins", view + b"<pageMargins", 1)
+            w.writestr(info, data)
+    return out
