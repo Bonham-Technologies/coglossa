@@ -10,14 +10,20 @@ passage kept them (CGL-108) and the look of its first original run; shared texts
 any more are emptied, so the original text does not stay hidden in the file. A cell whose
 sentences were translated together with an earlier cell's is left empty. A picture's title or
 description takes its translation in its drawing part; one without a translation keeps its
-words, and so does every one in a workbook translated before alt text was read."""
+words, and so does every one in a workbook translated before alt text was read.
+
+A chart's or a SmartArt diagram's text (CGL-201) takes its translation as in a PowerPoint
+download (`coglossa.export.pptx`): titles, labels and the drawing Excel caches of a diagram. The
+series names and categories a chart takes from cells are cached in the chart too; each one whose
+cached words are those of a cell that was read takes that cell's translation (nothing, if the
+cell was left empty), so the chart shows what its cells hold before Excel next reads them."""
 
 import re
 from copy import deepcopy
 from typing import Any
 
 from lxml import etree
-from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
+from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter
 
 from coglossa.export.office import (
     ExportError,
@@ -29,15 +35,21 @@ from coglossa.export.office import (
     mismatch,
     translations,
 )
-from coglossa.export.rows import source_name
+from coglossa.export.pptx import write_diagram_cache, write_label, write_paragraph
+from coglossa.export.rows import TranslatedBlock, source_name
+from coglossa.ingest.pptx import ChartLabel, chart_text, parse_part
 from coglossa.ingest.xlsx import (
     APP,
     EXTENSION,
     MAX_PRINT_CHARS,
+    DrawingText,
     Note,
+    PartReader,
+    chartsheets,
     drawing_objects,
     header_footers,
     parse_alt_locator,
+    parse_drawing_locator,
     parse_locator,
     parse_note_locator,
     parse_print_locator,
@@ -47,12 +59,14 @@ from coglossa.ingest.xlsx import (
     print_length,
     print_sections,
     print_text,
+    sheet_drawing_text,
+    sheet_graphics,
     sheet_notes,
     sheet_threads,
     workbook_part,
     worksheets,
 )
-from coglossa.schema import InlineMark, MarkKind, Report
+from coglossa.schema import Block, InlineMark, MarkKind, Report
 from coglossa.segment.markup import char_keys
 from coglossa.text import clean_text
 
@@ -63,6 +77,11 @@ _RT_STRINGS = f"{_REL}/sharedStrings"
 _TEXT_TYPES = ("s", "inlineStr", "str")
 # Text Excel would read as an escaped character (`_x000D_`); its "_" is escaped in turn
 _LOOKS_ESCAPED = re.compile(r"_(?=x[0-9A-Fa-f]{4}_)")
+# The cells a chart takes its labels from: a sheet, and a cell or a range of cells; a sheet's
+# name never holds [ or ], which name another workbook
+_CELLS = re.compile(
+    r"(?:'((?:[^'\[\]]|'')+)'|([^'!\[\]]+))!\$?([A-Z]{1,3})\$?([0-9]+)(?::\$?([A-Z]{1,3})\$?([0-9]+))?"
+)
 # Each kind of formatting: the run property that turns it on
 _PROPS = (
     (MarkKind.BOLD, "b", None),
@@ -184,8 +203,14 @@ def translated_xlsx(report: Report, original: bytes) -> bytes:
 
 def _translated(report: Report, original: bytes) -> bytes:
     package = ZipPackage(original)
+    _parse_graphics(package)
     rels = part_rels(package, workbook_part(package))
     sheets = worksheets(package)
+    all_sheets = {n: p for n, p in sheets.items() if p is not None} | chartsheets(package)
+    lang = report.profile.target_lang
+    drawn: dict[str, dict[str, DrawingText]] = {}  # sheet name -> its charts' and diagrams' text
+    diagrams: dict[tuple[str, str | None], dict[str, TranslatedBlock]] = {}
+    cell_blocks: dict[tuple[str, str], Block] = {}  # (sheet name, cell) -> its block
     strings = next((p for _, t, p in rels if t == _RT_STRINGS), None)
     shared = list(package.xml(strings).iter(_q("si"))) if strings else []
     texts = translations(report)
@@ -211,11 +236,38 @@ def _translated(report: Report, original: bytes) -> bytes:
                 c_nv_pr.set(attr, text)
                 package.changed[drawing] = b""
             continue
+        name = parse_drawing_locator(block.provenance.locator)
+        if name is not None:
+            if name not in drawn:
+                part = all_sheets.get(name)
+                found_text = sheet_drawing_text(package, name, part) if part is not None else []
+                drawn[name] = {t.locator: t for t in found_text}
+            item = drawn[name].get(block.provenance.locator or "")
+            if item is None:
+                raise mismatch(report, APP)  # not where the block was read from
+            translated = texts.get(block.id)
+            text = alt_translation(translated)
+            if text is None or translated is None:
+                continue  # it keeps its words
+            if item.p is None:
+                write_label(item.values, _LOOKS_ESCAPED.sub("_x005F_", text))
+            else:
+                write_paragraph(item.p, None, translated, lang)
+                if item.cache is not None:
+                    diagrams.setdefault((item.part, item.cache), {}).setdefault(
+                        item.text, translated
+                    )
+            package.changed[item.part] = b""
+            continue
         where = parse_locator(block.provenance.locator)
         part = sheets.get(where[0]) if where is not None else None
         if where is None or part is None:
             raise mismatch(report, APP)
         wanted.setdefault(part, {})[where[1]] = block
+        cell_blocks[where] = block
+    for (_, cache), written in diagrams.items():
+        if cache is not None and write_diagram_cache(package.xml(cache), None, written, lang):
+            package.changed[cache] = b""
     for part, cells in wanted.items():
         found = 0
         for ref, c in _cells(package.xml(part)):
@@ -232,10 +284,74 @@ def _translated(report: Report, original: bytes) -> bytes:
             found += 1
         if found != len(cells):
             raise mismatch(report, APP)
+    _match_cells(package, all_sheets.values(), cell_blocks, texts)
     extra.write_printed()
     if strings:
         _empty_unused(package, strings, shared, sheets.values())
     return package.save()
+
+
+def _parse_graphics(package: ZipPackage) -> None:
+    """Each chart and diagram on a sheet, and the drawing cached of a diagram, parsed as
+    python-pptx parses a deck's parts, so its paragraphs can be written as a slide's are
+    (CGL-201); every other part (a chart's style or colours, a diagram's layout) is copied as it
+    is, wherever it is stored."""
+    reader = PartReader(package.zip)
+    found = [p for p in worksheets(reader).values() if p is not None]
+    for sheet in found + list(chartsheets(reader).values()):
+        for _, part, cache in sheet_graphics(reader, sheet):
+            for name in (part, cache):
+                if name is not None and name not in package.trees:
+                    package.trees[name] = parse_part(package.zip.read(name))
+
+
+def _label_cells(formula: str, level: int, index: int) -> list[tuple[str, str]]:
+    """The cells a chart's label may come from (CGL-201): (sheet name, cell) of the `index`-th
+    category (or series name) at `level` of the cells `formula` names, for categories down a
+    column and across a row; the levels count from the last column (row) back. None for a
+    formula naming anything else (another workbook, a defined name, several ranges)."""
+    match = _CELLS.fullmatch(formula)
+    if match is None:
+        return []
+    quoted, plain, col1, row1, col2, row2 = match.groups()
+    sheet = quoted.replace("''", "'") if quoted is not None else plain
+    c1, r1 = column_index_from_string(col1), int(row1)
+    c2 = column_index_from_string(col2) if col2 else c1
+    r2 = int(row2) if row2 else r1
+    out = []
+    if r1 + index <= r2 and c2 - level >= c1:
+        out.append((sheet, f"{get_column_letter(c2 - level)}{r1 + index}"))
+    if c1 + index <= c2 and r2 - level >= r1:
+        out.append((sheet, f"{get_column_letter(c1 + index)}{r2 - level}"))
+    return out
+
+
+def _match_cells(
+    package: ZipPackage,
+    sheets: Any,
+    cell_blocks: dict[tuple[str, str], Block],
+    texts: dict[str, TranslatedBlock],
+) -> None:
+    """Each label a chart caches from a cell that was read, with that cell's words, takes the
+    cell's translation, or nothing when the cell was left empty (CGL-201)."""
+    charts = {
+        part
+        for sheet in sheets
+        for kind, part, _ in sheet_graphics(package, sheet)
+        if kind == "chart"
+    }
+    for part in sorted(charts):
+        for label in chart_text(package.xml(part), None):
+            if not isinstance(label, ChartLabel) or label.formula is None:
+                continue
+            for where in _label_cells(label.formula, label.level, label.index):
+                block = cell_blocks.get(where)
+                if block is not None and block.text == label.text:
+                    item = texts.get(block.id)
+                    text = clean_text(item.text) if item is not None else ""
+                    write_label(label.values, _LOOKS_ESCAPED.sub("_x005F_", text))
+                    package.changed[part] = b""
+                    break
 
 
 class _Extras:

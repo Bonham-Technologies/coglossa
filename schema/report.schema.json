@@ -45,6 +45,8 @@
         "table_cell",
         "footnote",
         "alt_text",
+        "chart_text",
+        "diagram_text",
         "comment"
       ],
       "title": "BlockKind",

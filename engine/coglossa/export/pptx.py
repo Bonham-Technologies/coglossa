@@ -7,7 +7,15 @@ first run's look (font, size, colour); bold, italic, underlined, superscript and
 and links come back on the translated words where the passage kept them (CGL-108). A paragraph
 whose sentences were translated together with an earlier paragraph's is left empty. A shape's
 description and title (its alt text, CGL-197) get their translation in place; one without a
-translation keeps its words. Charts, diagrams and embedded objects keep their original text."""
+translation keeps its words.
+
+A chart's paragraphs and a SmartArt diagram's (CGL-201) are written like a slide's; a chart's
+series name or category label takes its translation in every series that shows it, and a
+diagram's translated paragraphs are written into the drawing PowerPoint caches of it too,
+wherever a paragraph there has the same words, so the slide shows the translation before the
+diagram is next laid out. Chart or diagram text without a translation keeps its words; values,
+number formats and embedded objects keep theirs. A chart's own workbook (what "Edit Data" opens)
+is not changed: editing the chart's data in PowerPoint brings back its original labels."""
 
 import io
 from copy import deepcopy
@@ -15,6 +23,7 @@ from typing import Any
 
 from lxml import etree
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.opc.oxml import serialize_part_xml
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 
@@ -28,24 +37,27 @@ from coglossa.export.office import (
     present_alt,
     translations,
 )
-from coglossa.export.rows import is_rtl, source_name
+from coglossa.export.rows import TranslatedBlock, is_rtl, source_name
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pptx import (
     _BR,
     _FLD,
     _HLINK,
     _P,
+    _PML,
     _R,
     _RPR,
     APP,
     EXTENSION,
     PptxAlt,
     PptxComment,
+    PptxLabel,
+    _paragraph_text,
     is_added,
     open_deck,
     walk,
 )
-from coglossa.schema import InlineMark, MarkKind, Report
+from coglossa.schema import BlockKind, InlineMark, MarkKind, Report
 from coglossa.segment.markup import MarkKey, char_keys, link_target
 from coglossa.text import clean_text
 
@@ -72,7 +84,10 @@ def _turned_off(runs: list[Any]) -> set[str]:
     return off
 
 
-class _Writer:
+class Writer:
+    """Writes a DrawingML paragraph's translation (a slide's, a chart's or a diagram's) in place
+    of its runs; `part` holds its links, None for an Excel chart, which keeps none."""
+
     def __init__(self, p: Any, part: Any, lang: str) -> None:
         self.p, self.part = p, part
         runs = [c for c in p if c.tag in (_R, _FLD)]
@@ -103,7 +118,7 @@ class _Writer:
                 rpr.set(attr, value)
         links = (link_target(h) for kind, h in sorted(key, key=str) if kind is MarkKind.LINK)
         href = next((h for h in links if h is not None), None)  # stored marks are checked again
-        if href is not None:
+        if href is not None and self.part is not None:  # an Excel chart's text has no links
             # rpr is set: a link is underlined
             rpr.add_hlinkClick(self.part.relate_to(href, RT.HYPERLINK, is_external=True))
         return rpr
@@ -132,6 +147,48 @@ class _Writer:
             start = end
 
 
+def write_paragraph(p: Any, part: Any, item: TranslatedBlock | None, lang: str) -> None:
+    writer = Writer(p, part, lang)
+    if item is not None:
+        writer.write(item.text, item.marks)
+    if is_rtl(lang):
+        p.get_or_add_pPr().set("rtl", "1")
+
+
+def write_label(values: list[Any], text: str) -> None:
+    """A chart's series name or category label, in every series that shows it (CGL-201)."""
+    for v in values:
+        v.text = text
+
+
+def write_diagram_cache(
+    root: Any, part: Any, written: dict[str, TranslatedBlock], lang: str
+) -> bool:
+    """The paragraphs of the drawing Office caches of a diagram (CGL-201) whose words are those
+    of a diagram paragraph translated as `written` (by its original words) take the same
+    translation, keeping their own look; one with a field is left as it is, as the data model's
+    is. Whether any did."""
+    changed = False
+    for p in root.iter(_P):
+        if p.find(_FLD) is not None:
+            continue  # its words besides the field are not a translated paragraph's
+        text, _ = _paragraph_text(p, part)
+        item = written.get(text)
+        if item is not None:
+            write_paragraph(p, part, item, lang)
+            changed = True
+    return changed
+
+
+# CGL-201: blocks of a kind a deck translated before it was read may lack
+_OWN = (BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+
+
+def _save_diagram(part: Any, root: Any) -> None:
+    """A diagram's part, which python-pptx keeps as bytes, takes the edited XML."""
+    part.blob = serialize_part_xml(root)
+
+
 def translated_pptx(report: Report, original: bytes) -> bytes:
     check_original(report, original, "pptx", APP, EXTENSION)
     name = source_name(report).name
@@ -141,14 +198,14 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
     except IngestError as e:
         raise ExportError(str(e)) from e
     blocks = blocks_in_order(report)
-    # what a run from before alt text, comments, headers and footers were read has no block for
-    # keeps its words (CGL-197, CGL-202)
+    # what a run from before alt text, a chart's or diagram's text, comments, headers and
+    # footers were read has no block for keeps its words (CGL-197, CGL-201, CGL-202)
     paragraphs = present_alt(paragraphs, report, is_added)
     if [p.locator for p in paragraphs] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, APP)
     texts = translations(report)
     lang = report.profile.target_lang
-    rtl = is_rtl(lang)
+    diagrams: dict[Any, tuple[Any, Any, dict[str, TranslatedBlock]]] = {}
     changed: set[str] = set()  # the comments parts written to
     for paragraph, block in zip(paragraphs, blocks, strict=True):
         item = texts.get(block.id)
@@ -158,16 +215,23 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
                 _write_comment(paragraph.element, text)
                 changed.add(paragraph.partname)
             continue
-        if isinstance(paragraph, PptxAlt):
-            text = alt_translation(item)
-            if text is not None:
+        if isinstance(paragraph, (PptxAlt, PptxLabel)):
+            text = alt_translation(item)  # None: it keeps its words
+            if text is not None and isinstance(paragraph, PptxAlt):
                 paragraph.c_nv_pr.set(paragraph.attr, text)
+            elif text is not None:
+                write_label(paragraph.values, text)
             continue
-        writer = _Writer(paragraph.p, paragraph.part, lang)
-        if item is not None:
-            writer.write(item.text, item.marks)
-        if rtl:
-            paragraph.p.get_or_add_pPr().set("rtl", "1")
+        if paragraph.kind in _OWN and alt_translation(item) is None:
+            continue  # chart or diagram text without a translation keeps its words
+        write_paragraph(paragraph.p, paragraph.part, item, lang)
+        if paragraph.kind is BlockKind.DIAGRAM_TEXT and item is not None:
+            _, _, written = diagrams.setdefault(paragraph.part, (paragraph.p, paragraph.cache, {}))
+            written.setdefault(paragraph.text, item)
+    for part, (p, cache, written) in diagrams.items():
+        _save_diagram(part, p.getroottree().getroot())
+        if cache is not None and write_diagram_cache(cache[1], cache[0], written, lang):
+            _save_diagram(*cache)
     out = io.BytesIO()
     presentation.save(out)
     if not changed:
@@ -184,7 +248,7 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
 def _write_comment(element: Any, text: str) -> None:
     """A comment's text in place: a p:text's whole text, or a modern comment's lines in its first
     paragraph, which keeps its settings and its first run's look."""
-    if element.tag == f"{{{_P}}}text":
+    if element.tag == f"{{{_PML}}}text":
         element.text = text
         return
     paragraphs = element.findall(qn("a:p"))

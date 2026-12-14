@@ -15,6 +15,10 @@ class BlockKind(StrEnum):
     # CGL-197: a picture's (or another drawing object's) description or title, which screen
     # readers read out in place of the picture; always `separate`
     ALT_TEXT = "alt_text"
+    # CGL-201: text in a chart (a title, an axis title, a data label, a series name or a
+    # category label) and in a SmartArt diagram (PowerPoint, Excel); always `separate`
+    CHART_TEXT = "chart_text"
+    DIAGRAM_TEXT = "diagram_text"
     # CGL-202: a comment (or a reply to one) someone left on the file; always `separate`
     COMMENT = "comment"
 

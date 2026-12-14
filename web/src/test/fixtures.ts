@@ -182,6 +182,8 @@ export const reviewSpans: ReviewSpan[] = [
     agreement: "agree",
     edited: false,
     picture_description: false,
+    chart_text: false,
+    diagram_text: false,
     comment: false,
     score: score(92, 88),
     flags: [],
@@ -197,6 +199,8 @@ export const reviewSpans: ReviewSpan[] = [
     agreement: "minor",
     edited: false,
     picture_description: false,
+    chart_text: false,
+    diagram_text: false,
     comment: false,
     score: score(55, 70),
     flags: [
@@ -229,6 +233,8 @@ export const reviewSpans: ReviewSpan[] = [
     agreement: "agree",
     edited: true,
     picture_description: false,
+    chart_text: false,
+    diagram_text: false,
     comment: false,
     score: score(null, null),
     flags: [

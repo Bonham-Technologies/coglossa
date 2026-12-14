@@ -74,6 +74,11 @@ export const keptLabel = lookup<KeepReason>({
 export const PICTURE_DESCRIPTION_NOTE =
   "This describes a picture. Screen readers read it aloud in place of the picture, so it is translated too.";
 
+/** CGL-201: what a passage of a chart's or a SmartArt diagram's text is. */
+export const CHART_TEXT_NOTE =
+  "This is text in a chart: a title, a label, or the name of a series or category. It is translated on its own, and the chart's numbers stay as they are.";
+export const DIAGRAM_TEXT_NOTE =
+  "This is text in a diagram (SmartArt). It is translated on its own, and the diagram keeps its shape.";
 /** CGL-202: what the passage panel says about a comment someone left on the file. */
 export const COMMENT_NOTE =
   "This is a comment someone left on the file, not part of its text. It is translated too.";

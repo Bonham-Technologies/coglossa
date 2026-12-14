@@ -12,9 +12,18 @@ from pptx.util import Inches
 
 from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pptx import PptxIngestor, _mentions
+from coglossa.ingest.pptx import PptxIngestor, _mentions, chart_text
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, alt_deck, comments_deck, deck, odd_deck
+from tests.ingest.office_files import (
+    BROKEN_CHARTS,
+    OLE_HEADER,
+    alt_deck,
+    broken_chart_deck,
+    chart_deck,
+    comments_deck,
+    deck,
+    odd_deck,
+)
 
 
 def test_slides_tables_and_notes_are_read_in_order(tmp_path):
@@ -32,9 +41,12 @@ def test_slides_tables_and_notes_are_read_in_order(tmp_path):
         (BlockKind.TABLE_CELL, "Nord"),
         (BlockKind.TABLE_CELL, "12"),
         (BlockKind.TABLE_CELL, "Sud"),
+        (BlockKind.CHART_TEXT, "Ventes"),  # the chart's series name and categories (CGL-201)
+        (BlockKind.CHART_TEXT, "Nord"),
+        (BlockKind.CHART_TEXT, "Sud"),
         (BlockKind.PARAGRAPH, "Parler lentement."),
     ]
-    by_text = {b.text: b.provenance for b in doc.blocks}
+    by_text = {b.text: b.provenance for b in doc.blocks if b.kind is not BlockKind.CHART_TEXT}
     assert by_text["Rapport annuel"].level == 0  # a title slide's title
     assert by_text["Les résultats"].level == 1
     assert by_text["Parler lentement."].locator == "slide 2 notes, paragraph 1"
@@ -46,9 +58,7 @@ def test_slides_tables_and_notes_are_read_in_order(tmp_path):
         InlineMark(start=3, end=7, kind=MarkKind.BOLD),
         InlineMark(start=13, end=16, kind=MarkKind.LINK, href="https://example.org/ici"),
     ]
-    assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: 1 chart."
-    ]
+    assert doc.notices == []  # the chart is read (CGL-201)
 
 
 def test_groups_formatting_and_what_cannot_be_read(tmp_path):
@@ -197,6 +207,78 @@ def test_picture_descriptions_and_titles_are_read_as_their_own_passages(tmp_path
     # each is translated on its own, never joined with the text around it
     assert [b.provenance.separate for b in doc.blocks] == [False] + [True] * 5 + [False]
     assert all(b.provenance.marks == [] for b in doc.blocks if b.kind is BlockKind.ALT_TEXT)
+
+
+def test_chart_and_diagram_text_are_read_as_their_own_passages(tmp_path):
+    """CGL-201: a chart's titles, its own data labels, its series names and its categories
+    (each once, however many series repeat them; never one without letters), and the text of
+    a SmartArt diagram's points, are blocks of their own after the slide's other text."""
+    doc = PptxIngestor().ingest(chart_deck(tmp_path))
+    chart, levels, diagram = "slide 1, shape 3", "slide 1, shape 4", "slide 1, shape 20"
+    assert [(b.kind, b.text, b.provenance.locator) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "Bonjour", "slide 1, shape 2, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Ventes par région", f"{chart}, chart text 1, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Ventes", f"{chart}, chart label 1"),
+        (BlockKind.CHART_TEXT, "Record", f"{chart}, chart text 2, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Nord", f"{chart}, chart label 2"),
+        (BlockKind.CHART_TEXT, "Sud", f"{chart}, chart label 3"),
+        (BlockKind.CHART_TEXT, "Coûts", f"{chart}, chart label 4"),
+        (BlockKind.CHART_TEXT, "Région", f"{chart}, chart text 3, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Part", f"{chart}, chart text 4, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Habitants", f"{levels}, chart label 1"),
+        (BlockKind.CHART_TEXT, "Lille", f"{levels}, chart label 2"),
+        (BlockKind.CHART_TEXT, "Amiens", f"{levels}, chart label 3"),
+        (BlockKind.CHART_TEXT, "Nice", f"{levels}, chart label 4"),
+        (BlockKind.CHART_TEXT, "Nord", f"{levels}, chart label 5"),
+        (BlockKind.CHART_TEXT, "Sud", f"{levels}, chart label 6"),
+        (BlockKind.DIAGRAM_TEXT, "Planifier", f"{diagram}, diagram text 2, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "Agir vite", f"{diagram}, diagram text 4, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "2026", f"{diagram}, diagram text 5, paragraph 1"),
+    ]
+    assert all(b.provenance.separate for b in doc.blocks[1:])
+    assert not doc.blocks[0].provenance.separate
+    by_text = {b.text: b.provenance.marks for b in doc.blocks}
+    assert by_text["Record"] == [InlineMark(start=0, end=6, kind=MarkKind.BOLD)]
+    assert by_text["Agir vite"] == [InlineMark(start=0, end=4, kind=MarkKind.BOLD)]
+    assert doc.notices == []
+
+
+def test_what_a_chart_holds_that_is_not_read(tmp_path):
+    """CGL-201: a data label's field (the value it shows), a number, a fallback copy and a label
+    without letters are not read; a category typed in the chart (c:strLit) is, and a series
+    whose categories repeat it gives one block, as do categories taken from cells."""
+    root = parse_xml(
+        '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><c:chart>'
+        '<c:ser><c:dLbls><c:dLbl><c:tx><c:rich><a:p><a:fld type="VALUE"><a:t>[VALEUR]</a:t>'
+        "</a:fld></a:p><a:p><a:r><a:t>Total</a:t></a:r></a:p></c:rich></c:tx></c:dLbl></c:dLbls>"
+        '<c:cat><c:strLit><c:pt idx="0"><c:v>Est</c:v></c:pt><c:pt idx="1"><c:v>12</c:v></c:pt>'
+        '</c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>4</c:v></c:pt></c:numLit>'
+        '</c:val></c:ser><c:ser><c:cat><c:strLit><c:pt idx="0"><c:v>Est</c:v></c:pt></c:strLit>'
+        "</c:cat></c:ser><mc:AlternateContent><mc:Fallback><c:title><c:tx><c:rich><a:p><a:r>"
+        "<a:t>Copie</a:t></a:r></a:p></c:rich></c:tx></c:title></mc:Fallback>"
+        "</mc:AlternateContent></c:chart></c:chartSpace>"
+    )
+    items = chart_text(root, None)
+    assert [(type(i).__name__, i.text) for i in items] == [
+        ("DrawingParagraph", "Total"),
+        ("ChartLabel", "Est"),
+    ]
+    assert items[0].paragraph == 2 and items[1].formula is None and len(items[1].values) == 2
+
+
+@pytest.mark.parametrize("how", sorted(BROKEN_CHARTS))
+def test_a_chart_the_deck_does_not_hold_is_named_in_the_notices(tmp_path, how):
+    """CGL-201: a chart whose frame names a part the deck does not hold is passed over and
+    named, as before charts were read; the deck's other text, other chart included, is read."""
+    doc = registry.ingest_file(broken_chart_deck(tmp_path, how))
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: 1 chart."
+    ]
+    texts = [b.text for b in doc.blocks]
+    assert "Bonjour" in texts and "Habitants" in texts and "Planifier" in texts
+    assert "Ventes par région" not in texts
 
 
 def test_comments_and_the_decks_footers_are_read(tmp_path):

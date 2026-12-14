@@ -29,6 +29,7 @@ from coglossa.schema import BlockKind, InlineMark, MarkKind
 from tests.ingest.office_files import (
     OLE_HEADER,
     alt_workbook,
+    chart_workbook,
     notes_workbook,
     table_workbook,
     views_workbook,
@@ -53,9 +54,8 @@ def test_only_text_cells_are_read(tmp_path):
     assert [b.kind for b in doc.blocks].count(BlockKind.TABLE_CELL) == 8
     assert all(b.provenance.cell is None for b in doc.blocks)
     assert doc.blocks[4].provenance.marks == [InlineMark(start=6, end=13, kind=MarkKind.BOLD)]
-    assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: 1 chart."
-    ]
+    # the chart has no text of its own (CGL-201), and the comment is read (CGL-202)
+    assert doc.notices == []
 
 
 def test_rich_text_formatting_and_text_boxes(tmp_path):
@@ -83,6 +83,14 @@ def test_rich_text_formatting_and_text_boxes(tmp_path):
             "<a:p><a:r><a:t> </a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor>"
             "</xdr:wsDr>",
         )
+        z.writestr(  # and one drawn on a chart (CGL-201)
+            "xl/drawings/drawing2.xml",
+            '<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+            'xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor>'
+            "<cdr:sp><cdr:txBody><a:p><a:r><a:t>Pic</a:t></a:r></a:p></cdr:txBody></cdr:sp>"
+            "</cdr:relSizeAnchor></c:userShapes>",
+        )
     doc = XlsxIngestor().ingest(path)
     assert [b.text for b in doc.blocks] == ["m2 de H2O vite"]
     assert doc.blocks[0].provenance.marks == [
@@ -92,7 +100,7 @@ def test_rich_text_formatting_and_text_boxes(tmp_path):
         InlineMark(start=10, end=14, kind=MarkKind.UNDERLINE),
     ]
     assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: 1 text box."
+        "Some parts of this file couldn't be read, so they aren't translated: 2 text boxes."
     ]
 
 
@@ -197,6 +205,32 @@ def test_cell_and_alt_text_locators_never_read_as_each_other():
     assert parse_alt_locator(alt_locator("x", 2, "title")) == ("x", 2, "title")
 
 
+def test_chart_and_diagram_text_are_read_as_their_own_passages(tmp_path):
+    """CGL-201: a chart's titles and the series names typed in the chart are blocks of their
+    own after the sheet's cells, and so is the text of a SmartArt diagram; categories and
+    series names the chart takes from cells are not (the cells are translated), and a
+    chartsheet's chart is read too."""
+    doc = XlsxIngestor().ingest(chart_workbook(tmp_path))
+    chart, diagram = "sheet 'Ventes', chart 1", "sheet 'Ventes', diagram 1"
+    assert [(b.kind, b.text, b.provenance.locator) for b in doc.blocks] == [
+        (BlockKind.TABLE_CELL, "Région", "sheet 'Ventes', cell A1"),
+        (BlockKind.TABLE_CELL, "Ventes", "sheet 'Ventes', cell B1"),
+        (BlockKind.TABLE_CELL, "Nord", "sheet 'Ventes', cell A2"),
+        (BlockKind.TABLE_CELL, "Sud", "sheet 'Ventes', cell A3"),
+        (BlockKind.CHART_TEXT, "Ventes par région", f"{chart}, text 1, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Prévision", f"{chart}, label 1"),
+        (BlockKind.CHART_TEXT, "Région", f"{chart}, text 2, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Montant", f"{chart}, text 3, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "Planifier", f"{diagram}, text 2, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "Agir vite", f"{diagram}, text 4, paragraph 1"),
+        (BlockKind.DIAGRAM_TEXT, "2026", f"{diagram}, text 5, paragraph 1"),
+        (BlockKind.CHART_TEXT, "Évolution", "sheet 'Graphique', chart 1, text 1, paragraph 1"),
+    ]
+    assert [b.provenance.separate for b in doc.blocks] == [False] * 4 + [True] * 8
+    assert doc.blocks[9].provenance.marks == [InlineMark(start=0, end=4, kind=MarkKind.BOLD)]
+    assert doc.notices == []
+
+
 def test_comments_and_printed_headers_and_footers_are_read(tmp_path):
     """CGL-202: notes, threaded comments and replies are comments of their own; each section of
     a printed header or footer with words is a passage whose codes are kept as written. A
@@ -219,8 +253,9 @@ def test_comments_and_printed_headers_and_footers_are_read(tmp_path):
     ]
     assert all(b.provenance.separate for b in extra)
     assert extra[0].provenance.marks == [InlineMark(start=11, end=22, kind=MarkKind.ITALIC)]
+    # the chart sheet's chart is read (CGL-201): it has no text of its own
     assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: 1 chart, "
+        "Some parts of this file couldn't be read, so they aren't translated: "
         "1 comment that mentions someone, 1 copy of a threaded comment kept for older versions "
         "of Excel and 1 printed header or footer of a chart sheet."
     ]
@@ -268,8 +303,8 @@ def test_custom_views_printed_headers_are_named_not_read(tmp_path):
         "Rapport annuel",
         "Page &P",
     ]
-    assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: 1 chart, "
+    assert doc.notices == [  # the chart sheet's chart is read (CGL-201)
+        "Some parts of this file couldn't be read, so they aren't translated: "
         "1 printed header or footer of a chart sheet and 2 printed headers and footers of "
         "custom views."
     ]

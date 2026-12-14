@@ -275,6 +275,271 @@ def table_workbook(path: Path) -> Path:
     return path
 
 
+# CGL-201: SmartArt, which no library here can make: a diagram's data model and the drawing
+# PowerPoint and Excel cache of it, as Office writes them
+_DGM_NS = (
+    'xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" '
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+)
+_DSP_NS = 'xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram"'
+DIAGRAM_URI = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+DIAGRAM_RELS = {  # what a diagram's parts are: (relationship type, content type, root)
+    "data": (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData",
+        "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml",
+    ),
+    "layout": (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramLayout",
+        "application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml",
+    ),
+    "quickStyle": (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramQuickStyle",
+        "application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml",
+    ),
+    "colors": (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramColors",
+        "application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml",
+    ),
+    "drawing": (
+        "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing",
+        "application/vnd.ms-office.drawingml.diagramDrawing+xml",
+    ),
+}
+
+
+def _dgm_text(*runs: str) -> str:
+    body = "".join(runs) or '<a:endParaRPr lang="fr-FR"/>'
+    return f"<dgm:t><a:bodyPr/><a:lstStyle/><a:p>{body}</a:p></dgm:t>"
+
+
+def diagram_data(drawing_rid: str) -> str:
+    """A diagram's data model: the document point, two nodes ("Planifier", and "Agir vite"
+    with "Agir" bold), a connector without text, a node with no words ("2026") and the
+    presentation points that place the nodes in the drawing."""
+    run = '<a:r><a:rPr lang="fr-FR"{}/><a:t>{}</a:t></a:r>'
+    points = [
+        '<dgm:pt modelId="{D0}" type="doc"><dgm:prSet/><dgm:spPr/>' + _dgm_text() + "</dgm:pt>",
+        '<dgm:pt modelId="{N1}"><dgm:prSet phldrT="[Texte]"/><dgm:spPr/>'
+        + _dgm_text(run.format("", "Planifier"))
+        + "</dgm:pt>",
+        '<dgm:pt modelId="{T1}" type="parTrans" cxnId="{C1}"><dgm:prSet/><dgm:spPr/>'
+        + _dgm_text()
+        + "</dgm:pt>",
+        '<dgm:pt modelId="{N2}"><dgm:prSet/><dgm:spPr/>'
+        + _dgm_text(run.format(' b="1"', "Agir"), run.format("", " vite"))
+        + "</dgm:pt>",
+        '<dgm:pt modelId="{N3}"><dgm:prSet/><dgm:spPr/>'
+        + _dgm_text(run.format("", "2026"))
+        + "</dgm:pt>",
+        '<dgm:pt modelId="{P1}" type="pres"><dgm:prSet presAssocID="{N1}" presName="node"/>'
+        "<dgm:spPr/></dgm:pt>",
+        '<dgm:pt modelId="{P2}" type="pres"><dgm:prSet presAssocID="{N2}" presName="node"/>'
+        "<dgm:spPr/></dgm:pt>",
+    ]
+    return (
+        f"<dgm:dataModel {_DGM_NS}><dgm:ptLst>{''.join(points)}</dgm:ptLst>"
+        '<dgm:cxnLst><dgm:cxn modelId="{C1}" srcId="{D0}" destId="{N1}" srcOrd="0" destOrd="0"/>'
+        "</dgm:cxnLst><dgm:bg/><dgm:whole/>"
+        '<dgm:extLst><a:ext uri="http://schemas.microsoft.com/office/drawing/2008/diagram">'
+        f'<dsp:dataModelExt {_DSP_NS} relId="{drawing_rid}" '
+        'minVer="http://schemas.openxmlformats.org/drawingml/2006/diagram"/></a:ext>'
+        "</dgm:extLst></dgm:dataModel>"
+    )
+
+
+def diagram_drawing() -> str:
+    """The drawing Office caches of `diagram_data`: one shape per node, with its text."""
+
+    def shape(model: str, *runs: str) -> str:
+        return (
+            f'<dsp:sp modelId="{model}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/>'
+            "</dsp:nvSpPr><dsp:spPr/><dsp:txBody><a:bodyPr/><a:lstStyle/>"
+            f"<a:p>{''.join(runs)}</a:p></dsp:txBody><dsp:txXfrm/></dsp:sp>"
+        )
+
+    run = '<a:r><a:rPr lang="fr-FR" sz="2400"{}/><a:t>{}</a:t></a:r>'
+    return (
+        f"<dsp:drawing {_DSP_NS} {_DGM_NS}><dsp:spTree><dsp:nvGrpSpPr>"
+        '<dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/>'
+        + shape("{P1}", run.format("", "Planifier"))
+        + shape("{P2}", run.format(' b="1"', "Agir"), run.format("", " vite"))
+        + shape("{P3}", run.format("", "2026"))
+        + "</dsp:spTree></dsp:drawing>"
+    )
+
+
+def _diagram_part(kind: str) -> str:
+    roots = {"layout": "layoutDef", "quickStyle": "styleDef", "colors": "colorsDef"}
+    return f"<dgm:{roots[kind]} {_DGM_NS}/>"
+
+
+def add_diagram(slide, shape_id: int = 20) -> None:
+    """A SmartArt diagram on a python-pptx slide (`diagram_data`, `diagram_drawing`)."""
+    from pptx.opc.package import Part
+    from pptx.opc.packuri import PackURI
+
+    package = slide.part.package
+
+    def part(kind: str, blob: str) -> str:
+        reltype, content_type = DIAGRAM_RELS[kind]
+        name = PackURI(f"/ppt/diagrams/{kind}{shape_id}.xml")
+        return slide.part.relate_to(Part(name, content_type, package, blob.encode()), reltype)
+
+    drawing = part("drawing", diagram_drawing())
+    rids = {"data": part("data", diagram_data(drawing))}
+    rids |= {kind: part(kind, _diagram_part(kind)) for kind in ("layout", "quickStyle", "colors")}
+    frame = parse_xml(
+        f"<p:graphicFrame {nsdecls('p', 'a', 'r')}><p:nvGraphicFramePr>"
+        f'<p:cNvPr id="{shape_id}" name="Diagram {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/>'
+        '</p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/>'
+        f'</p:xfrm><a:graphic><a:graphicData uri="{DIAGRAM_URI}">'
+        '<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" '
+        f'r:dm="{rids["data"]}" r:lo="{rids["layout"]}" r:qs="{rids["quickStyle"]}" '
+        f'r:cs="{rids["colors"]}"/></a:graphicData></a:graphic></p:graphicFrame>'
+    )
+    slide.shapes._spTree.append(frame)
+
+
+def chart_deck(path: Path) -> Path:
+    """CGL-201: a slide with a text box and a chart with a title, axis titles, a data label of
+    its own, two series and categories (one of them only a number) and percentages; a second
+    chart with categories on two levels; and a SmartArt diagram."""
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "Bonjour"
+    data = CategoryChartData(number_format="0.0%")
+    data.categories = ["Nord", "Sud", "2026"]
+    data.add_series("Ventes", (0.1, 0.2, 0.3))
+    data.add_series("Coûts", (0.05, 0.1, 0.2))
+    frame = slide.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(2), Inches(4), Inches(3), data
+    )
+    chart = frame.chart
+    chart.has_title = True
+    chart.chart_title.text_frame.text = "Ventes par région"
+    chart.category_axis.has_title = True
+    chart.category_axis.axis_title.text_frame.text = "Région"
+    chart.value_axis.has_title = True
+    chart.value_axis.axis_title.text_frame.text = "Part"
+    label = chart.plots[0].series[0].points[1].data_label.text_frame
+    label.text = "Record"
+    label.paragraphs[0].runs[0].font.bold = True
+    levels = CategoryChartData()
+    north = levels.add_category("Nord")
+    north.add_sub_category("Lille")
+    north.add_sub_category("Amiens")
+    levels.add_category("Sud").add_sub_category("Nice")
+    levels.add_series("Habitants", (1, 2, 3))
+    slide.shapes.add_chart(
+        XL_CHART_TYPE.BAR_CLUSTERED, Inches(5), Inches(2), Inches(4), Inches(3), levels
+    )
+    add_diagram(slide)
+    path = path / "charts.pptx"
+    prs.save(path)
+    return path
+
+
+# How `broken_chart_deck` breaks its first chart's relationship: (old, new) in the slide's rels
+_CHART_REL = '<Relationship Id="rId2" Type="{}/chart" Target="../charts/chart1.xml"/>'.format(
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+)
+BROKEN_CHARTS = {
+    "missing": "",
+    "external": _CHART_REL.replace(
+        'Target="../charts/chart1.xml"', 'Target="https://example.org/c.xml" TargetMode="External"'
+    ),
+    "not a chart": _CHART_REL.replace("../charts/chart1.xml", "../diagrams/colors20.xml"),
+}
+
+
+def broken_chart_deck(path: Path, how: str) -> Path:
+    """`chart_deck` whose first chart's frame names a chart the deck does not hold: its
+    relationship is missing, goes outside the deck, or leads to a part that is not a chart."""
+    source = chart_deck(path)
+    out = path / f"broken-{how.replace(' ', '-')}.pptx"
+    rels = "ppt/slides/_rels/slide1.xml.rels"
+    with zipfile.ZipFile(source) as a, zipfile.ZipFile(out, "w") as b:
+        for info in a.infolist():
+            raw = a.read(info)
+            if info.filename == rels:
+                assert _CHART_REL.encode() in raw
+                raw = raw.replace(_CHART_REL.encode(), BROKEN_CHARTS[how].encode())
+            b.writestr(info, raw)
+    return out
+
+
+def chart_workbook(path: Path, *, extras: bool = False) -> Path:
+    """CGL-201: a sheet of sales with a chart whose title and axis titles are its own, whose
+    categories and first series name come from the sheet's cells and whose second series is
+    named in the chart; a SmartArt diagram on that sheet; and a chartsheet whose chart has a
+    title. `extras` adds a note and a printed header to the sheet (CGL-202)."""
+    raw = path / "raw.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Ventes")
+    ws.write_row("A1", ["Région", "Ventes"])
+    ws.write_column("A2", ["Nord", "Sud"])
+    ws.write_string("A4", "2026")
+    ws.write_column("B2", [12, 7, 3])
+    if extras:
+        ws.write_comment("A3", "Chiffres provisoires")
+        ws.set_header("&CVentes annuelles")
+    chart = wb.add_chart({"type": "column"})
+    for name in ("=Ventes!$B$1", "Prévision"):
+        chart.add_series(
+            {"name": name, "categories": "=Ventes!$A$2:$A$4", "values": "=Ventes!$B$2:$B$4"}
+        )
+    chart.set_title({"name": "Ventes par région"})
+    chart.set_x_axis({"name": "Région"})
+    chart.set_y_axis({"name": "Montant", "num_format": "0.0"})
+    ws.insert_chart("D2", chart)
+    ws.insert_image("D20", "logo.png", {"image_data": png()})  # a drawing to put a diagram in
+    sheet = wb.add_chartsheet("Graphique")
+    line = wb.add_chart({"type": "line"})
+    line.add_series({"categories": "=Ventes!$A$2:$A$4", "values": "=Ventes!$B$2:$B$4"})
+    line.set_title({"name": "Évolution"})
+    sheet.set_chart(line)
+    wb.close()
+    out = path / "charts.xlsx"
+    diagram = (
+        '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="20" name="Diagram 1"/>'
+        '<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/>'
+        f'<a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="{DIAGRAM_URI}">'
+        '<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'r:dm="rId90" r:lo="rId91" r:qs="rId92" r:cs="rId93"/></a:graphicData></a:graphic>'
+        "</xdr:graphicFrame>"
+    )
+    rids = {"data": "rId90", "layout": "rId91", "quickStyle": "rId92", "colors": "rId93"}
+    rids["drawing"] = "rId94"
+    with zipfile.ZipFile(raw) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "xl/drawings/drawing1.xml":
+                data = data.replace(
+                    b"</xdr:wsDr>", _ANCHOR.format(diagram).encode() + b"</xdr:wsDr>"
+                )
+            elif info.filename == "xl/drawings/_rels/drawing1.xml.rels":
+                rels = "".join(
+                    f'<Relationship Id="{rid}" Type="{DIAGRAM_RELS[kind][0]}" '
+                    f'Target="../diagrams/{kind}1.xml"/>'
+                    for kind, rid in rids.items()
+                )
+                data = data.replace(b"</Relationships>", rels.encode() + b"</Relationships>")
+            elif info.filename == "[Content_Types].xml":
+                types = "".join(
+                    f'<Override PartName="/xl/diagrams/{kind}1.xml" ContentType="{ct}"/>'
+                    for kind, (_, ct) in DIAGRAM_RELS.items()
+                )
+                data = data.replace(b"</Types>", types.encode() + b"</Types>")
+            w.writestr(info, data)
+        parts = {kind: _diagram_part(kind) for kind in ("layout", "quickStyle", "colors")}
+        parts |= {"data": diagram_data("rId94"), "drawing": diagram_drawing()}
+        for kind, xml in parts.items():
+            w.writestr(f"xl/diagrams/{kind}1.xml", xml)
+    return out
+
+
 _COMMENTS = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -452,6 +717,36 @@ def comments_deck(path: Path) -> Path:
         w.writestr("ppt/comments/comment1.xml", _LEGACY_COMMENTS)
         w.writestr("ppt/comments/modernComment_100_1.xml", _MODERN_COMMENTS)
         w.writestr("ppt/handoutMasters/handoutMaster1.xml", _HANDOUT)
+    return out
+
+
+def chart_comments_deck(path: Path) -> Path:
+    """CGL-201 with CGL-202: `chart_deck`, whose slide also has comments of both kinds."""
+    source = chart_deck(path)
+    out = path / "charts-comments.pptx"
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "ppt/slides/_rels/slide1.xml.rels":
+                rels = (
+                    '<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/'
+                    'officeDocument/2006/relationships/comments" '
+                    'Target="../comments/comment1.xml"/>'
+                    f'<Relationship Id="rId91" Type="{MODERN_COMMENTS_REL}" '
+                    'Target="../comments/modernComment_100_1.xml"/>'
+                )
+                data = data.replace(b"</Relationships>", rels.encode() + b"</Relationships>")
+            elif info.filename == "[Content_Types].xml":
+                overrides = (
+                    '<Override PartName="/ppt/comments/comment1.xml" ContentType="application/'
+                    'vnd.openxmlformats-officedocument.presentationml.comments+xml"/>'
+                    '<Override PartName="/ppt/comments/modernComment_100_1.xml" '
+                    'ContentType="application/vnd.ms-powerpoint.comments+xml"/>'
+                )
+                data = data.replace(b"</Types>", overrides.encode() + b"</Types>")
+            w.writestr(info, data)
+        w.writestr("ppt/comments/comment1.xml", _LEGACY_COMMENTS)
+        w.writestr("ppt/comments/modernComment_100_1.xml", _MODERN_COMMENTS)
     return out
 
 

@@ -231,6 +231,10 @@ class ReviewSpan(BaseModel):
     # CGL-197: the passage is a picture's description or title (its alt text), from the kind of
     # the block it starts in
     picture_description: bool = False
+    # CGL-201: the passage is text in a chart (a title, a label, a series name or category) or
+    # in a SmartArt diagram, from the kind of the block it starts in
+    chart_text: bool = False
+    diagram_text: bool = False
     # CGL-202: the passage is a comment (or a reply) someone left on the file, likewise
     comment: bool = False
 

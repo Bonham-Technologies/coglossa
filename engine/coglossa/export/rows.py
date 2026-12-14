@@ -32,6 +32,13 @@ _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"
 PICTURE_DESCRIPTION = "Picture description"
 # CGL-202: how they name a passage that is a comment someone left on the file
 COMMENT = "Comment"
+# CGL-201: and a passage that is text in a chart or a SmartArt diagram
+KIND_LABELS = {
+    BlockKind.ALT_TEXT: PICTURE_DESCRIPTION,
+    BlockKind.CHART_TEXT: "Chart text",
+    BlockKind.DIAGRAM_TEXT: "Diagram text",
+    BlockKind.COMMENT: COMMENT,
+}
 
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
 # downloads never show an engine code to the people who read them.
@@ -69,11 +76,7 @@ class ExportRow:
     span: Span
     picture: bool = False  # the passage is a picture's description or title (CGL-197)
     comment: bool = False  # the passage is a comment left on the file (CGL-202)
-
-    @property
-    def kind_label(self) -> str | None:
-        """What the downloads people read call the passage, when it is not the file's text."""
-        return PICTURE_DESCRIPTION if self.picture else COMMENT if self.comment else None
+    label: str | None = None  # what kind of passage it is, when not body text (`KIND_LABELS`)
 
     @property
     def open_flags(self) -> list[Flag]:
@@ -87,8 +90,16 @@ def export_rows(report: Report) -> list[ExportRow]:
     rows = []
     for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1):
         kind = kinds.get(block_of.get(span.start, ""))
-        picture, comment = kind is BlockKind.ALT_TEXT, kind is BlockKind.COMMENT
-        rows.append(ExportRow(n, source, span, picture=picture, comment=comment))
+        rows.append(
+            ExportRow(
+                number=n,
+                source=source,
+                span=span,
+                picture=kind is BlockKind.ALT_TEXT,
+                comment=kind is BlockKind.COMMENT,
+                label=KIND_LABELS.get(kind) if kind is not None else None,
+            )
+        )
     return rows
 
 

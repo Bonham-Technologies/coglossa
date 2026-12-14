@@ -76,9 +76,9 @@ def render_html(report: Report) -> str:
         score = row.span.score
         # text left as written keeps its spacing: code is indented (CGL-111)
         kept = ' class="kept"' if row.span.kept is not None else ""
-        # a picture's description (CGL-197) or a comment (CGL-202) says so
-        label = row.kind_label
-        kind = f'<span class="kind">{label}:</span> ' if label else ""
+        # a picture's description (CGL-197), a chart's or diagram's text (CGL-201) or a
+        # comment (CGL-202) says so
+        kind = f'<span class="kind">{escape(row.label)}:</span> ' if row.label else ""
         parts.append(
             f'<tr id="p{row.number}"{flagged}><td>{row.number}</td>'
             f'<td dir="auto" lang="{src}"{kept}>{kind}{_text(row.source)}</td>'
