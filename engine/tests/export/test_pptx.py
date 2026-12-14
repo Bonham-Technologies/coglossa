@@ -16,7 +16,15 @@ from coglossa.ingest import registry
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
-from tests.ingest.office_files import OLE_HEADER, alt_deck, chart_deck, deck, odd_deck
+from tests.ingest.office_files import (
+    BROKEN_CHARTS,
+    OLE_HEADER,
+    alt_deck,
+    broken_chart_deck,
+    chart_deck,
+    deck,
+    odd_deck,
+)
 
 
 async def _no_sleep(_):
@@ -548,3 +556,23 @@ def test_a_run_from_before_chart_text_was_read_still_downloads(tmp_path):
     blocks = [stray if b is report.blocks[1] else b for b in report.blocks]
     with pytest.raises(ExportError, match="does not match the text that was translated"):
         translated_pptx(report.model_copy(update={"blocks": blocks}), original)
+
+
+@pytest.mark.parametrize("how", sorted(BROKEN_CHARTS))
+def test_a_deck_with_a_chart_it_does_not_hold_still_downloads(tmp_path, how):
+    """CGL-201: a chart whose frame names a part the deck does not hold is passed over in the
+    download as in the reading; the rest is written back, and so is a run of the deck from
+    before charts and diagrams were read."""
+    original = broken_chart_deck(tmp_path, how).read_bytes()
+    report = _report_of(original, tmp_path)
+    data = translated_pptx(report, original)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert "[en] Bonjour" in z.read("ppt/slides/slide1.xml").decode("utf-8")
+        assert "[en] Habitants" in z.read("ppt/charts/chart2.xml").decode("utf-8")
+        assert "[en] Planifier" in z.read("ppt/diagrams/data20.xml").decode("utf-8")
+    own = (BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+    old = report.model_copy(update={"blocks": [b for b in report.blocks if b.kind not in own]})
+    data = translated_pptx(old, original)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert "[en] Bonjour" in z.read("ppt/slides/slide1.xml").decode("utf-8")
+        assert "[en] Habitants" not in z.read("ppt/charts/chart2.xml").decode("utf-8")

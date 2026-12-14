@@ -5,11 +5,11 @@ a group in place of the group), then the slide's speaker notes. Every paragraph 
 with text is a block: a slide title is a heading, a table cell's paragraph a table cell (with its
 position, so the Word download can rebuild the table), the rest paragraphs. Slide numbers and
 dates are left out, and so is any paragraph with a field PowerPoint fills in (a slide number or
-a date), which keeps its text in the download. Embedded objects, diagrams whose parts are
-missing and paragraphs with a field and words besides it cannot be read, and the document's
-notices name them; ink is passed over. A shape's description and title (its alt text, which
-screen readers read out in place of a picture, CGL-197) are blocks of their own after the
-shape's text, unless the shape is marked decorative or the description is only the picture's
+a date), which keeps its text in the download. Embedded objects, charts and diagrams whose
+parts are missing and paragraphs with a field and words besides it cannot be read, and the
+document's notices name them; ink is passed over. A shape's description and title (its alt
+text, which screen readers read out in place of a picture, CGL-197) are blocks of their own after
+the shape's text, unless the shape is marked decorative or the description is only the picture's
 file name; a group's come before the shapes in it. Pictures on layouts, masters and notes pages
 are not read. Bold, italic, underlined, superscript and subscript runs and links to web and mail
 addresses are the block's marks, as for Word files (CGL-108).
@@ -71,6 +71,7 @@ _DIAGRAM_URI = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
 _OLE = (MSO_SHAPE_TYPE.EMBEDDED_OLE_OBJECT, MSO_SHAPE_TYPE.LINKED_OLE_OBJECT)
 # What cannot be read, in the order a notice names it: (key, singular, plural)
 _UNREADABLE = (
+    ("chart", "chart", "charts"),  # one whose part the deck does not hold (CGL-201)
     ("diagram", "diagram", "diagrams"),
     ("object", "embedded object", "embedded objects"),
     ("field", "paragraph with a slide number or date", "paragraphs with a slide number or date"),
@@ -295,6 +296,21 @@ def parse_part(blob: bytes) -> Any:
     return parse_xml(blob)
 
 
+_CHART_SPACE = f"{{{_C}}}chartSpace"
+
+
+def _chart_part(frame: Any, part: Any) -> Any:
+    """The part of a graphic frame's chart; None when the deck does not hold it (no such
+    relationship, one to outside the deck, or a part that is not a chart), and the notices name
+    the chart (CGL-201)."""
+    rid = frame.chart_rId
+    if rid is None or rid not in part.rels or part.rels[rid].is_external:
+        return None
+    chart_part = part.related_part(rid)
+    element = getattr(chart_part, "_element", None)
+    return chart_part if element is not None and element.tag == _CHART_SPACE else None
+
+
 class _Walker:
     def __init__(self) -> None:
         self.paragraphs: list[PptxParagraph | PptxAlt | PptxLabel] = []
@@ -331,7 +347,11 @@ class _Walker:
             if shape.has_table:
                 self._table(shape, part, where)
             elif shape.has_chart:
-                self._chart(shape.chart_part, locator)
+                chart_part = _chart_part(element, part)
+                if chart_part is None:
+                    self.unread["chart"] += 1
+                else:
+                    self._chart(chart_part, locator)
             elif kind in _OLE:
                 self.unread["object"] += 1
             elif _DIAGRAM_URI in shape.element.xpath("./a:graphic/a:graphicData/@uri"):

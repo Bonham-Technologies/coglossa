@@ -72,6 +72,14 @@ def test_rich_text_formatting_and_text_boxes(tmp_path):
             "<a:p><a:r><a:t> </a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor>"
             "</xdr:wsDr>",
         )
+        z.writestr(  # and one drawn on a chart (CGL-201)
+            "xl/drawings/drawing2.xml",
+            '<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+            'xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor>'
+            "<cdr:sp><cdr:txBody><a:p><a:r><a:t>Pic</a:t></a:r></a:p></cdr:txBody></cdr:sp>"
+            "</cdr:relSizeAnchor></c:userShapes>",
+        )
     doc = XlsxIngestor().ingest(path)
     assert [b.text for b in doc.blocks] == ["m2 de H2O vite"]
     assert doc.blocks[0].provenance.marks == [
@@ -81,7 +89,7 @@ def test_rich_text_formatting_and_text_boxes(tmp_path):
         InlineMark(start=10, end=14, kind=MarkKind.UNDERLINE),
     ]
     assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: 1 text box."
+        "Some parts of this file couldn't be read, so they aren't translated: 2 text boxes."
     ]
 
 

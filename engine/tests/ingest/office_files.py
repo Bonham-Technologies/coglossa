@@ -438,6 +438,35 @@ def chart_deck(path: Path) -> Path:
     return path
 
 
+# How `broken_chart_deck` breaks its first chart's relationship: (old, new) in the slide's rels
+_CHART_REL = '<Relationship Id="rId2" Type="{}/chart" Target="../charts/chart1.xml"/>'.format(
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+)
+BROKEN_CHARTS = {
+    "missing": "",
+    "external": _CHART_REL.replace(
+        'Target="../charts/chart1.xml"', 'Target="https://example.org/c.xml" TargetMode="External"'
+    ),
+    "not a chart": _CHART_REL.replace("../charts/chart1.xml", "../diagrams/colors20.xml"),
+}
+
+
+def broken_chart_deck(path: Path, how: str) -> Path:
+    """`chart_deck` whose first chart's frame names a chart the deck does not hold: its
+    relationship is missing, goes outside the deck, or leads to a part that is not a chart."""
+    source = chart_deck(path)
+    out = path / f"broken-{how.replace(' ', '-')}.pptx"
+    rels = "ppt/slides/_rels/slide1.xml.rels"
+    with zipfile.ZipFile(source) as a, zipfile.ZipFile(out, "w") as b:
+        for info in a.infolist():
+            raw = a.read(info)
+            if info.filename == rels:
+                assert _CHART_REL.encode() in raw
+                raw = raw.replace(_CHART_REL.encode(), BROKEN_CHARTS[how].encode())
+            b.writestr(info, raw)
+    return out
+
+
 def chart_workbook(path: Path) -> Path:
     """CGL-201: a sheet of sales with a chart whose title and axis titles are its own, whose
     categories and first series name come from the sheet's cells and whose second series is

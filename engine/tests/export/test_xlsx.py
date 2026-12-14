@@ -497,3 +497,35 @@ def test_the_cells_a_chart_label_may_come_from():
     assert _label_cells("Ventes!$B$1", 0, 0) == [("Ventes", "B1"), ("Ventes", "B1")]
     for formula in ("[1]Ventes!$A$2:$A$4", "Noms", "(Ventes!$A$2,Ventes!$A$4)"):
         assert _label_cells(formula, 0, 0) == []
+
+
+def test_parts_of_a_chart_or_diagram_that_are_not_written_are_copied_as_they_are(tmp_path):
+    """CGL-201: only the charts and diagrams on the sheets are read again for the download; a
+    diagram's layout or colours, even damaged, is copied as it is, and a chart stored outside
+    xl/charts is translated like any other."""
+    original = chart_workbook(tmp_path).read_bytes()
+    for name in ("xl/diagrams/layout1.xml", "xl/diagrams/colors1.xml"):
+        original = _rewrite(original, name, lambda xml: xml[: len(xml) // 2])
+    original = _rewrite(
+        original,
+        "xl/drawings/_rels/drawing2.xml.rels",
+        lambda xml: xml.replace("../charts/chart2.xml", "../other/chart9.xml"),
+    )
+    original = _rewrite(
+        original,
+        "[Content_Types].xml",
+        lambda xml: xml.replace("/xl/charts/chart2.xml", "/xl/other/chart9.xml"),
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(out, "w") as b:
+        for info in a.infolist():
+            raw = a.read(info)
+            if info.filename == "xl/charts/chart2.xml":
+                info.filename = "xl/other/chart9.xml"
+            b.writestr(info, raw)
+    original = out.getvalue()
+    data = translated_xlsx(_report_of(original, tmp_path, name="charts"), original)
+    for name in ("xl/diagrams/layout1.xml", "xl/diagrams/colors1.xml"):
+        assert _part(data, name) == _part(original, name)
+    assert _strings(_part(data, "xl/other/chart9.xml"))[0] == "[en] Évolution"
+    assert _strings(_part(data, "xl/diagrams/data1.xml"))[0] == "[en] Planifier"

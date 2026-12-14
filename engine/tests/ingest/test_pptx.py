@@ -13,7 +13,15 @@ from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pptx import PptxIngestor, chart_text
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, alt_deck, chart_deck, deck, odd_deck
+from tests.ingest.office_files import (
+    BROKEN_CHARTS,
+    OLE_HEADER,
+    alt_deck,
+    broken_chart_deck,
+    chart_deck,
+    deck,
+    odd_deck,
+)
 
 
 def test_slides_tables_and_notes_are_read_in_order(tmp_path):
@@ -256,3 +264,16 @@ def test_what_a_chart_holds_that_is_not_read(tmp_path):
         ("ChartLabel", "Est"),
     ]
     assert items[0].paragraph == 2 and items[1].formula is None and len(items[1].values) == 2
+
+
+@pytest.mark.parametrize("how", sorted(BROKEN_CHARTS))
+def test_a_chart_the_deck_does_not_hold_is_named_in_the_notices(tmp_path, how):
+    """CGL-201: a chart whose frame names a part the deck does not hold is passed over and
+    named, as before charts were read; the deck's other text, other chart included, is read."""
+    doc = registry.ingest_file(broken_chart_deck(tmp_path, how))
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: 1 chart."
+    ]
+    texts = [b.text for b in doc.blocks]
+    assert "Bonjour" in texts and "Habitants" in texts and "Planifier" in texts
+    assert "Ventes par région" not in texts

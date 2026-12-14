@@ -42,6 +42,7 @@ from coglossa.ingest.xlsx import (
     APP,
     EXTENSION,
     DrawingText,
+    PartReader,
     chartsheets,
     drawing_objects,
     parse_alt_locator,
@@ -64,9 +65,6 @@ _RT_STRINGS = f"{_REL}/sharedStrings"
 _TEXT_TYPES = ("s", "inlineStr", "str")
 # Text Excel would read as an escaped character (`_x000D_`); its "_" is escaped in turn
 _LOOKS_ESCAPED = re.compile(r"_(?=x[0-9A-Fa-f]{4}_)")
-# A chart's or a diagram's part, which is parsed as python-pptx parses a deck's, so its
-# paragraphs can be written as a slide's are (CGL-201)
-_DRAWINGML_PART = re.compile(r"xl/(?:charts|diagrams)/[^/]+\.xml")
 # The cells a chart takes its labels from: a sheet, and a cell or a range of cells; a sheet's
 # name never holds [ or ], which name another workbook
 _CELLS = re.compile(
@@ -189,9 +187,7 @@ def translated_xlsx(report: Report, original: bytes) -> bytes:
 
 def _translated(report: Report, original: bytes) -> bytes:
     package = ZipPackage(original)
-    for name in package.zip.namelist():
-        if _DRAWINGML_PART.fullmatch(name):
-            package.trees[name] = parse_part(package.zip.read(name))
+    _parse_graphics(package)
     rels = part_rels(package, workbook_part(package))
     sheets = worksheets(package)
     all_sheets = {n: p for n, p in sheets.items() if p is not None} | chartsheets(package)
@@ -273,6 +269,20 @@ def _translated(report: Report, original: bytes) -> bytes:
     if strings:
         _empty_unused(package, strings, shared, sheets.values())
     return package.save()
+
+
+def _parse_graphics(package: ZipPackage) -> None:
+    """Each chart and diagram on a sheet, and the drawing cached of a diagram, parsed as
+    python-pptx parses a deck's parts, so its paragraphs can be written as a slide's are
+    (CGL-201); every other part (a chart's style or colours, a diagram's layout) is copied as it
+    is, wherever it is stored."""
+    reader = PartReader(package.zip)
+    found = [p for p in worksheets(reader).values() if p is not None]
+    for sheet in found + list(chartsheets(reader).values()):
+        for _, part, cache in sheet_graphics(reader, sheet):
+            for name in (part, cache):
+                if name is not None and name not in package.trees:
+                    package.trees[name] = parse_part(package.zip.read(name))
 
 
 def _label_cells(formula: str, level: int, index: int) -> list[tuple[str, str]]:

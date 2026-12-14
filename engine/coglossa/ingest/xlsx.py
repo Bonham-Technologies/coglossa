@@ -15,9 +15,9 @@ as PowerPoint's is (`coglossa.ingest.pptx.chart_text`, `diagram_text`), in block
 after the sheet's alt text, and a chartsheet's chart after every sheet; a chart's series names and
 categories taken from cells are not, since the cells are read (the download makes the chart show
 their translation). Charts of the newer kinds (waterfall, treemap and the like), comments and text
-boxes cannot be read, and the document's notices name them. Neither are the heading and totals
-rows of a table ("Format as Table"), which Excel requires to match the table's own column names;
-the notices name them too."""
+boxes (on a sheet or drawn on a chart) cannot be read, and the document's notices name them.
+Neither are the heading and totals rows of a table ("Format as Table"), which Excel requires to
+match the table's own column names; the notices name them too."""
 
 import dataclasses
 import posixpath
@@ -59,10 +59,12 @@ APP, EXTENSION = "Excel", ".xlsx"
 _LOCATOR = re.compile(r"sheet '(.*)', cell ([A-Z]+[0-9]+)")
 _CHART_PART = re.compile(r"xl/charts/chartEx[^/]*\.xml")  # a newer kind of chart, not read
 _DRAWING_PART = re.compile(r"xl/drawings/[^/]*\.xml")
+# a text box on a sheet, or one drawn on a chart (c:userShapes, CGL-201)
 _SHAPE_WITH_TEXT = etree.XPath(
-    "//xdr:sp[.//a:t[normalize-space()]]",
+    "//xdr:sp[.//a:t[normalize-space()]] | //cdr:sp[.//a:t[normalize-space()]]",
     namespaces={
         "xdr": "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing",
+        "cdr": "http://schemas.openxmlformats.org/drawingml/2006/chartDrawing",
         "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     },
 )
