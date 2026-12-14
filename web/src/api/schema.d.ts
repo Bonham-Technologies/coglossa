@@ -1075,7 +1075,7 @@ export interface components {
          * BlockKind
          * @enum {string}
          */
-        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text";
+        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text" | "comment";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
             /**
@@ -2327,6 +2327,11 @@ export interface components {
             agreement: components["schemas"]["Agreement"];
             /** Chunk Id */
             chunk_id: string;
+            /**
+             * Comment
+             * @default false
+             */
+            comment: boolean;
             /** Edited */
             edited: boolean;
             /** End */
@@ -2776,6 +2781,11 @@ export interface components {
             chosen_from: string;
             /** Chunk Id */
             chunk_id: string;
+            /**
+             * Comment
+             * @default false
+             */
+            comment: boolean;
             /** Edited */
             edited: boolean;
             /** End */

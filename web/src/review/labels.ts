@@ -73,3 +73,7 @@ export const keptLabel = lookup<KeepReason>({
 /** CGL-197: what a passage that is a picture's description (its alt text) is. */
 export const PICTURE_DESCRIPTION_NOTE =
   "This describes a picture. Screen readers read it aloud in place of the picture, so it is translated too.";
+
+/** CGL-202: what the passage panel says about a comment someone left on the file. */
+export const COMMENT_NOTE =
+  "This is a comment someone left on the file, not part of its text. It is translated too.";

@@ -15,6 +15,7 @@ from coglossa.export.xliff import XliffFile, text_digest
 from coglossa.export.xliff import passages as xliff_passages
 from coglossa.schema import (
     Agreement,
+    BlockKind,
     Candidate,
     DocumentProfile,
     Entity,
@@ -89,6 +90,7 @@ async def _review_spans(
     sources = await review_store.segment_texts(s, document_id, wanted)
     starts = {r.span.seg_start for r in records}
     pictures = await review_store.alt_text_segments(s, document_id, starts)
+    comments = await review_store.kind_segments(s, document_id, starts, BlockKind.COMMENT)
     spans = []
     for record in records:
         span, score = record.span, record.score
@@ -116,6 +118,7 @@ async def _review_spans(
                 else None,
                 kept=KeepReason(span.kept) if span.kept is not None else None,
                 picture_description=span.seg_start in pictures,
+                comment=span.seg_start in comments,  # CGL-202
             )
         )
     return spans

@@ -128,7 +128,8 @@
           "list_item",
           "table_cell",
           "footnote",
-          "alt_text"
+          "alt_text",
+          "comment"
         ],
         "title": "BlockKind",
         "type": "string"
@@ -3036,6 +3037,11 @@
             "title": "Chunk Id",
             "type": "string"
           },
+          "comment": {
+            "default": false,
+            "title": "Comment",
+            "type": "boolean"
+          },
           "edited": {
             "title": "Edited",
             "type": "boolean"
@@ -4166,6 +4172,11 @@
           "chunk_id": {
             "title": "Chunk Id",
             "type": "string"
+          },
+          "comment": {
+            "default": false,
+            "title": "Comment",
+            "type": "boolean"
           },
           "edited": {
             "title": "Edited",

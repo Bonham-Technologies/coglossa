@@ -17,10 +17,13 @@ holding a field (a page number, a date, a cross-reference) or a link inside the 
 its text, since the download could not put the field back among the translated words; the
 notices name it when it has words besides the field. So does a paragraph holding a tracked
 change's mark (an insertion, a deletion or a format change), whose marks could not be put back
-among the translated words without changing what accepting or rejecting it does. Comments,
-charts, embedded objects, tables of contents and indexes (which the office program rebuilds),
-page headers and footers, a presentation's footer text, and a spreadsheet's text boxes and
-shapes are not read; the notices name them. Deleted text kept by tracked changes is not read either.
+among the translated words without changing what accepting or rejecting it does. A comment
+(CGL-202) is a passage of its own, its paragraphs its lines, after the paragraph it is in (in a
+spreadsheet after the sheet's cells, in a presentation after the slide's notes); one holding
+anything else (a list, a field) is named. Charts, embedded objects, tables of contents and
+indexes (which the office program rebuilds), page headers and footers, a presentation's footer
+text, and a spreadsheet's text boxes and shapes are not read; the notices name them. Deleted
+text kept by tracked changes is not read either.
 
 A picture's or shape's title and description (svg:title and svg:desc, its alt text, CGL-197) are
 blocks of their own: after the paragraph the picture is in, in a presentation where the picture
@@ -120,6 +123,11 @@ _ROW_GROUPS = {q("table:table-header-rows"), q("table:table-rows"), q("table:tab
 _LIST_ITEMS = {q("text:list-item"), q("text:list-header")}
 _DRAW = NS["draw"]
 _ANNOTATIONS = {q("office:annotation"), q("officeooo:annotation")}
+# A comment's author and date (dc:creator, dc:date, meta:date-string), which stay as written
+_COMMENT_INFO = (
+    "{http://purl.org/dc/elements/1.1/}",
+    "{urn:oasis:names:tc:opendocument:xmlns:meta:1.0}",
+)
 _OBJECTS = {q("draw:object"), q("draw:object-ole")}
 _INDEX_BODY = q("text:index-body")
 # A drawing object's alt text (CGL-197): (element, what a locator calls it)
@@ -465,6 +473,7 @@ class _Walker:
         self.tables = 0
         self.boxes = 0
         self.alts = 0  # alt texts read: they number their own locators (CGL-197)
+        self.comments = 0  # comments read: likewise (CGL-202)
         self.notes: list[tuple[Any, _Context]] = []
         self.budget = Budget()
 
@@ -479,6 +488,8 @@ class _Walker:
                 notes = page.find(q("presentation:notes"))
                 if notes is not None:
                     self._container(notes, _Context(where=f"slide {n} notes"))
+                for annotation in page.iterchildren(*_ANNOTATIONS):
+                    self._comment(annotation, f"slide {n}")
             return
         self._container(body, _Context())
         for note, ctx in self.notes:
@@ -557,8 +568,10 @@ class _Walker:
                     note_refs=refs,
                 )
             )
-        for element in inline.kept:  # text boxes and shapes follow the paragraph they are in
-            if _is_drawing(element):
+        for element in inline.kept:  # comments (CGL-202), text boxes and shapes follow it
+            if element.tag in _ANNOTATIONS:
+                self._comment(element, ctx.where)
+            elif _is_drawing(element):
                 self.boxes += 1
                 inner = dataclasses.replace(ctx, where=_join(ctx.where, f"text box {self.boxes}"))
                 self._container(element, dataclasses.replace(inner, title=False, listed=False))
@@ -575,6 +588,30 @@ class _Walker:
         locator = _join(where, f"{_ALT[element.tag]} {self.alts}")
         inline = Inline(text, [], [], False)
         self.units.append(Unit(element, [], inline, BlockKind.ALT_TEXT, locator))
+
+    def _comment(self, annotation: Any, where: str) -> None:
+        """A comment's paragraphs, as one passage (CGL-202): unless it holds anything else (a
+        list, a field, a tracked change), which the notices then name."""
+        paragraphs = []
+        for child in annotation:
+            if child.tag in (P, H):
+                paragraphs.append(child)
+            elif isinstance(child.tag, str) and child.tag.startswith(_COMMENT_INFO):
+                continue  # its author and date
+            elif isinstance(child.tag, str):
+                return
+        inlines = [read_inline(p, self.styles, self.budget) for p in paragraphs]
+        if any(i.tracked or i.field for i in inlines):
+            return
+        text, marks = strip_marked(*join_marked([(i.text, i.marks) for i in inlines], "\n"))
+        if not has_letters(text):
+            return
+        self.comments += 1
+        kept = [k for i in inlines for k in i.kept]
+        base = next((i.base for i in inlines if i.text), None)
+        inline = Inline(text, marks, kept, False, base, set().union(*(i.off for i in inlines)))
+        locator = _join(where, f"comment {self.comments}")
+        self.units.append(Unit(annotation, paragraphs, inline, BlockKind.COMMENT, locator))
 
     def _sheet_alts(self, element: Any, where: str) -> None:
         """The alt text of a sheet's drawing objects, in the order the sheet holds them; not
@@ -641,6 +678,9 @@ class _Walker:
             locator = f"sheet '{name}', cell {column_letters(col)}{row}"
             self.units.append(Unit(tc, paragraphs, inline, BlockKind.TABLE_CELL, locator))
         self._sheet_alts(sheet, f"sheet '{name}'")
+        for tc, row, col in cells:  # CGL-202: on any cell, text or not
+            for annotation in tc.iterchildren(*_ANNOTATIONS):
+                self._comment(annotation, f"sheet '{name}', cell {column_letters(col)}{row}")
 
 
 def text_cell(tc: Any) -> bool:
@@ -722,6 +762,7 @@ def walk(document: OdfDocument, name: str, fmt: OdfFormat) -> tuple[list[Unit], 
     try:
         walker.body(body)
         _count_unread(walker.unread, document, body, fmt)
+        walker.unread["comment"] -= walker.comments
     except TooLarge as e:  # the wording of the unpacked size guard (`check_office_file`)
         raise IngestError(
             f"{name} is too large to translate once unpacked ({e}); split it into smaller "
@@ -739,7 +780,10 @@ def _count_unread(unread: Counter[str], document: OdfDocument, body: Any, fmt: O
         target = (element.get(HREF) or "").removeprefix("./").rstrip("/")
         chart = document.media_types.get(target) == _CHART_TYPE
         unread["chart" if chart else "object"] += 1
-    unread["comment"] += sum(1 for _ in body.iter(*_ANNOTATIONS))
+    # the comments with words; those read are taken off (CGL-202)
+    unread["comment"] += sum(
+        1 for a in body.iter(*_ANNOTATIONS) if any(_words(p) for p in a.iter(P, H))
+    )
     if fmt is ODS:  # a sheet's text boxes and shapes, outermost ones
         shapes = (e for e in body.iter(f"{{{_DRAW}}}*") if not _is_drawing(e.getparent()))
         unread["box"] += sum(1 for e in shapes if any(_words(p) for p in e.iter(P, H)))
@@ -804,7 +848,7 @@ class _OdfIngestor:
                     note=u.note,
                     note_refs=u.note_refs,
                     marks=u.inline.marks,
-                    separate=u.kind is BlockKind.ALT_TEXT,  # CGL-197
+                    separate=u.kind in (BlockKind.ALT_TEXT, BlockKind.COMMENT),  # CGL-197, 202
                 ),
             )
             for i, u in enumerate(units)

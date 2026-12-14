@@ -1,5 +1,6 @@
 """PowerPoint and Excel files built in the test (CGL-110), so no binary fixture is checked in."""
 
+import copy
 import datetime
 import io
 import zipfile
@@ -12,6 +13,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Inches, Pt
@@ -271,3 +273,215 @@ def table_workbook(path: Path) -> Path:
     path = path / "clients.xlsx"
     wb.save(path)
     return path
+
+
+_COMMENTS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    "<authors><author>Marie</author><author>tc={id}</author></authors><commentList>"
+    '<comment ref="A1" authorId="0"><text><r><rPr><b/><sz val="9"/></rPr><t>Marie:</t></r>'
+    '<r><rPr><sz val="9"/></rPr><t xml:space="preserve">\nÀ vérifier </t></r>'
+    '<r><rPr><i/><sz val="9"/></rPr><t>avant lundi</t></r></text></comment>'
+    '<comment ref="A2" authorId="0"><text><t>Prix hors taxes</t></text></comment>'
+    '<comment ref="B1" authorId="0"><text><t>123</t></text></comment>'
+    '<comment ref="C1" authorId="1"><text><t>[Threaded comment]\n\nComment:\n    Qui paie ?'
+    "</t></text></comment></commentList></comments>"
+)
+_THREADS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/'
+    'threadedcomments">'
+    '<threadedComment ref="C1" dT="2026-12-01T10:00:00.00" personId="{{P1}}" id="{{T1}}">'
+    "<text>Qui paie ?</text></threadedComment>"
+    '<threadedComment ref="C1" dT="2026-12-01T11:00:00.00" personId="{{P1}}" id="{{T2}}" '
+    'parentId="{{T1}}"><text>La mairie.</text></threadedComment>'
+    '<threadedComment ref="D1" dT="2026-12-01T12:00:00.00" personId="{{P1}}" id="{{T3}}">'
+    '<text>@Paul peux-tu voir ?</text><mentions><mention mentionpersonId="{{P2}}" '
+    'mentionId="{{M1}}" startIndex="0" length="5"/></mentions></threadedComment>'
+    "</ThreadedComments>"
+)
+THREADED_REL = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment"
+
+
+def notes_workbook(path: Path) -> Path:
+    """CGL-202: a sheet with notes (one starting with its author's name, as Excel writes it,
+    one without letters, and the copy of a threaded comment Excel keeps for its older
+    versions), threaded comments (a reply, and one that mentions someone), and printed headers
+    and footers with codes; and a chart sheet with a printed header."""
+    raw = path / "raw.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Budget")
+    ws.write("A1", "Bonjour")
+    ws.write("A2", "Loyer")
+    for cell in ("A1", "A2", "B1", "C1"):
+        ws.write_comment(cell, "x")
+    ws.set_header('&L&"Arial,Bold"Confidentiel&CPage &P sur &N&R&D')
+    ws.set_footer("&CR&&D interne &A")
+    sheet = wb.add_chartsheet("Graphique")
+    line = wb.add_chart({"type": "line"})
+    line.add_series({"values": "=Budget!$B$1:$B$2"})
+    sheet.set_chart(line)
+    sheet.set_header("&CVentes")
+    wb.close()
+    out = path / "notes.xlsx"
+    with zipfile.ZipFile(raw) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "xl/comments1.xml":
+                data = _COMMENTS.replace("{id}", "{T1}").encode()
+            elif info.filename == "xl/worksheets/sheet1.xml":
+                data = data.replace(
+                    b"</headerFooter>",
+                    b"<firstHeader>&amp;C&amp;14 2026</firstHeader></headerFooter>",
+                )
+            elif info.filename == "xl/worksheets/_rels/sheet1.xml.rels":
+                rel = f'<Relationship Id="rId9" Type="{THREADED_REL}" '
+                rel += 'Target="../threadedComments/threadedComment1.xml"/>'
+                data = data.replace(b"</Relationships>", rel.encode() + b"</Relationships>")
+            elif info.filename == "[Content_Types].xml":
+                override = (
+                    '<Override PartName="/xl/threadedComments/threadedComment1.xml" '
+                    'ContentType="application/vnd.ms-excel.threadedcomments+xml"/>'
+                )
+                data = data.replace(b"</Types>", override.encode() + b"</Types>")
+            w.writestr(info, data)
+        w.writestr(
+            "xl/threadedComments/threadedComment1.xml",
+            _THREADS.replace("{{", "{").replace("}}", "}"),
+        )
+    return out
+
+
+_PML = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_LEGACY_COMMENTS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    f'<p:cmLst xmlns:p="{_PML}">'
+    '<p:cm authorId="0" dt="2026-12-01T10:00:00.000" idx="1"><p:pos x="10" y="10"/>'
+    "<p:text>Vérifier le titre.</p:text></p:cm>"
+    '<p:cm authorId="0" dt="2026-12-01T10:05:00.000" idx="2"><p:pos x="10" y="10"/>'
+    "<p:text>42</p:text></p:cm></p:cmLst>"
+)
+_MODERN_COMMENTS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<p188:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+    'xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main">'
+    '<p188:cm id="{A1}" authorId="{B1}" created="2026-12-01T10:00:00.000">'
+    '<p188:replyLst><p188:reply id="{A2}" authorId="{B1}" created="2026-12-01T11:00:00.000">'
+    '<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="fr-FR"/>'
+    "<a:t>D'accord.</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst>"
+    '<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="fr-FR"/>'
+    "<a:t>Le chiffre est faux.</a:t></a:r></a:p><a:p><a:r><a:t>Voir page 3.</a:t></a:r></a:p>"
+    "</p188:txBody></p188:cm>"
+    '<p188:cm id="{A3}" authorId="{B1}" created="2026-12-01T12:00:00.000">'
+    "<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>@Paul tu peux voir ?</a:t></a:r>"
+    '</a:p></p188:txBody><p188:extLst><p188:ext uri="{X}"><p223:userMentions '
+    'xmlns:p223="http://schemas.microsoft.com/office/powerpoint/2022/03/main">'
+    '<p223:userMention start="0" len="5" userId="u"/></p223:userMentions></p188:ext>'
+    "</p188:extLst></p188:cm></p188:cmLst>"
+)
+_HANDOUT = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    f'<p:handoutMaster xmlns:p="{_PML}" '
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>'
+    '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Footer"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr"/>'
+    "</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Pour la réunion</a:t>"
+    "</a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:handoutMaster>"
+)
+MODERN_COMMENTS_REL = "http://schemas.microsoft.com/office/2018/10/relationships/comments"
+
+
+def comments_deck(path: Path) -> Path:
+    """CGL-202: a slide with a text box, a date placeholder with words and a slide number
+    placeholder without; comments of the kind older versions write (one without words) and
+    modern ones (a reply, and one that mentions someone); a footer on the master and on a
+    layout; and handout pages with a footer."""
+    prs = Presentation()
+    master = prs.slide_master
+    layout = prs.slide_layouts[6]
+
+    def placeholder(holder, kind):
+        return next(s for s in holder.placeholders if s.placeholder_format.type == kind)
+
+    placeholder(master, PP_PLACEHOLDER.FOOTER).text_frame.text = "Confidentiel"
+    placeholder(layout, PP_PLACEHOLDER.FOOTER).text_frame.text = "Usage interne"
+    slide = prs.slides.add_slide(layout)
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "Bonjour"
+    for kind, text in (
+        (PP_PLACEHOLDER.DATE, "Brouillon de décembre"),
+        (PP_PLACEHOLDER.SLIDE_NUMBER, "7"),
+    ):
+        sp = copy.deepcopy(placeholder(layout, kind)._element)
+        sp.nvSpPr.cNvPr.set("id", str(slide.shapes._next_shape_id))
+        slide.shapes._spTree.append(sp)
+        slide.shapes[-1].text_frame.text = text
+    raw = path / "raw.pptx"
+    prs.save(raw)
+    out = path / "comments.pptx"
+    with zipfile.ZipFile(raw) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "ppt/slides/_rels/slide1.xml.rels":
+                rels = (
+                    '<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/'
+                    'officeDocument/2006/relationships/comments" '
+                    'Target="../comments/comment1.xml"/>'
+                    f'<Relationship Id="rId91" Type="{MODERN_COMMENTS_REL}" '
+                    'Target="../comments/modernComment_100_1.xml"/>'
+                )
+                data = data.replace(b"</Relationships>", rels.encode() + b"</Relationships>")
+            elif info.filename == "ppt/_rels/presentation.xml.rels":
+                rel = (
+                    '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/'
+                    'officeDocument/2006/relationships/handoutMaster" '
+                    'Target="handoutMasters/handoutMaster1.xml"/>'
+                )
+                data = data.replace(b"</Relationships>", rel.encode() + b"</Relationships>")
+            elif info.filename == "[Content_Types].xml":
+                overrides = (
+                    '<Override PartName="/ppt/comments/comment1.xml" ContentType="application/'
+                    'vnd.openxmlformats-officedocument.presentationml.comments+xml"/>'
+                    '<Override PartName="/ppt/comments/modernComment_100_1.xml" '
+                    'ContentType="application/vnd.ms-powerpoint.comments+xml"/>'
+                    '<Override PartName="/ppt/handoutMasters/handoutMaster1.xml" ContentType='
+                    '"application/vnd.openxmlformats-officedocument.presentationml.'
+                    'handoutMaster+xml"/>'
+                )
+                data = data.replace(b"</Types>", overrides.encode() + b"</Types>")
+            w.writestr(info, data)
+        w.writestr("ppt/comments/comment1.xml", _LEGACY_COMMENTS)
+        w.writestr("ppt/comments/modernComment_100_1.xml", _MODERN_COMMENTS)
+        w.writestr("ppt/handoutMasters/handoutMaster1.xml", _HANDOUT)
+    return out
+
+
+def views_workbook(path: Path, view_header: str) -> Path:
+    """CGL-202: a sheet and a chart sheet, each with a printed header and a saved custom view
+    that keeps a printed header of its own (`view_header`, as the file writes it)."""
+    raw = path / "raw.xlsx"
+    wb = xlsxwriter.Workbook(raw)
+    ws = wb.add_worksheet("Budget")
+    ws.write("A1", "Bonjour")
+    ws.write("B1", 1)
+    ws.set_header("&LRapport annuel&CPage &P&R&D")
+    sheet = wb.add_chartsheet("Graphique")
+    line = wb.add_chart({"type": "line"})
+    line.add_series({"values": "=Budget!$B$1:$B$1"})
+    sheet.set_chart(line)
+    sheet.set_header("&CVentes")
+    wb.close()
+    view = (
+        "<customSheetViews>"
+        '<customSheetView guid="{11111111-1111-1111-1111-111111111111}" scale="100">'
+        '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" '
+        f'footer="0.3"/><headerFooter><oddHeader>{view_header}</oddHeader></headerFooter>'
+        "</customSheetView></customSheetViews>"
+    ).encode()
+    out = path / "views.xlsx"
+    with zipfile.ZipFile(raw) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename in ("xl/worksheets/sheet1.xml", "xl/chartsheets/sheet1.xml"):
+                data = data.replace(b"<pageMargins", view + b"<pageMargins", 1)
+            w.writestr(info, data)
+    return out

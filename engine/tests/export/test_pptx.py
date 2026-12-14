@@ -16,7 +16,7 @@ from coglossa.ingest import registry
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
-from tests.ingest.office_files import OLE_HEADER, alt_deck, deck, odd_deck
+from tests.ingest.office_files import OLE_HEADER, alt_deck, comments_deck, deck, odd_deck
 
 
 async def _no_sleep(_):
@@ -379,3 +379,84 @@ async def test_a_run_translates_alt_text_as_passages_of_its_own(
         assert len(blocks) == 1 or not blocks & alt  # never joined with another block
     data = translated_pptx(report, original)
     assert _alt_of(data)[2] == ("[en] Le chat", "[en] Un chat dort\nsur un toit rouge.")
+
+
+def _a_texts(data: bytes, name: str) -> list[str]:
+    root = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read(name))
+    return [t.text for t in root.iter(qn("a:t"), qn("p:text"))]
+
+
+def _entries(data: bytes, name: str) -> set[bytes]:
+    root = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read(name))
+    return {etree.tostring(e, method="c14n") for e in root}
+
+
+_COMMENTS = "ppt/comments/comment1.xml"
+_MODERN = "ppt/comments/modernComment_100_1.xml"
+
+
+def test_comments_and_footers_are_written_back_and_nothing_else_changes(tmp_path):
+    """CGL-202: comments and replies, the master's and layout's footers and a slide's date with
+    words get their translation in place; every other part, and everything else in the parts
+    that change, stays as it was."""
+    original = comments_deck(tmp_path).read_bytes()
+    data = translated_pptx(_report_of(original, tmp_path), original)
+    assert _a_texts(data, _COMMENTS) == ["[en] Vérifier le titre.", "42"]
+    assert _a_texts(data, _MODERN) == [
+        "[en] D'accord.",
+        "[en] Le chiffre est faux.",
+        "Voir page 3.",  # now the second line of the first paragraph
+        "@Paul tu peux voir ?",  # mentions someone
+    ]
+    modern = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read(_MODERN))
+    body = modern.find(".//{*}cm/{*}txBody")
+    assert len(body.findall(qn("a:p"))) == 1 and len(body.find(qn("a:p")).findall(qn("a:br"))) == 1
+    assert body.find(f"{qn('a:p')}/{qn('a:r')}/{qn('a:rPr')}").get("lang") == "fr-FR"
+    before, after = _xml_parts(original), _xml_parts(data)
+    assert before.keys() == after.keys()
+    changed = {n for n in before if before[n] != after[n]}
+    types = "[Content_Types].xml"  # python-pptx writes its entries again, in its own order
+    assert _entries(original, types) == _entries(data, types)
+    assert changed - {types} == {
+        "ppt/slides/slide1.xml",
+        "ppt/slideMasters/slideMaster1.xml",
+        "ppt/slideLayouts/slideLayout7.xml",
+        _COMMENTS,
+        _MODERN,
+    }
+    for name in ("ppt/slideMasters/slideMaster1.xml", "ppt/slideLayouts/slideLayout7.xml"):
+        texts = [t for t in _a_texts(data, name) if t.startswith("[en]")]
+        assert texts == ["[en] Confidentiel" if "Master" in name else "[en] Usage interne"]
+        tree = etree.fromstring(zipfile.ZipFile(io.BytesIO(original)).read(name))
+        out = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read(name))
+        for t, translated in zip(tree.iter(qn("a:t")), out.iter(qn("a:t")), strict=True):
+            t.text = translated.text
+        assert etree.tostring(tree, method="c14n") == etree.tostring(out, method="c14n")
+    slide = Presentation(io.BytesIO(data)).slides[0]
+    assert [s.text_frame.text for s in slide.shapes] == [
+        "[en] Bonjour",
+        "[en] Brouillon de décembre",
+        "7",  # no words
+    ]
+
+
+def test_a_comment_without_a_translation_keeps_its_words(tmp_path):
+    original = comments_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    spans = [s for s in report.spans if s.text != "[en] D'accord."]
+    data = translated_pptx(report.model_copy(update={"spans": spans}), original)
+    assert _a_texts(data, _MODERN)[0] == "D'accord."
+
+
+def test_a_run_from_before_comments_and_footers_were_read_still_downloads(tmp_path):
+    """A deck translated before CGL-202 has no blocks for its comments, footers or a slide's
+    date: its download still works and leaves them as written."""
+    original = comments_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    old = report.model_copy(update={"blocks": report.blocks[:1]})
+    data = translated_pptx(old, original)
+    for name in (_COMMENTS, _MODERN):
+        assert _a_texts(data, name) == _a_texts(original, name)
+    slide = Presentation(io.BytesIO(data)).slides[0]
+    assert slide.shapes[1].text_frame.text == "Brouillon de décembre"
+    assert "Confidentiel" in _a_texts(data, "ppt/slideMasters/slideMaster1.xml")
