@@ -4,6 +4,7 @@ import io
 import zipfile
 
 import pytest
+from lxml import etree
 from pptx import Presentation
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls
@@ -11,9 +12,9 @@ from pptx.util import Inches
 
 from coglossa.ingest import registry
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pptx import PptxIngestor
+from coglossa.ingest.pptx import PptxIngestor, _mentions
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, alt_deck, deck, odd_deck
+from tests.ingest.office_files import OLE_HEADER, alt_deck, comments_deck, deck, odd_deck
 
 
 def test_slides_tables_and_notes_are_read_in_order(tmp_path):
@@ -196,3 +197,45 @@ def test_picture_descriptions_and_titles_are_read_as_their_own_passages(tmp_path
     # each is translated on its own, never joined with the text around it
     assert [b.provenance.separate for b in doc.blocks] == [False] + [True] * 5 + [False]
     assert all(b.provenance.marks == [] for b in doc.blocks if b.kind is BlockKind.ALT_TEXT)
+
+
+def test_comments_and_the_decks_footers_are_read(tmp_path):
+    """CGL-202: each comment and reply is a passage of its own after the slide's notes; the
+    footer, header and date of the master and layouts come after the slides; a slide's date
+    or slide number is read when it has words. A comment that mentions someone and the
+    handout pages' footer are named."""
+    doc = registry.ingest_file(comments_deck(tmp_path))
+    found = [(b.kind, b.provenance.locator, b.text, b.provenance.separate) for b in doc.blocks]
+    assert [(k, t, sep) for k, _, t, sep in found] == [
+        (BlockKind.PARAGRAPH, "Bonjour", False),
+        (BlockKind.PARAGRAPH, "Brouillon de décembre", True),
+        (BlockKind.COMMENT, "Vérifier le titre.", True),
+        (BlockKind.COMMENT, "Le chiffre est faux.\nVoir page 3.", True),
+        (BlockKind.COMMENT, "D'accord.", True),
+        (BlockKind.PARAGRAPH, "Confidentiel", True),
+        (BlockKind.PARAGRAPH, "Usage interne", True),
+    ]
+    locators = [loc for _, loc, _, _ in found]
+    assert locators[2:5] == [
+        "slide 1, comment 1",
+        "slide 1, comment 3",
+        "slide 1, comment 3 reply 1",
+    ]
+    assert locators[5].startswith("master 1, shape ")
+    assert locators[6].startswith("master 1 layout 7, shape ")
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: "
+        "1 comment that mentions someone and 1 header or footer of the handout pages."
+    ]
+
+
+def test_a_reply_that_mentions_someone_leaves_its_comment_readable():
+    """CGL-202: a mention in a reply names that reply only, not the comment it answers."""
+    p188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+    cm = etree.fromstring(
+        f'<p188:cm xmlns:p188="{p188}"><p188:replyLst><p188:reply><p188:txBody/>'
+        "<p188:extLst><p188:ext><x:userMention xmlns:x='urn:x'/></p188:ext></p188:extLst>"
+        "</p188:reply></p188:replyLst><p188:txBody/></p188:cm>"
+    )
+    assert not _mentions(cm)
+    assert _mentions(cm.find(f"{{{p188}}}replyLst/{{{p188}}}reply"))

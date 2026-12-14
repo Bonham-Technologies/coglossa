@@ -61,6 +61,25 @@ translates and keeps, how it
 downloads, and the language tiers are in
 [Formats and languages](docs/user/formats-and-languages.md).
 
+Comments and printed headers and footers (CGL-202): Excel notes and threaded comments (and their
+replies), PowerPoint comments and replies (older and modern kinds) and OpenDocument comments are
+translated, each as a passage of its own called a comment; Excel's printed headers and footers
+are translated section by section (left, centre, right) with their codes (`&P`, `&N`, `&D`,
+`&"font"`, …) kept as written, and a section whose translation drops a code, or a header that
+would grow past Excel's 255 characters, keeps its original words; PowerPoint's footer, header
+and date text on masters, layouts and the notes master, and a slide's date or slide number that
+has words, are translated too (a slide's footer already was). The PowerPoint, Excel and
+OpenDocument downloads write each translation in its place; the clean Word download leaves
+comments out, and the side-by-side Word file names them. Word headers and footers were already
+translated. Still left as written, and named in the file's notices: comments in Word files, a
+comment that mentions someone (Excel and PowerPoint) or that holds a list, a field or a tracked
+change (OpenDocument), the copy of a threaded comment Excel keeps for its older versions, the
+printed headers and footers of Excel chart sheets and of Excel's saved custom views, the headers
+and footers of PowerPoint handout pages, and OpenDocument page headers and footers and slide
+footers. A note's author name, which Excel writes at its start, stays as written. A file
+uploaded before this change keeps its earlier reading: upload it again to have its comments,
+headers and footers translated.
+
 The user docs in [`docs/user/`](docs/user/README.md) (install, offline install, model servers,
 a first document, formats and languages, questions) are published at coglossa.tech/docs/
 (`site/tools/build-docs.mjs` builds the pages from them) and ship in the offline bundle's

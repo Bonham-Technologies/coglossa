@@ -374,6 +374,7 @@ def test_a_paragraph_or_cell_translated_with_the_one_before_is_left_empty(tmp_pa
         "sheet 'Ventes', cell A1",
         "sheet 'Ventes', cell A2",
         "sheet 'Ventes', cell C5",
+        "sheet 'Ventes', cell D1, comment 1",  # CGL-202
         "sheet 'Résumé', cell A1",
     ]
 
@@ -549,3 +550,46 @@ def test_a_run_from_before_alt_text_was_read_still_downloads(tmp_path, fmt):
     ):
         with pytest.raises(ExportError, match="does not match the text that was translated"):
             translated_odf(report.model_copy(update={"blocks": blocks}), original, fmt)
+
+
+def _comments(data: bytes, fmt: str) -> list[str]:
+    document = read_package(data, f"x.{fmt}", FORMATS[fmt])
+    return [
+        "\n".join("".join(p.itertext()) for p in a.iter(q("text:p")))
+        for a in document.content.iter(q("office:annotation"), q("officeooo:annotation"))
+    ]
+
+
+@pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
+def test_comments_come_back_translated_and_a_run_from_before_keeps_them(tmp_path, fmt):
+    """CGL-202: each comment takes its translation in place, its author kept; a file
+    translated before comments were read downloads with them as written."""
+    original = BUILDERS[fmt](tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, fmt)
+    translated = _comments(translated_odf(report, original, fmt), fmt)
+    assert translated and all(c.startswith("[en] ") for c in translated)
+    old = [b for b in report.blocks if b.kind is not BlockKind.COMMENT]
+    data = translated_odf(report.model_copy(update={"blocks": old}), original, fmt)
+    assert _comments(data, fmt) == _comments(original, fmt)
+    document = read_package(data, f"x.{fmt}", FORMATS[fmt])
+    creators = document.content.iter("{http://purl.org/dc/elements/1.1/}creator")
+    assert {c.text for c in creators} == {"A"}
+
+
+def test_a_comment_without_a_translation_keeps_its_words_and_lines_become_paragraphs(tmp_path):
+    original = text_document(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, "odt")
+    blank = [
+        s.model_copy(update={"text": " "}) if s.text == "[en] Un commentaire." else s
+        for s in report.spans
+    ]
+    data = translated_odf(report.model_copy(update={"spans": blank}), original, "odt")
+    assert _comments(data, "odt") == ["Un commentaire."]
+    two = [
+        s.model_copy(update={"text": "[en] Un\ncommentaire."})
+        if s.text == "[en] Un commentaire."
+        else s
+        for s in report.spans
+    ]
+    data = translated_odf(report.model_copy(update={"spans": two}), original, "odt")
+    assert _comments(data, "odt") == ["[en] Un\ncommentaire."]

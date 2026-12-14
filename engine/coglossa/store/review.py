@@ -468,6 +468,13 @@ async def alt_text_segments(
     s: AsyncSession, document_id: uuid.UUID, segment_ids: Collection[str]
 ) -> set[str]:
     """Those of `segment_ids` that are in a picture's alt text (CGL-197), in one query."""
+    return await kind_segments(s, document_id, segment_ids, BlockKind.ALT_TEXT)
+
+
+async def kind_segments(
+    s: AsyncSession, document_id: uuid.UUID, segment_ids: Collection[str], kind: BlockKind
+) -> set[str]:
+    """Those of `segment_ids` that are in a block of `kind`, in one query."""
     if not segment_ids:
         return set()
     rows = await s.scalars(
@@ -480,7 +487,7 @@ async def alt_text_segments(
         .where(
             SegmentRow.document_id == document_id,
             SegmentRow.segment_id.in_(list(segment_ids)),
-            BlockRow.kind == BlockKind.ALT_TEXT.value,
+            BlockRow.kind == kind.value,
         )
     )
     return set(rows)

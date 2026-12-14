@@ -10,7 +10,11 @@ paragraphs with a field and words besides it cannot be read, and the document's 
 them; ink is passed over. A shape's description and title (its alt text, which screen readers
 read out in place of a picture, CGL-197) are blocks of their own after the shape's text, unless
 the shape is marked decorative or the description is only the picture's file name; a group's
-come before the shapes in it. Pictures on layouts, masters and notes pages are not read. Bold,
+come before the shapes in it. Pictures on layouts, masters and notes pages are not read. After
+a slide's notes come its comments, each followed by its replies (CGL-202, both the older and the
+modern kind; one that mentions someone is named, not read), and after the slides the footer,
+header and date of each master, its layouts and the notes master; a slide's date or slide number
+is read when it has words. The handout pages' headers and footers are named, not read. Bold,
 italic, underlined, superscript and subscript runs and links to web and mail addresses are the
 block's marks, as for Word files (CGL-108).
 
@@ -23,8 +27,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 
 from coglossa.ingest.base import (
@@ -34,7 +40,9 @@ from coglossa.ingest.base import (
     error_reason,
     file_sha256,
     is_decorative,
+    strip_nul,
     unread_notices,
+    xml_parser,
 )
 from coglossa.schema import (
     Block,
@@ -66,7 +74,26 @@ _UNREADABLE = (
     ("diagram", "diagram", "diagrams"),
     ("object", "embedded object", "embedded objects"),
     ("field", "paragraph with a slide number or date", "paragraphs with a slide number or date"),
+    ("mention", "comment that mentions someone", "comments that mention someone"),
+    (
+        "handout",
+        "header or footer of the handout pages",
+        "headers and footers of the handout pages",
+    ),
 )
+# CGL-202: the placeholders a layout, a master or the notes master holds a deck's footer, header,
+# date and slide number in; on a slide, the date and slide number are read only when they have
+# words (a slide's footer is read as any other text)
+_FURNITURE = (
+    PP_PLACEHOLDER.FOOTER,
+    PP_PLACEHOLDER.HEADER,
+    PP_PLACEHOLDER.DATE,
+    PP_PLACEHOLDER.SLIDE_NUMBER,
+)
+_RT_MODERN_COMMENTS = "http://schemas.microsoft.com/office/2018/10/relationships/comments"
+_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _CONTENT_PART = qn("p:contentPart")  # ink, which python-pptx cannot make a shape of
 
 
@@ -80,6 +107,24 @@ class PptxParagraph:
     locator: str
     text: str
     marks: list[InlineMark]
+    level: int | None = None
+    cell: TableCellPosition | None = None
+    # CGL-202: read since comments, headers and footers were (a layout's, a master's, or a
+    # slide's date or slide number with words), so a run from before may have no block for it
+    added: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class PptxComment:
+    """A comment or a reply on a slide (CGL-202): `element` holds its text, a p:text in a
+    comments part of the kind older versions write, or a p188:txBody in a modern one."""
+
+    element: Any
+    partname: str  # the comments part, as the package names it ("/ppt/comments/comment1.xml")
+    locator: str
+    text: str
+    kind: BlockKind = BlockKind.COMMENT
+    marks: list[InlineMark] = dataclasses.field(default_factory=list)
     level: int | None = None
     cell: TableCellPosition | None = None
 
@@ -139,11 +184,49 @@ def _paragraph_text(p: Any, part: Any) -> tuple[str, list[InlineMark]]:
     return strip_marked(text, marks_from_keys(text, keys) if any(keys) else [])
 
 
+Item = PptxParagraph | PptxAlt | PptxComment
+
+
+def is_added(item: Item) -> bool:
+    """An item a run from before alt text (CGL-197) or comments, headers and footers (CGL-202)
+    were read may have no block for; each is translated on its own (`separate`)."""
+    return not isinstance(item, PptxParagraph) or item.added
+
+
+def modern_text(tx_body: Any) -> str | None:
+    """A modern comment's text, its paragraphs as lines; None when a paragraph holds anything
+    but runs and line breaks (a mention of someone, a field), which a translation would lose."""
+    lines = []
+    for p in tx_body.iter(f"{{{_A}}}p"):
+        line = []
+        for child in p:
+            if child.tag == _R:
+                line.append(child.findtext(qn("a:t")) or "")
+            elif child.tag == _BR:
+                line.append("\n")
+            elif child.tag not in (qn("a:pPr"), qn("a:endParaRPr")):
+                return None
+        lines.append("".join(line))
+    return strip_nul("\n".join(lines)).strip()
+
+
+def _mentions(element: Any) -> bool:
+    """A comment or reply that mentions someone; a comment's replies are not looked into, since
+    each says so for itself."""
+    return any(
+        "mention" in etree.QName(e).localname.lower()
+        for child in element
+        if child.tag != f"{{{_P188}}}replyLst"
+        for e in child.iter("{*}*")
+    )
+
+
 class _Walker:
     def __init__(self) -> None:
-        self.paragraphs: list[PptxParagraph | PptxAlt] = []
+        self.paragraphs: list[Item] = []
         self.unread: Counter[str] = Counter()
         self.tables = 0
+        self.comment_parts: dict[str, Any] = {}  # comments part name -> its XML, as read
 
     def deck(self, presentation: Any) -> None:
         for number, slide in enumerate(presentation.slides, 1):
@@ -154,6 +237,69 @@ class _Walker:
                 if frame is not None:
                     where = f"slide {number} notes"
                     self._frame(frame, notes.part, where, BlockKind.PARAGRAPH)
+            self._comments(slide.part, f"slide {number}")
+        for m, master in enumerate(presentation.slide_masters, 1):
+            self._furniture(master, f"master {m}")
+            for n, layout in enumerate(master.slide_layouts, 1):
+                self._furniture(layout, f"master {m} layout {n}")
+        rels = presentation.part.rels.values()
+        notes_master = next((r for r in rels if r.reltype == RT.NOTES_MASTER), None)
+        if notes_master is not None:  # read without making one, as `notes_master` would
+            self._furniture(notes_master.target_part.notes_master, "notes master")
+        handout = next((r for r in rels if r.reltype == RT.HANDOUT_MASTER), None)
+        if handout is not None:
+            root = etree.fromstring(handout.target_part.blob, xml_parser())
+            for sp in root.iter(qn("p:sp")):
+                ph = sp.find(f"{qn('p:nvSpPr')}/{qn('p:nvPr')}/{qn('p:ph')}")
+                words = "".join(t.text or "" for t in sp.iter(qn("a:t")) if t.getparent().tag == _R)
+                if ph is not None and any(c.isalpha() for c in words):
+                    self.unread["handout"] += 1
+
+    def _furniture(self, holder: Any, where: str) -> None:
+        """The footer, header, date and slide number of a layout or a master (CGL-202)."""
+        for shape in holder.placeholders:
+            if shape.placeholder_format.type in _FURNITURE and shape.has_text_frame:
+                locator = f"{where}, shape {shape.shape_id}"
+                self._frame(shape.text_frame, holder.part, locator, BlockKind.PARAGRAPH, added=True)
+
+    def _comments(self, part: Any, where: str) -> None:
+        """The slide's comments, each followed by its replies (CGL-202)."""
+        number = 0
+        for rel in part.rels.values():
+            if rel.is_external or rel.reltype not in (RT.COMMENTS, _RT_MODERN_COMMENTS):
+                continue
+            target = rel.target_part
+            name = str(target.partname)
+            if name not in self.comment_parts:
+                self.comment_parts[name] = etree.fromstring(target.blob, xml_parser())
+            root = self.comment_parts[name]
+            if rel.reltype == RT.COMMENTS:
+                for cm in root.iter(f"{{{_P}}}cm"):
+                    number += 1
+                    element = cm.find(f"{{{_P}}}text")
+                    if element is not None:
+                        text = strip_nul(element.text or "").replace("\r\n", "\n").strip()
+                        self._comment(element, name, f"{where}, comment {number}", text)
+                continue
+            for cm in root.iter(f"{{{_P188}}}cm"):
+                number += 1
+                bodies = [(cm.find(f"{{{_P188}}}txBody"), f"{where}, comment {number}")]
+                bodies += [
+                    (reply.find(f"{{{_P188}}}txBody"), f"{where}, comment {number} reply {r}")
+                    for r, reply in enumerate(cm.iter(f"{{{_P188}}}reply"), 1)
+                ]
+                for body, locator in bodies:
+                    if body is None:
+                        continue
+                    text = None if _mentions(body.getparent()) else modern_text(body)
+                    if text is None:
+                        self.unread["mention"] += 1
+                    else:
+                        self._comment(body, name, locator, text)
+
+    def _comment(self, element: Any, partname: str, locator: str, text: str) -> None:
+        if any(c.isalpha() for c in text):
+            self.paragraphs.append(PptxComment(element, partname, locator, text))
 
     def _shapes(self, shapes: Any, part: Any, where: str) -> None:
         for element in shapes._iter_member_elms():
@@ -171,6 +317,8 @@ class _Walker:
                 continue
             placeholder = shape.placeholder_format.type if shape.is_placeholder else None
             if placeholder in _LEFT_OUT:
+                if shape.has_text_frame:  # read when it has words (CGL-202)
+                    self._frame(shape.text_frame, part, locator, BlockKind.PARAGRAPH, words=True)
                 continue
             if shape.has_table:
                 self._table(shape, part, where)
@@ -217,7 +365,19 @@ class _Walker:
                 locator = f"{where}, table {number} row {r} col {c}"
                 self._frame(cell.text_frame, part, locator, BlockKind.TABLE_CELL, cell=position)
 
-    def _frame(self, frame: Any, part: Any, locator: str, kind: BlockKind, **extra: Any) -> None:
+    def _frame(
+        self,
+        frame: Any,
+        part: Any,
+        locator: str,
+        kind: BlockKind,
+        *,
+        words: bool = False,
+        **extra: Any,
+    ) -> None:
+        """`words`: a slide's date or slide number, read only when it has words (CGL-202)."""
+        if words:
+            extra["added"] = True
         for n, paragraph in enumerate(frame.paragraphs, 1):
             if paragraph._p.find(_FLD) is not None:
                 # a slide number or date PowerPoint fills in: the download could not put it back
@@ -228,6 +388,8 @@ class _Walker:
                     self.unread["field"] += 1
                 continue
             text, marks = _paragraph_text(paragraph._p, part)
+            if words and not any(c.isalpha() for c in text):
+                continue
             if text:
                 where = f"{locator}, paragraph {n}"
                 self.paragraphs.append(
@@ -242,9 +404,9 @@ def open_deck(source: Any, name: str) -> Any:
         raise IngestError(f"{name} is not a readable {APP} file ({error_reason(e)})") from e
 
 
-def walk(presentation: Any, name: str) -> tuple[list[PptxParagraph | PptxAlt], Counter[str]]:
-    """Every paragraph with text and every alt text in reading order, and what could not be
-    read."""
+def walk(presentation: Any, name: str) -> tuple[list[Item], Counter[str], dict[str, Any]]:
+    """Every paragraph with text, alt text and comment in reading order, what could not be
+    read, and the comments parts as read (by part name), which hold the comments' elements."""
     walker = _Walker()
     try:
         walker.deck(presentation)
@@ -252,7 +414,7 @@ def walk(presentation: Any, name: str) -> tuple[list[PptxParagraph | PptxAlt], C
         raise IngestError(
             f"{name} is not a readable {APP} file: part of it is damaged ({error_reason(e)})"
         ) from e
-    return walker.paragraphs, walker.unread
+    return walker.paragraphs, walker.unread, walker.comment_parts
 
 
 class PptxIngestor:
@@ -261,7 +423,7 @@ class PptxIngestor:
 
     def ingest(self, path: Path) -> SourceDocument:
         check_office_file(path, APP, EXTENSION)
-        paragraphs, unread = walk(open_deck(str(path), path.name), path.name)
+        paragraphs, unread, _ = walk(open_deck(str(path), path.name), path.name)
         blocks = [
             Block(
                 id=f"b{i + 1}",
@@ -274,7 +436,8 @@ class PptxIngestor:
                     level=p.level,
                     cell=p.cell,
                     marks=p.marks,
-                    separate=p.kind is BlockKind.ALT_TEXT,  # CGL-197
+                    # CGL-197, CGL-202
+                    separate=is_added(p),
                 ),
             )
             for i, p in enumerate(paragraphs)
