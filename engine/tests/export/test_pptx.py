@@ -490,6 +490,30 @@ def test_chart_and_diagram_text_keep_their_formatting(tmp_path):
     assert sizes == {"2400"}
 
 
+def test_a_paragraph_with_a_field_in_a_diagrams_drawing_keeps_it(tmp_path):
+    """A paragraph of the drawing PowerPoint caches of a diagram that holds a field is left as
+    it is, even when its other words are a translated paragraph's (CGL-201)."""
+    source = chart_deck(tmp_path).read_bytes()
+    name = "ppt/diagrams/drawing20.xml"
+    field = (
+        '<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:t>1</a:t></a:fld>'
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(source)) as a, zipfile.ZipFile(out, "w") as b:
+        for info in a.infolist():
+            raw = a.read(info)
+            if info.filename == name:
+                raw = raw.replace(b"<a:p><a:r>", f"<a:p>{field}<a:r>".encode(), 1)
+            b.writestr(info, raw)
+    original = out.getvalue()
+    data = translated_pptx(_report_of(original, tmp_path), original)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        drawing = z.read(name).decode("utf-8")
+    assert drawing.count("<a:fld ") == 1
+    assert "<a:t>Planifier</a:t>" in drawing  # its words stay with their field
+    assert "<a:t>[en] 2026</a:t>" in drawing  # the other shapes take their translation
+
+
 def test_chart_and_diagram_text_without_a_translation_keep_their_words(tmp_path):
     original = chart_deck(tmp_path).read_bytes()
     report = _report_of(original, tmp_path)

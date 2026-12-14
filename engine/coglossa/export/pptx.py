@@ -160,9 +160,12 @@ def write_diagram_cache(
 ) -> bool:
     """The paragraphs of the drawing Office caches of a diagram (CGL-201) whose words are those
     of a diagram paragraph translated as `written` (by its original words) take the same
-    translation, keeping their own look. Whether any did."""
+    translation, keeping their own look; one with a field is left as it is, as the data model's
+    is. Whether any did."""
     changed = False
     for p in root.iter(_P):
+        if p.find(_FLD) is not None:
+            continue  # its words besides the field are not a translated paragraph's
         text, _ = _paragraph_text(p, part)
         item = written.get(text)
         if item is not None:
