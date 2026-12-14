@@ -21,6 +21,7 @@ from tests.ingest.office_files import (
     OLE_HEADER,
     alt_deck,
     broken_chart_deck,
+    chart_comments_deck,
     chart_deck,
     comments_deck,
     deck,
@@ -658,3 +659,49 @@ def test_a_run_from_before_comments_and_footers_were_read_still_downloads(tmp_pa
     slide = Presentation(io.BytesIO(data)).slides[0]
     assert slide.shapes[1].text_frame.text == "Brouillon de décembre"
     assert "Confidentiel" in _a_texts(data, "ppt/slideMasters/slideMaster1.xml")
+
+
+def test_a_slide_with_a_chart_a_diagram_and_comments_writes_each_part_once(tmp_path):
+    """CGL-201 with CGL-202: the charts and the diagram (saved by python-pptx) and the comments
+    (written after it) all come back translated, and no other part changes."""
+    original = chart_comments_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    kinds = [b.kind for b in report.blocks]
+    assert kinds.index(BlockKind.COMMENT) > max(
+        i for i, k in enumerate(kinds) if k in (BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+    )
+    data = translated_pptx(report, original)
+    before, after = _xml_parts(original), _xml_parts(data)
+    assert before.keys() == after.keys()
+    types = "[Content_Types].xml"
+    assert _entries(original, types) == _entries(data, types)
+    changed = {n for n in before if before[n] != after[n]} - {types}
+    assert changed == {
+        "ppt/slides/slide1.xml",
+        "ppt/charts/chart1.xml",
+        "ppt/charts/chart2.xml",
+        "ppt/diagrams/data20.xml",
+        "ppt/diagrams/drawing20.xml",
+        _COMMENTS,
+        _MODERN,
+    }
+    assert _a_texts(data, _COMMENTS) == ["[en] Vérifier le titre.", "42"]
+    assert _a_texts(data, _MODERN)[:2] == ["[en] D'accord.", "[en] Le chiffre est faux."]
+    assert _chart_strings(after["ppt/charts/chart1.xml"])[0] == "[en] Ventes par région"
+    assert _chart_strings(after["ppt/diagrams/drawing20.xml"])[0] == "[en] Planifier"
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert len(z.namelist()) == len(set(z.namelist()))  # no part written twice
+
+
+def test_a_run_with_comments_but_from_before_chart_text_was_read_still_downloads(tmp_path):
+    """A deck translated after CGL-202 but before CGL-201 has comment blocks and none for its
+    charts or diagram: the comments come back translated and the charts keep their words."""
+    original = chart_comments_deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    drawn = (BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+    old = report.model_copy(update={"blocks": [b for b in report.blocks if b.kind not in drawn]})
+    data = translated_pptx(old, original)
+    assert _a_texts(data, _COMMENTS)[0] == "[en] Vérifier le titre."
+    before, after = _xml_parts(original), _xml_parts(data)
+    for name in ("ppt/charts/chart1.xml", "ppt/diagrams/data20.xml"):
+        assert before[name] == after[name]

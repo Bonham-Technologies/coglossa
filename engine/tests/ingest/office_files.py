@@ -469,11 +469,11 @@ def broken_chart_deck(path: Path, how: str) -> Path:
     return out
 
 
-def chart_workbook(path: Path) -> Path:
+def chart_workbook(path: Path, *, extras: bool = False) -> Path:
     """CGL-201: a sheet of sales with a chart whose title and axis titles are its own, whose
     categories and first series name come from the sheet's cells and whose second series is
     named in the chart; a SmartArt diagram on that sheet; and a chartsheet whose chart has a
-    title."""
+    title. `extras` adds a note and a printed header to the sheet (CGL-202)."""
     raw = path / "raw.xlsx"
     wb = xlsxwriter.Workbook(raw)
     ws = wb.add_worksheet("Ventes")
@@ -481,6 +481,9 @@ def chart_workbook(path: Path) -> Path:
     ws.write_column("A2", ["Nord", "Sud"])
     ws.write_string("A4", "2026")
     ws.write_column("B2", [12, 7, 3])
+    if extras:
+        ws.write_comment("A3", "Chiffres provisoires")
+        ws.set_header("&CVentes annuelles")
     chart = wb.add_chart({"type": "column"})
     for name in ("=Ventes!$B$1", "Prévision"):
         chart.add_series(
@@ -714,6 +717,36 @@ def comments_deck(path: Path) -> Path:
         w.writestr("ppt/comments/comment1.xml", _LEGACY_COMMENTS)
         w.writestr("ppt/comments/modernComment_100_1.xml", _MODERN_COMMENTS)
         w.writestr("ppt/handoutMasters/handoutMaster1.xml", _HANDOUT)
+    return out
+
+
+def chart_comments_deck(path: Path) -> Path:
+    """CGL-201 with CGL-202: `chart_deck`, whose slide also has comments of both kinds."""
+    source = chart_deck(path)
+    out = path / "charts-comments.pptx"
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(out, "w") as w:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "ppt/slides/_rels/slide1.xml.rels":
+                rels = (
+                    '<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/'
+                    'officeDocument/2006/relationships/comments" '
+                    'Target="../comments/comment1.xml"/>'
+                    f'<Relationship Id="rId91" Type="{MODERN_COMMENTS_REL}" '
+                    'Target="../comments/modernComment_100_1.xml"/>'
+                )
+                data = data.replace(b"</Relationships>", rels.encode() + b"</Relationships>")
+            elif info.filename == "[Content_Types].xml":
+                overrides = (
+                    '<Override PartName="/ppt/comments/comment1.xml" ContentType="application/'
+                    'vnd.openxmlformats-officedocument.presentationml.comments+xml"/>'
+                    '<Override PartName="/ppt/comments/modernComment_100_1.xml" '
+                    'ContentType="application/vnd.ms-powerpoint.comments+xml"/>'
+                )
+                data = data.replace(b"</Types>", overrides.encode() + b"</Types>")
+            w.writestr(info, data)
+        w.writestr("ppt/comments/comment1.xml", _LEGACY_COMMENTS)
+        w.writestr("ppt/comments/modernComment_100_1.xml", _MODERN_COMMENTS)
     return out
 
 

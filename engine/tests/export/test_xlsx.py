@@ -715,3 +715,50 @@ def test_a_page_number_offset_a_translation_would_add_keeps_the_sections_words(t
     sheet = _xml(data, "xl/worksheets/sheet1.xml")
     header = sheet.find(f"{_MAIN}headerFooter/{_MAIN}oddHeader").text
     assert header == '&L&"Arial,Bold"[en] Confidentiel&CPage &P sur &N&R&D'
+
+
+def test_a_sheet_with_a_chart_a_note_and_a_header_writes_each_part_once(tmp_path):
+    """CGL-201 with CGL-202: a sheet's cells, printed header and note, its chart and diagram
+    and the chartsheet's chart all come back translated, each part written once with every
+    change in it, and nothing else changes."""
+    original = chart_workbook(tmp_path, extras=True).read_bytes()
+    data = translated_xlsx(_report_of(original, tmp_path, name="charts"), original)
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(data)) as b:
+        assert a.namelist() == b.namelist()
+        changed = {n for n in a.namelist() if a.read(n) != b.read(n)}
+        before = etree.fromstring(a.read("xl/worksheets/sheet1.xml"))
+    assert changed == {
+        "xl/worksheets/sheet1.xml",
+        "xl/sharedStrings.xml",
+        "xl/comments1.xml",
+        "xl/charts/chart1.xml",
+        "xl/charts/chart2.xml",
+        "xl/diagrams/data1.xml",
+        "xl/diagrams/drawing1.xml",
+    }
+    sheet = _xml(data, "xl/worksheets/sheet1.xml")
+    printed = {e.tag.removeprefix(_MAIN): e.text for e in sheet.find(f"{_MAIN}headerFooter")}
+    assert printed == {"oddHeader": "&C[en] Ventes annuelles"}
+    for tag in ("sheetData", "headerFooter"):  # only the cells and the header changed
+        before.remove(before.find(f"{_MAIN}{tag}"))
+        sheet.remove(sheet.find(f"{_MAIN}{tag}"))
+    assert etree.tostring(before, method="c14n") == etree.tostring(sheet, method="c14n")
+    notes = _xml(data, "xl/comments1.xml")
+    assert "[en] Chiffres provisoires" in "".join(notes.itertext())
+    chart = _strings(_part(data, "xl/charts/chart1.xml"))
+    assert chart[:4] == ["[en] Ventes par région", "[en] Région", "[en] Montant", "[en] Ventes"]
+    assert chart[4:7] == ["[en] Nord", "[en] Sud", "2026"]  # A3, with a note, from its cell
+    assert _strings(_part(data, "xl/charts/chart2.xml"))[0] == "[en] Évolution"
+    assert _strings(_part(data, "xl/diagrams/drawing1.xml"))[0] == "[en] Planifier"
+    load_workbook(io.BytesIO(data))  # still opens
+
+
+def test_a_run_with_notes_but_from_before_chart_text_was_read_still_downloads(tmp_path):
+    original = chart_workbook(tmp_path, extras=True).read_bytes()
+    report = _report_of(original, tmp_path, name="charts")
+    drawn = (BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+    old = report.model_copy(update={"blocks": [b for b in report.blocks if b.kind not in drawn]})
+    data = translated_xlsx(old, original)
+    assert "[en] Chiffres provisoires" in "".join(_xml(data, "xl/comments1.xml").itertext())
+    assert _strings(_part(data, "xl/charts/chart1.xml"))[:2] == ["Ventes par région", "Région"]
+    assert _part(data, "xl/diagrams/data1.xml") == _part(original, "xl/diagrams/data1.xml")
