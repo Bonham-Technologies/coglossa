@@ -4,6 +4,7 @@ wrong. Every check reports pass, warn or fail with a plain-language fix."""
 import asyncio
 import io
 import json
+import wave
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +48,7 @@ from coglossa.scoring.client import build_scorer, probe_scorer
 from coglossa.scoring.tiers import LanguageTiers
 from coglossa.stages.ocr import OCR_PROMPT, OCR_ROLE, ocr_vars
 from coglossa.stages.plain import check_plain_answer, plain_vars
+from coglossa.stages.transcribe import TRANSCRIBE_ROLE
 from coglossa.storage import StorageError, build_storage, describe_storage
 from coglossa.store.db import Database, error_reason, redact
 from coglossa.store.migrate import connect_error, migration_state
@@ -249,11 +251,16 @@ async def _backend(
         role.model
         for routed in seated
         for label, role in routed.roles.configured()
-        if not (isinstance(role, TranslatorConfig) and role.plain) and label != "ocr"
+        if not (isinstance(role, TranslatorConfig) and role.plain)
+        and label not in ("ocr", "transcribe")
     }
     plain_models = {t.model for routed in seated for t in routed.roles.translators() if t.plain}
     ocr = cfg.roles.ocr
     ocr_models = {routed.roles.ocr.model for routed in seated if routed.roles.ocr is not None}
+    speech = cfg.roles.transcribe
+    speech_models = {
+        routed.roles.transcribe.model for routed in seated if routed.roles.transcribe is not None
+    }
     working: set[str] = set()
     for key, model in cfg.models.items():
         if model.backend == name:
@@ -262,6 +269,8 @@ async def _backend(
                 unchecked = PLAIN_ONLY
             elif key in ocr_models and key not in json_models:
                 unchecked = "it only reads pictures"
+            elif key in speech_models - json_models - plain_models:
+                unchecked = SPEECH_ONLY
             check = await _aguard(
                 f"model {key}",
                 lambda k=key, m=model, u=unchecked: _model(
@@ -282,6 +291,8 @@ async def _backend(
             )
     if ocr is not None and ocr.model in working:
         checks.append(await _aguard("ocr", lambda: _picture_reader(cfg, ocr, backend, prompts)))
+    if speech is not None and speech.model in working:
+        checks.append(await _aguard("transcribe", lambda: _speech_model(cfg, speech, backend)))
     checks += await _route_seats(cfg, name, backend, prompts, working)
     return checks
 
@@ -295,6 +306,7 @@ async def _route_seats(
     checks: list[DoctorCheck] = []
     asked: dict[tuple[str, str, str, str], _PlainOutcome] = {}
     readers = {cfg.roles.ocr.model} if cfg.roles.ocr is not None else set()
+    hearers = {cfg.roles.transcribe.model} if cfg.roles.transcribe is not None else set()
     for index in range(len(cfg.routes)):
         routed, route = cfg.with_route(index), f"route {cfg.route_label(index)}"
         pairs = _route_pairs(cfg, index)
@@ -323,6 +335,15 @@ async def _route_seats(
                     lambda r=reader, n=f"{route}: ocr": _picture_reader(
                         cfg, r, backend, prompts, name=n
                     ),
+                )
+            )
+        hearer = routed.roles.transcribe
+        if hearer is not None and hearer.model in working and hearer.model not in hearers:
+            hearers.add(hearer.model)
+            checks.append(
+                await _aguard(
+                    f"{route}: transcribe",
+                    lambda r=hearer, n=f"{route}: transcribe": _speech_model(cfg, r, backend, n),
                 )
             )
     return checks
@@ -398,6 +419,8 @@ def _and(words: list[str]) -> str:
 
 
 PLAIN_ONLY = "only plain-text translators"  # why a model's JSON output is not checked (CGL-91)
+# CGL-198: a speech model takes recordings, not chat; the transcribe check is its test
+SPEECH_ONLY = "it only hears recordings"
 
 
 def _ping(
@@ -444,6 +467,8 @@ async def _model(
         # CGL-161: a model such as TranslateGemma refuses any message but its own format, so
         # its plain translators' check, in that format, is its test completion
         parts.append(_check(label, CheckStatus.PASS, "test completion: see its translators"))
+    elif unchecked == SPEECH_ONLY:
+        parts.append(_check(label, CheckStatus.PASS, "test completion: see the transcribe check"))
     else:
         try:
             await backend.chat(_ping(model_id, StructuredOutput.NONE, model.extra_body))
@@ -465,7 +490,7 @@ async def _model(
         model.structured_output is not StructuredOutput.NONE and parts[0].status is CheckStatus.PASS
     ):
         parts.append(await _structured(label, key, model, model_id, backend))
-    if probe:
+    if probe and unchecked != SPEECH_ONLY:  # a speech model has no chat to fill
         parts.append(await _context(label, key, model, model_id, backend))
     worst = max(parts, key=lambda c: _ORDER[c.status])
     fix = next((c.fix for c in parts if c.status is not CheckStatus.PASS), "")
@@ -661,6 +686,56 @@ async def _picture_reader(
             _READS_PICTURES_FIX,
         )
     return _check(name, CheckStatus.PASS, f"model '{role.model}' read a test picture: '{quoted}'")
+
+
+# CGL-198: how to fix a transcribe role whose model does not take the test recording
+_HEARS_FIX = (
+    "give roles.transcribe a speech-to-text model (such as Whisper) on a server that serves "
+    "the OpenAI Transcriptions API (/v1/audio/transcriptions), such as vLLM"
+)
+
+
+def sample_clip(seconds: float = 1.0, rate: int = 16_000) -> bytes:
+    """A short WAV of silence, made in memory: mono, 16-bit, 16 kHz, as speech models take."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(rate)
+        clip.writeframes(b"\0\0" * int(seconds * rate))
+    return out.getvalue()
+
+
+async def _speech_model(
+    cfg: CoglossaConfig, role: RoleConfig, backend: Backend, name: str = "transcribe"
+) -> DoctorCheck:
+    """The transcribe role's model is sent a second of silence and must answer with a
+    transcript (CGL-198), which for silence may be empty; `name`: the check's (a route's)."""
+    model = cfg.models[role.model]
+    runner = AgentRunner(
+        cfg, {model.backend: backend}, PromptLibrary(cfg.prompts_dir), CallLog(store_io=False)
+    )
+    try:
+        segments = await runner.run_transcription(
+            role=TRANSCRIBE_ROLE,
+            model_key=role.model,
+            audio=sample_clip(),
+            filename="coglossa-doctor.wav",
+            media_type="audio/wav",
+        )
+    except BackendError as e:
+        return _check(
+            name,
+            CheckStatus.FAIL,
+            f"model '{role.model}' was sent a short test recording and couldn't take it, so it "
+            f"probably can't turn speech into text: {e}",
+            _HEARS_FIX,
+        )
+    heard = " ".join(" ".join(s.text for s in segments).split())
+    said = f": '{heard[:117] + '...' if len(heard) > 120 else heard}'" if heard else ""
+    return _check(
+        name, CheckStatus.PASS, f"model '{role.model}' transcribed a short test recording{said}"
+    )
 
 
 async def _context(

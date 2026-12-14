@@ -45,6 +45,7 @@ from coglossa.stages.score import (
     score_chunk,
     unscored,
 )
+from coglossa.stages.transcribe import transcribed_flag
 from coglossa.stages.translate import CONTEXT_CHARS, ChunkInput, translate_chunk
 
 StageHook = Callable[[str], Awaitable[None]]
@@ -246,6 +247,7 @@ def build_outcome(
         lost = [formatting_flag()] if found is not None and found.lost else []
         covered = ci.segments[positions[rs.start] : positions[rs.end] + 1]
         pictured = [picture_flag()] if any(s.id in ci.pictured for s in covered) else []
+        heard = [transcribed_flag()] if any(s.id in ci.heard for s in covered) else []
         spans.append(
             Span(
                 id=f"{ci.chunk.id}.{j + 1}",
@@ -261,7 +263,8 @@ def build_outcome(
                 flags=initial_flags(rs, engine_error=reconciled.engine_error, competing=competing)
                 + scored.flags[j]
                 + lost
-                + pictured,
+                + pictured
+                + heard,
                 judge_errors=scored.judge_errors[j],
                 back_translation=scored.back_translations[j],
                 formatting=found.formatting if found is not None else None,
@@ -355,6 +358,7 @@ def split_chunk_input(ci: ChunkInput) -> tuple[ChunkInput, ChunkInput]:
             keep=ci.keep,
             gaps=ci.gaps,
             pictured=ci.pictured,
+            heard=ci.heard,
             memory=ci.memory,  # CGL-92: both halves keep the chunk's past translations
         )
 

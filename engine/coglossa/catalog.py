@@ -32,7 +32,7 @@ from coglossa.glossary_import import (
     plan_import,
 )
 from coglossa.ingest.pairs import made_elsewhere
-from coglossa.ingest.subtitles import SRT, VTT
+from coglossa.ingest.subtitles import is_timed
 from coglossa.ingest.xliff import is_xliff_format
 from coglossa.memory import TmxRead, read_tmx
 from coglossa.people import People, TeamFilter, nfc, team_key
@@ -476,7 +476,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         problems = run_problems(service.stage_errors(rows))
         unread = service.ingest_notices(rows)
         subtitles = []
-        if doc.format in (SRT, VTT) and RunState(run.state) in _REPORTABLE:
+        if is_timed(doc.format) and RunState(run.state) in _REPORTABLE:
             # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download
             # saved as UTF-8, from the current passages
             blocks, segments = await runs.load_source(s, doc.id)

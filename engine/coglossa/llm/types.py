@@ -33,6 +33,29 @@ class ChatResponse(BaseModel):
     latency_ms: int = 0
 
 
+class TranscriptionRequest(BaseModel):
+    """A recording for a speech model (CGL-198, the transcribe role), sent as it is: the
+    engine never decodes it."""
+
+    model: str
+    filename: str
+    audio: bytes = Field(repr=False)
+    media_type: str = "application/octet-stream"
+
+
+class TranscriptSegment(BaseModel):
+    """A stretch of speech the model heard: its start and end in seconds, and its words."""
+
+    start: float
+    end: float
+    text: str
+
+
+class TranscriptionResponse(BaseModel):
+    segments: list[TranscriptSegment]
+    latency_ms: int = 0
+
+
 class BackendError(Exception):
     """A model call failed."""
 
@@ -66,6 +89,13 @@ class Backend(Protocol):
     async def list_models(self) -> list[str]: ...
 
     async def aclose(self) -> None: ...
+
+
+class Transcriber(Protocol):
+    """A backend that can also hear recordings (CGL-198). Optional: a backend without
+    `transcribe` can't serve a transcribe role, and the run says so."""
+
+    async def transcribe(self, request: TranscriptionRequest) -> TranscriptionResponse: ...
 
 
 # The request was too big for the model: the caller should send less (spec §7.2).

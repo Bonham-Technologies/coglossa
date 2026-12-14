@@ -30,7 +30,7 @@ from typing import Any
 
 from coglossa.config import SubtitlesConfig
 from coglossa.export.subtitles import downloaded_cues, shown_lines
-from coglossa.ingest.subtitles import SRT, VTT
+from coglossa.ingest.subtitles import is_timed
 from coglossa.schema import Block, Flag, FlagCode, Segment, Span
 from coglossa.text import clean_text
 
@@ -123,7 +123,7 @@ def long_cue_flags(
 ) -> dict[str, Flag]:
     """A flag, by span id, for every passage whose translation is in a cue over a limit. None for
     a run of another format."""
-    if fmt not in (SRT, VTT):
+    if not is_timed(fmt):
         return {}
     texts = downloaded_cues(blocks, segments, spans)
     wide = limits.wide_char_width

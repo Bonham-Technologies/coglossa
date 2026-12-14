@@ -198,6 +198,37 @@ it("takes pictures of text only when the server reads them (CGL-160)", () => {
   expect(screen.getByRole("list", { name: "Chosen files" })).not.toHaveTextContent("picture");
 });
 
+it("takes recordings only when the server has a speech model, and never videos (CGL-198)", () => {
+  const talk = new File(["x"], "Talk.MP3");
+  expect(fileProblem(talk, null)).toBe(
+    "Talk.MP3 is a recording, and turning speech into text isn't set up here.",
+  );
+  expect(fileProblem(talk, null, ACCEPTED, FILE_KINDS, false, true)).toBeNull();
+  for (const name of ["memo.m4a", "call.wav"]) {
+    expect(fileProblem(new File(["x"], name), null, ACCEPTED, FILE_KINDS, false, true)).toBeNull();
+  }
+  const film = new File(["x"], "film.mov");
+  expect(fileProblem(film, null, ACCEPTED, FILE_KINDS, false, true)).toBe(
+    "film.mov is a video. Save its sound as an audio file (WAV, MP3 or M4A) and add that instead.",
+  );
+  expect(fileProblem(film, null)).toBe("film.mov is a video, and videos aren't read here.");
+  expect(fileProblem(new File(["x"], "a.ogg"), null, ACCEPTED, FILE_KINDS, false, true)).toBe(
+    `a.ogg isn't a file type Coglossa reads (${fileKinds(false, true)}).`,
+  );
+  expect(fileKinds(false, true)).toMatch(
+    /, translation tool files \(XLIFF\) or recordings of speech \(WAV, MP3, M4A\)$/,
+  );
+  expect(fileKinds(true, true)).toMatch(
+    /, pictures of text \(PNG, JPEG, TIFF\) or recordings of speech \(WAV, MP3, M4A\)$/,
+  );
+  render(<DropArea files={[talk]} onFiles={() => {}} maxMb={null} audio />);
+  expect(screen.getByLabelText("Choose files").getAttribute("accept")).toMatch(
+    /\.xliff,\.wav,\.mp3,\.m4a$/,
+  );
+  expect(screen.getByText(fileKinds(false, true))).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Chosen files" })).not.toHaveTextContent("recording");
+});
+
 it("marks a picture it can't take in plain words", () => {
   render(<DropArea files={[new File(["x"], "page.png")]} onFiles={() => {}} maxMb={null} />);
   expect(screen.getByRole("list", { name: "Chosen files" })).toHaveTextContent(

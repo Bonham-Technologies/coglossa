@@ -84,7 +84,7 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
      ```
 
      Also set `context_window` and `structured_output` (`json_schema`, `json_object` or `none`, whichever the server supports).
-   - **`roles`**: which model does each job: `literal_translator`, `contextual_translator`, `reviewer`, `profiler_guide`, and optionally `judge`, `roundtrip` and `ocr` (reading scanned pages and pictures, below). Optional `routes` give some language pairs other models (section 5, "Other models for some languages").
+   - **`roles`**: which model does each job: `literal_translator`, `contextual_translator`, `reviewer`, `profiler_guide`, and optionally `judge`, `roundtrip`, `ocr` (reading scanned pages and pictures, below) and `transcribe` (hearing recordings of speech, below). Optional `routes` give some language pairs other models (section 5, "Other models for some languages").
 
    Give the `judge` and the `roundtrip` a model from a different family than the translators and the reviewer. The judge scores errors and must differ from the reviewer's model; the roundtrip back-translates and must differ from every translator's. A model that checks its own work shares its blind spots, so the scores would be flattering rather than useful. Without a judge there is no style score, and passages keep a lower reliability tier.
 
@@ -331,6 +331,29 @@ Then a picture upload (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`; each page of a 
 - Some scanners store pages as JBIG2, a format the engine can't decode; such pages are listed as unreadable. Print the PDF to a new PDF, or save its pages as PNG or TIFF, to work around it.
 
 `coglossa doctor` sends the `ocr` model a small test picture with two words on it and checks that it reads them. When the server refuses pictures, or the model answers without reading them, the check fails and says that the model probably can't read pictures. The ocr model's JSON output is not checked unless another role uses the same model.
+
+### Translating recordings of speech
+
+Without a `transcribe` role Coglossa refuses WAV, MP3 and M4A uploads in plain words, saying they need a speech model, and the web app does not offer them. To translate recordings, serve a speech-to-text model (such as Whisper) on one of your OpenAI-compatible servers in a way that answers the OpenAI Transcriptions API, `POST /v1/audio/transcriptions` (vLLM does for its speech models), add it under `models`, and name it in the `transcribe` role:
+
+```yaml
+models:
+  speech-model: { backend: gpu-a, name: openai/whisper-large-v3, context_window: 2048 }
+roles:
+  # ...
+  transcribe: { model: speech-model }   # takes only model
+```
+
+`context_window` is required for every model but not used for a speech model; any value from 2048 up will do. A route can give some language pairs another speech model (`roles: { transcribe: ... }` in a route), as for the `ocr` role.
+
+Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to that model's server, asking for timed segments (`response_format: verbose_json`, `timestamp_granularities[]: segment`). The engine never decodes the recording and needs no other program; the only request goes to the backend you configured. Each segment the model hears becomes a subtitle cue with the times it was heard, and from there the run is a subtitle run: the reading-speed check below applies, and the translation downloads as an SRT or WebVTT file (`exports/srt`, `exports/vtt`), one cue per segment, written as UTF-8.
+
+- Every passage made from a recording carries the note "Transcribed from the recording by a speech model, which can mishear words; check it against the recording." Reviewers see it as a flag they can accept once they have checked it.
+- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries), or refuses the recording, the run fails and says so; retry it once the server is back or set up again.
+- The upload limit (`api.max_upload_mb`) applies as to any file, and the backend's `timeout_s` bounds the one request, so a long recording may need a longer timeout. The model's server has limits of its own: vLLM refuses recordings over 25 MB unless `VLLM_MAX_AUDIO_CLIP_FILESIZE_MB` is raised.
+- Video files (`.mp4`, `.mov`, `.mkv`, `.webm` and the like) are never read: the message asks for the sound saved as an audio file instead.
+
+`coglossa doctor` sends the `transcribe` model a one-second silent WAV, made in memory, and checks that its server answers with a transcript. When the server refuses it (for example because the model is not a speech model), the check fails and says so. A model used only by the `transcribe` role gets no chat test completion, JSON check or context probe.
 
 ### Subtitles too long to read
 

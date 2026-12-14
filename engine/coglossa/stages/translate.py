@@ -116,6 +116,8 @@ class ChunkInput:
     gaps: frozenset[str] = frozenset()
     # segments a model read from a picture of their page (CGL-160); their passages say so
     pictured: frozenset[str] = frozenset()
+    # segments a speech model heard in a recording (CGL-198); their passages say so
+    heard: frozenset[str] = frozenset()
     # past approved translations of the set given to the translators and the reviewer (CGL-92)
     memory: tuple[MemoryExample, ...] = ()
 
@@ -134,17 +136,23 @@ def memory_ids(ci: ChunkInput) -> list[str] | None:
 
 def with_blocks(ci: ChunkInput, blocks: Mapping[str, Block]) -> ChunkInput:
     """`ci` with its segments' inline formatting, the text they keep as written and the ones
-    read from a picture."""
+    read from a picture or heard in a recording."""
     pictured = frozenset(
         s.id
         for s in ci.segments
         if s.block_id in blocks and blocks[s.block_id].provenance.from_picture
+    )
+    heard = frozenset(
+        s.id
+        for s in ci.segments
+        if s.block_id in blocks and blocks[s.block_id].provenance.from_audio
     )
     return replace(
         ci,
         markup=chunk_markup(ci.segments, blocks),
         keep=chunk_keep(ci.segments, blocks),
         pictured=pictured,
+        heard=heard,
         gaps=ci.gaps | _separate_starts(ci.segments, blocks),
     )
 

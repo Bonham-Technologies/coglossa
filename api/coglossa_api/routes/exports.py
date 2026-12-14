@@ -127,10 +127,12 @@ async def export(
     to tmx: only the passages a person accepted or edited, with the text they approved. pptx and
     xlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or
     OpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of
-    a subtitle file: the same cues with their times unchanged; json-file and resx (CGL-163) for a
-    run of a JSON or RESX string file: the same file with its strings translated (`json` is the
-    report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one unit per passage with its
-    open flags as notes, to upload again with `POST /runs/{run_id}/imports/xliff`; xliff-file
+    a subtitle file: the same cues with their times unchanged, or (CGL-198) for a run of a
+    recording heard by a speech model: its cues with the times they were heard; json-file and
+    resx (CGL-163) for a run of a JSON or RESX string file: the same file with its strings
+    translated (`json` is the report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one
+    unit per passage with its open flags as notes, to upload again with
+    `POST /runs/{run_id}/imports/xliff`; xliff-file
     (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
     the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
     (or `.xliff`, as uploaded)."""

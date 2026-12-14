@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from coglossa.config import RoleConfig
+from coglossa.ingest.audio import is_audio
 from coglossa.ingest.base import UNREAD_PREFIX, IngestError, file_sha256, split_paragraphs
 from coglossa.ingest.pdf import NeedsOCRError, clean_paragraph
 from coglossa.ingest.pictures import (
@@ -29,6 +30,7 @@ from coglossa.llm.agent import AGENT_FAILURES
 from coglossa.llm.types import TransientBackendError
 from coglossa.schema import Block, BlockKind, Flag, FlagCode, Provenance, SourceDocument
 from coglossa.stages.context import StageContext
+from coglossa.stages.transcribe import transcribe_file
 
 OCR_ROLE = "ocr"
 OCR_PROMPT = "ocr"
@@ -78,7 +80,10 @@ def pages_text(numbers: list[int]) -> str:
 
 
 async def read_file(path: Path, ctx: StageContext) -> SourceDocument:
-    """ingest_file; with an ocr role, also the pictures of text it refuses as needing OCR."""
+    """ingest_file; with an ocr role, also the pictures of text it refuses as needing OCR, and
+    with a transcribe role (CGL-198), the recordings it refuses as needing a speech model."""
+    if is_audio(path.name) and ctx.cfg.roles.transcribe is not None:
+        return await transcribe_file(path, ctx)
     role = ctx.cfg.roles.ocr
     if role is None:
         return ingest_file(path)
