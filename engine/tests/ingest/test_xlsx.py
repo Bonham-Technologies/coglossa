@@ -13,11 +13,25 @@ from coglossa.ingest.xlsx import (
     XlsxIngestor,
     alt_locator,
     cell_locator,
+    note_locator,
     parse_alt_locator,
     parse_locator,
+    parse_note_locator,
+    parse_print_locator,
+    parse_thread_locator,
+    print_locator,
+    print_sections,
+    print_text,
+    thread_locator,
 )
 from coglossa.schema import BlockKind, InlineMark, MarkKind
-from tests.ingest.office_files import OLE_HEADER, alt_workbook, table_workbook, workbook
+from tests.ingest.office_files import (
+    OLE_HEADER,
+    alt_workbook,
+    notes_workbook,
+    table_workbook,
+    workbook,
+)
 
 
 def test_only_text_cells_are_read(tmp_path):
@@ -31,14 +45,14 @@ def test_only_text_cells_are_read(tmp_path):
         ("sheet 'Budget', cell A3", "Frais urgents à payer"),
         ("sheet 'Budget', cell A4", "Total"),
         ("sheet 'Budget', cell A6", "Validé par la direction"),
+        ("sheet 'Budget', comment on cell A6", "À vérifier"),  # CGL-202
         ("sheet 'Notes', cell B2", "Total"),
     ]  # never a number, date, boolean, formula, number stored as text or blank text
-    assert {b.kind for b in doc.blocks} == {BlockKind.TABLE_CELL}
+    assert [b.kind for b in doc.blocks].count(BlockKind.TABLE_CELL) == 8
     assert all(b.provenance.cell is None for b in doc.blocks)
     assert doc.blocks[4].provenance.marks == [InlineMark(start=6, end=13, kind=MarkKind.BOLD)]
     assert doc.notices == [
-        "Some parts of this file couldn't be read, so they aren't translated: "
-        "1 chart and 1 comment."
+        "Some parts of this file couldn't be read, so they aren't translated: 1 chart."
     ]
 
 
@@ -119,7 +133,7 @@ def test_a_file_that_is_no_workbook_is_refused(tmp_path):
 def test_a_damaged_workbook_is_refused(tmp_path, monkeypatch):
     path = workbook(tmp_path)
 
-    def broken(path, workbook, headings):
+    def broken(path, headings, left):
         raise ValueError("bad drawing")
 
     monkeypatch.setattr("coglossa.ingest.xlsx._unread", broken)
@@ -179,3 +193,64 @@ def test_cell_and_alt_text_locators_never_read_as_each_other():
     assert parse_alt_locator(alt) == (tricky, 3, "descr")
     assert parse_locator(alt) is None
     assert parse_alt_locator(alt_locator("x", 2, "title")) == ("x", 2, "title")
+
+
+def test_comments_and_printed_headers_and_footers_are_read(tmp_path):
+    """CGL-202: notes, threaded comments and replies are comments of their own; each section of
+    a printed header or footer with words is a passage whose codes are kept as written. A
+    note's author name stays out of it, and what is left as written is named."""
+    doc = registry.ingest_file(notes_workbook(tmp_path))
+    extra = [b for b in doc.blocks if b.kind is not BlockKind.TABLE_CELL]
+    assert [(b.kind, b.provenance.locator, b.text, b.provenance.literals) for b in extra] == [
+        (BlockKind.COMMENT, "sheet 'Budget', comment on cell A1", "À vérifier avant lundi", []),
+        (BlockKind.COMMENT, "sheet 'Budget', comment on cell A2", "Prix hors taxes", []),
+        (BlockKind.COMMENT, "sheet 'Budget', threaded comment 1", "Qui paie ?", []),
+        (BlockKind.COMMENT, "sheet 'Budget', threaded comment 2", "La mairie.", []),
+        (BlockKind.PARAGRAPH, "sheet 'Budget', oddHeader section 2", "Confidentiel", []),
+        (
+            BlockKind.PARAGRAPH,
+            "sheet 'Budget', oddHeader section 3",
+            "Page &P sur &N",
+            ["&P", "&N"],
+        ),
+        (BlockKind.PARAGRAPH, "sheet 'Budget', oddFooter section 2", "R&D interne &A", ["&A"]),
+    ]
+    assert all(b.provenance.separate for b in extra)
+    assert extra[0].provenance.marks == [InlineMark(start=11, end=22, kind=MarkKind.ITALIC)]
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: 1 chart, "
+        "1 comment that mentions someone, 1 copy of a threaded comment kept for older versions "
+        "of Excel and 1 printed header or footer of a chart sheet."
+    ]
+
+
+def test_locators_of_comments_and_headers_read_as_nothing_else():
+    note = note_locator("Q1', cell 'x", "B2")
+    thread = thread_locator("S", 3)
+    printed = print_locator("S", "evenFooter", 2)
+    assert parse_note_locator(note) == ("Q1', cell 'x", "B2")
+    assert parse_thread_locator(thread) == ("S", 3)
+    assert parse_print_locator(printed) == ("S", "evenFooter", 2)
+    for locator in (note, thread, printed):
+        assert parse_locator(locator) is None and parse_alt_locator(locator) is None
+    assert parse_note_locator(cell_locator("S", "B2")) is None
+
+
+def test_printed_header_codes_round_trip():
+    for value in (
+        '&L&"Arial,Bold"Confidentiel&CPage &P sur &N&R&D',
+        "R&&D &K00FF00vert&K01+033 &14 2026 &",
+        '&"unterminated',
+        "Texte sans section",
+        "",
+    ):
+        sections = print_sections(value)
+        assert "".join(s.written(s.written_core) for s in sections) == value
+    left, centre, right = print_sections('&L&"Arial,Bold"Confidentiel&CPage &P sur &N&R&D')[1:]
+    assert (left.lead, left.text, left.trail) == ('&"Arial,Bold"', "Confidentiel", "")
+    assert (centre.text, centre.codes) == ("Page &P sur &N", ["&P", "&N"])
+    assert not right.has_words
+    assert print_text("Page &P of &N & more", ["&P", "&N"]) == "Page &P of &N && more"
+    assert print_text("&N pages, page &P", ["&P", "&N"]) == "&N pages, page &P"
+    assert print_text("Page &P", ["&P", "&N"]) is None  # a code lost
+    assert print_text("R&D", []) == "R&&D"

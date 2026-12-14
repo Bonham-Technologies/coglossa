@@ -30,6 +30,8 @@ _RTL_SCRIPTS = frozenset({"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"
 # CGL-197: how the downloads people read (the HTML report, the bilingual Word file) name a
 # passage that is a picture's description or title, as the web app does
 PICTURE_DESCRIPTION = "Picture description"
+# CGL-202: how they name a passage that is a comment someone left on the file
+COMMENT = "Comment"
 
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
 # downloads never show an engine code to the people who read them.
@@ -65,6 +67,12 @@ class ExportRow:
     source: str
     span: Span
     picture: bool = False  # the passage is a picture's description or title (CGL-197)
+    comment: bool = False  # the passage is a comment left on the file (CGL-202)
+
+    @property
+    def kind_label(self) -> str | None:
+        """What the downloads people read call the passage, when it is not the file's text."""
+        return PICTURE_DESCRIPTION if self.picture else COMMENT if self.comment else None
 
     @property
     def open_flags(self) -> list[Flag]:
@@ -73,12 +81,14 @@ class ExportRow:
 
 def export_rows(report: Report) -> list[ExportRow]:
     sources = span_sources(report.spans, report.segments, report.profile.source_lang)
-    alt = {b.id for b in report.blocks if b.kind is BlockKind.ALT_TEXT}
+    kinds = {b.id: b.kind for b in report.blocks}
     block_of = {seg.id: seg.block_id for seg in report.segments}
-    return [
-        ExportRow(number=n, source=source, span=span, picture=block_of.get(span.start) in alt)
-        for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1)
-    ]
+    rows = []
+    for n, (source, span) in enumerate(zip(sources, report.spans, strict=True), start=1):
+        kind = kinds.get(block_of.get(span.start, ""))
+        picture, comment = kind is BlockKind.ALT_TEXT, kind is BlockKind.COMMENT
+        rows.append(ExportRow(n, source, span, picture=picture, comment=comment))
+    return rows
 
 
 @dataclass(frozen=True)

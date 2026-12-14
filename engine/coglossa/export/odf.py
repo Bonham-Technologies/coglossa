@@ -1,8 +1,8 @@
 """The OpenDocument download (CGL-146): the translation written back into a copy of the
 original .odt, .ods or .odp file. Only content.xml changes, and in it only the paragraphs,
-cells and alt text (CGL-197) that were read (`coglossa.ingest.odf`); every other part of the
-package is copied as it is, in its place (the uncompressed `mimetype` first), so styles,
-pictures, charts, page layout, formulas, numbers and dates stay exactly as they were.
+cells, alt text (CGL-197) and comments (CGL-202) that were read (`coglossa.ingest.odf`); every
+other part of the package is copied as it is, in its place (the uncompressed `mimetype` first),
+so styles, pictures, charts, page layout, formulas, numbers and dates stay exactly as they were.
 
 A translated paragraph keeps its own settings (its paragraph style) and the look of the span its
 first word was in; bold, italic, underlined, superscript and subscript words and links come back
@@ -12,7 +12,8 @@ comments and bookmarks at its start, footnotes and endnotes at its end (where am
 they stood is not kept). A spreadsheet cell's lines are its paragraphs. A paragraph or cell whose
 sentences were translated together with an earlier one's is left empty. A picture's title or
 description without a translation keeps its words, and so does every one in a file translated
-before alt text was read."""
+before alt text was read; likewise a comment's paragraphs, which take the translation a line
+each."""
 
 import re
 from typing import Any
@@ -83,7 +84,8 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
     except IngestError as e:
         raise ExportError(str(e)) from e
     blocks = blocks_in_order(report)
-    units = present_alt(units, report, lambda u: u.kind is BlockKind.ALT_TEXT)
+    # a file translated before alt text (CGL-197) or comments (CGL-202) were read keeps them
+    units = present_alt(units, report, lambda u: u.kind in (BlockKind.ALT_TEXT, BlockKind.COMMENT))
     if [u.locator for u in units] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, odf.app)
     try:
@@ -94,6 +96,10 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
             item = texts.get(block.id)
             if unit.kind is BlockKind.ALT_TEXT:
                 _write_alt(unit.element, alt_translation(item))
+                continue
+            if unit.kind is BlockKind.COMMENT:  # never left empty (CGL-202)
+                if item is not None and clean_text(item.text).strip():
+                    writer.lines(unit, clean_text(item.text), item.marks)
                 continue
             text, marks = (clean_text(item.text), item.marks) if item else ("", [])
             writer.write(unit, text, marks)
@@ -202,15 +208,23 @@ class _Writer:
 
     def _cell(self, unit: Unit, text: str, marks: list[InlineMark]) -> None:
         """A spreadsheet cell: a paragraph per line, each like its first paragraph."""
+        cell = unit.element
+        cell.attrib.pop(q("office:string-value"), None)
+        if not text:  # an empty cell keeps its look
+            for p in unit.paragraphs:
+                cell.remove(p)
+            cell.attrib.pop(VALUE_TYPE, None)
+            cell.attrib.pop(q("calcext:value-type"), None)
+            return
+        self.lines(unit, text, marks)
+
+    def lines(self, unit: Unit, text: str, marks: list[InlineMark]) -> None:
+        """A cell's or a comment's (CGL-202) text: a paragraph per line, each like its first
+        paragraph, where its paragraphs were."""
         cell, first = unit.element, unit.paragraphs[0]
         at = cell.index(first)
         for p in unit.paragraphs:
             cell.remove(p)
-        cell.attrib.pop(q("office:string-value"), None)
-        if not text:  # an empty cell keeps its look
-            cell.attrib.pop(VALUE_TYPE, None)
-            cell.attrib.pop(q("calcext:value-type"), None)
-            return
         start = 0
         for n, line in enumerate(text.split("\n")):
             p = etree.Element(first.tag, dict(first.attrib))

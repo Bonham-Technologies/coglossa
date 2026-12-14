@@ -44,7 +44,8 @@
         "list_item",
         "table_cell",
         "footnote",
-        "alt_text"
+        "alt_text",
+        "comment"
       ],
       "title": "BlockKind",
       "type": "string"

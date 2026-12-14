@@ -33,10 +33,20 @@ from coglossa.export.rows import source_name
 from coglossa.ingest.xlsx import (
     APP,
     EXTENSION,
+    MAX_PRINT_CHARS,
+    Note,
     drawing_objects,
+    header_footers,
     parse_alt_locator,
     parse_locator,
+    parse_note_locator,
+    parse_print_locator,
+    parse_thread_locator,
     part_rels,
+    print_sections,
+    print_text,
+    sheet_notes,
+    sheet_threads,
     workbook_part,
     worksheets,
 )
@@ -78,7 +88,11 @@ def _string_items(c: Any, shared: list[Any]) -> Any | None:
 
 def _base_props(item: Any | None) -> Any | None:
     """The look of the cell's first original run, without the formatting the marks set."""
-    rpr = None if item is None else item.find(f"{_q('r')}/{_q('rPr')}")
+    return _base_of(None if item is None else item.find(f"{_q('r')}/{_q('rPr')}"))
+
+
+def _base_of(rpr: Any | None) -> Any | None:
+    """A run's look (rPr) without the formatting the marks set."""
     if rpr is None:
         return None
     rpr = deepcopy(rpr)
@@ -176,7 +190,10 @@ def _translated(report: Report, original: bytes) -> bytes:
     objects: dict[str, list[tuple[str, Any]]] = {}  # sheet name -> its drawing objects
 
     wanted: dict[str, dict[str, Any]] = {}  # sheet part -> cell -> its block
+    extra = _Extras(package, sheets, report)
     for block in blocks_in_order(report):
+        if extra.write(block, texts.get(block.id)):
+            continue
         alt = parse_alt_locator(block.provenance.locator)
         if alt is not None:
             name, number, attr = alt
@@ -213,9 +230,115 @@ def _translated(report: Report, original: bytes) -> bytes:
             found += 1
         if found != len(cells):
             raise mismatch(report, APP)
+    extra.write_printed()
     if strings:
         _empty_unused(package, strings, shared, sheets.values())
     return package.save()
+
+
+class _Extras:
+    """Writes the comments and the printed headers' and footers' sections that were read
+    (CGL-202) back in place; each one without a translation keeps its words."""
+
+    def __init__(self, package: ZipPackage, sheets: dict[str, str | None], report: Report):
+        self.package, self.sheets, self.report = package, sheets, report
+        self.notes: dict[str, dict[str, Note]] = {}
+        self.threads: dict[str, list[tuple[Any, str]]] = {}
+        # (sheet part, header or footer) -> section number -> its translation, None to keep it
+        self.printed: dict[tuple[str, str], dict[int, str | None]] = {}
+
+    def _part(self, name: str) -> str:
+        part = self.sheets.get(name)
+        if part is None:
+            raise mismatch(self.report, APP)
+        return part
+
+    def write(self, block: Any, item: Any) -> bool:
+        """Writes `block` when it is a comment or a header's or footer's section; False for any
+        other block."""
+        locator = block.provenance.locator
+        if (note := parse_note_locator(locator)) is not None:
+            part = self._part(note[0])
+            if part not in self.notes:
+                self.notes[part] = {n.ref: n for n in sheet_notes(self.package, part)[0]}
+            found = self.notes[part].get(note[1])
+            if found is None:
+                raise mismatch(self.report, APP)
+            text = clean_text(item.text) if item is not None else ""
+            if text.strip():
+                _write_note(found, text, item.marks)
+                self.package.changed[_owner(self.package, found.element)] = b""
+            return True
+        if (thread := parse_thread_locator(locator)) is not None:
+            part = self._part(thread[0])
+            if part not in self.threads:
+                self.threads[part] = sheet_threads(self.package, part)[0]
+            found = self.threads[part]
+            if not 1 <= thread[1] <= len(found) or not found[thread[1] - 1][1]:
+                raise mismatch(self.report, APP)
+            text = alt_translation(item)
+            if text is not None:
+                element = found[thread[1] - 1][0]
+                element.text = text
+                self.package.changed[_owner(self.package, element)] = b""
+            return True
+        if (printed := parse_print_locator(locator)) is not None:
+            name, which, number = printed
+            self.printed.setdefault((self._part(name), which), {})[number] = alt_translation(item)
+            return True
+        return False
+
+    def write_printed(self) -> None:
+        """Each header and footer with a translated section, rebuilt; one that would be longer
+        than Excel takes, or whose translation lost a code, keeps that section's words."""
+        for (part, which), wanted in self.printed.items():
+            element = next((e for e, n in header_footers(self.package, part) if n == which), None)
+            if element is None:
+                raise mismatch(self.report, APP)
+            sections = print_sections(element.text)
+            out = []
+            for n, section in enumerate(sections, 1):
+                if n in wanted and not section.has_words:
+                    raise mismatch(self.report, APP)
+                text = wanted.get(n)
+                core = print_text(text, section.codes) if text is not None else None
+                out.append(section.written(section.written_core if core is None else core))
+            for n in wanted:
+                if not 1 <= n <= len(sections):
+                    raise mismatch(self.report, APP)
+            value = "".join(out)
+            if value != element.text and len(value) <= MAX_PRINT_CHARS:
+                element.text = value
+                self.package.changed[part] = b""
+
+
+def _owner(package: ZipPackage, element: Any) -> str:
+    """The name of the part `element` was read from."""
+    root = element.getroottree().getroot()
+    return next(n for n, tree in package.trees.items() if tree is root)
+
+
+def _write_note(note: Note, text: str, marks: list[InlineMark]) -> None:
+    """The note holds `text` after the runs it keeps (its author's name), in the look of its
+    first other run. Phonetic guides, which name places in the original text, go."""
+    element = note.element
+    runs = [c for c in element if c.tag in (_q("r"), _q("t"))]
+    first = runs[note.kept] if note.kept < len(runs) else None
+    base = _base_of(first.find(_q("rPr")) if first is not None and first.tag == _q("r") else None)
+    for child in list(element):
+        if child.tag in (_q("r"), _q("t"), _q("rPh")) and child not in runs[: note.kept]:
+            element.remove(child)
+    shift = len(note.lead)
+    moved = [m.model_copy(update={"start": m.start + shift, "end": m.end + shift}) for m in marks]
+    if base is None and note.kept:  # after a run, text must be in runs too
+        base = etree.Element(_q("rPr"))
+    inline = _inline(note.lead + text, moved, base)
+    anchor = element.find(_q("phoneticPr"))
+    for child in list(inline):
+        if anchor is not None:
+            anchor.addprevious(child)
+        else:
+            element.append(child)
 
 
 def _empty_unused(package: ZipPackage, strings: str, shared: list[Any], sheets: Any) -> None:

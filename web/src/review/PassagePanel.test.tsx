@@ -258,6 +258,19 @@ it("says in plain words that a passage describes a picture", async () => {
   expect(document.body).not.toHaveTextContent("picture_description");
 });
 
+it("says in plain words that a passage is a comment", async () => {
+  // CGL-202
+  const comment: SpanDetail = { ...spanDetail, comment: true };
+  server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(comment)));
+  renderPanel();
+  expect(
+    await screen.findByText(
+      "This is a comment someone left on the file, not part of its text. It is translated too.",
+    ),
+  ).toHaveAttribute("role", "note");
+  expect(document.body).not.toHaveTextContent("describes a picture");
+});
+
 it("says in plain words when the original matches a translation approved before", async () => {
   // CGL-92
   const before: SpanDetail = { ...spanDetail, approved_before: "The cat sleeps." };

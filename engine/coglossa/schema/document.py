@@ -15,6 +15,8 @@ class BlockKind(StrEnum):
     # CGL-197: a picture's (or another drawing object's) description or title, which screen
     # readers read out in place of the picture; always `separate`
     ALT_TEXT = "alt_text"
+    # CGL-202: a comment (or a reply to one) someone left on the file; always `separate`
+    COMMENT = "comment"
 
 
 class Region(StrEnum):
@@ -108,8 +110,9 @@ class Provenance(BaseModel):
     # every other block and for cues read before it was kept, and left out of dumps then
     duration_ms: int | None = Field(None, exclude_if=lambda v: v is None)
     # CGL-163: a block translated on its own: no passage may join it with another block's text.
-    # One string of a software string file (JSON, RESX), and (CGL-197) every picture
-    # description. Left out of dumps when false, so other blocks are stored as before
+    # One string of a software string file (JSON, RESX), (CGL-197) every picture description
+    # and (CGL-202) every comment and part of a printed header or footer. Left out of dumps when
+    # false, so other blocks are stored as before
     separate: bool = Field(False, exclude_if=lambda v: not v)
 
 

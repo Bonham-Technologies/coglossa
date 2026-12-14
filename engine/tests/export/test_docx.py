@@ -11,6 +11,7 @@ from docx.shared import Pt
 from docx.table import Table
 
 from coglossa.export.docx import COMMENT_AUTHOR, bilingual_docx, clean_docx
+from coglossa.ingest import registry
 from coglossa.ingest.docx import DocxIngestor
 from coglossa.schema import (
     Block,
@@ -31,6 +32,7 @@ from coglossa.scoring.literals import literal_check
 from coglossa.scoring.untranslated import untranslated_check
 from tests.export.conftest import make_cjk_report, make_report, make_span
 from tests.ingest.docx_parts import full_document
+from tests.ingest.office_files import notes_workbook
 from tests.ingest.test_docx import alt_document
 
 
@@ -601,3 +603,17 @@ def test_the_bilingual_document_names_a_picture_description(tmp_path):
         "Picture description: Un chat dort sur un toit."
     )
     assert rows["[en] Le chat dort."] == "Le chat dort."
+
+
+def test_comments_are_left_out_of_the_clean_document_and_named_in_the_bilingual_one(tmp_path):
+    """CGL-202: the clean document keeps no comments; the bilingual one names each."""
+    report = _translated(registry.ingest_file(notes_workbook(tmp_path)).blocks)
+    assert any(b.kind is BlockKind.COMMENT for b in report.blocks)
+    without = report.model_copy(
+        update={"blocks": [b for b in report.blocks if b.kind is not BlockKind.COMMENT]}
+    )
+    assert _parts(clean_docx(report)) == _parts(clean_docx(without))
+    table = _open(bilingual_docx(report)).tables[0]
+    rows = {r.cells[2].text: r.cells[1].text for r in table.rows[1:]}
+    assert rows["[en] Prix hors taxes"] == "Comment: Prix hors taxes"
+    assert rows["[en] Bonjour"] == "Bonjour"
