@@ -416,14 +416,16 @@ air-gapped network cannot reach.
 
 | Area | Routes (under `/api`) |
 |---|---|
-| Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents` |
+| Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents`, `POST /projects/{id}/languages` (translate every file of the set into another language) |
 | Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart), `GET /projects/{id}/guide/download/csv` or `/tbx` (the terms and names as a glossary file) |
 | Past translations | `GET /projects/{id}/memory` (the language pairs held, with counts), `POST /projects/{id}/memory` (a TMX file, multipart, with `source_lang` and `target_lang`) |
-| Review | `GET /runs/{id}/spans` (filters, `q` to find text), `GET /runs/{id}/found` (a search across the set), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `POST /runs/{id}/flags/{flag}` |
-| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt,json-file,resx}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged; `json-file` and `resx`: an app text file with its strings translated) |
+| Review | `GET /runs/{id}/spans` (filters, `q` to find text), `GET /runs/{id}/found` (a search across the set), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `…/use-everywhere` (one version for every identical passage in the set), `POST /runs/{id}/flags/{flag}` and `/runs/{id}/flags/{flag}/accept-form` ("this form is fine") |
+| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,docx,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt,json-file,resx,xliff,xliff-file}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged; `json-file` and `resx`: an app text file with its strings translated; `xliff`: XLIFF 2.1 for a translation (CAT) tool; `xliff-file`: a run of a tool's own XLIFF file, returned with its targets filled in), and `POST /runs/{id}/imports/xliff` (an edited XLIFF, multipart) |
 | Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`); the quality scorecard: `GET /runs/{id}/scorecard`, `GET /projects/{id}/scorecard`, and the same with `.csv` |
-| System | `GET /health`, `GET /me`, `GET /system/doctor`, `GET /system/config`, `GET /system/tiers` |
+| System | `GET /health`, `GET /me`, `GET /system/doctor`, `GET /system/config`, `GET /system/tiers`, `GET /teams` (admins: team names to suggest when moving a set) |
+
+XLIFF round trip: export a run's `xliff`, translate or edit it in your translation (CAT) tool, then upload the file to `imports/xliff` to bring the edits back into the run.
 
 The API also serves the web app when `api.web_dir` points at the built files (`web/dist`); every
 path outside `/api` returns the app.
