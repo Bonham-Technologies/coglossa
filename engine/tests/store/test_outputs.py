@@ -276,3 +276,23 @@ def test_strip_nul_cleans_nested_values():
         "n": None,
     }
     assert strip_nul(None) is None and strip_nul(2.5) == 2.5
+
+
+async def test_lone_surrogates_are_stripped_on_write(db):
+    """Postgres cannot encode a lone surrogate as UTF-8 (CGL-220): it is dropped, not a failure."""
+    run_id = await _run_id(db)
+    flag = Flag(
+        code=FlagCode.TERMINOLOGY_VIOLATION,
+        explanation="ex\ud800",
+        evidence={"k": ["v\ud800"]},
+    )
+    outcome = _outcome("c1", ["fir\ud800st"], flags=[flag])
+    outcome.candidates[0].text = "can\udc80didate"
+    async with db.session() as s, s.begin():
+        await outputs.save_chunk_outcome(s, run_id, 0, outcome)
+    async with db.session() as s:
+        stored = await outputs.load_spans(s, run_id)
+        (candidate,) = await outputs.load_candidates(s, run_id)
+    (span,) = stored.spans
+    assert span.text == "first" and candidate.text == "candidate"
+    assert span.flags[0].explanation == "ex" and span.flags[0].evidence == {"k": ["v"]}

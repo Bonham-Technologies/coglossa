@@ -878,6 +878,34 @@ class CoglossaConfig(_Strict):
             if r.source is not None and r.matches_target(target)
         ]
 
+    def picture_reader(self, pairs: list[tuple[str | None, str]]) -> "CoglossaConfig | None":
+        """The config whose ocr seat reads the pictures of a file whose runs have `pairs`,
+        oldest first (CGL-196, CGL-214); None: no run of it can read pictures. The runs share
+        one reading, and any of them may start first, so each must find the same reader: the
+        oldest pair's own seats when they read pictures, else the first route that pair may
+        take once profiling finds its source. A language added to the set later never changes
+        it."""
+        for source, target in pairs:
+            cfg = self.for_pair(source, target)
+            if cfg.roles.ocr is not None:
+                return cfg
+            for i in self._reachable_routes(source, target):
+                if self.routes[i].roles.ocr is not None:
+                    return self.with_route(i)
+        return None
+
+    def _reachable_routes(self, source: str | None, target: str) -> list[int]:
+        """The routes naming sources that a run with no source given may take once profiling
+        finds one: the first route to match some source the route names. With a source given,
+        none: the run's route is known."""
+        if source is not None:
+            return []
+        return [
+            i
+            for i, r in enumerate(self.routes)
+            if r.source is not None and any(self.route_for(code, target) == i for code in r.source)
+        ]
+
     def output_limit(
         self, role: RoleConfig | TranslatorConfig, default: int | None = None
     ) -> int | None:

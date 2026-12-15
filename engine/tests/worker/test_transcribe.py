@@ -5,7 +5,7 @@ import pytest
 from coglossa import service
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.ingest.audio import AudioNeedsSpeechModelError, VideoNotReadError
-from coglossa.llm.types import TransientBackendError
+from coglossa.llm.types import RefusedRequestError, TransientBackendError
 from coglossa.schema import FlagCode, RunState
 from coglossa.stages.transcribe import TRANSCRIBED
 from coglossa.store import runs
@@ -65,6 +65,21 @@ async def test_a_speech_model_that_does_not_answer_fails_the_run_so_it_can_be_re
     assert run.state == RunState.FAILED
     assert run.error.startswith("memo vocal.m4a: the speech model didn't answer")
     assert (await service.run_progress(svc.db, run_id)).retryable is True
+
+
+async def test_a_file_the_speech_model_refuses_fails_the_run_without_a_retry(
+    db, fake_backend, tmp_path
+):
+    # CGL-226: an HTTP 400 is about the file (a renamed one, say): the same file fails the same way
+    svc = make_services(db, fake_backend, tmp_path, models=MODELS, roles=ROLES)
+    fake_backend.script("transcribe", RefusedRequestError("fake: HTTP 400: Invalid audio file"))
+    run_id = await _upload(svc, "notes.wav", b"not a recording")
+    await drain(svc)
+    async with svc.db.session() as s:
+        run = await runs.get_run(s, run_id)
+    assert run.state == RunState.FAILED
+    assert run.error.startswith("notes.wav: the speech model couldn't take this file")
+    assert (await service.run_progress(svc.db, run_id)).retryable is False
 
 
 async def test_a_routes_speech_model_hears_the_recording_and_is_named(db, fake_backend, tmp_path):

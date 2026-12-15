@@ -4,11 +4,11 @@ from coglossa.config import StorageConfig
 from coglossa.storage import LocalStorage, StorageError, build_storage, safe_filename
 
 
-def test_put_get_and_local_file(tmp_path):
+async def test_put_get_and_local_file(tmp_path):
     store = LocalStorage(tmp_path / "files")
     store.put("projects/p1/documents/d1/story.txt", b"hello")
     assert store.get("projects/p1/documents/d1/story.txt") == b"hello"
-    with store.local_file("projects/p1/documents/d1/story.txt") as path:
+    async with store.local_file("projects/p1/documents/d1/story.txt") as path:
         assert path.read_bytes() == b"hello"
         assert path.suffix == ".txt"
     assert not list((tmp_path / "files").rglob("*.tmp"))
@@ -27,12 +27,13 @@ def test_unsafe_keys_are_rejected(tmp_path, key):
         LocalStorage(tmp_path).put(key, b"x")
 
 
-def test_missing_key(tmp_path):
+async def test_missing_key(tmp_path):
     store = LocalStorage(tmp_path)
     with pytest.raises(StorageError, match="not found"):
         store.get("nope.txt")
-    with pytest.raises(StorageError, match="not found"), store.local_file("nope.txt"):
-        pass
+    with pytest.raises(StorageError, match="not found"):
+        async with store.local_file("nope.txt"):
+            pass
 
 
 def test_delete_prefix(tmp_path):
