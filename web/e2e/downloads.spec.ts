@@ -76,7 +76,7 @@ test("download XLIFF, edit a target, bring it back and see the passage edited", 
   });
   await expect(dialog.getByRole("status")).toContainText("Saved your changes to 1 passage.");
   await expectNoA11yViolations(page, "the XLIFF import dialog with a result");
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
 
   const row = page.getByRole("row").filter({ hasText: "The cat sleeps" });
   await expect(row).toBeVisible();
