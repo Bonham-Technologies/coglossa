@@ -20,6 +20,7 @@ from tests.ingest.docx_parts import (
     add_field_link,
     add_hyperlink,
     add_imported_chunk,
+    add_newer_chart,
     add_note_reference,
     add_notes,
     add_picture,
@@ -602,6 +603,24 @@ def test_alt_text_is_read_after_the_paragraph_its_picture_is_in(tmp_path):
     assert all(b.provenance.separate and b.provenance.marks == [] for b in alt)
     assert alt[0].provenance.region is Region.HEADER
     assert [b.id for b in doc.blocks] == [f"b{n}" for n in range(1, len(doc.blocks) + 1)]
+
+
+def test_a_fallback_copy_of_a_drawing_object_gives_no_alt_text(tmp_path):
+    """CGL-213: an object stored as mc:AlternateContent (a newer chart type, say) has a picture
+    copy for older readers in mc:Fallback with the same description. Only the mc:Choice is
+    read, so the description is one passage, not two, whether the AlternateContent is in a run
+    or directly in the paragraph, in the body or in a header."""
+    d = docx.Document()
+    add_newer_chart(d.add_paragraph("Les ventes."), "Les ventes par mois")
+    add_newer_chart(d.sections[0].header.paragraphs[0], "Le logo animé", in_run=False)
+    path = tmp_path / "newer-chart.docx"
+    d.save(path)
+    doc = DocxIngestor().ingest(path)
+    assert [(b.kind, b.text, b.provenance.locator) for b in doc.blocks] == [
+        (BlockKind.ALT_TEXT, "Le logo animé", "header, picture 1, alt text"),
+        (BlockKind.PARAGRAPH, "Les ventes.", None),
+        (BlockKind.ALT_TEXT, "Les ventes par mois", "picture 2, alt text"),
+    ]
 
 
 def test_a_picture_in_deleted_or_moved_away_text_is_not_read(tmp_path):

@@ -17,9 +17,15 @@ from coglossa.ingest.base import IngestError, file_sha256
 from coglossa.ingest.registry import check_supported, finish_document
 from coglossa.ingest.subtitles import SRT, read_cues
 from coglossa.llm.agent import AGENT_FAILURES
-from coglossa.llm.types import TranscriptSegment, TransientBackendError
+from coglossa.llm.types import (
+    RefusedRequestError,
+    TranscriptSegment,
+    TransientBackendError,
+    UntimedTranscriptError,
+)
 from coglossa.schema import Block, BlockKind, Flag, FlagCode, Provenance, SourceDocument
 from coglossa.stages.context import StageContext
+from coglossa.text import clean_text
 
 TRANSCRIBE_ROLE = "transcribe"
 TRANSCRIBED = (
@@ -33,10 +39,11 @@ def transcribed_flag() -> Flag:
 
 
 def cue_text(text: str) -> str:
-    """A segment's words as one line of a cue: spaces and line breaks run together (a blank line
-    would end the cue in a subtitle file), and an arrow that would read as a cue's times
-    written as a single one."""
-    return " ".join(text.split()).replace("-->", "->")
+    """A segment's words as one line of a cue: characters a subtitle file can't hold taken out
+    (so a segment of only those is no cue, CGL-226), spaces and line breaks run together (a
+    blank line would end the cue in a subtitle file), and an arrow that would read as a cue's
+    times written as a single one."""
+    return " ".join(clean_text(text).split()).replace("-->", "->")
 
 
 def _shows_text(text: str) -> bool:
@@ -89,6 +96,20 @@ async def transcribe_file(path: Path, ctx: StageContext) -> SourceDocument:
             f"{path.name}: the speech model didn't answer, so the recording couldn't be "
             f"heard; try again later ({e})",
             retryable=True,
+        ) from e
+    except UntimedTranscriptError as e:
+        raise IngestError(
+            f"{path.name}: the speech model gave the words it heard but not when they were "
+            "said, so they can't be made into subtitles; ask your administrator to set up a "
+            "speech model that gives the times of what it hears",
+            retryable=True,  # the model's setup, not the file: once it gives times, a retry works
+        ) from e
+    except RefusedRequestError as e:
+        raise IngestError(
+            f"{path.name}: the speech model couldn't take this file as a recording; check that "
+            "it is a WAV, MP3 or M4A recording and not another kind of file given that name "
+            f"({e})",
+            retryable=False,  # an HTTP 400 is about what was sent: the same file fails again
         ) from e
     except AGENT_FAILURES as e:
         raise IngestError(
