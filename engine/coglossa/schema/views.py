@@ -191,6 +191,14 @@ class MemoryPair(BaseModel):
     units: int
 
 
+class MemoryRemoveResult(BaseModel):
+    """CGL-208: what removing a language pair from a set's past translations did."""
+
+    source_lang: str
+    target_lang: str
+    removed: int  # past translations deleted; 0 when the set held none for the pair
+
+
 class MemoryImportResult(BaseModel):
     """CGL-92: what importing a TMX file into a set's past translations did."""
 

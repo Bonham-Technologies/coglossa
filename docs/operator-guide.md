@@ -829,7 +829,18 @@ with how many each has.
   past that is refused and adds nothing. Files are capped at `api.max_upload_mb` through the API.
 - The TMX file is read as a file to check is (section 7, "Checking a translation made
   elsewhere"): without DTDs, entities or network access, and with the same limits per unit.
-- There is no list or editor for single past translations. Deleting the set deletes them all.
+- The **Add past translations** dialog lists each pair with its count and can remove a whole
+  pair after a confirmation; through the API, `DELETE
+  /api/projects/{id}/memory?source_lang=fr&target_lang=en` does the same and answers how many it
+  removed (`removed`, 0 when the set holds none). It removes exactly that pair: removing `fr` to
+  `en` leaves `fr` to `en-GB`. Runs started afterwards take no examples from it, and runs
+  already under way give none of its translations to the passages they have not translated yet.
+  It is permanent: to get the pair back, import the TMX file again.
+- Removing a pair does not change earlier runs' records. With `audit.store_llm_io` on (the
+  default), each model call's request is kept in the database (`llm_call.request`), so the
+  examples that earlier runs sent to the models stay there, and in those runs' downloaded
+  report (`report.json`, `llm_calls[].request`), until the runs or the set are deleted.
+- There is no editor for single past translations. Deleting the set deletes them all.
 
 When a set has past translations in a run's languages (matched as glossary languages are:
 `pt-BR` takes `pt-BR`, else `pt`), the run picks, before translating, up to `memory.examples`

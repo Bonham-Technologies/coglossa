@@ -1,13 +1,14 @@
 """CGL-92: a set's past approved translations through the queued pipeline: imported from TMX,
 chosen once per run (the "memory" stage), given to the translators and the reviewer, named in
-`llm_call`, shown on a passage that matches exactly, and deleted with the set."""
+`llm_call`, shown on a passage that matches exactly, and deleted with the set. CGL-208: one
+pair removed on its own."""
 
 import pytest
 from sqlalchemy import func, select
 
 from coglossa import catalog, review, service
 from coglossa.ingest.pairs import PairsError
-from coglossa.memory import to_bytes
+from coglossa.memory import MemorySelection, Pick, to_bytes
 from coglossa.schema import RunStatus
 from coglossa.store import memory as memory_store
 from coglossa.store import runs
@@ -186,3 +187,67 @@ async def test_deleting_the_set_deletes_its_memory(services, tmp_path):
     await service.delete_project(services.db, services.storage, "novel")
     async with services.db.session() as s:
         assert await s.scalar(select(func.count()).select_from(MemoryUnitRow)) == 0
+
+
+async def _pairs(db, project_id):
+    return [
+        (p.source_lang, p.target_lang, p.units) for p in await catalog.memory_pairs(db, project_id)
+    ]
+
+
+async def test_removing_a_pair_removes_only_that_pair(db):
+    project_id, _ = await _set_with_memory(db)
+    await catalog.import_memory(
+        db, project_id, _tmx((("fr", "Bonjour."), ("de", "Hallo."))), "de.tmx", target_lang="de"
+    )
+    await catalog.import_memory(
+        db,
+        project_id,
+        _tmx((("fr", "Bonjour."), ("en-GB", "Hello."))),
+        "gb.tmx",
+        target_lang="en-GB",
+    )
+    removed_ids = [str(u.id) for u in await _units(db, project_id) if u.target_lang == "en"]
+    assert len(removed_ids) == 2
+    result = await catalog.remove_memory(db, project_id, " FR", "En")
+    assert (result.source_lang, result.target_lang, result.removed) == ("fr", "en", 2)
+    # exact codes only: the regional en-gb pair and the de pair stay
+    assert await _pairs(db, project_id) == [("fr", "de", 1), ("fr", "en-gb", 1)]
+    async with db.session() as s:
+        assert await memory_store.units_by_id(s, removed_ids) == {}
+    again = await catalog.remove_memory(db, project_id, "fr", "en")
+    assert again.removed == 0
+    with pytest.raises(runs.NotFoundError):
+        await catalog.remove_memory(db, uid("00000000-0000-0000-0000-000000000000"), "fr", "en")
+
+
+async def test_a_run_after_removing_a_pair_gets_no_examples_from_it(services, tmp_path):
+    services.scorer = FakeScorer()
+    project_id, _ = await _set_with_memory(services.db)
+    removed_ids = {str(u.id) for u in await _units(services.db, project_id)}
+    await catalog.remove_memory(services.db, project_id, "fr", "en")
+    run_id = uid(await submit(services, tmp_path, text=TEXT))
+    await drain(services)
+    report = await service.build_report(services.db, run_id)
+    assert report.status is RunStatus.COMPLETE
+    async with services.db.session() as s:
+        stage = await runs.get_stage(s, run_id, "memory")
+    assert stage.output == {"pair": None, "skipped": None, "chunks": {}}
+    calls = await _llm_calls(services.db, run_id)
+    assert calls and all(c.memory_units is None for c in calls)
+    assert not removed_ids & {i for c in calls for i in c.memory_units or ()}
+    page = await review.span_page(services.db, run_id)
+    first = page.spans[0]
+    # before the removal this passage showed "The cat is asleep." (the CGL-92 test above)
+    assert (await review.span_detail(services.db, run_id, uid(first.id))).approved_before is None
+
+
+async def test_a_run_that_chose_examples_before_the_removal_uses_none_of_them(db):
+    project_id, _ = await _set_with_memory(db)
+    ids = [str(u.id) for u in await _units(db, project_id)]
+    selection = MemorySelection(chunks={"c1": [Pick(i, None, True) for i in ids]})
+    async with db.session() as s:
+        assert len(selection.examples("c1", await memory_store.units_by_id(s, ids))) == 2
+    await catalog.remove_memory(db, project_id, "fr", "en")
+    async with db.session() as s:
+        assert selection.examples("c1", await memory_store.units_by_id(s, ids)) == ()

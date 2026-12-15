@@ -1,11 +1,12 @@
-"""A set's past approved translations in the database (CGL-92): importing them, choosing the
-pair a run uses, loading them for a run, keeping their vectors and finding an exact match."""
+"""A set's past approved translations in the database (CGL-92): importing them, removing a
+pair (CGL-208), choosing the pair a run uses, loading them for a run, keeping their vectors and
+finding an exact match."""
 
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, bindparam, func, or_, select, update
+from sqlalchemy import ColumnElement, bindparam, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +31,16 @@ class PairCount:
     units: int
 
 
+async def _lock_pair(s: AsyncSession, project_id: uuid.UUID, src: str, tgt: str) -> None:
+    """Imports into, and removals of, one pair of one set wait for each other until the
+    transaction ends."""
+    await s.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"memory:{project_id}:{src}:{tgt}", 0))
+        )
+    )
+
+
 async def import_units(
     s: AsyncSession,
     project_id: uuid.UUID,
@@ -42,11 +53,7 @@ async def import_units(
     src, tgt = language_key(source_lang), language_key(target_lang)
     # imports into one pair of one set wait for each other, so two at once can't both pass the
     # count below and together take the pair past the limit
-    await s.execute(
-        select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"memory:{project_id}:{src}:{tgt}", 0))
-        )
-    )
+    await _lock_pair(s, project_id, src, tgt)
     held = await s.scalar(
         select(func.count())
         .select_from(MemoryUnitRow)
@@ -115,6 +122,19 @@ def _in_pair(project_id: uuid.UUID, pair: tuple[str, str]) -> tuple[ColumnElemen
         MemoryUnitRow.source_lang == pair[0],
         MemoryUnitRow.target_lang == pair[1],
     )
+
+
+async def remove_pair(
+    s: AsyncSession, project_id: uuid.UUID, source_lang: str, target_lang: str
+) -> int:
+    """Deletes every unit of exactly this pair (stored codes, never a related regional pair);
+    how many it deleted. It waits for an import into the pair, and an import waits for it."""
+    src, tgt = language_key(source_lang), language_key(target_lang)
+    await _lock_pair(s, project_id, src, tgt)
+    result = await s.execute(
+        delete(MemoryUnitRow).where(*_in_pair(project_id, (src, tgt))).returning(MemoryUnitRow.id)
+    )
+    return len(result.all())
 
 
 async def load_units(
