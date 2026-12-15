@@ -7,6 +7,7 @@ import { useTheme } from "../theme/theme";
 import { ErrorMessage } from "./ErrorMessage";
 import { HelpDialog } from "./HelpDialog";
 import { Sidebar } from "./Sidebar";
+import { MAIN_ID, SkipLink, TranslationShownProvider } from "./SkipLink";
 
 /** Spec §3.1: the header, the sidebar and the main area. */
 export function Layout() {
@@ -14,6 +15,7 @@ export function Layout() {
   const { theme, setChoice } = useTheme();
   const [help, setHelp] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [translationShown, setTranslationShown] = useState(false);
   const dark = theme === "dark";
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -25,6 +27,7 @@ export function Layout() {
   }, []);
   return (
     <div className="shell">
+      <SkipLink toTranslation={translationShown} />
       <header className="topbar">
         <div className="row">
           <button
@@ -69,8 +72,11 @@ export function Layout() {
       {me.isError ? <ErrorMessage error={me.error} /> : null}
       <div className="workspace">
         <Sidebar open={navOpen} onNavigate={() => setNavOpen(false)} />
-        <main className="main">
-          <Outlet />
+        {/* the skip link makes it focusable while it holds focus (SkipLink) */}
+        <main id={MAIN_ID} className="main">
+          <TranslationShownProvider value={setTranslationShown}>
+            <Outlet />
+          </TranslationShownProvider>
         </main>
       </div>
       <HelpDialog open={help} onClose={() => setHelp(false)} />
