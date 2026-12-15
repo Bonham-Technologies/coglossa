@@ -390,20 +390,19 @@ async def _to_the_end[T](fn: Callable[..., T], *args: Any) -> T:
     """fn(*args) in a thread, waited for to the end even when this task is cancelled meanwhile
     (CGL-215). A thread cannot be stopped: an upload whose wait was cancelled would store its
     file after the clean-up had looked, and leave it orphaned. The cancellation is raised once
-    fn has returned."""
+    fn has returned, as the CancelledError that was delivered: its message is how a cancel scope
+    (anyio's, under Starlette) knows the cancellation for its own. A cancelled task ends
+    cancelled even when fn failed meanwhile; fn's error is chained to it."""
     work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
-    cancelled = False
-    while True:
+    cancelled: asyncio.CancelledError | None = None
+    while not work.done():
         try:
-            result = await asyncio.shield(work)
-            break
-        except asyncio.CancelledError:
-            if work.done():
-                raise
-            cancelled = True
-    if cancelled:
-        raise asyncio.CancelledError
-    return result
+            await asyncio.wait([work])  # never cancels work, and never raises its error
+        except asyncio.CancelledError as e:
+            cancelled = cancelled or e  # the first, if cancelled again meanwhile
+    if cancelled is not None:
+        raise cancelled from (None if work.cancelled() else work.exception())
+    return work.result()
 
 
 async def submit_run(

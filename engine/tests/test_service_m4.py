@@ -166,7 +166,7 @@ async def test_a_submit_cancelled_during_the_upload_leaves_no_stored_file(env):
             await runs.find_project(s, "novel")
 
 
-async def test_a_submit_cancelled_again_while_it_cleans_up_leaves_no_stored_file(env):
+async def test_a_submit_cancelled_again_during_the_upload_leaves_no_stored_file(env):
     """A server shutting down may cancel what is left more than once: the upload and its
     clean-up still finish."""
     db, storage, queue, cfg, prompts = env
@@ -182,6 +182,54 @@ async def test_a_submit_cancelled_again_while_it_cleans_up_leaves_no_stored_file
     assert held.finished.wait(timeout=10)
     assert _stored(storage) == []
     assert queue.jobs == []
+
+
+async def _held_to_the_end(fn, *cancels: str):
+    """Run fn under service._to_the_end, cancelled once per message while fn is held."""
+    started, released = threading.Event(), threading.Event()
+
+    def held():
+        started.set()
+        released.wait(timeout=10)
+        return fn()
+
+    task = asyncio.create_task(service._to_the_end(held))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+    for message in cancels:
+        task.cancel(message)
+        await asyncio.sleep(0.01)
+    released.set()
+    return task
+
+
+async def test_to_the_end_raises_the_cancellation_it_was_given():
+    """The CancelledError delivered is the one raised: anyio's cancel scopes (Starlette's)
+    know their own cancellation by its message, and would let a new one escape them."""
+    task = await _held_to_the_end(lambda: "stored", "Cancelled by cancel scope 1", "again")
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await task
+    assert raised.value.args == ("Cancelled by cancel scope 1",)
+
+
+async def test_to_the_end_ends_cancelled_when_fn_fails_after_the_cancellation():
+    def fails():
+        raise StorageError("bucket gone")
+
+    task = await _held_to_the_end(fails, "stop")
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await task
+    assert isinstance(raised.value.__cause__, StorageError)
+
+
+async def test_to_the_end_returns_or_raises_as_fn_does_when_not_cancelled():
+    assert await service._to_the_end(lambda: 7) == 7
+
+    def fails():
+        raise StorageError("bucket gone")
+
+    with pytest.raises(StorageError, match="bucket gone"):
+        await service._to_the_end(fails)
 
 
 async def test_cleanup_errors_do_not_hide_the_original_error(env, monkeypatch):
