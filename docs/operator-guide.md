@@ -304,7 +304,7 @@ routes:
 - A route names `source` languages, `target` languages, or both; a list left out means any language. The first route that matches a run's pair gives it its seats; a run no route matches uses `roles`.
 - Under `roles`, a route sets only the seats it changes, each written as under the top-level `roles`: the others are kept. `extra_translators` replaces the whole list (`extra_translators: []` removes the extra translators for those pairs). A route can't remove a seat `roles` sets, such as the judge.
 - Language codes match in any case, with `-` or `_`: `pt-BR` matches `pt_br`. A bare language matches each of its variants (`pt` matches `pt-BR` and `pt-PT`); a variant matches only itself (`pt-BR` does not match `pt`). Quote `"no"` (Norwegian), or YAML reads it as false.
-- A route that names `source` applies from the moment the source language is known. When a run is given its source language, that is from the start. When the source is found by profiling, the steps before it (reading the file, including pictures, and the profile) use the seats the run's target alone picks, and the route applies from the translation guide on. The chunks are sized before profiling, so they fit every route the run may take. A file is read once for all the languages of its set: its pictures of text are read by the picture reader of the first of its runs whose pair has one, and the report of each run names that model as its `ocr`.
+- A route that names `source` applies from the moment the source language is known. When a run is given its source language, that is from the start. When the source is found by profiling, the steps before it (reading the file, including pictures, and the profile) use the seats the run's target alone picks, and the route applies from the translation guide on. The chunks are sized before profiling, so they fit every route the run may take. A file is read once for all the languages of its set: its pictures of text are read by the picture reader of the first of its runs whose pair has one, or, for a run whose source is left to profiling, whose target can reach a route that names a source and has one (the first such route), and the report of each run names that model as its `ocr`. So a picture is accepted when any language it is sent into has a reader, or when its source is left to profiling and a route that may apply once the source is found has one; it is refused only when none of them does.
 - The same rules as for `roles` hold for each route, which `doctor` and the services check with the route's name: models that exist, output limits, plain-text settings, and the reliability rule that the judge uses a different model from the reviewer and the roundtrip one no translator uses. That includes the seats a route keeps from `roles`: a route's reviewer that is the judge's model is refused. A route whose models leave a passage no room is refused too.
 - `coglossa doctor` asks each plain translator a route has (its own and those it keeps from `roles`) to translate a sentence in each pair the route serves: from each `source` (English when the route names none) into each `target`. A route that names only sources is tried into the targets the other routes name; with none, doctor says the languages were not checked. A seat whose model can't serve a pair is named in plain words, for example "route african: translator literal: model 'translategemma' can't translate English into Hausa".
 - A run's report names the model of each role its pair used and the route it took (`config.route`). When the source was found by profiling and the route changed then, `config.profile_route` names the one the earlier steps took (`none`: `roles`), and `config.roles.profiler` names the model that profiled the file if it was not the guide's.
@@ -349,7 +349,9 @@ roles:
 Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to that model's server, asking for timed segments (`response_format: verbose_json`, `timestamp_granularities[]: segment`). The engine never decodes the recording and needs no other program; the only request goes to the backend you configured. Each segment the model hears becomes a subtitle cue with the times it was heard, and from there the run is a subtitle run: the reading-speed check below applies, and the translation downloads as an SRT or WebVTT file (`exports/srt`, `exports/vtt`), one cue per segment, written as UTF-8.
 
 - Every passage made from a recording carries the note "Transcribed from the recording by a speech model, which can mishear words; check it against the recording." Reviewers see it as a flag they can accept once they have checked it.
-- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries), or refuses the recording, the run fails and says so; retry it once the server is back or set up again.
+- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries), or fails in some other way, the run fails and says so; retry it once the server is back or set up again.
+- If the server refuses the file itself (HTTP 400; for example another kind of file renamed `.mp3`), the run fails, says to check that it is a real WAV, MP3 or M4A recording, and is not offered as a retry, because the same file fails the same way (CGL-226). A refusal that names something the model can't do (vLLM's "does not support Transcriptions API" for a model that isn't a speech model, or a server that can't give `verbose_json` or `timestamp_granularities`) is about the model's setup instead: the run fails with the server's words and can be retried once the speech model is set up again.
+- If the server gives the words without any times (plain text, or JSON with neither segments nor the recording's `duration`), the run fails and asks for a speech model that gives times: such words can't be placed as subtitles. A server that gives no segments but the recording's `duration` gets one cue over the whole recording.
 - The upload limit (`api.max_upload_mb`) applies as to any file, and the backend's `timeout_s` bounds the one request, so a long recording may need a longer timeout. The model's server has limits of its own: vLLM refuses recordings over 25 MB unless `VLLM_MAX_AUDIO_CLIP_FILESIZE_MB` is raised.
 - Video files (`.mp4`, `.mov`, `.mkv`, `.webm` and the like) are never read: the message asks for the sound saved as an audio file instead.
 
@@ -480,6 +482,7 @@ What the proxy must do:
 
 - **Upload size.** Set the proxy's body limit at or above `api.max_upload_mb` (200 MB by default). The API checks the size only after the whole body has arrived, so without a proxy limit a huge upload is still received.
 - **Live progress.** Progress is a server-sent event stream. Turn off response buffering for `/api/runs/*/events` and allow long reads.
+- **Compression.** Not needed: Coglossa gzips the web app's files and its JSON answers itself when the browser accepts it, and never the progress stream or a file download. A proxy that compresses too leaves an answer that is already compressed alone.
 - **CSRF.** If your SSO proxy uses a session cookie, set it `SameSite=Lax` or `Strict`. Otherwise another website could trigger actions such as cancel or retry on a run whose id it knows.
 - **TLS.** Terminate it at the proxy.
 - **HTTPS only (HSTS).** Once HTTPS works for everyone, have the proxy send
@@ -750,7 +753,17 @@ translated: in a file of settings (such as `appsettings.json` or a `package.json
 that are names a program looks for (a theme, a route, a log level, a font) would be translated
 too, and the program may no longer find them. Split such files, or translate only the files
 that hold text for people to read. ICU messages (`{count, plural, one {# item} other {# items}}`)
-are translated whole: check their keywords after downloading. HTML inside a string is
+are translated whole, and a string that is such a message with a `plural`, `select` or
+`selectordinal` is checked (`literal_mismatch`, CGL-211): its argument names, its type
+keywords, the keywords of its choices (`one`, `other`, `=0`, `female`) and `#` must come back
+as written, and only the text inside the choices is translated. The plural forms (`zero`,
+`one`, `two`, `few`, `many`) follow the target language: a translation may add the ones its
+language needs and leave out the ones it doesn't use (Japanese or Chinese keep only `other`),
+and may add exact values such as `=0`; a choice for an exact value (`=1 {# item}`) may drop its
+`#`. A missing `other` or exact value, a translated keyword, a renamed argument or a message
+whose braces no longer match is flagged. A
+message is checked only when one passage holds all of it: one whose choices hold several
+sentences can be split across passages, so check those by hand. HTML inside a string is
 translated as text.
 
 The upload limit (`api.max_upload_mb`) applies to these files as to any other; the command

@@ -98,6 +98,8 @@ def xliff_bytes(report: Report, *, run_id: str, checked: Mapping[str, str]) -> b
     for row in export_rows(report):
         span = row.span
         unit = etree.SubElement(file, f"{x}unit", {"id": span.id, _BASE: text_digest(span.text)})
+        if span.kept is not None:
+            unit.set("translate", "no")  # left as written (code…): not for a translator (CGL-175)
         if row.open_flags:
             notes = etree.SubElement(unit, f"{x}notes")
             for flag in row.open_flags:

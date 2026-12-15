@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { MemoryImportResult, MemoryPair } from "../api/types";
-import { project } from "../test/fixtures";
+import { project, tiers } from "../test/fixtures";
 import { nodeFormData } from "../test/node-web";
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
@@ -26,7 +26,10 @@ beforeEach(async () => {
   sent = [];
   pairs = [];
   vi.stubGlobal("FormData", await nodeFormData());
-  server.use(http.get("*/api/projects/p-1/memory", () => HttpResponse.json(pairs)));
+  server.use(
+    http.get("*/api/projects/p-1/memory", () => HttpResponse.json(pairs)),
+    http.get("*/api/system/tiers", () => HttpResponse.json(tiers)),
+  );
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,10 +48,8 @@ function answer(response: () => Response) {
   );
 }
 
-function openDialog(lang = "en") {
-  const view = renderAt(
-    <MemoryImportDialog project={project} lang={lang} open onClose={() => {}} />,
-  );
+function openDialog(lang = "en", info = project) {
+  const view = renderAt(<MemoryImportDialog project={info} lang={lang} open onClose={() => {}} />);
   return { ...view, dialog: screen.getByRole("dialog", { name: "Add past translations" }) };
 }
 
@@ -56,8 +57,13 @@ it("imports a TMX file for the set's languages and says what it added in plain w
   answer(() => HttpResponse.json(result));
   const { user, dialog } = openDialog();
   expect(await within(dialog).findByText("This set has no past translations yet.")).toBeVisible();
-  expect(within(dialog).getByLabelText("Language of the originals")).toHaveValue("fr");
-  expect(within(dialog).getByLabelText("Language they were translated into")).toHaveValue("en");
+  await within(dialog).findAllByRole("option", { name: "French" });
+  expect(within(dialog).getByRole("combobox", { name: "Language of the originals" })).toHaveValue(
+    "fr",
+  );
+  expect(
+    within(dialog).getByRole("combobox", { name: "Language they were translated into" }),
+  ).toHaveValue("en");
   await user.upload(within(dialog).getByLabelText("Choose a TMX file"), tmx());
   expect(await within(dialog).findByText(/Added 12 past translations/)).toHaveTextContent(
     "Added 12 past translations from French into English. 3 translations the set already had. " +
@@ -87,20 +93,34 @@ it("shows why a file was refused in plain words", async () => {
 });
 
 it("needs both languages before a file can be chosen", async () => {
-  const { user, dialog } = openDialog("");
+  const { user, dialog } = openDialog("", { ...project, source_lang: null, target_lang: null });
+  await within(dialog).findAllByRole("option", { name: "French" });
   const choose = within(dialog).getByRole("button", { name: "Choose file…" });
-  await user.clear(within(dialog).getByLabelText("Language they were translated into"));
   expect(choose).toBeDisabled();
-  await user.type(within(dialog).getByLabelText("Language they were translated into"), "de");
+  await user.selectOptions(
+    within(dialog).getByRole("combobox", { name: "Language they were translated into" }),
+    "ar",
+  );
+  expect(choose).toBeDisabled();
+  await user.selectOptions(
+    within(dialog).getByRole("combobox", { name: "Language of the originals" }),
+    "fr",
+  );
   expect(choose).toBeEnabled();
 });
 
 it("takes the languages typed and says when the server could not answer", async () => {
   answer(() => HttpResponse.json({ detail: "boom" }, { status: 500 }));
   const { user, dialog } = openDialog();
-  const originals = within(dialog).getByLabelText("Language of the originals");
-  await user.clear(originals);
-  await user.type(originals, "fr-CA");
+  await within(dialog).findAllByRole("option", { name: "French" });
+  await user.selectOptions(
+    within(dialog).getByRole("combobox", { name: "Language of the originals" }),
+    "Other language…",
+  );
+  await user.type(
+    within(dialog).getByLabelText("Language of the originals: language code"),
+    "fr-CA",
+  );
   await user.click(within(dialog).getByRole("button", { name: "Choose file…" }));
   await user.upload(within(dialog).getByLabelText("Choose a TMX file"), tmx());
   expect(await within(dialog).findByRole("alert")).not.toHaveTextContent("can't be used");
