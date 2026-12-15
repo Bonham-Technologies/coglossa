@@ -176,7 +176,10 @@ async def test_a_change_to_a_passage_left_as_written_is_listed_as_not_saved(db):
     p1, p2, _ = seeded.span_ids
     async with db.session() as s, s.begin():
         await s.execute(update(SpanRow).where(SpanRow.id == p1).values(kept="code"))
-    edited = _edit(await _download(db, seeded.run_id), p1="Chapter I", p2="The cat naps. It rains.")
+    downloaded = await _download(db, seeded.run_id)
+    units = etree.fromstring(downloaded).iter(f"{X}unit")
+    assert {u.get("id"): u.get("translate") for u in units} == {"p1": "no", "p2": None, "p3": None}
+    edited = _edit(downloaded, p1="Chapter I", p2="The cat naps. It rains.")
     result = await review.import_xliff(db, seeded.run_id, read_xliff(edited), user="ana")
     assert (result.changed, result.unchanged) == (1, 1)
     [refused] = result.refused

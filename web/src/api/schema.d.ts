@@ -650,8 +650,9 @@ export interface paths {
          * @description CGL-90: an XLIFF file downloaded from this run and edited in a CAT tool. Each passage the
          *     file changed becomes a user revision by the signed-in user; passages it left as they are
          *     write nothing. A passage someone changed in Coglossa since the download is not overwritten:
-         *     it is listed under `refused` with its current text (CGL-36's `passage_changed`), and the
-         *     other passages are still saved.
+         *     it is listed under `refused` with its current text (CGL-36's `passage_changed`), as is a
+         *     changed passage Coglossa leaves as written, such as code (`kept_as_written`, CGL-175), and
+         *     the other passages are still saved.
          */
         post: operations["import_xliff_api_runs__run_id__imports_xliff_post"];
         delete?: never;
