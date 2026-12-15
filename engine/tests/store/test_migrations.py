@@ -613,10 +613,11 @@ _PUBLIC_TABLES = """
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
 """
-# Everything in public a role can still touch: tables, sequences and functions.
+# Everything in public a role can still touch: tables, sequences and functions. Views,
+# materialized views and foreign tables count as tables, because the Data API serves them too.
 _OPEN_TO = """
     SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v')
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
       AND has_table_privilege(%(role)s, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
     UNION ALL
     SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
