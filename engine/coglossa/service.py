@@ -12,8 +12,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
+import anyio
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +30,7 @@ from coglossa.config import (
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
+from coglossa.ingest.pictures import is_picture
 from coglossa.ingest.registry import check_extension, check_supported
 from coglossa.ingest.xliff import FORMATS as XLIFF_FORMATS
 from coglossa.ingest.xliff import is_xliff, is_xliff_format
@@ -217,7 +219,10 @@ async def submit_bytes(
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
-    check_extension(name, pictures=_reads_pictures(cfg, opts), audio=_hears(cfg, opts))
+    # CGL-214: with the set's languages, any one that reads pictures reads it for them all;
+    # they are known under the project lock, where _store_and_queue checks again
+    pictures = cfg.reads_pictures() if all_languages else _reads_pictures(cfg, [_pair(opts)])
+    check_extension(name, pictures=pictures, audio=_hears(cfg, opts))
     if is_xliff(name):  # CGL-195: a translation tool's file, in its own two languages only
         opts = await asyncio.to_thread(_xliff_options, name, data, opts)
         all_languages = False
@@ -236,10 +241,14 @@ async def submit_bytes(
     )
 
 
-def _reads_pictures(cfg: CoglossaConfig, opts: RunOptions) -> bool:
-    """CGL-160: an ocr role reads pictures of text; the run's file is read with the seats its
-    pair has before profiling (CGL-196)."""
-    return cfg.for_pair(opts.source_lang, opts.target_lang).roles.ocr is not None
+def _pair(opts: RunOptions) -> tuple[str | None, str]:
+    return opts.source_lang, opts.target_lang
+
+
+def _reads_pictures(cfg: CoglossaConfig, pairs: list[tuple[str | None, str]]) -> bool:
+    """CGL-160: an ocr role reads pictures of text. The runs of a file (`pairs`, oldest first)
+    share the reader the worker picks for them (CGL-196, CGL-214)."""
+    return cfg.picture_reader(pairs) is not None
 
 
 def _hears(cfg: CoglossaConfig, opts: RunOptions) -> bool:
@@ -338,6 +347,7 @@ async def _store_and_queue(
 ) -> uuid.UUID:
     document_id = uuid.uuid4()
     stored_dir: str | None = None
+    committing = False
     try:
         async with db.session() as s, s.begin():
             if isinstance(project, uuid.UUID):
@@ -346,8 +356,9 @@ async def _store_and_queue(
                 row = await runs.get_or_create_project(s, project)
             stored_dir = f"projects/{row.id}/documents/{document_id}/"
             key = stored_dir + safe_filename(name)
-            # storage is blocking I/O (a bucket upload): off the event loop
-            await asyncio.to_thread(storage.put, key, data)
+            # storage is blocking I/O (a bucket upload): off the event loop, and waited for
+            # even when cancelled, so the clean-up below runs after the file has landed
+            await _to_the_end(storage.put, key, data)
             # after the file is stored: the lock orders this upload with a language being added
             row = await runs.lock_project(s, row.id)
             opts = await _in_set_spelling(s, row, opts)
@@ -361,6 +372,9 @@ async def _store_and_queue(
                 if all_languages
                 else []
             )
+            if is_picture(name) and all_languages:  # CGL-214: refused unless one of them reads it
+                pairs = [_pair(opts), *((opts.source_lang, lang) for lang in also)]
+                check_extension(name, pictures=_reads_pictures(cfg, pairs))
             doc = await runs.add_document(
                 s,
                 row.id,
@@ -375,14 +389,47 @@ async def _store_and_queue(
                 await _new_run(s, doc.id, cfg, prompts, dataclasses.replace(opts, target_lang=lang))
                 for lang in also
             ]
+            committing = True  # the commit follows: from here the run may exist
     except BaseException:
-        if stored_dir is not None:  # the transaction rolled back: nothing points at the file
-            with contextlib.suppress(StorageError):
-                await asyncio.to_thread(storage.delete_prefix, stored_dir)
+        if stored_dir is None:
+            raise
+        if committing:
+            # CGL-236: ended (cancelled, say) during or after the commit, which may have landed;
+            # a run whose file was deleted fails in the worker, a file no run uses only takes room
+            log.warning(
+                "kept %s: the submit ended once its commit had begun, so a run may use it",
+                stored_dir,
+            )
+            raise
+        with contextlib.suppress(StorageError):  # rolled back: nothing points at the file
+            await _to_the_end(storage.delete_prefix, stored_dir)
         raise
     for queued in (run_id, *others):
         await _queue_run_job(queue, TASK_START_RUN, queued)
     return run_id
+
+
+async def _to_the_end[T](fn: Callable[..., T], *args: Any) -> T:
+    """fn(*args) in a thread, waited for to the end even when this task is cancelled meanwhile
+    (CGL-215). A thread cannot be stopped: an upload whose wait was cancelled would store its
+    file after the clean-up had looked, and leave it orphaned. The cancellation is raised once
+    fn has returned, as the CancelledError that was delivered: its message is how a cancel scope
+    (anyio's, under Starlette) knows the cancellation for its own. A cancelled task ends
+    cancelled even when fn failed meanwhile; fn's error is chained to it. The wait is shielded
+    from anyio's cancel scopes (CGL-236): a cancelled scope cancels its task again on every pass
+    of the event loop until the task leaves it, and would keep this loop busy; it cancels the
+    task at its first await after this returns instead."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled: asyncio.CancelledError | None = None
+    with anyio.CancelScope(shield=True):
+        while not work.done():
+            try:
+                await asyncio.wait([work])  # never cancels work, and never raises its error
+            except asyncio.CancelledError as e:
+                cancelled = cancelled or e  # the first, if cancelled again meanwhile
+    if cancelled is not None:
+        raise cancelled from (None if work.cancelled() else work.exception())
+    return work.result()
 
 
 async def submit_run(
@@ -394,7 +441,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path, pictures=_reads_pictures(cfg, opts), audio=_hears(cfg, opts))
+    check_supported(path, pictures=_reads_pictures(cfg, [_pair(opts)]), audio=_hears(cfg, opts))
     try:
         data = path.read_bytes()
     except OSError as e:

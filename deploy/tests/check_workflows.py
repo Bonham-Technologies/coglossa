@@ -5,8 +5,10 @@ committed `.github/workflows/actions.lock` (written by `gh actions-lock`) lists 
 and locks to a commit, so a retagged action cannot change what runs (BORG-198). A tag the lockfile
 does not list, or any tag when there is no lockfile, fails. Dependabot's github-actions ecosystem
 keeps the pins and the lockfile current. A job that reads `secrets.*` must
-name an `environment:`, so its secrets sit behind the owner's approval, and if the workflow can be
-run by hand its `if:` must require `refs/heads/main` (CGL-77, checklist GA-7 and GA-3).
+name an `environment:`, so it uses environment-scoped secrets (the check asserts only that the key
+is present, not what protection rules the environment has), and if the workflow can be run by
+hand a line of the job must name `refs/heads/main`, so a manual run of another branch cannot read
+the secrets (CGL-77, checklist GA-7 and GA-3).
 Every `runs-on:` is a GitHub-hosted label or the one expression that reads `vars.RUNS_ON` (the
 self-hosted runner) only for a push or a pull request whose head is this repo, so a fork PR and
 any other event fall back to `ubuntu-24.04`; and every `actions/checkout` step sets
@@ -23,6 +25,8 @@ Every Playwright browser install that pulls system packages from apt (`playwrigh
 deploy/ci/install-playwright-chromium.sh, which retries it and names a failure as an install
 problem, and no workflow sets that helper's test-only COGLOSSA_TEST_BROWSER_INSTALL_* variables
 (CGL-193).
+Every `pg_isready` probes over TCP (`-h 127.0.0.1`): over the socket it can pass against initdb's
+temporary socket-only server before the real one listens (CGL-232).
 A self-test feeds the checks bad and good fixtures first, so a check that stops catching anything
 fails too.
 Usage: python3 deploy/tests/check_workflows.py [workflow ...]"""
@@ -324,6 +328,16 @@ def browser_install_problems(name: str, lines: list[str]) -> list[str]:
     return found
 
 
+def pg_probe_problems(name: str, lines: list[str]) -> list[str]:
+    """A Postgres health check probes over TCP. Over the socket, pg_isready can pass against
+    initdb's temporary socket-only server before the real one listens (CGL-232)."""
+    return [
+        f"{name}:{number}: pg_isready must probe over TCP (-h 127.0.0.1), not the socket"
+        for number, line in enumerate(lines, 1)
+        if "pg_isready" in (code := COMMENT.sub("", line)) and "-h 127.0.0.1" not in code
+    ]
+
+
 def problems(
     path: Path, text: str | None = None, lock: dict[str, set[str]] | None = None
 ) -> list[str]:
@@ -335,6 +349,7 @@ def problems(
     lines = (path.read_text() if text is None else text).splitlines()
     found = runner_problems(path.name, lines) + checkout_problems(path.name, lines)
     found += browser_install_problems(path.name, lines)
+    found += pg_probe_problems(path.name, lines)
     if not any(line.startswith("permissions:") for line in lines):
         found.append(f"{path.name}: no top-level permissions: block")
     for number, line in enumerate(lines, 1):
@@ -501,6 +516,13 @@ BAD_RELEASES = [
     ),
 ]
 
+BAD_PG_PROBES = [
+    "- run: pg_isready -U coglossa",
+    "- run: pg_isready -h localhost -U coglossa",
+    "- run: pg_isready -U coglossa  # -h 127.0.0.1",
+]
+GOOD_PG_PROBES = ["- run: pg_isready -h 127.0.0.1 -U coglossa -d coglossa"]
+
 
 def fixture(runners: list[str], steps: list[str]) -> str:
     jobs = "".join(f"  j{n}:\n    runs-on: {r}\n    steps: []\n" for n, r in enumerate(runners))
@@ -515,11 +537,12 @@ def self_test() -> list[str]:
             ("runs-on", BAD_RUNNERS, lambda c: fixture([c], [])),
             ("checkout", BAD_CHECKOUTS, lambda c: fixture([], [c])),
             ("browser install", BAD_BROWSER_STEPS, lambda c: fixture([], [c])),
+            ("pg_isready probe", BAD_PG_PROBES, lambda c: fixture([], [c])),
         )
         for case in cases
         if not problems(Path("fixture.yml"), make(case))
     ]
-    steps = GOOD_CHECKOUTS + GOOD_BROWSER_STEPS
+    steps = GOOD_CHECKOUTS + GOOD_BROWSER_STEPS + GOOD_PG_PROBES
     good = problems(Path("fixture.yml"), fixture(GOOD_RUNNERS, steps))
     for case, want in ((GATE_MISSING, True), (GATE_ALL, False)):
         if bool(problems(Path("fixture.yml"), case)) != want:
