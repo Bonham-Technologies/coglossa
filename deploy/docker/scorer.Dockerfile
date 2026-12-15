@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # The scorer image (spec §2.1): coglossa-scorer serving MetricX-24 and LaBSE. The weights are
 # not in the image: compose mounts the bundle's models/ directory at /models (read-only).
-#   docker build --platform linux/amd64 -f deploy/docker/scorer.Dockerfile --build-arg TORCH_INDEX=cpu \
+#   docker build --platform linux/amd64 --provenance=false -f deploy/docker/scorer.Dockerfile --build-arg TORCH_INDEX=cpu \
 #     -t coglossa/scorer:dev .
 # TORCH_INDEX picks the torch build: cpu, or the CUDA build scorer/pyproject.toml names as an
 # extra (cu126; it also runs on a CPU-only host; tag it coglossa/scorer:<version>-cuda, as

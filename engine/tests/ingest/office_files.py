@@ -440,6 +440,67 @@ def chart_deck(path: Path) -> Path:
     return path
 
 
+_CHARTEX_REL = "http://schemas.microsoft.com/office/2014/relationships/chartEx"
+_CHARTEX_XML = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<cx:chartSpace xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+    'xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">'
+    '<cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="2">'
+    '<cx:pt idx="0">Nord</cx:pt><cx:pt idx="1">Sud</cx:pt></cx:lvl></cx:strDim></cx:data>'
+    "</cx:chartData><cx:chart><cx:title><cx:tx><cx:txData><cx:v>Ventes par région</cx:v>"
+    "</cx:txData></cx:tx></cx:title><cx:plotArea><cx:plotAreaRegion><cx:series "
+    'layoutId="waterfall"/></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>'
+)
+_CHARTEX_FRAME = (
+    '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+    '<mc:Choice xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex" '
+    'Requires="cx1"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="30" name="Chart 29"/>'
+    "<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"
+    '<p:xfrm><a:off x="914400" y="1828800"/><a:ext cx="3657600" cy="2743200"/></p:xfrm>'
+    '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">'
+    '<cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" '
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId9"/>'
+    "</a:graphicData></a:graphic></p:graphicFrame></mc:Choice>"
+    '<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="31" name="Chart 29"/><p:cNvSpPr/><p:nvPr/>'
+    "</p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>This chart isn't available in "
+    "your version of PowerPoint</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback>"
+    "</mc:AlternateContent>"
+)
+
+
+def chartex_deck(path: Path) -> Path:
+    """CGL-234: a slide with a text box and a waterfall chart as PowerPoint stores one: a
+    graphic frame in `mc:AlternateContent` (with a fallback shape) naming a chartEx part, whose
+    title and categories are words."""
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "Bonjour"
+    path = path / "chartex.pptx"
+    prs.save(path)
+    out = path.with_name("chartex-linked.pptx")
+    with zipfile.ZipFile(path) as a, zipfile.ZipFile(out, "w") as b:
+        for info in a.infolist():
+            raw = a.read(info)
+            if info.filename == "ppt/slides/slide1.xml":
+                text = raw.decode().replace("</p:spTree>", _CHARTEX_FRAME + "</p:spTree>")
+                raw = text.encode()
+            elif info.filename == "ppt/slides/_rels/slide1.xml.rels":
+                link = (
+                    f'<Relationship Id="rId9" Type="{_CHARTEX_REL}" '
+                    'Target="../charts/chartEx1.xml"/>'
+                )
+                raw = raw.decode().replace("</Relationships>", link + "</Relationships>").encode()
+            elif info.filename == "[Content_Types].xml":
+                override = (
+                    '<Override PartName="/ppt/charts/chartEx1.xml" '
+                    'ContentType="application/vnd.ms-office.chartex+xml"/>'
+                )
+                raw = raw.decode().replace("</Types>", override + "</Types>").encode()
+            b.writestr(info, raw)
+        b.writestr("ppt/charts/chartEx1.xml", _CHARTEX_XML)
+    return out
+
+
 # How `broken_chart_deck` breaks its first chart's relationship: (old, new) in the slide's rels
 _CHART_REL = '<Relationship Id="rId2" Type="{}/chart" Target="../charts/chart1.xml"/>'.format(
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
