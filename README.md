@@ -581,7 +581,7 @@ first install, connecting the model servers and a first document.
 
 Building the bundle needs a git checkout of the release's tag (`make bundle` names the bundle after
 the tag and refuses uncommitted changes, so it does not build from the release's source archive),
-Docker and internet access:
+Docker with BuildKit (version 23 or newer) and internet access:
 
 ```bash
 git clone --branch v<version> https://github.com/Bonham-Technologies/coglossa.git
