@@ -65,6 +65,12 @@ roles:
   checks its own work shares its blind spots, so its scores flatter. Without a judge there is
   no style score, and passages keep a lower reliability tier.
 - An optional `ocr` role names a vision model that reads scanned pages and pictures of text.
+- An optional `transcribe` role names a speech-to-text model, such as Whisper served by vLLM,
+  that hears recordings of speech so they can be translated as subtitles. Its server must answer
+  the OpenAI Transcriptions API, `POST /v1/audio/transcriptions`. The model still needs a
+  `context_window` (at least 2048), though a speech model doesn't use it. See
+  [Translating recordings of speech](../operator-guide.md#translating-recordings-of-speech) in
+  the operator guide.
 - Optional routes give some language pairs other models, for example a dedicated translation
   model that covers only some languages. See
   [Other models for some languages](../operator-guide.md#other-models-for-some-languages-routes) in the
