@@ -10,9 +10,14 @@
 // robots.txt and sitemap.xml agree with the canonical URL and robots.txt does not shut crawlers
 // out; the site is under its size budget; GitHub links go only to the repository and its latest
 // release, and the page names the release version the packages carry (CGL-167).
+// The icons (CGL-229): made from brand/coglossa-mark.svg by tools/make-icons.mjs, they match the
+// source's and their own recorded hashes, are the right sizes, opaque and show the mark; the
+// manifest lists them; every page links them the same way and the header lockup shows the mark.
 // The docs (CGL-190): built from docs/user/ by tools/build-docs.mjs and committed, they match
 // their sources; each has its own title, description, slash-ended canonical URL served as it is,
 // and a place in the sitemap and the nav and footer; and they publish nothing internal.
+// The footer (CGL-189) links bonham.tech, unvarnish.tech, corelata.tech and escapesuite.tech by exact
+// href, and no other site.
 // In Chromium: public/ is served the way Vercel serves it (clean URLs and vercel.json's headers),
 // and each page runs axe-core at 1280 px and 360 px, in the light and the dark theme, with no
 // violations, no horizontal scrolling at 360 px, no failed request and no CSP violation.
@@ -24,11 +29,29 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  ICON_LINKS,
+  ICO_SIZES,
+  LOCK as ICON_LOCK,
+  MANIFEST as ICON_MANIFEST,
+  OUTPUTS as ICON_OUTPUTS,
+  PNGS as ICON_PNGS,
+  SAMPLES as ICON_SAMPLES,
+  SOURCE as ICON_SOURCE,
+  decodePng,
+  faviconSvg,
+  glyphColour,
+  groundColour,
+  maskable,
+  readIco,
+} from "./tools/icons.mjs";
 
 const SITE = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC = join(SITE, "public");
 const ORIGIN = "https://coglossa.tech";
 const REPO_URL = "https://github.com/Bonham-Technologies/coglossa";
+// The footer links the other Bonham Technologies sites, and only those (CGL-189).
+const SIBLINGS = ["https://bonham.tech/", "https://unvarnish.tech/", "https://corelata.tech/", "https://escapesuite.tech/"];
 const RELEASE_URL = `${REPO_URL}/releases/latest`;
 const BUDGET_BYTES = 3 * 1024 * 1024;
 const LAUNCH = process.argv.includes("--launch");
@@ -42,7 +65,8 @@ const DOC_PAGES = [
   "docs/formats-and-languages/index.html",
   "docs/faq/index.html",
 ];
-// The site's own pages; sample/export.html is the app's.
+// The site's own pages; sample/export.html is the app's, with the site's head tags added
+// (tools/sanitise-report.mjs).
 const PAGES = ["index.html", "404.html", ...DOC_PAGES];
 // The pages with the site's navigation, and their own canonical URL and Open Graph tags.
 const NAV_PAGES = ["index.html", ...DOC_PAGES];
@@ -50,6 +74,7 @@ const failures = [];
 const pageMeta = []; // each page's title and description, for the uniqueness check
 const notes = [];
 const fail = (msg) => failures.push(msg);
+const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt((hex ?? "#000000").slice(i, i + 2), 16));
 
 const config = JSON.parse(await readFile(join(SITE, "vercel.json"), "utf-8"));
 
@@ -167,6 +192,12 @@ async function checkPage(file) {
     if (!tags(nav, "a").some((a) => a.href === "/docs/")) fail(`${file}: the site nav does not link /docs/`);
     const footer = text.match(/<footer class="site-footer">[\s\S]*?<\/footer>/)?.[0] ?? "";
     if (!tags(footer, "a").some((a) => a.href === "/docs/")) fail(`${file}: the site footer does not link /docs/`);
+    // The footer links the sibling sites by exact href, and no other external site (CGL-189).
+    const footerHrefs = tags(footer, "a").map((a) => a.href ?? "");
+    for (const want of SIBLINGS) if (!footerHrefs.includes(want)) fail(`${file}: the site footer does not link ${want}`);
+    for (const href of footerHrefs)
+      if (/^https?:\/\//i.test(href) && !href.startsWith("https://coglossa.tech/") && !SIBLINGS.includes(href))
+        fail(`${file}: the site footer links ${href}, which is not one of the Bonham Technologies sites`);
     // A link to a docs page uses its canonical form, with the trailing slash, so a link never
     // leads to the other form of the same page.
     for (const a of tags(text, "a")) {
@@ -484,6 +515,137 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
   }
 }
 
+// ---------------------------------------------------------------- the mark and the icons (CGL-229)
+
+// Every icon is made from one drawing, brand/coglossa-mark.svg, by tools/make-icons.mjs, which
+// records the source's hash and each file's hash in brand/icons.lock.json. A changed source, a
+// hand-edited icon or a missing one fails here: run `node tools/make-icons.mjs` again. The pixel
+// check below also fails a lock regenerated over icons that do not show the mark.
+{
+  const source = await readFile(ICON_SOURCE, "utf-8").catch(() => null);
+  const lock = JSON.parse(await readFile(ICON_LOCK, "utf-8").catch(() => "null"));
+  const sha = (buf) => createHash("sha256").update(buf).digest("hex");
+  if (!source) fail("brand/coglossa-mark.svg is missing: it is the source of every icon");
+  else if (!lock) fail("brand/icons.lock.json is missing: run node tools/make-icons.mjs");
+  else {
+    if (lock.source !== sha(source))
+      fail("brand/coglossa-mark.svg changed since the icons were made: run node tools/make-icons.mjs");
+    if (JSON.stringify(Object.keys(lock.files ?? {}).sort()) !== JSON.stringify([...ICON_OUTPUTS].sort()))
+      fail(`brand/icons.lock.json does not list exactly ${ICON_OUTPUTS.join(", ")}`);
+    for (const f of ICON_OUTPUTS) {
+      const buf = await readFile(join(PUBLIC, f)).catch(() => null);
+      if (!buf) fail(`${f} is missing: run node tools/make-icons.mjs`);
+      else if (lock.files?.[f] !== sha(buf)) fail(`${f} is not what tools/make-icons.mjs made: run it again`);
+    }
+  }
+  if (source) {
+    const favicon = await readFile(join(PUBLIC, "favicon.svg"), "utf-8").catch(() => null);
+    if (favicon !== null && favicon !== faviconSvg(source)) fail("favicon.svg is not the mark from brand/coglossa-mark.svg");
+    const ground = hexRgb(groundColour(source));
+    const glyph = hexRgb(glyphColour(source));
+    const { map } = maskable(source);
+    // Each image is square, opaque, and shows the mark: the ground and the glyph where the
+    // drawing puts them.
+    const look = (name, png, size, isMaskable = false) => {
+      let img;
+      try {
+        img = decodePng(png);
+      } catch (e) {
+        return fail(`${name}: ${e.message}`);
+      }
+      if (img.width !== size || img.height !== size) return fail(`${name} is ${img.width} × ${img.height}, not ${size} × ${size}`);
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++)
+          if (img.pixel(x, y)[3] !== 255) return fail(`${name} is not opaque at ${x},${y}`);
+      for (const s of ICON_SAMPLES) {
+        if (s.from && size < s.from) continue;
+        const [px, py] = isMaskable && !s.corner ? map(s.at) : s.at;
+        const [x, y] = [Math.floor((px * size) / 512), Math.floor((py * size) / 512)];
+        const want = s.is === "ground" ? ground : glyph;
+        const got = img.pixel(x, y);
+        if (want.some((v, i) => Math.abs(v - got[i]) > 12))
+          fail(`${name}: pixel ${x},${y} is rgb(${got.slice(0, 3)}), not the mark's ${s.is} rgb(${want})`);
+      }
+    };
+    const ico = await readFile(join(PUBLIC, "favicon.ico")).catch(() => null);
+    if (ico) {
+      let images = [];
+      try {
+        images = readIco(ico);
+      } catch (e) {
+        fail(`favicon.ico: ${e.message}`);
+      }
+      const sizes = images.map((i) => i.width);
+      if (sizes.join() !== ICO_SIZES.join()) fail(`favicon.ico holds ${sizes.join(", ") || "nothing"} px, not ${ICO_SIZES.join(", ")}`);
+      for (const i of images) look(`favicon.ico (${i.width} px)`, i.png, i.width);
+    }
+    for (const p of ICON_PNGS) {
+      const buf = await readFile(join(PUBLIC, p.file)).catch(() => null);
+      if (buf) look(p.file, buf, p.size, p.maskable);
+    }
+  }
+
+  // The manifest names the site, takes its colours from the mark and the Daylight ground, and
+  // lists icons that exist at the sizes it gives.
+  const manifest = JSON.parse(await readFile(join(PUBLIC, ICON_MANIFEST), "utf-8").catch(() => "null"));
+  if (!manifest) fail(`${ICON_MANIFEST} is missing or does not parse`);
+  else {
+    if (manifest.name !== "Coglossa" || manifest.short_name !== "Coglossa")
+      fail(`${ICON_MANIFEST}: name and short_name are not "Coglossa"`);
+    if (source && manifest.theme_color !== groundColour(source))
+      fail(`${ICON_MANIFEST}: theme_color is not the mark's ${groundColour(source)}`);
+    const daylight = (await readFile(join(PUBLIC, "styles.css"), "utf-8")).match(/--bg-ground:\s*(#[0-9a-f]{6})/i)?.[1];
+    if (manifest.background_color !== daylight)
+      fail(`${ICON_MANIFEST}: background_color is not the Daylight ground ${daylight}`);
+    const icons = manifest.icons ?? [];
+    if (!icons.some((i) => i.purpose === "maskable")) fail(`${ICON_MANIFEST}: no maskable icon`);
+    for (const i of icons) {
+      const file = served(i.src ?? "");
+      if (!file) {
+        fail(`${ICON_MANIFEST}: icon ${i.src} is missing`);
+        continue;
+      }
+      let img;
+      try {
+        img = decodePng(await readFile(join(PUBLIC, file)));
+      } catch (e) {
+        fail(`${ICON_MANIFEST}: icon ${i.src}: ${e.message}`);
+        continue;
+      }
+      if (i.sizes !== `${img.width}x${img.height}`)
+        fail(`${ICON_MANIFEST}: icon ${i.src} says ${i.sizes} but is ${img.width}x${img.height}`);
+      if (i.type !== "image/png") fail(`${ICON_MANIFEST}: icon ${i.src} has type ${i.type}, not image/png`);
+    }
+  }
+
+  // Every page links the same icons, and nothing else as an icon.
+  for (const f of [...fileSet].filter((f) => f.endsWith(".html"))) {
+    const head = (await html(f)).split(/<\/head>/i)[0];
+    const links = tags(head, "link")
+      .filter((l) => /(^|\s)(icon|apple-touch-icon|manifest)(\s|$)/i.test(l.rel ?? ""))
+      .map((l) => JSON.stringify(l));
+    if (links.join() !== ICON_LINKS.map((l) => JSON.stringify(l)).join())
+      fail(`${f}: its icon links are not the site's own (tools/icons.mjs ICON_LINKS)`);
+  }
+
+  // The header lockup shows the mark in place of the accent square, hidden from screen readers so
+  // the link's name stays "COGLOSSA by Bonham Technologies".
+  for (const f of PAGES) {
+    const logo = (await html(f)).match(/<a class="logo"[^>]*>([\s\S]*?)<\/a>/)?.[1] ?? "";
+    const img = tags(logo, "img");
+    const ok =
+      img.length === 1 &&
+      img[0].class === "logo-mark" &&
+      img[0].src === "/favicon.svg" &&
+      img[0].alt === "" &&
+      img[0]["aria-hidden"] === "true" &&
+      logo.trimStart().startsWith("<img");
+    if (!ok) fail(`${f}: the lockup does not start with <img class="logo-mark" src="/favicon.svg" alt="" aria-hidden="true">`);
+  }
+  if (/\.logo::before/.test(await readFile(join(PUBLIC, "styles.css"), "utf-8")))
+    fail("styles.css still draws the accent square (.logo::before): the mark replaces it");
+}
+
 // ---------------------------------------------------------------- robots, sitemap, size
 
 const robots = await readFile(join(PUBLIC, "robots.txt"), "utf-8").catch(() => "");
@@ -592,6 +754,17 @@ for (const path of ["/", "/404", "/styles.css", "/sample/export", "/sample/expor
     fail(`vercel.json: X-Robots-Tag on ${path}: a page of the site must stay indexable`);
 }
 
+// The two CSPs are pinned (CGL-229): a change to either is a deliberate edit here too. Both let the
+// page load the icons and the manifest from the site itself (img-src and manifest-src 'self'), which
+// a headless browser may never request, so the browser checks below would not catch their absence.
+const SITE_CSP =
+  "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests";
+const EXPORT_CSP = `default-src 'none'; style-src ${styleHashes.join(" ")}; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+for (const [path, want] of [["/", SITE_CSP], ["/docs/install/", SITE_CSP], ["/404", SITE_CSP], ["/sample/export", EXPORT_CSP]]) {
+  if (headersFor(path)["content-security-policy"] !== want)
+    fail(`vercel.json: the CSP for ${path} is not the one check.mjs pins:\n    ${want}`);
+}
+
 // X-Robots-Tag (CGL-186): the font licences (stock text found on thousands of sites), the sample's
 // data and the captions are linked from the page but are not pages to rank. Exactly those files
 // get noindex; every other file the site serves gets none.
@@ -619,6 +792,7 @@ const TYPES = {
   ".ico": "image/x-icon",
   ".webp": "image/webp",
   ".webm": "video/webm",
+  ".webmanifest": "application/manifest+json",
   ".vtt": "text/vtt; charset=utf-8",
   ".woff2": "font/woff2",
 };

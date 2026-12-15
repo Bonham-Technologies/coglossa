@@ -162,7 +162,7 @@ pre {
   padding: 0 var(--space-6);
 }
 
-/* Header: the product lockup (accent square, name, parent) and the section links. */
+/* Header: the product lockup (the mark, name, parent) and the section links. */
 
 .site-header {
   position: sticky;
@@ -195,12 +195,20 @@ pre {
   color: var(--ink-primary);
 }
 
-.logo::before {
-  content: "";
-  width: 12px;
-  height: 12px;
+/* The mark (CGL-229), in place of the accent square: a little taller than the name's capitals.
+   Its tile is the Daylight berry in both themes, since the Night accent is too light under the
+   white glyph; at night a hairline of the Night accent keeps its edge clear of the dark ground. */
+.logo-mark {
+  display: block;
+  width: 16px;
+  height: 16px;
   flex: none;
-  background: var(--product-accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .logo-mark {
+    outline: 1px solid var(--product-accent);
+  }
 }
 
 .logo b {

@@ -223,3 +223,98 @@ async def test_a_sets_runs_read_a_picture_with_one_reader_whichever_starts_first
         report = await service.build_report(svc.db, run_id)
         assert report.config.roles["ocr"] == "vision"
     assert _used(await service.build_report(svc.db, english))["ocr"] == {"vision"}
+
+
+async def test_a_picture_left_to_profiling_is_read_by_a_route_naming_its_source(
+    db, fake_backend, tmp_path
+):
+    """CGL-214: the only reader sits on a route that names a source; a picture whose source is
+    left to profiling is accepted, and read with that route's reader."""
+    svc = _services(
+        db,
+        fake_backend,
+        tmp_path,
+        [{"name": "amharic", "source": ["am"], "roles": {"ocr": {"model": "vision"}}}],
+    )
+    run_id = await _upload(svc, "page.png", solid(RED), target_lang="en")
+    await drain(svc)
+    report = await service.build_report(svc.db, run_id)
+    assert _used(report)["ocr"] == {"vision"}
+    assert report.config.roles["ocr"] == "vision"
+
+
+async def test_a_picture_into_a_set_is_read_by_the_one_language_that_can(
+    db, fake_backend, tmp_path
+):
+    """CGL-214: a set where only Hausa's route reads pictures; a picture sent into English and
+    every language of the set is accepted, and every run reads it with Hausa's reader."""
+    svc = _services(
+        db,
+        fake_backend,
+        tmp_path,
+        [{"name": "hausa", "target": ["ha"], "roles": {"ocr": {"model": "vision"}}}],
+    )
+    await _upload(svc, "a.txt", b"Il pleut.", source_lang="fr", target_lang="ha")
+    await drain(svc)
+    english = await service.submit_bytes(
+        svc.db,
+        svc.storage,
+        svc.queue,
+        svc.cfg,
+        svc.prompts,
+        "page.png",
+        solid(RED),
+        service.RunOptions(source_lang="fr", target_lang="en"),
+        project="routes",
+        all_languages=True,
+    )
+    await drain(svc)
+    async with svc.db.session() as s:
+        doc_id = (await runs.get_run(s, english)).document_id
+        hausa = await s.scalar(
+            select(Run.id).where(Run.document_id == doc_id, Run.target_lang == "ha")
+        )
+    assert hausa is not None
+    for run_id in (english, hausa):
+        report = await service.build_report(svc.db, run_id)
+        assert report.config.roles["ocr"] == "vision"
+    used = [_used(await service.build_report(svc.db, r)).get("ocr") for r in (english, hausa)]
+    assert {"vision"} in used  # one of them read it; the other reused that reading
+
+
+async def test_a_picture_into_a_set_none_of_whose_languages_can_read_it_is_refused(
+    db, fake_backend, tmp_path
+):
+    from coglossa.ingest.registry import PictureNeedsOCRError
+    from coglossa.store.models import Document
+
+    svc = _services(
+        db,
+        fake_backend,
+        tmp_path,
+        [{"name": "hausa", "target": ["ha"], "roles": {"ocr": {"model": "vision"}}}],
+    )
+    await _upload(svc, "a.txt", b"Il pleut.", source_lang="fr", target_lang="de")
+    await drain(svc)
+    try:
+        await service.submit_bytes(
+            svc.db,
+            svc.storage,
+            svc.queue,
+            svc.cfg,
+            svc.prompts,
+            "page.png",
+            solid(RED),
+            service.RunOptions(source_lang="fr", target_lang="en"),
+            project="routes",
+            all_languages=True,
+        )
+    except PictureNeedsOCRError as e:
+        assert "needs OCR" in str(e)
+    else:  # pragma: no cover - the assertion above is the test
+        raise AssertionError("no language of the set reads pictures")
+    async with svc.db.session() as s:  # nothing of the refused picture is kept
+        docs = list(await s.scalars(select(Document)))
+    assert [d.filename for d in docs] == ["a.txt"]
+    stored = svc.storage.list_prefixes(f"projects/{docs[0].project_id}/documents/")
+    assert stored == [str(docs[0].id)]

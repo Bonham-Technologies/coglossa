@@ -89,6 +89,11 @@ it("says in plain words how much reviewing the language took", async () => {
   ).toHaveTextContent("(20% of its length)");
   expect(screen.getByText(/1 passage too long to compare/)).toBeInTheDocument();
   const table = screen.getByRole("table", { name: "Flags" });
+  // CGL-209: a wide table scrolls inside its own labelled, focusable region on a phone
+  const region = screen.getByRole("region", { name: "Flags table" });
+  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region).toHaveClass("table-scroll");
+  expect(region).toContainElement(table);
   // the flag by its plain title, never its code
   expect(within(table).getByRole("rowheader")).toHaveTextContent(
     "Doesn't follow your translation guide",

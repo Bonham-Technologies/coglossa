@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router";
 import { findFlagged, useDocumentPages } from "../api/review";
 import type { ReviewSpan, RunDetail } from "../api/types";
 import { ErrorMessage, messageOf } from "../components/ErrorMessage";
+import { useTranslationShown } from "../components/SkipLink";
 import { Loading } from "../components/Loading";
 import { languageName } from "../lib/languages";
 import { SummaryBanner } from "../set/SummaryBanner";
@@ -20,7 +21,11 @@ type RowProps = {
   query: string;
   languages: RunLanguagesValue;
   selected: boolean;
+  /** The table's one Tab stop (CGL-177): the current passage, or the first when none is. */
+  tabStop: boolean;
   onOpen: () => void;
+  /** Move focus to another passage for an arrow key, Home or End; false when the key is not one. */
+  onMove: (key: string) => boolean;
   onFocus: () => void;
   onPointerDown: () => void;
 };
@@ -30,7 +35,9 @@ function PassageRow({
   query,
   languages,
   selected,
+  tabStop,
   onOpen,
+  onMove,
   onFocus,
   onPointerDown,
 }: RowProps) {
@@ -43,14 +50,18 @@ function PassageRow({
       id={`passage-${span.id}`}
       className={classes || undefined}
       aria-current={selected ? "true" : undefined}
-      tabIndex={0}
+      tabIndex={tabStop ? 0 : -1}
       onClick={onOpen}
       onKeyDown={(e) => {
-        // Enter on the row itself opens it; it must not reach the window's open/close toggle
-        if (e.key !== "Enter" || e.target !== e.currentTarget) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onOpen();
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter") {
+          // Enter on the row itself opens it; it must not reach the window's open/close toggle
+          e.preventDefault();
+          e.stopPropagation();
+          onOpen();
+        } else if (!e.altKey && !e.ctrlKey && !e.metaKey && onMove(e.key)) {
+          e.preventDefault(); // the arrow keys move between passages, not the page
+        }
       }}
       onFocus={onFocus}
       onPointerDown={onPointerDown}
@@ -323,6 +334,26 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
   }
 
   const panelOpen = open && selectedSpan !== undefined;
+  // CGL-177: the passages are one Tab stop. The current passage holds it, the first when none is
+  // loaded; the arrow keys, Home and End move focus (and with it the selection) between rows.
+  const tabStop = selectedSpan?.id ?? spans[0]?.id;
+  useTranslationShown(spans.length > 0);
+  function moveFrom(index: number, key: string): boolean {
+    const to =
+      key === "ArrowDown"
+        ? index + 1
+        : key === "ArrowUp"
+          ? index - 1
+          : key === "Home"
+            ? 0
+            : key === "End"
+              ? spans.length - 1
+              : null;
+    if (to === null) return false;
+    const target = spans[Math.max(0, Math.min(to, spans.length - 1))];
+    if (target) document.getElementById(`passage-${target.id}`)?.focus();
+    return true;
+  }
   return (
     <RunLanguages.Provider value={languages}>
       <SummaryBanner detail={detail} onNext={() => void goToFlag(true)} />
@@ -396,13 +427,15 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
                 </tr>
               </thead>
               <tbody>
-                {spans.map((span) => (
+                {spans.map((span, index) => (
                   <PassageRow
                     key={span.id}
                     span={span}
                     query={query}
                     languages={languages}
                     selected={span.id === selected}
+                    tabStop={span.id === tabStop}
+                    onMove={(key) => moveFrom(index, key)}
                     onOpen={() => {
                       setSelected(span.id);
                       setOpen(true);

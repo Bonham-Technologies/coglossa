@@ -20,6 +20,7 @@ from tests.ingest.office_files import (
     alt_deck,
     broken_chart_deck,
     chart_deck,
+    chartex_deck,
     comments_deck,
     deck,
     odd_deck,
@@ -279,6 +280,17 @@ def test_a_chart_the_deck_does_not_hold_is_named_in_the_notices(tmp_path, how):
     texts = [b.text for b in doc.blocks]
     assert "Bonjour" in texts and "Habitants" in texts and "Planifier" in texts
     assert "Ventes par région" not in texts
+
+
+def test_a_newer_kind_of_chart_is_named_in_the_notices(tmp_path):
+    """CGL-234: a waterfall, treemap or other newer chart (chartEx) is not read, and the
+    notices name it, as they do for a workbook; the slide's other text is read, and the
+    fallback shape PowerPoint keeps for older versions is not taken for a text of the deck."""
+    doc = registry.ingest_file(chartex_deck(tmp_path))
+    assert doc.notices == [
+        "Some parts of this file couldn't be read, so they aren't translated: 1 chart."
+    ]
+    assert [b.text for b in doc.blocks] == ["Bonjour"]
 
 
 def test_comments_and_the_decks_footers_are_read(tmp_path):

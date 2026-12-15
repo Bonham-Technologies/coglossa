@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { setEventSourceFactory } from "../api/events";
+import { FakeEventSource } from "../test/fake-events";
 import type { RunDetail } from "../api/types";
 import {
   documentSummary,
@@ -270,9 +271,57 @@ it("fetches the passages again when a retry ends, without live updates", async (
 it("shows why a run could not be loaded", async () => {
   server.use(
     http.get("*/api/runs/r-1", () =>
-      HttpResponse.json({ detail: "run r-1 not found" }, { status: 404 }),
+      HttpResponse.json({ detail: "the run store is busy" }, { status: 409 }),
     ),
   );
   renderAt(<RunView runId="r-1" onOpenGuide={() => {}} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("run r-1 not found");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the run store is busy");
 });
+
+it("says a run that is gone is gone, in plain words", async () => {
+  server.use(
+    http.get("*/api/runs/r-gone", () =>
+      HttpResponse.json({ detail: "run r-gone not found" }, { status: 404 }),
+    ),
+  );
+  const { container } = renderAt(<RunView runId="r-gone" onOpenGuide={() => {}} />);
+  expect(
+    await screen.findByRole("heading", { name: "This translation isn't here" }),
+  ).toBeInTheDocument();
+  expect(container).not.toHaveTextContent("r-gone");
+});
+
+it("keeps following a run by polling once live updates give up, with no notice", async () => {
+  FakeEventSource.instances = [];
+  setEventSourceFactory((url) => new FakeEventSource(url));
+  let current: RunDetail = runDetail; // translating
+  let fetches = 0;
+  server.use(
+    http.get("*/api/runs/r-1", () => {
+      fetches += 1;
+      return HttpResponse.json(current);
+    }),
+    http.get("*/api/runs/r-1/spans", () => HttpResponse.json(spanPage(reviewSpans))),
+  );
+  renderAt(<RunView runId="r-1" onOpenGuide={() => {}} />);
+  await screen.findByRole("list", { name: "Steps" });
+  const source = FakeEventSource.last();
+  // a transient error while the browser is still reconnecting: nothing changes
+  source.readyState = 0; // CONNECTING
+  act(() => source.listeners.get("error")?.({ data: "" } as MessageEvent<string>));
+  expect(source.closed).toBe(false);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Steps" })).toBeInTheDocument();
+  expect(fetches).toBe(1); // the stream is trusted, so nothing polls yet
+  // the connection gives up for good: the page falls back to polling, quietly
+  current = finished("complete");
+  act(() => source.fail());
+  expect(source.closed).toBe(true);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  // a poll sees the run is done and the page shows the result, without a reload
+  expect(
+    await screen.findByRole("table", { name: "Document" }, { timeout: 8000 }),
+  ).toBeInTheDocument();
+  expect(fetches).toBeGreaterThan(1);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+}, 15000);

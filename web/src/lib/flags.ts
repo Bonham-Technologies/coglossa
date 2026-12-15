@@ -27,6 +27,37 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   subtitle_too_long: "This subtitle may be too long to read",
 };
 
+/** One plain sentence on what each flag means, for the Help window (CGL-183). */
+export const FLAG_MEANINGS: Record<FlagCode, string> = {
+  possible_omission: "Part of the original may have been left out of the translation.",
+  low_meaning: "The translation may not say what the original says.",
+  style_drift: "The tone or style differs from the rest of the file.",
+  terminology_violation: "A term in the passage differs from the one in your translation guide.",
+  number_mismatch: "A number in the translation differs from the one in the original.",
+  untranslated: "The passage looks like it was left in the original language.",
+  literal_mismatch: "A link, email address or placeholder was changed, and should stay as it was.",
+  avoided_term: "The passage uses a word your translation guide says to avoid.",
+  not_a_translation: "The text reads like a reply or comment, not a translation of the original.",
+  inconsistent_repeat: "The same original text was translated differently in another place.",
+  agent_disagreement: "The separate translators gave different versions of this passage.",
+  cultural_or_wordplay:
+    "The original plays on words or refers to something that may not carry over.",
+  low_reliability_language:
+    "Coglossa is less sure of this language, so check the translation closely.",
+  unscored: "The quality check could not rate this passage.",
+  engine_error: "Part of the checking did not finish for this passage.",
+  unread_content: "Some of the original could not be read, so it is not in the translation.",
+  formatting_lost: "The original's formatting could not be kept in the translation.",
+  empty_cues: "Some subtitles came back with no text.",
+  subtitles_as_utf8:
+    "The subtitle download is saved as UTF-8, because the translation uses letters the original file's older format can't hold.",
+  read_from_picture: "The text was read from a picture of the page, so it may have mistakes.",
+  transcribed_from_audio: "The text was typed out from a recording, so it may have mistakes.",
+  translated_elsewhere:
+    "This passage was translated outside Coglossa; it was checked and kept as it was.",
+  subtitle_too_long: "The subtitle may be too long to read in the time it is on screen.",
+};
+
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */
 export function flagTitle(code: string): string {
   return (FLAG_TITLES as Record<string, string>)[code] ?? "Worth a look";
