@@ -28,13 +28,18 @@ primary button per view, and nothing else is orange.
 Coglossa's own identity inside that system (owner, 2026-11-17):
 
 - **Accent: berry** (`--product-accent`, `#8f2d5e` Daylight, `#f09bc0` Night). It colours the
-  square in the lockup, eyebrows, link underlines and the gloss marks. It never styles a button.
+  eyebrows, link underlines and the gloss marks. It never styles a button.
 - **Motif: gloss marks.** An underline in the text tied to a note in the margin: the drawing in
   the hero (`.gloss`, an inline SVG coloured from `styles.css`, because the CSP allows no inline
   style), the underline under the headline's key phrase, the short rule before each flag, and
   the highlighted word in the sample.
-- **Lockup:** accent square, `COGLOSSA`, "by Bonham Technologies". There is no logo mark; the
-  favicon is the motif on paper.
+- **Mark: "Two voices"** (owner, 2026-12-14): two speech bubbles, the second holding a line of
+  text, in white on a square berry tile (`#8f2d5e`, the Daylight accent, in both themes: the
+  Night accent is too light under a white glyph). The one source is `brand/coglossa-mark.svg`;
+  every icon is made from it (below, "The icons").
+- **Lockup:** the mark, `COGLOSSA`, "by Bonham Technologies". The mark is an `<img>` of
+  `/favicon.svg` with `aria-hidden="true"`, so the link's name stays the text; at night a
+  hairline of the Night accent outlines the tile.
 - The parent's terrain imagery (mountains, ridgeline, contours) and forest green stay on
   bonham.tech and are not used here.
 
@@ -110,6 +115,26 @@ which form counts. `trailingSlash: false` would redirect `/docs/install/` to `/d
 `true` would move `/sample/export` to `/sample/export/`. Links to docs pages always use the slash
 form, and every page uses absolute paths, so both forms render the same.
 
+## The icons
+
+`tools/make-icons.mjs` makes every icon from the mark, `brand/coglossa-mark.svg` (not served),
+with Chromium: `favicon.svg` (the mark), `favicon.ico` (16, 32 and 48 px), `apple-touch-icon.png`
+(180 px), `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (the glyph scaled into the
+central 80%, where a launcher's mask can't cut it) and `site.webmanifest`, all in `public/`, and
+records the source's hash and each file's in `brand/icons.lock.json`. After changing the mark:
+
+```bash
+cd site
+node tools/make-icons.mjs        # check.mjs fails while the icons and the mark differ
+```
+
+`check.mjs` fails when the mark changed since the icons were made, an icon differs from what the
+script wrote, an icon is the wrong size, not opaque or doesn't show the mark (the berry ground and
+the white glyph where the drawing puts them), the manifest lists a missing icon or a wrong size,
+or any page's icon links differ from `ICON_LINKS` in `tools/icons.mjs` (which `build-docs.mjs` and
+`sanitise-report.mjs` use). Both CSPs in `vercel.json` allow `img-src 'self'` and
+`manifest-src 'self'`, and `check.mjs` pins them.
+
 ## Owner steps before launch
 
 1. **Vercel project.** In the team that already holds the hosted preview, add a project from
@@ -177,7 +202,7 @@ Then, in `site/`, with the stack running:
 node tools/capture-demo.mjs          # screenshots, the raw video and the exports, in tools/.raw and tools/.exports
 tools/optimise.sh tools/.raw         # WebP screenshots and a small VP9 WebM in public/assets/demo/ (needs ffmpeg)
 node tools/sanitise-report.mjs       # public/sample/: the report without prompts, model calls or config
-node tools/make-images.mjs           # only when the OG card or the icon changes
+node tools/make-images.mjs           # only when the OG card changes
 node check.mjs
 ```
 
