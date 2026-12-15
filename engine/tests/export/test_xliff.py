@@ -15,7 +15,7 @@ from coglossa.export.xliff import (
     text_digest,
     xliff_bytes,
 )
-from coglossa.schema import KeepReason
+from coglossa.schema import Flag, FlagCode, KeepReason
 from tests.export.conftest import make_report, make_span
 
 # The XLIFF 2.1 core schema and the xml.xsd it imports, as OASIS publishes them (their source
@@ -88,7 +88,9 @@ def test_the_export_validates_and_has_one_unit_per_passage(report):
             "source": "Le chat dort. Il pleut.",
             "target": "The cat sleeps.\nIt rains.",
             # open flags only: the dismissed style flag is left out
-            "notes": [("low_meaning", "Meaning score 55 is below 70.")],
+            "notes": [
+                ("low_meaning", "The meaning may have shifted: Meaning score 55 is below 70.")
+            ],
         },
         {
             "id": "p3",
@@ -266,6 +268,44 @@ def test_passages_from_an_uploaded_file_are_named_once_and_cut_short():
     assert passages(["p2", "p2", "p2"]) == "passage 2"
     assert passages(["q" * 5000]) == "passage " + "q" * 19 + "…"
     assert passages([""]) == "passage (unnamed)"
+
+
+def test_a_note_reads_as_the_web_app_words_the_flag_and_keeps_the_code_in_the_category():
+    """CGL-185: no raw score or engine sentence in the note; the code only filters."""
+    flag = Flag(
+        code=FlagCode.LOW_MEANING,
+        explanation="Meaning score 61.9 is below the 86 threshold. Wrong tense.",
+        evidence={
+            "meaning": 61.9,
+            "threshold": 86,
+            "judge_errors": [{"severity": "critical", "explanation": "Wrong tense."}],
+        },
+    )
+    report = make_report(spans=[make_span("p1", "s1", "s1", "Chapter One", flags=[flag])])
+    root = validate(xliff_bytes(report, run_id=RUN, checked={}))
+    [note] = root.iter(f"{X}note")
+    assert note.get("category") == "low_meaning"
+    assert note.text == (
+        "The meaning may have shifted: The checker rated the meaning 62 out of 100; "
+        "passages under 86 get a second look. Wrong tense."
+    )
+    assert "61.9" not in note.text and "threshold" not in note.text
+
+
+def test_flag_wording_matches_the_web_app_for_rounding_and_judge_notes():
+    from coglossa.export.rows import flag_wording
+
+    near = Flag(
+        code=FlagCode.STYLE_DRIFT,
+        explanation="x",
+        evidence={"style": 85.6, "threshold": 86, "judge_errors": [{"explanation": "Stiff."}]},
+    )
+    assert flag_wording(near) == (
+        "The style doesn't match the rest: The checker rated the style 85 out of 100; "
+        "passages under 86 get a second look. Stiff."
+    )
+    plain = Flag(code=FlagCode.NUMBER_MISMATCH, explanation="3 became 4.")
+    assert flag_wording(plain) == "A number doesn't match the original: 3 became 4."
 
 
 def test_the_xliff_1_2_refusal_says_to_upload_the_downloaded_file_once():
