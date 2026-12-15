@@ -3,8 +3,7 @@ grows with the text, not with the text times the number of line breaks or cuts. 
 reference functions below are the earlier, slower code: the new code must give exactly what
 they gave."""
 
-import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from unittest import mock
 
 from hypothesis import given, settings
@@ -19,6 +18,7 @@ from coglossa.export.subtitles import (
     _rebreak,
     split_marked,
 )
+from tests._timing import assert_scales_linearly, quickest
 
 
 def _reference_rebreak(text: str, source: str, literals: Sequence[str]) -> str:
@@ -118,20 +118,16 @@ def test_split_marked_cuts_where_it_cut_before(words, sep, weights):
     assert got == _reference_split(text, weights)
 
 
-def _quickest(run: Callable[[], object], times: int = 3) -> float:
-    """The shortest of `times` runs, in seconds: a busy machine slows some runs, not all."""
-    took = []
-    for _ in range(times):
-        started = time.perf_counter()
-        run()
-        took.append(time.perf_counter() - started)
-    return min(took)
-
-
 def test_twenty_thousand_words_over_three_thousand_breaks_is_quick():
+    def job(size):
+        # the words and the line breaks grow together, 6 words to a break
+        text = " ".join(f"w{i % 97}" for i in range(size))
+        source = "\n".join(["mot " * 6] * (size // 6 + 1))
+        return lambda: _rebreak(text, source, [])
+
+    assert_scales_linearly(job, 5_000)
     text = " ".join(f"w{i % 97}" for i in range(20_000))
     source = "\n".join(["mot " * 6] * 3_001)  # 3,000 line breaks
-    assert _quickest(lambda: _rebreak(text, source, [])) < 0.5
     assert _rebreak(text, source, []).count("\n") == 3_000
 
 
@@ -140,8 +136,8 @@ def test_two_thousand_parts_take_about_as_long_as_two():
     # text is linear and, under coverage, slow enough on its own to near any fixed limit;
     # the earlier code took about a second more for the 2,000 parts of the first text
     for text in (" ".join(f"w{i % 97}" for i in range(5_000)), "我们去了市场" * 1_000):
-        two = _quickest(lambda text=text: split_marked(text, [], [1, 1]))
-        many = _quickest(lambda text=text: split_marked(text, [], [1] * 2_000))
+        two = quickest(lambda text=text: split_marked(text, [], [1, 1]))
+        many = quickest(lambda text=text: split_marked(text, [], [1] * 2_000))
         assert many < 2 * two + 0.1
         parts = split_marked(text, [], [1] * 2_000)
         assert len(parts) == 2_000 and all(p for p, _ in parts)

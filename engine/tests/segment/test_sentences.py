@@ -1,5 +1,3 @@
-import time
-
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -9,6 +7,7 @@ from coglossa.segment.sentences import (
     sentence_gap,
     split_sentences,
 )
+from tests._timing import assert_scales_linearly
 
 
 def _split(text: str, **kw) -> list[str]:
@@ -85,12 +84,16 @@ def _assert_covers_non_space(text: str, spans: list[tuple[int, int]]) -> None:
 
 
 def test_long_terminator_runs_are_linear_time():
-    for text in ("a" + "." * 30000 + " " + "x" * 10, "." * 30000 + " x"):
-        start = time.perf_counter()
-        spans = split_sentences(text)
-        elapsed = time.perf_counter() - start
-        assert elapsed < 1.0, f"took {elapsed:.2f}s"
-        _assert_covers_non_space(text, spans)
+    def shapes(size):
+        return ["a" + "." * size + " " + "x" * 10, "." * size + " x"]
+
+    def job(size):
+        texts = shapes(size)
+        return lambda: [split_sentences(t) for t in texts]
+
+    assert_scales_linearly(job, 300_000)
+    for text in shapes(30_000):
+        _assert_covers_non_space(text, split_sentences(text))
 
 
 def test_spaceless_terminator_after_spaced_one_still_splits():
