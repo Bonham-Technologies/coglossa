@@ -753,9 +753,12 @@ that hold text for people to read. ICU messages (`{count, plural, one {# item} o
 are translated whole, and a string that is such a message with a `plural`, `select` or
 `selectordinal` is checked (`literal_mismatch`, CGL-211): its argument names, its type
 keywords, the keywords of its choices (`one`, `other`, `=0`, `female`) and `#` must come back
-as written, and only the text inside the choices is translated. A translation may add the
-plural forms its language needs (`zero`, `one`, `two`, `few`, `many`); a missing `other`, a
-translated keyword, a renamed argument or a message whose braces no longer match is flagged. A
+as written, and only the text inside the choices is translated. The plural forms (`zero`,
+`one`, `two`, `few`, `many`) follow the target language: a translation may add the ones its
+language needs and leave out the ones it doesn't use (Japanese or Chinese keep only `other`),
+and may add exact values such as `=0`; a choice for an exact value (`=1 {# item}`) may drop its
+`#`. A missing `other` or exact value, a translated keyword, a renamed argument or a message
+whose braces no longer match is flagged. A
 message is checked only when one passage holds all of it: one whose choices hold several
 sentences can be split across passages, so check those by hand. HTML inside a string is
 translated as text.

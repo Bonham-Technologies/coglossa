@@ -10,12 +10,15 @@ translated. What is compared, at each level of the message:
   ``offset:``. An argument with no type (``{name}``) is a placeholder, left to the placeholder
   check so that it is not reported twice.
 - **Choices**: every choice keyword of the original (``one``, ``other``, ``=0``, ``female``)
-  must be in the translation. A translation may add the plural forms its language needs
-  (``zero``, ``one``, ``two``, ``few``, ``many``); any other keyword only in the translation is
-  taken for a translated one when a keyword of the original is missing. The text of each
-  choice is compared the same way, one level down.
+  must be in the translation, except that in a ``plural`` or ``selectordinal`` the plural forms
+  (``zero``, ``one``, ``two``, ``few``, ``many``) follow the translation's language: it may add
+  the ones its language needs and leave out the ones it doesn't use (Japanese has only
+  ``other``), as long as it keeps ``other``; it may also add exact values (``=0``). Any other
+  keyword only in the translation is taken for a translated one when a keyword of the original
+  is missing. The text of each choice is compared the same way, one level down.
 - **#**: a choice of a ``plural`` or ``selectordinal`` that shows the number with ``#`` must
-  still show it.
+  still show it, unless the choice is for an exact value (``=1 {# item}`` may become
+  ``=1 {one item}``).
 
 The original must parse strictly: balanced braces, known types (``plural``, ``select``,
 ``selectordinal``, ``number``, ``date``, ``time``, ``spellout``, ``ordinal``, ``duration``),
@@ -53,6 +56,7 @@ class _Arg:
     style: str = ""
     offset: int | None = None
     options: dict[str, list[object]] = field(default_factory=dict)
+    spans: dict[str, tuple[int, int]] = field(default_factory=dict)  # each choice's braces
 
     def head(self) -> str:
         """The argument without its choices: "{count, plural, …}", "{n, number}"."""
@@ -194,7 +198,8 @@ class _Parser:
             else:
                 key = self._match(_NAME).group()
             self._ws()
-            self.braces.append(self.i)
+            start = self.i
+            self.braces.append(start)
             self._expect("{")
             body = self.message(arg.type, depth + 1)
             self.braces.append(self.i)
@@ -202,6 +207,7 @@ class _Parser:
             if key in arg.options and self.strict:
                 raise _Invalid
             arg.options.setdefault(key, body)
+            arg.spans.setdefault(key, (start, self.i))
         if not arg.options or (self.strict and "other" not in arg.options):
             raise _Invalid
 
@@ -256,11 +262,20 @@ def message_check(source_text: str, final_text: str) -> MessageCheck:
     if target is None:
         return MessageCheck(source[1], final_text, [(first.head(), BROKEN)])
     found: list[Difference] = []
-    _compare_level(source[0], target[0], found)
-    return MessageCheck(source[1], target[1], found)
+    dropped: list[tuple[int, int]] = []
+    _compare_level(source[0], target[0], found, dropped)
+    text = source[1]
+    for start, end in dropped:  # a left-out plural form's placeholders are not looked for
+        text = text[:start] + " " * (end - start) + text[end:]
+    return MessageCheck(text, target[1], found)
 
 
-def _compare_level(source: list[object], target: list[object], found: list[Difference]) -> None:
+def _compare_level(
+    source: list[object],
+    target: list[object],
+    found: list[Difference],
+    dropped: list[tuple[int, int]],
+) -> None:
     left = _args(source)
     right = _args(target)
     unmatched: list[_Arg] = []
@@ -270,33 +285,47 @@ def _compare_level(source: list[object], target: list[object], found: list[Diffe
             unmatched.append(a)
         else:
             right.remove(b)
-            _compare_arg(a, b, found)
+            _compare_arg(a, b, found, dropped)
     for a in unmatched:  # a renamed argument: paired with one only the translation has
         found.append((a.head(), right.pop(0).head() if right else None))
 
 
-def _compare_arg(a: _Arg, b: _Arg, found: list[Difference]) -> None:
+def _compare_arg(a: _Arg, b: _Arg, found: list[Difference], dropped: list[tuple[int, int]]) -> None:
     if (a.type, a.style, a.offset, bool(a.options)) != (b.type, b.style, b.offset, bool(b.options)):
         found.append((a.head(), b.head()))
         return
     if not a.options:
         return
     plural = a.type in PLURALS
-    extra = [k for k in b.options if k not in a.options and not (plural and k in _CATEGORIES)]
+    extra = [k for k in b.options if k not in a.options and not (plural and _optional(k))]
     for key, body in a.options.items():
         if key in b.options:
-            _compare_choice(a, key, body, b.options[key], found)
+            _compare_choice(a, key, body, b.options[key], found, dropped)
         elif extra:
             other = extra.pop(0)
             found.append((a.choice(key), b.choice(other)))
-            _compare_choice(a, key, body, b.options[other], found)
+            _compare_choice(a, key, body, b.options[other], found, dropped)
+        elif plural and key in _CATEGORIES and "other" in b.options:
+            dropped.append(a.spans[key])  # a plural form the translation's language doesn't use
         else:
             found.append((a.choice(key), None))
 
 
+def _optional(key: str) -> bool:
+    """Whether a plural's choice keyword may be in the translation only: a plural form its
+    language needs, or an exact value."""
+    return key in _CATEGORIES or key.startswith("=")
+
+
 def _compare_choice(
-    a: _Arg, key: str, body: list[object], translated: list[object], found: list[Difference]
+    a: _Arg,
+    key: str,
+    body: list[object],
+    translated: list[object],
+    found: list[Difference],
+    dropped: list[tuple[int, int]],
 ) -> None:
-    if a.type in PLURALS and POUND in body and POUND not in translated:
+    exact = key.startswith("=")  # the number is known: "=1 {one item}" may drop the #
+    if a.type in PLURALS and not exact and POUND in body and POUND not in translated:
         found.append(("# in " + a.choice(key), None))
-    _compare_level(body, translated, found)
+    _compare_level(body, translated, found, dropped)

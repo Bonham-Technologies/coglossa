@@ -74,6 +74,54 @@ def test_a_translation_may_add_the_plural_forms_its_language_needs():
     )
 
 
+def test_a_translation_may_leave_out_the_plural_forms_its_language_does_not_use():
+    # Japanese and Chinese have only `other`; French ordinals have only `one` and `other`
+    assert literal_check(ITEMS, "{count, plural, other {# 件}}") is None
+    assert literal_check(ITEMS, "{count, plural, other {# 个项目}}") is None
+    assert (
+        literal_check(
+            "{place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+            "{place, selectordinal, one {#er} other {#e}}",
+        )
+        is None
+    )
+    # exact values may be added, and an exact value's choice may drop its #
+    assert literal_check(ITEMS, "{count, plural, =0 {aucun élément} other {# éléments}}") is None
+    assert (
+        literal_check(
+            "{n, plural, =1 {# item} other {# items}}",
+            "{n, plural, =1 {un élément} other {# éléments}}",
+        )
+        is None
+    )
+
+
+def test_the_placeholders_of_a_left_out_plural_form_are_not_looked_for():
+    source = "{count, plural, one {{name} has # item} other {{name} has # items}}"
+    assert literal_check(source, "{count, plural, other {{name}は#件}}") is None
+    found = literal_check(source, "{count, plural, other {{nom}は#件}}")
+    assert found == LiteralMismatch(changed=(Changed("placeholder", "{name}", "{nom}"),))
+
+
+def test_a_left_out_plural_form_is_still_flagged_without_other_or_beside_a_translated_one():
+    found = literal_check(ITEMS, "{count, plural, one {# 件}}")
+    assert found == LiteralMismatch(missing=(Missing(MESSAGE, "{count, plural, other {…}}"),))
+    found = literal_check(ITEMS, "{count, plural, uno {# elemento} other {# elementi}}")
+    assert found is not None and found.changed[0].translation == "{count, plural, uno {…}}"
+
+
+def test_select_keywords_and_exact_values_may_not_be_left_out():
+    found = literal_check(
+        "{gender, select, female {She replied} male {He replied} other {They replied}}",
+        "{gender, select, female {Elle a répondu} other {Ils ont répondu}}",
+    )
+    assert found == LiteralMismatch(missing=(Missing(MESSAGE, "{gender, select, male {…}}"),))
+    found = literal_check(
+        "{n, plural, =0 {nothing} other {# items}}", "{n, plural, other {# éléments}}"
+    )
+    assert found == LiteralMismatch(missing=(Missing(MESSAGE, "{n, plural, =0 {…}}"),))
+
+
 # --- differences ------------------------------------------------------------------------------
 
 

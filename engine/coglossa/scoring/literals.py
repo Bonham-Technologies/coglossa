@@ -29,7 +29,8 @@ What is read, on both sides:
 - **Plural and select messages** (CGL-211): a string that is, as a whole, an ICU message with a
   ``plural``, ``select`` or ``selectordinal`` ("{count, plural, one {# item} other {# items}}")
   must keep its names, type keywords, choice keywords and ``#``; a translation may add the
-  plural forms its language needs, such as ``few`` or ``many`` (`coglossa.scoring.icu`). In
+  plural forms its language needs, such as ``few`` or ``many``, and leave out the ones it
+  doesn't use, as long as it keeps ``other`` (`coglossa.scoring.icu`). In
   such a message the braces around a choice's text ("=0 {nobody}") are not a placeholder. Any
   other string is not read this way.
 
@@ -192,7 +193,8 @@ class LiteralMismatch:
             tail += (
                 " In a plural or choice message only the text inside the inner braces is "
                 "translated: its keywords, names and # stay as written, though a translation may "
-                "add the plural forms its language needs, such as few or many."
+                "add the plural forms its language needs, such as few or many, and leave out "
+                "the ones it doesn't use."
             )
         if len(self.changed) + len(self.missing) == 1:
             if self.changed:
