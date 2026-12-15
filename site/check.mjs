@@ -16,6 +16,8 @@
 // The docs (CGL-190): built from docs/user/ by tools/build-docs.mjs and committed, they match
 // their sources; each has its own title, description, slash-ended canonical URL served as it is,
 // and a place in the sitemap and the nav and footer; and they publish nothing internal.
+// The footer (CGL-189) links bonham.tech, unvarnish.tech, corelata.tech and escapesuite.tech by exact
+// href, and no other site.
 // In Chromium: public/ is served the way Vercel serves it (clean URLs and vercel.json's headers),
 // and each page runs axe-core at 1280 px and 360 px, in the light and the dark theme, with no
 // violations, no horizontal scrolling at 360 px, no failed request and no CSP violation.
@@ -48,6 +50,8 @@ const SITE = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC = join(SITE, "public");
 const ORIGIN = "https://coglossa.tech";
 const REPO_URL = "https://github.com/Bonham-Technologies/coglossa";
+// The footer links the other Bonham Technologies sites, and only those (CGL-189).
+const SIBLINGS = ["https://bonham.tech/", "https://unvarnish.tech/", "https://corelata.tech/", "https://escapesuite.tech/"];
 const RELEASE_URL = `${REPO_URL}/releases/latest`;
 const BUDGET_BYTES = 3 * 1024 * 1024;
 const LAUNCH = process.argv.includes("--launch");
@@ -188,6 +192,12 @@ async function checkPage(file) {
     if (!tags(nav, "a").some((a) => a.href === "/docs/")) fail(`${file}: the site nav does not link /docs/`);
     const footer = text.match(/<footer class="site-footer">[\s\S]*?<\/footer>/)?.[0] ?? "";
     if (!tags(footer, "a").some((a) => a.href === "/docs/")) fail(`${file}: the site footer does not link /docs/`);
+    // The footer links the sibling sites by exact href, and no other external site (CGL-189).
+    const footerHrefs = tags(footer, "a").map((a) => a.href ?? "");
+    for (const want of SIBLINGS) if (!footerHrefs.includes(want)) fail(`${file}: the site footer does not link ${want}`);
+    for (const href of footerHrefs)
+      if (/^https?:\/\//i.test(href) && !href.startsWith("https://coglossa.tech/") && !SIBLINGS.includes(href))
+        fail(`${file}: the site footer links ${href}, which is not one of the Bonham Technologies sites`);
     // A link to a docs page uses its canonical form, with the trailing slash, so a link never
     // leads to the other form of the same page.
     for (const a of tags(text, "a")) {
