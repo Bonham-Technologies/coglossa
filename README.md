@@ -1,0 +1,1 @@
+Screenshots for the CGL-229 pull request (coglossa.tech product mark): the header before and after at 1280 and 390 px in Daylight and Night, and the favicon at 16 and 32 px with 8x copies. Not code; this branch is never merged.
