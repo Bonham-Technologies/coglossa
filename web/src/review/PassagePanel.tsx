@@ -88,6 +88,10 @@ function Versions({
   useClearOnOtherSuccess("choose", success, choose);
   const { target } = useRunLanguages();
   const noteId = useId();
+  const formatNoticeId = useId();
+  // as with Edit (CGL-169): choosing a version saves plain text, so a passage still keeping its
+  // formatting loses it; the reviewer hears this before using any version (CGL-231)
+  const losesFormatting = detail.formatted_text != null && detail.text === detail.formatted_text;
   // the text shown is the text Use would write (CGL-44); a version with no words is left out
   const others = sameTextOnce(
     byTranslator(detail).filter(
@@ -98,6 +102,11 @@ function Versions({
   return (
     <section aria-label="Better versions">
       <h3>Pick a better version</h3>
+      {losesFormatting ? (
+        <p id={formatNoticeId} className="notice" role="note">
+          {FORMATTING_WILL_GO}
+        </p>
+      ) : null}
       <ul className="versions">
         {others.map((c, i) => (
           <li key={c.translator}>
@@ -114,7 +123,11 @@ function Versions({
             <button
               type="button"
               aria-label={`Use version ${i + 1}`}
-              aria-describedby={c.usable ? undefined : `${noteId}-${i}`}
+              aria-describedby={
+                [c.usable ? null : `${noteId}-${i}`, losesFormatting ? formatNoticeId : null]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               disabled={!c.usable || busy || choose.isPending}
               onClick={() =>
                 void onChange(
