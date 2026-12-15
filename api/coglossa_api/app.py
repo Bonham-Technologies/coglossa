@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 
 from coglossa_api import access_log
 from coglossa_api.auth import current_viewer, guard_ids
+from coglossa_api.compression import CompressionMiddleware
 from coglossa_api.context import ApiContext
 from coglossa_api.errors import install_error_handlers
 from coglossa_api.headers import SecurityHeadersMiddleware
@@ -101,6 +102,8 @@ def create_app(
         redoc_url=None,
     )
     install_error_handlers(app)
+    # Innermost (CGL-176): the proxy check and the security headers wrap it, as before
+    app.add_middleware(CompressionMiddleware)
     if cfg.auth.proxy_secret_env:
         # validate_config refused an unset variable, so the value is there
         app.add_middleware(ProxySecretMiddleware, secret=os.environ[cfg.auth.proxy_secret_env])

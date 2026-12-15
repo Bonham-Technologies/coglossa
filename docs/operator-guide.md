@@ -482,6 +482,7 @@ What the proxy must do:
 
 - **Upload size.** Set the proxy's body limit at or above `api.max_upload_mb` (200 MB by default). The API checks the size only after the whole body has arrived, so without a proxy limit a huge upload is still received.
 - **Live progress.** Progress is a server-sent event stream. Turn off response buffering for `/api/runs/*/events` and allow long reads.
+- **Compression.** Not needed: Coglossa gzips the web app's files and its JSON answers itself when the browser accepts it, and never the progress stream or a file download. A proxy that compresses too leaves an answer that is already compressed alone.
 - **CSRF.** If your SSO proxy uses a session cookie, set it `SameSite=Lax` or `Strict`. Otherwise another website could trigger actions such as cancel or retry on a run whose id it knows.
 - **TLS.** Terminate it at the proxy.
 - **HTTPS only (HSTS).** Once HTTPS works for everyone, have the proxy send
@@ -752,7 +753,17 @@ translated: in a file of settings (such as `appsettings.json` or a `package.json
 that are names a program looks for (a theme, a route, a log level, a font) would be translated
 too, and the program may no longer find them. Split such files, or translate only the files
 that hold text for people to read. ICU messages (`{count, plural, one {# item} other {# items}}`)
-are translated whole: check their keywords after downloading. HTML inside a string is
+are translated whole, and a string that is such a message with a `plural`, `select` or
+`selectordinal` is checked (`literal_mismatch`, CGL-211): its argument names, its type
+keywords, the keywords of its choices (`one`, `other`, `=0`, `female`) and `#` must come back
+as written, and only the text inside the choices is translated. The plural forms (`zero`,
+`one`, `two`, `few`, `many`) follow the target language: a translation may add the ones its
+language needs and leave out the ones it doesn't use (Japanese or Chinese keep only `other`),
+and may add exact values such as `=0`; a choice for an exact value (`=1 {# item}`) may drop its
+`#`. A missing `other` or exact value, a translated keyword, a renamed argument or a message
+whose braces no longer match is flagged. A
+message is checked only when one passage holds all of it: one whose choices hold several
+sentences can be split across passages, so check those by hand. HTML inside a string is
 translated as text.
 
 The upload limit (`api.max_upload_mb`) applies to these files as to any other; the command
