@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -346,8 +346,9 @@ async def _store_and_queue(
                 row = await runs.get_or_create_project(s, project)
             stored_dir = f"projects/{row.id}/documents/{document_id}/"
             key = stored_dir + safe_filename(name)
-            # storage is blocking I/O (a bucket upload): off the event loop
-            await asyncio.to_thread(storage.put, key, data)
+            # storage is blocking I/O (a bucket upload): off the event loop, and waited for
+            # even when cancelled, so the clean-up below runs after the file has landed
+            await _to_the_end(storage.put, key, data)
             # after the file is stored: the lock orders this upload with a language being added
             row = await runs.lock_project(s, row.id)
             opts = await _in_set_spelling(s, row, opts)
@@ -378,11 +379,31 @@ async def _store_and_queue(
     except BaseException:
         if stored_dir is not None:  # the transaction rolled back: nothing points at the file
             with contextlib.suppress(StorageError):
-                await asyncio.to_thread(storage.delete_prefix, stored_dir)
+                await _to_the_end(storage.delete_prefix, stored_dir)
         raise
     for queued in (run_id, *others):
         await _queue_run_job(queue, TASK_START_RUN, queued)
     return run_id
+
+
+async def _to_the_end[T](fn: Callable[..., T], *args: Any) -> T:
+    """fn(*args) in a thread, waited for to the end even when this task is cancelled meanwhile
+    (CGL-215). A thread cannot be stopped: an upload whose wait was cancelled would store its
+    file after the clean-up had looked, and leave it orphaned. The cancellation is raised once
+    fn has returned."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(work)
+            break
+        except asyncio.CancelledError:
+            if work.done():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 async def submit_run(

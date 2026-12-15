@@ -265,7 +265,7 @@ async def _ingest(
     read_with: str | None = None
     heard_by: str | None = None
     if fresh:
-        with svc.storage.local_file(doc.storage_key) as path:
+        async with svc.storage.local_file(doc.storage_key) as path:
             try:
                 if made_elsewhere(doc.format):  # pairs translated elsewhere (CGL-145)
                     source = read_pairs(
