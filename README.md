@@ -521,6 +521,8 @@ systems:
   - { name: baseline, kind: baseline, config: coglossa.yaml, model: m1 }   # one model, one pass
   - { name: refined, kind: pipeline, config: coglossa.yaml, refine: true }  # refine on (CGL-159)
 scorer_url: http://127.0.0.1:8080 # MetricX-24 reference mode; without it, chrF only
+scorer_api_key_env: SCORER_TOKEN  # optional, as scorer.api_key_env: the variable with its token
+scorer_extra_headers_env: {}      # optional, as scorer.extra_headers_env: {header: variable}
 injector: { config: coglossa.yaml, model: m1 }   # optional: negation and register errors for flags
 tiers: { a_max: 5.0, b_max: 10.0 }                # MetricX cut-offs for the suggested tiers
 ```

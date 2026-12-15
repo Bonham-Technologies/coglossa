@@ -7,13 +7,13 @@ from pathlib import Path
 
 from coglossa.bench.absheet import export_ab
 from coglossa.bench.calibrate import MAX_FALSE_POSITIVE_RATE, result_lines, run_calibrate
-from coglossa.bench.config import load_bench_config
+from coglossa.bench.config import BenchConfig, load_bench_config
 from coglossa.bench.flagtest import run_flag_test
 from coglossa.bench.flores import fetch_flores
 from coglossa.bench.metrics import SummaryRow, SystemPairResult
 from coglossa.bench.run import run_bench, scorecard_lines
 from coglossa.config import ConfigError
-from coglossa.scoring.client import HttpScorer
+from coglossa.scoring.client import HttpScorer, http_scorer
 
 
 def add_bench_commands(sub: argparse._SubParsersAction) -> None:
@@ -156,9 +156,24 @@ def _failure(out: Path, row: SummaryRow) -> str:
     return result.error or "failed"
 
 
+def _scorer(cfg: BenchConfig) -> HttpScorer | None:
+    """The scorer for MetricX in reference mode, with the token and headers the engine's own
+    scorer client sends (CGL-215)."""
+    if not cfg.scorer_url:
+        return None
+    missing = cfg.missing_scorer_variables()
+    if missing:
+        raise ConfigError(f"scorer: environment variable {missing[0]} is not set")
+    return http_scorer(
+        cfg.scorer_url,
+        api_key_env=cfg.scorer_api_key_env,
+        extra_headers_env=cfg.scorer_extra_headers_env,
+    )
+
+
 def _run(args: argparse.Namespace) -> int:
     cfg = load_bench_config(args.bench_config)
-    scorer = HttpScorer(cfg.scorer_url) if cfg.scorer_url else None
+    scorer = _scorer(cfg)
 
     async def go():
         try:
