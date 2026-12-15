@@ -355,6 +355,30 @@ describe("a passage with a translation approved before (CGL-207)", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
+  it("says before using it that the passage's formatting will go, as Edit does", async () => {
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () =>
+        HttpResponse.json({ ...different, formatted_text: spanDetail.text }),
+      ),
+    );
+    renderPanel();
+    const use = await screen.findByRole("button", { name: "Use this translation" });
+    expect(use).toHaveAccessibleDescription(FORMATTING_WILL_GO);
+    expect(screen.getByText(FORMATTING_WILL_GO)).toHaveAttribute("role", "note");
+  });
+
+  it("says nothing about formatting a passage has already lost", async () => {
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () =>
+        HttpResponse.json({ ...different, formatted_text: `${spanDetail.text} Before.` }),
+      ),
+    );
+    renderPanel();
+    const use = await screen.findByRole("button", { name: "Use this translation" });
+    expect(use).not.toHaveAccessibleDescription();
+    expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
+  });
+
   it("says the passage already matches, with no button, when the texts are the same", async () => {
     const same: SpanDetail = { ...spanDetail, approved_before: spanDetail.text };
     server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(same)));

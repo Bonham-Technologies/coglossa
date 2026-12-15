@@ -183,7 +183,12 @@ function ApprovedBefore({
   const edit = useEditSpan(runId);
   useClearOnOtherSuccess("past", success, edit);
   const { target } = useRunLanguages();
+  const noticeId = useId();
   const same = approved === detail.text;
+  // as with Edit (CGL-169): using it changes the text, so a passage still keeping its formatting
+  // loses it; the reviewer hears this on the button before using it
+  const losesFormatting =
+    !same && detail.formatted_text != null && detail.text === detail.formatted_text;
   return (
     <div>
       {same ? (
@@ -199,8 +204,14 @@ function ApprovedBefore({
             </span>
             ”
           </p>
+          {losesFormatting ? (
+            <p id={noticeId} className="notice" role="note">
+              {FORMATTING_WILL_GO}
+            </p>
+          ) : null}
           <button
             type="button"
+            aria-describedby={losesFormatting ? noticeId : undefined}
             disabled={busy || edit.isPending}
             onClick={() =>
               void onChange(
