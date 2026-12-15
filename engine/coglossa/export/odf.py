@@ -342,8 +342,13 @@ class _Writer:
             if based_on is not None and self.styles.get(family, based_on) is not None:
                 style.set(_PARENT, based_on)
         text = style.find(_TEXT_PROPS)
-        if text is None:
-            text = etree.SubElement(style, _TEXT_PROPS)
+        if text is None:  # after the other properties, before a conditional style's style:map
+            text = etree.Element(_TEXT_PROPS)
+            props = [c for c in style if isinstance(c.tag, str) and c.tag.endswith("-properties")]
+            if props:
+                props[-1].addnext(text)
+            else:
+                style.insert(0, text)
         paragraph = style.find(_PARA_PROPS)
         if paragraph is None:
             paragraph = etree.Element(_PARA_PROPS)

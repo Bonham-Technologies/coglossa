@@ -608,21 +608,35 @@ def _fixed_time(data: bytes) -> bytes:
     return out.getvalue()
 
 
+def _members(data: bytes) -> str:
+    """A digest of the package's parts: their names, order, compression, dates and unpacked
+    bytes. The packed bytes are left out: they are whatever the zlib build deflates them to,
+    which differs between builds (zlib-ng's from zlib's) for the same parts."""
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            part = hashlib.sha256(z.read(info)).hexdigest()
+            fields = (info.filename, info.compress_type, info.date_time, info.external_attr, part)
+            digest.update(repr(fields).encode())
+    return digest.hexdigest()
+
+
 # The French downloads of the three files, as made before right-to-left targets were marked
 LTR_DOWNLOADS = {
-    "odt": "03423922039a4df60b425ea477a9f458be0ae287982398e5cc16bde350dc37c9",
-    "ods": "c4067fa290e1e436b03347ae3976b20c9499fb1e9dd454c26d199fc2dd9d2fcb",
-    "odp": "8216c59caf64ba042ef6cda9a8b3b1a7f8890df6ef0b682cbce41b6e28905d9b",
+    "odt": "1ff42432bbd267818db15784f5b18f2e71998fb70b79f81ae815b61db362245c",
+    "ods": "aa097c3374f29b9eb2406bacd94bedaa50dde313b6d57607a07bc47e11a092be",
+    "odp": "c5fd4a4af9173187beb0acf79bbaafc8599a6f68e11bdd7a791b2eb85756b53c",
 }
 
 
 @pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
 def test_a_left_to_right_target_downloads_as_before(tmp_path, fmt):
-    """CGL-205, acceptance 3: a left-to-right target's download is byte for byte the one made
-    before right-to-left targets were marked."""
+    """CGL-205, acceptance 3: a left-to-right target's download is the one made before
+    right-to-left targets were marked: the same parts, in the same order, compressed the same
+    way, with the same bytes once unpacked."""
     original = _fixed_time(BUILDERS[fmt](tmp_path).read_bytes())
     data = translated_odf(_report_of(original, tmp_path, fmt, "fr"), original, fmt)
-    assert hashlib.sha256(data).hexdigest() == LTR_DOWNLOADS[fmt]
+    assert _members(data) == LTR_DOWNLOADS[fmt]
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         content = z.read("content.xml")
     assert b"writing-mode" not in content and b"CgP" not in content and b"CgC" not in content
@@ -835,3 +849,35 @@ def test_a_right_to_left_cell_without_a_default_style_has_no_parent(tmp_path):
         "CgC1"
     }
     assert _direction(document, "table-cell", "CgC1") == ("rl-tb", None, _rtl_language("ar"))
+
+
+def test_a_right_to_left_cell_styles_conditions_stay_after_its_properties(tmp_path):
+    """The properties a right-to-left cell style adds go before a conditional style's
+    style:map, where the schema puts them."""
+    automatic = AUTOMATIC_STYLES + (
+        '<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default">'
+        '<style:table-cell-properties fo:background-color="#ffff00"/>'
+        '<style:map style:condition="cell-content()=1" style:apply-style-name="Accent" '
+        'style:base-cell-address="Feuille.A1"/></style:style>'
+        '<style:style style:name="ce2" style:family="table-cell" style:parent-style-name="Default">'
+        '<style:map style:condition="cell-content()=2" style:apply-style-name="Accent" '
+        'style:base-cell-address="Feuille.A1"/></style:style>'
+    )
+    sheet = (
+        '<table:table table:name="Feuille"><table:table-column table:number-columns-repeated="2"/>'
+        '<table:table-row><table:table-cell table:style-name="ce1" office:value-type="string">'
+        '<text:p>Mot un</text:p></table:table-cell><table:table-cell table:style-name="ce2" '
+        'office:value-type="string"><text:p>Mot deux</text:p></table:table-cell></table:table-row>'
+        "</table:table>"
+    )
+    original = package("ods", sheet, automatic=automatic, common=SHEET_COMMON)
+    report = _report_of(original, tmp_path, "ods", "ar")
+    document, _ = _units(translated_odf(report, original, "ods"), "ods")
+    order = {
+        name: [etree.QName(c).localname for c in _any_style(document, "table-cell", name)]
+        for name in ("CgC1", "CgC2")
+    }
+    assert order == {
+        "CgC1": ["table-cell-properties", "paragraph-properties", "text-properties", "map"],
+        "CgC2": ["paragraph-properties", "text-properties", "map"],
+    }
