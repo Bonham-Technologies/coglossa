@@ -2,10 +2,20 @@ import { render, screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider, type NonIndexRouteObject } from "react-router";
 import { makeQueryClient, Providers } from "../Providers";
+import { setEventSourceFactory } from "../api/events";
+import type { RunDetail } from "../api/types";
 import { resetShortcutsForTests, setLetterShortcuts } from "../lib/shortcuts";
 import { RouteError } from "../pages/RouteError";
 import { routes } from "../routes";
-import { configView, tiers } from "../test/fixtures";
+import {
+  configView,
+  documentSummary,
+  guideView,
+  project,
+  reviewSpans,
+  runDetail,
+  tiers,
+} from "../test/fixtures";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
 import { ErrorMessage } from "./ErrorMessage";
@@ -187,4 +197,44 @@ it("has no Sign out without a sign-out page", async () => {
   renderApp("/nowhere");
   expect(await screen.findByText("ana")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+});
+
+// CGL-177: a keyboard user can pass the top bar and the sidebar in one key press.
+it("skips to the main content from the first Tab stop", async () => {
+  const { user } = renderApp("/nowhere");
+  await screen.findByRole("heading", { name: "Page not found" });
+  await user.tab();
+  const skip = screen.getByRole("link", { name: "Skip to the main content" });
+  expect(skip).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("main")).toHaveFocus();
+  await user.tab(); // on into the page, not back to the top bar
+  expect(screen.getByRole("main")).toContainElement(document.activeElement as HTMLElement);
+});
+
+it("skips to the translation's current passage when a document is shown", async () => {
+  setEventSourceFactory(null);
+  const complete: RunDetail = {
+    ...runDetail,
+    run: { ...runDetail.run, state: "complete", finished_at: "2026-10-01T09:05:00Z" },
+    progress: { ...runDetail.progress, state: "complete" },
+    report_available: true,
+  };
+  server.use(
+    http.get("*/api/projects/p-1", () => HttpResponse.json(project)),
+    http.get("*/api/projects/p-1/documents", () => HttpResponse.json([documentSummary])),
+    http.get("*/api/projects/p-1/guide", () => HttpResponse.json(guideView)),
+    http.get("*/api/runs/r-1", () => HttpResponse.json(complete)),
+    http.get("*/api/runs/r-1/spans", () =>
+      HttpResponse.json({ spans: reviewSpans, total: reviewSpans.length, offset: 0, limit: 100 }),
+    ),
+  );
+  const { user } = renderApp("/t/p-1/r-1");
+  const table = await screen.findByRole("table", { name: "Document" });
+  await user.tab();
+  expect(screen.getByRole("link", { name: "Skip to the translation" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const [first] = within(table).getAllByRole("row").slice(1);
+  expect(first).toHaveFocus();
+  setEventSourceFactory(undefined);
 });
