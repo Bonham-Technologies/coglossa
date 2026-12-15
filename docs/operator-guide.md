@@ -750,7 +750,14 @@ translated: in a file of settings (such as `appsettings.json` or a `package.json
 that are names a program looks for (a theme, a route, a log level, a font) would be translated
 too, and the program may no longer find them. Split such files, or translate only the files
 that hold text for people to read. ICU messages (`{count, plural, one {# item} other {# items}}`)
-are translated whole: check their keywords after downloading. HTML inside a string is
+are translated whole, and a string that is such a message with a `plural`, `select` or
+`selectordinal` is checked (`literal_mismatch`, CGL-211): its argument names, its type
+keywords, the keywords of its choices (`one`, `other`, `=0`, `female`) and `#` must come back
+as written, and only the text inside the choices is translated. A translation may add the
+plural forms its language needs (`zero`, `one`, `two`, `few`, `many`); a missing `other`, a
+translated keyword, a renamed argument or a message whose braces no longer match is flagged. A
+message is checked only when one passage holds all of it: one whose choices hold several
+sentences can be split across passages, so check those by hand. HTML inside a string is
 translated as text.
 
 The upload limit (`api.max_upload_mb`) applies to these files as to any other; the command
