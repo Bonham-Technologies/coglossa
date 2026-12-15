@@ -293,11 +293,12 @@ class SpanDetail(ReviewSpan):
 
 class RefusedPassage(BaseModel):
     """CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in
-    Coglossa after the file was downloaded (CGL-36's `passage_changed`)."""
+    Coglossa after the file was downloaded (CGL-36's `passage_changed`), or because Coglossa
+    leaves it as written, as code (`kept_as_written`, CGL-175)."""
 
     span_id: str
     number: int  # 1-based reading-order position (p<number>)
-    code: Literal["passage_changed"] = "passage_changed"
+    code: Literal["passage_changed", "kept_as_written"] = "passage_changed"
     text: str  # the file's text, which was not saved
     current_text: str  # what the passage says now
 
