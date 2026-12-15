@@ -328,3 +328,26 @@ def test_alt_text_is_read_after_the_block_its_picture_is_in(tmp_path):
     alt = [b for b in doc.blocks if b.kind is A]
     assert all(b.provenance.separate and b.provenance.keep is None for b in alt)
     assert not any(b.provenance.separate for b in doc.blocks if b.kind is not A)
+
+
+def test_an_images_alt_text_hidden_from_screen_readers_is_not_read(tmp_path):
+    """CGL-213: aria-hidden="true" on an image, or on any element around it, hides it from
+    screen readers, so its alt text is never read out: like a decorative image's, it is not a
+    passage. aria-hidden="false" inside a hidden element does not show it again; the visible
+    text around a hidden image is still read."""
+    doc = HtmlIngestor().ingest(
+        _write(
+            tmp_path,
+            '<html><body><p>Le chat <img src="a.png" alt="Un chat" aria-hidden="true"> dort.</p>'
+            '<img src="b.png" alt="Une icône" aria-hidden=" TRUE ">'
+            '<div aria-hidden="true"><p>Un titre décoratif</p><img src="c.png" alt="Un motif">'
+            '<span aria-hidden="false"><img src="d.png" alt="Encore caché"></span></div>'
+            '<img src="e.png" alt="Un chien" aria-hidden="false">'
+            "</body></html>",
+        )
+    )
+    assert _kinds(doc) == [
+        (P, "Le chat dort."),
+        (P, "Un titre décoratif"),
+        (BlockKind.ALT_TEXT, "Un chien"),
+    ]

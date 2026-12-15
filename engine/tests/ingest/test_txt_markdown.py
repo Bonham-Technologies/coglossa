@@ -1,11 +1,10 @@
-import time
-
 import pytest
 
 from coglossa.ingest.base import IngestError, is_scene_break, split_paragraphs
 from coglossa.ingest.markdown import MarkdownIngestor
 from coglossa.ingest.txt import TextIngestor
 from coglossa.schema import BlockKind, KeepReason
+from tests._timing import assert_scales_linearly
 
 
 @pytest.mark.parametrize("line", ["***", "* * *", "---", "___", "#", "~~~", "§", "  * * *  "])
@@ -151,15 +150,23 @@ def test_a_fence_inside_a_blockquote_is_left_as_written(tmp_path):
 def test_unclosed_quoted_fences_of_every_depth_and_length_are_read_in_linear_time(tmp_path):
     """Each unclosed opener of a new depth and length used to scan the rest of the file
     (a 0.34 MB grid took 91 s); now every line is read a bounded number of times."""
-    grid = [
-        ">" * depth + char * length + "py"
-        for depth in range(1, 150)
-        for length in range(150, 2, -1)
-        for char in "`~"
-    ]
-    started = time.monotonic()
-    doc = _md(tmp_path, "Texte.\n\n" + "\n".join(grid) + "\n")
-    assert time.monotonic() - started < 10  # about 0.2 s; quadratic, it took hours
+
+    def grid(depths):
+        lines = [
+            ">" * depth + char * length + "py"
+            for depth in range(1, depths + 1)
+            for length in range(150, 2, -1)
+            for char in "`~"
+        ]
+        return "Texte.\n\n" + "\n".join(lines) + "\n"
+
+    # twice the depths is twice the lines; quadratic, the full grid took hours
+    def read(depths):
+        text = grid(depths)
+        return lambda: _md(tmp_path, text)
+
+    assert_scales_linearly(read, 40)
+    doc = _md(tmp_path, grid(149))
     assert all(b.provenance.keep is None for b in doc.blocks)
 
 

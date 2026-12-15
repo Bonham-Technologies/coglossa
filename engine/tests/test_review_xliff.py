@@ -2,12 +2,12 @@
 
 import pytest
 from lxml import etree
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from coglossa import review, service
 from coglossa.export.xliff import XLIFF_NS, read_xliff, xliff_bytes
 from coglossa.schema import FlagCode, FlagStatus, RevisionSource, RunState
-from coglossa.store.models import ReviewEvent, RevisionRow
+from coglossa.store.models import ReviewEvent, RevisionRow, SpanRow
 from coglossa.testing.seed import P2_BOLD, seed_formatting, seed_run
 
 X = f"{{{XLIFF_NS}}}"
@@ -168,3 +168,33 @@ async def test_only_a_complete_run_takes_edits(db):
     root.find(f"{X}file").set("id", str(unfinished.run_id))
     with pytest.raises(service.InvalidRunStateError, match="once the run is complete"):
         await review.import_xliff(db, unfinished.run_id, read_xliff(etree.tostring(root)))
+
+
+async def test_a_change_to_a_passage_left_as_written_is_listed_as_not_saved(db):
+    # CGL-175: a translation tool offers code for translation; an edit to it isn't taken back
+    seeded = await seed_run(db)
+    p1, p2, _ = seeded.span_ids
+    async with db.session() as s, s.begin():
+        await s.execute(update(SpanRow).where(SpanRow.id == p1).values(kept="code"))
+    downloaded = await _download(db, seeded.run_id)
+    units = etree.fromstring(downloaded).iter(f"{X}unit")
+    assert {u.get("id"): u.get("translate") for u in units} == {"p1": "no", "p2": None, "p3": None}
+    edited = _edit(downloaded, p1="Chapter I", p2="The cat naps. It rains.")
+    result = await review.import_xliff(db, seeded.run_id, read_xliff(edited), user="ana")
+    assert (result.changed, result.unchanged) == (1, 1)
+    [refused] = result.refused
+    assert refused.model_dump() == {
+        "span_id": str(p1),
+        "number": 1,
+        "code": "kept_as_written",
+        "text": "Chapter I",
+        "current_text": "Chapter One",
+    }
+    assert await _user_revisions(db, p1) == []
+    assert (await review.span_detail(db, seeded.run_id, p1)).text == "Chapter One"
+    assert (await review.span_detail(db, seeded.run_id, p2)).text == "The cat naps. It rains."
+    # a kept unit the file left as it was is no change at all
+    again = await review.import_xliff(
+        db, seeded.run_id, read_xliff(await _download(db, seeded.run_id)), user="ana"
+    )
+    assert (again.changed, again.refused) == (0, [])

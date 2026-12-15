@@ -878,6 +878,34 @@ class CoglossaConfig(_Strict):
             if r.source is not None and r.matches_target(target)
         ]
 
+    def picture_reader(self, pairs: list[tuple[str | None, str]]) -> "CoglossaConfig | None":
+        """The config whose ocr seat reads the pictures of a file whose runs have `pairs`,
+        oldest first (CGL-196, CGL-214); None: no run of it can read pictures. The runs share
+        one reading, and any of them may start first, so each must find the same reader: the
+        oldest pair's own seats when they read pictures, else the first route that pair may
+        take once profiling finds its source. A language added to the set later never changes
+        it."""
+        for source, target in pairs:
+            cfg = self.for_pair(source, target)
+            if cfg.roles.ocr is not None:
+                return cfg
+            for i in self._reachable_routes(source, target):
+                if self.routes[i].roles.ocr is not None:
+                    return self.with_route(i)
+        return None
+
+    def _reachable_routes(self, source: str | None, target: str) -> list[int]:
+        """The routes naming sources that a run with no source given may take once profiling
+        finds one: the first route to match some source the route names. With a source given,
+        none: the run's route is known."""
+        if source is not None:
+            return []
+        return [
+            i
+            for i, r in enumerate(self.routes)
+            if r.source is not None and any(self.route_for(code, target) == i for code in r.source)
+        ]
+
     def output_limit(
         self, role: RoleConfig | TranslatorConfig, default: int | None = None
     ) -> int | None:
@@ -1237,6 +1265,18 @@ def _more(count: int) -> str:
     return f" (and {count} more problem{'s' if count > 1 else ''})" if count else ""
 
 
+def _resolve(cfg: CoglossaConfig, base: Path, *keys: str) -> CoglossaConfig:
+    """Return cfg with the path at the nested field `keys` resolved against `base`.
+    A field that is not set (None) is left alone."""
+    head, *rest = keys
+    value = getattr(cfg, head)
+    if rest:
+        return cfg.model_copy(update={head: _resolve(value, base, *rest)})
+    if value is None:
+        return cfg
+    return cfg.model_copy(update={head: (base / value).resolve()})
+
+
 def load_config(path: Path) -> tuple[CoglossaConfig, list[ConfigIssue]]:
     if not path.is_file():
         raise ConfigError(f"config file not found: {path}")
@@ -1255,25 +1295,12 @@ def load_config(path: Path) -> tuple[CoglossaConfig, list[ConfigIssue]]:
     # Relative paths are relative to the config file. Resolving them makes the config hash
     # independent of how the config path was spelled (relative, absolute, via a symlink).
     base = path.resolve().parent
-    if cfg.prompts_dir is not None:
-        cfg = cfg.model_copy(update={"prompts_dir": (base / cfg.prompts_dir).resolve()})
-    if cfg.api.web_dir is not None:
-        api = cfg.api.model_copy(update={"web_dir": (base / cfg.api.web_dir).resolve()})
-        cfg = cfg.model_copy(update={"api": api})
-    tiers_file = cfg.scoring.language_tiers_file
-    if tiers_file is not None:
-        scoring = cfg.scoring.model_copy(
-            update={"language_tiers_file": (base / tiers_file).resolve()}
-        )
-        cfg = cfg.model_copy(update={"scoring": scoring})
-    if cfg.auth.people_file is not None:
-        people_file = (base / cfg.auth.people_file).resolve()
-        cfg = cfg.model_copy(
-            update={"auth": cfg.auth.model_copy(update={"people_file": people_file})}
-        )
+    cfg = _resolve(cfg, base, "prompts_dir")
+    cfg = _resolve(cfg, base, "api", "web_dir")
+    cfg = _resolve(cfg, base, "scoring", "language_tiers_file")
+    cfg = _resolve(cfg, base, "auth", "people_file")
     if isinstance(cfg.storage, StorageConfig):
-        storage = cfg.storage.model_copy(update={"path": (base / cfg.storage.path).resolve()})
-        cfg = cfg.model_copy(update={"storage": storage})
+        cfg = _resolve(cfg, base, "storage", "path")
     issues = validate_config(cfg)
     errors = [i.message for i in issues if i.level == "error"]
     if errors:
