@@ -5,8 +5,10 @@ committed `.github/workflows/actions.lock` (written by `gh actions-lock`) lists 
 and locks to a commit, so a retagged action cannot change what runs (BORG-198). A tag the lockfile
 does not list, or any tag when there is no lockfile, fails. Dependabot's github-actions ecosystem
 keeps the pins and the lockfile current. A job that reads `secrets.*` must
-name an `environment:`, so its secrets sit behind the owner's approval, and if the workflow can be
-run by hand its `if:` must require `refs/heads/main` (CGL-77, checklist GA-7 and GA-3).
+name an `environment:`, so it uses environment-scoped secrets (the check asserts only that the key
+is present, not what protection rules the environment has), and if the workflow can be run by
+hand a line of the job must name `refs/heads/main`, so a manual run of another branch cannot read
+the secrets (CGL-77, checklist GA-7 and GA-3).
 Every `runs-on:` is a GitHub-hosted label or the one expression that reads `vars.RUNS_ON` (the
 self-hosted runner) only for a push or a pull request whose head is this repo, so a fork PR and
 any other event fall back to `ubuntu-24.04`; and every `actions/checkout` step sets
