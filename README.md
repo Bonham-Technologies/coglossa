@@ -80,6 +80,14 @@ footers. A note's author name, which Excel writes at its start, stays as written
 uploaded before this change keeps its earlier reading: upload it again to have its comments,
 headers and footers translated.
 
+Right-to-left targets (CGL-205): in an OpenDocument download into Arabic, Hebrew or another
+right-to-left language, each translated paragraph, and each translated spreadsheet cell, runs
+right to left and is marked as the target language, as in the Word and PowerPoint downloads;
+the paragraphs and cells left as they were keep their settings. Sheets keep their direction: the
+Excel download marks nothing right to left, so a translated cell's words show right to left only
+as Excel's "Context" reading order lays them out, and neither an Excel nor an OpenDocument sheet
+is switched to run right to left (Excel's "Sheet Right-to-Left" setting does that).
+
 The user docs in [`docs/user/`](docs/user/README.md) (install, offline install, model servers,
 a first document, formats and languages, questions) are published at coglossa.tech/docs/
 (`site/tools/build-docs.mjs` builds the pages from them) and ship in the offline bundle's
