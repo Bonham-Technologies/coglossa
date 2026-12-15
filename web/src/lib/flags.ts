@@ -49,10 +49,12 @@ export const FLAG_MEANINGS: Record<FlagCode, string> = {
   unread_content: "Some of the original could not be read, so it is not in the translation.",
   formatting_lost: "The original's formatting could not be kept in the translation.",
   empty_cues: "Some subtitles came back with no text.",
-  subtitles_as_utf8: "The subtitles were saved in UTF-8, which some players do not read.",
+  subtitles_as_utf8:
+    "The subtitle download is saved as UTF-8, because the translation uses letters the original file's older format can't hold.",
   read_from_picture: "The text was read from a picture of the page, so it may have mistakes.",
   transcribed_from_audio: "The text was typed out from a recording, so it may have mistakes.",
-  translated_elsewhere: "This passage was translated outside Coglossa and was kept as it was.",
+  translated_elsewhere:
+    "This passage was translated outside Coglossa; it was checked and kept as it was.",
   subtitle_too_long: "The subtitle may be too long to read in the time it is on screen.",
 };
 
