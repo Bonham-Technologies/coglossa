@@ -38,11 +38,19 @@ export function iconLinks(indent = "", close = " />") {
 }
 
 /** public/favicon.svg: the source without its comment lines. */
-export const faviconSvg = (source) =>
-  source
+export function faviconSvg(source) {
+  const isComment = (line) => {
+    const t = line.trim();
+    return t.startsWith("<!--") && t.endsWith("-->");
+  };
+  const svg = source
     .split("\n")
-    .filter((line) => !/^\s*<!--.*-->\s*$/.test(line))
+    .filter((line) => !isComment(line))
     .join("\n");
+  // The source's comment must sit on lines of its own; anything else would leak into the favicon.
+  if (svg.includes("<!--")) throw new Error("coglossa-mark.svg: keep each comment on a line of its own");
+  return svg;
+}
 
 const attr = (source, id, name) =>
   source.match(new RegExp(`<[a-z]+ id="${id}"[^>]*\\s${name}="([^"]*)"`))?.[1];
