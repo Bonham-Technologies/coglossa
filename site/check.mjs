@@ -3,7 +3,8 @@
 //
 // Static: every internal link, fragment and asset resolves; each page has its metadata; the
 // Open Graph image is 1200 × 630; the home page has one JSON-LD block that parses and names the
-// Organization and the SoftwareApplication with their fields (CGL-85); vercel.json sends the
+// Organization and the SoftwareApplication with their fields (CGL-85), including its version, download
+// link, GitHub sameAs and one price-0 USD offer (CGL-188); vercel.json sends the
 // security headers and a CSP that allows no inline or eval'd script, and X-Robots-Tag: noindex
 // only on the licence, data and caption files (CGL-186); the sample export is noindex and out of
 // the sitemap, and the sitemap has no hand-typed lastmod;
@@ -73,6 +74,10 @@ const fail = (msg) => failures.push(msg);
 const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt((hex ?? "#000000").slice(i, i + 2), 16));
 
 const config = JSON.parse(await readFile(join(SITE, "vercel.json"), "utf-8"));
+// The version the packages carry (CGL-167): the release workflow tags it, and the page follows it.
+const PACKAGE_VERSION = (await readFile(join(SITE, "..", "engine", "pyproject.toml"), "utf-8")).match(
+  /^version = "([^"]+)"$/m,
+)?.[1];
 
 // ---------------------------------------------------------------- files and HTML
 
@@ -312,8 +317,17 @@ function checkJsonLd(blocks) {
     fail(`index.html: JSON-LD license ${license} is not the Apache License 2.0 (README.md, LICENSE)`);
   if (!text(org["@id"]) || app.publisher?.["@id"] !== org["@id"])
     fail("index.html: JSON-LD publisher is not the Organization's @id");
-  // Offers only for a price the README states: free to use is price 0, with a currency.
-  for (const offer of [app.offers ?? []].flat()) {
+  // The version, the download and the repository (CGL-188): the version follows the packages.
+  if (app.softwareVersion !== PACKAGE_VERSION)
+    fail(`index.html: JSON-LD softwareVersion ${app.softwareVersion} is not v${PACKAGE_VERSION} (engine/pyproject.toml)`);
+  if (app.downloadUrl !== RELEASE_URL) fail(`index.html: JSON-LD downloadUrl is not ${RELEASE_URL}`);
+  if (![app.sameAs ?? []].flat().includes(REPO_URL)) fail(`index.html: JSON-LD sameAs does not include ${REPO_URL}`);
+  // One offer, price 0 in USD (CGL-188): a price-0 offer is a claim the owner makes by merging it
+  // (README.md, Owner checks); any offer must be price 0 with a currency.
+  const offers = [app.offers ?? []].flat();
+  if (offers.length !== 1 || offers[0]["@type"] !== "Offer" || String(offers[0].price) !== "0" || offers[0].priceCurrency !== "USD")
+    fail("index.html: JSON-LD needs exactly one Offer with price 0 and priceCurrency USD");
+  for (const offer of offers) {
     if (String(offer.price) !== "0" || !text(offer.priceCurrency))
       fail("index.html: a JSON-LD offer is not price 0 with a priceCurrency");
   }
@@ -464,8 +478,7 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
 // in engine/pyproject.toml, so a version bump that the page doesn't follow fails here.
 {
   const page = await html("index.html");
-  const pyproject = await readFile(join(SITE, "..", "engine", "pyproject.toml"), "utf-8");
-  const version = pyproject.match(/^version = "([^"]+)"$/m)?.[1];
+  const version = PACKAGE_VERSION;
   if (!tags(page, "a").some((a) => a.href === RELEASE_URL))
     fail(`index.html: does not link the latest release, ${RELEASE_URL}`);
   const shown = page.match(/id="release-version">v([^<]+)</)?.[1];

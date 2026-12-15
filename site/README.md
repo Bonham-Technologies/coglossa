@@ -61,7 +61,8 @@ description, and that the docs match what `tools/build-docs.mjs` builds from `do
 "The docs" below) (CGL-190); that the home page has one JSON-LD block (`<script type="application/ld+json">`, data
 the browser never runs, so the CSP needs nothing for it) that parses and describes Bonham
 Technologies (`Organization`) and Coglossa (`SoftwareApplication`, publisher, Apache-2.0
-licence) (CGL-85); that there is no other script, inline style or event handler; that
+licence, version from `engine/pyproject.toml`, download (latest release), GitHub `sameAs` and a price-0
+offer) (CGL-85, CGL-188); that there is no other script, inline style or event handler; that
 `vercel.json` sends HSTS, nosniff, Referrer-Policy, Permissions-Policy and COOP, a CSP with no
 `unsafe-inline` or `unsafe-eval` for scripts, and `X-Robots-Tag: noindex` on the font licences,
 the sample's JSON and the captions and on nothing else (CGL-186); that `robots.txt` does not
@@ -182,8 +183,9 @@ or any page's icon links differ from `ICON_LINKS` in `tools/icons.mjs` (which `b
   invitation, and uses hosted models.
 - **Structured data.** The JSON-LD in `index.html` gives Bonham Technologies the logo
   `apple-touch-icon.png`, which is Coglossa's mark: the site has no Bonham logo. Point `logo` at
-  a Bonham logo (112 × 112 or larger) when there is one. It has no `offers`: the README states
-  the licence but no price; add a price-0 offer only once that is a claim you want to make.
+  a Bonham logo (112 × 112 or larger) when there is one. The JSON-LD now carries a
+  price-0 USD offer; merging it is the owner's decision to make that claim (CGL-188). Its
+  `softwareVersion` follows `engine/pyproject.toml`, like the Download paragraph's version.
 - **HSTS** is two years with `includeSubDomains`, without `preload`: preloading is hard to undo.
 
 ## Regenerating the demo
