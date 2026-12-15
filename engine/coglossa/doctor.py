@@ -52,7 +52,7 @@ from coglossa.stages.transcribe import TRANSCRIBE_ROLE
 from coglossa.storage import StorageError, build_storage, describe_storage
 from coglossa.store.db import Database, error_reason, redact
 from coglossa.store.migrate import connect_error, migration_state
-from coglossa.store.models import Project
+from coglossa.store.models import Document, Project
 from coglossa.worker.execute import DB_ERRORS
 
 PING_SCHEMA = {
@@ -118,6 +118,7 @@ async def run_doctor(
     checks.append(_guard("storage", lambda: _storage(cfg)))
     if all(c.status is CheckStatus.PASS for c in checks[-2:]):
         checks.append(await _aguard("leftover files", lambda: _leftover_files(cfg)))
+        checks.append(await _aguard("leftover documents", lambda: _leftover_documents(cfg)))
     return DoctorReport.of(checks)
 
 
@@ -882,4 +883,50 @@ async def _leftover_files(cfg: CoglossaConfig) -> DoctorCheck:
         f"probably left when deleting a set could not remove its files: {shown}",
         "check the coglossa-api logs for why, then remove these folders by hand; doctor never "
         "deletes them (a set being added or deleted right now can show here for a moment)",
+    )
+
+
+async def _leftover_documents(cfg: CoglossaConfig) -> DoctorCheck:
+    """CGL-237: a submit that failed after its file was stored keeps the file under the
+    document's folder, which no document owns. Looks inside each set's folder (a folder with no
+    set is the check above's). Listed only: doctor never deletes anything."""
+    name = "leftover documents"
+    url = cfg.database.url()
+    assert url is not None  # run only after the database check passed
+    try:
+        storage = build_storage(cfg.storage)
+        # storage first: a document added in between is then in the database's list
+        found = {
+            n: await asyncio.to_thread(storage.list_prefixes, f"projects/{n}/documents/")
+            for n in await asyncio.to_thread(storage.list_prefixes, "projects/")
+        }
+        db = Database(url)
+        try:
+            async with db.session() as s:
+                owned = {str(i) for i in await s.scalars(select(Document.id))}
+                sets = {str(i) for i in await s.scalars(select(Project.id))}
+        finally:
+            await db.dispose()
+    except StorageError as e:
+        return _check(name, CheckStatus.WARN, f"cannot look for leftover documents: {e}")
+    except DB_ERRORS as e:
+        reason = error_reason(e)
+        return _check(name, CheckStatus.WARN, f"cannot look for leftover documents: {reason}")
+    left = [
+        f"projects/{n}/documents/{d}/"
+        for n, docs in found.items()
+        if n in sets
+        for d in docs
+        if d not in owned
+    ]
+    if not left:
+        return _check(name, CheckStatus.PASS, "every document folder has a document")
+    shown = ", ".join(left[:_SHOWN_LEFTOVERS]) + (", …" if len(left) > _SHOWN_LEFTOVERS else "")
+    return _check(
+        name,
+        CheckStatus.WARN,
+        f"{len(left)} document folder(s) in {describe_storage(cfg.storage)} belong to no "
+        f"document, probably left when adding a file failed after it was stored: {shown}",
+        "check the coglossa-api logs for why, then remove these folders by hand; doctor never "
+        "deletes them (a file being added right now can show here for a moment)",
     )

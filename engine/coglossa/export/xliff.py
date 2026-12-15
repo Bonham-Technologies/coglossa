@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from coglossa.export.rows import export_rows, source_name
+from coglossa.export.rows import export_rows, flag_wording, source_name
 from coglossa.export.tmx import tmx_lang
 from coglossa.schema import Report
 from coglossa.text import clean_text
@@ -106,7 +106,7 @@ def xliff_bytes(report: Report, *, run_id: str, checked: Mapping[str, str]) -> b
                 note = etree.SubElement(
                     notes, f"{x}note", category=flag.code.value, appliesTo="target"
                 )
-                note.text = clean_text(flag.explanation)
+                note.text = clean_text(flag_wording(flag))
         target = clean_text(span.text)
         if not target.strip():
             state = "initial"
@@ -191,10 +191,7 @@ def read_xliff(data: bytes) -> XliffFile:
     root = _root(data)
     ns = etree.QName(root).namespace or ""
     if etree.QName(root).localname == "xliff" and root.get("version", "").startswith("1."):
-        raise XliffError(
-            "This is an XLIFF 1.2 file; Coglossa takes back XLIFF 2 files. Save your work as "
-            f"XLIFF 2 in your translation tool, or upload the file Coglossa gave you. {_AGAIN}"
-        )
+        raise XliffError(f"This is an XLIFF 1.2 file, which Coglossa can't take back. {_AGAIN}")
     if etree.QName(root).localname != "xliff" or root.get("version") not in _READABLE.get(ns, ()):
         raise XliffError(f"This isn't an XLIFF file Coglossa can read. {_AGAIN}")
     files = root.findall(f"{{{ns}}}file")
