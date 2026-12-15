@@ -15,6 +15,7 @@ from coglossa.export.xliff import (
     text_digest,
     xliff_bytes,
 )
+from coglossa.schema import KeepReason
 from tests.export.conftest import make_report, make_span
 
 # The XLIFF 2.1 core schema and the xml.xsd it imports, as OASIS publishes them (their source
@@ -47,6 +48,15 @@ def _units(root: etree._Element) -> list[dict]:
         }
         for unit in root.iter(f"{X}unit")
     ]
+
+
+def test_a_passage_left_as_written_is_a_unit_the_tool_must_not_translate():
+    # CGL-175: code is offered to a translator as a plain unit unless the file says otherwise
+    code = make_span("p2", "s2", "s2", "print('salut')")
+    code.kept = KeepReason.CODE
+    report = make_report(spans=[make_span("p1", "s1", "s1", "Chapter One"), code])
+    root = validate(xliff_bytes(report, run_id=RUN, checked={}))  # the XLIFF 2.1 schema allows it
+    assert [u.get("translate") for u in root.iter(f"{X}unit")] == [None, "no"]
 
 
 def test_the_export_validates_and_has_one_unit_per_passage(report):

@@ -5,6 +5,29 @@
   flex-direction: column;
 }
 
+/* CGL-177: the skip link, off screen until a keyboard user reaches it with the first Tab */
+.skip-link {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-start: var(--space-2);
+  z-index: 20;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-1);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* the main area takes focus only from the skip link; the content shows where the reader is */
+.main:focus {
+  outline: none;
+}
+
 .topbar {
   position: sticky;
   top: 0;

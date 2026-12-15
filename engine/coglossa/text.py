@@ -13,6 +13,16 @@ _LINE_BREAKS = str.maketrans({"\x0b": "\n", "\x0c": "\n"})  # vertical tab, form
 _ILLEGAL = re.compile("[\x00-\x08\x0e-\x1f￾￿\ud800-\udfff]")
 
 
+_LONE_SURROGATES = re.compile("[\ud800-\udfff]")
+
+
+def drop_lone_surrogates(text: str) -> str:
+    """`text` without lone surrogates (CGL-220): a badly decoded file can carry them, and they
+    cannot be encoded as UTF-8 for Postgres or a download. Ingest and the store use this; it is
+    the rule `clean_text` applies as part of its wider one."""
+    return _LONE_SURROGATES.sub("", text)
+
+
 def clean_text(text: str) -> str:
     """`text` with vertical tabs and form feeds as line breaks and every character XML 1.0
     forbids removed; tabs, line feeds and carriage returns stay."""
