@@ -23,6 +23,8 @@ Every Playwright browser install that pulls system packages from apt (`playwrigh
 deploy/ci/install-playwright-chromium.sh, which retries it and names a failure as an install
 problem, and no workflow sets that helper's test-only COGLOSSA_TEST_BROWSER_INSTALL_* variables
 (CGL-193).
+Every `pg_isready` probes over TCP (`-h 127.0.0.1`): over the socket it can pass against initdb's
+temporary socket-only server before the real one listens (CGL-232).
 A self-test feeds the checks bad and good fixtures first, so a check that stops catching anything
 fails too.
 Usage: python3 deploy/tests/check_workflows.py [workflow ...]"""
@@ -330,7 +332,7 @@ def pg_probe_problems(name: str, lines: list[str]) -> list[str]:
     return [
         f"{name}:{number}: pg_isready must probe over TCP (-h 127.0.0.1), not the socket"
         for number, line in enumerate(lines, 1)
-        if "pg_isready" in COMMENT.sub("", line) and "-h 127.0.0.1" not in line
+        if "pg_isready" in (code := COMMENT.sub("", line)) and "-h 127.0.0.1" not in code
     ]
 
 
@@ -512,7 +514,11 @@ BAD_RELEASES = [
     ),
 ]
 
-BAD_PG_PROBES = ["- run: pg_isready -U coglossa", "- run: pg_isready -h localhost -U coglossa"]
+BAD_PG_PROBES = [
+    "- run: pg_isready -U coglossa",
+    "- run: pg_isready -h localhost -U coglossa",
+    "- run: pg_isready -U coglossa  # -h 127.0.0.1",
+]
 GOOD_PG_PROBES = ["- run: pg_isready -h 127.0.0.1 -U coglossa -d coglossa"]
 
 
