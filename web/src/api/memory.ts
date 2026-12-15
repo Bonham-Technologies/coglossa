@@ -4,6 +4,7 @@ import { projectKeys } from "./projects";
 
 export const memoryKeys = {
   pairs: (projectId: string) => [...projectKeys.one(projectId), "memory"] as const,
+  remove: (projectId: string) => [...projectKeys.one(projectId), "memory", "remove"] as const,
 };
 
 /** CGL-92: the language pairs of a set's past translations, with how many each holds. */
@@ -41,6 +42,30 @@ export function useImportMemory(projectId: string) {
       ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: memoryKeys.pairs(projectId) });
+    },
+  });
+}
+
+export type MemoryPairName = { source_lang: string; target_lang: string };
+
+/** CGL-208: remove every past translation of one language pair from the set. */
+export function useRemoveMemory(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: memoryKeys.remove(projectId),
+    mutationFn: ({ source_lang, target_lang }: MemoryPairName) =>
+      unwrap(
+        client.DELETE("/api/projects/{project_id}/memory", {
+          params: { path: { project_id: projectId }, query: { source_lang, target_lang } },
+        }),
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: memoryKeys.pairs(projectId) });
+      // A passage's "approved before" comes from the memory: passages already open ask again.
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey: key }) =>
+          key.length === 4 && key[0] === "runs" && key[2] === "spans" && key[3] !== "page",
+      });
     },
   });
 }
