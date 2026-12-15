@@ -1,0 +1,5 @@
+<!-- Coglossa's mark, "Two voices": the one source of every icon on the site (node tools/make-icons.mjs). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect id="background" width="512" height="512" fill="#8f2d5e"/>
+  <path id="glyph" fill="#ffffff" fill-rule="evenodd" d="M96 104h224v128H152l-56 48zM192 280h224v176l-56-48H192zM228 316v56h152v-56z"/>
+</svg>
