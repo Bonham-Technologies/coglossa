@@ -321,7 +321,7 @@ function checkJsonLd(blocks) {
   if (app.softwareVersion !== PACKAGE_VERSION)
     fail(`index.html: JSON-LD softwareVersion ${app.softwareVersion} is not v${PACKAGE_VERSION} (engine/pyproject.toml)`);
   if (app.downloadUrl !== RELEASE_URL) fail(`index.html: JSON-LD downloadUrl is not ${RELEASE_URL}`);
-  if (![app.sameAs ?? []].flat().includes(REPO_URL)) fail(`index.html: JSON-LD sameAs does not include ${REPO_URL}`);
+  if (![app.sameAs ?? []].flat().some((url) => url === REPO_URL)) fail(`index.html: JSON-LD sameAs does not include ${REPO_URL}`);
   // One offer, price 0 in USD (CGL-188): a price-0 offer is a claim the owner makes by merging it
   // (README.md, Owner checks); any offer must be price 0 with a currency.
   const offers = [app.offers ?? []].flat();
