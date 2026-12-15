@@ -68,6 +68,17 @@ class PermanentBackendError(BackendError):
     """Retrying the same request will not help."""
 
 
+class RefusedRequestError(PermanentBackendError):
+    """The server refused the request itself (HTTP 400): what was sent is the problem, so the
+    same request fails the same way (CGL-226; a speech model given a file that is not a
+    recording, say)."""
+
+
+class UntimedTranscriptError(PermanentBackendError):
+    """A speech model gave the words it heard but not when they were said, so they can't be
+    made into subtitle cues (CGL-226)."""
+
+
 class ContextOverflowError(PermanentBackendError):
     """The prompt exceeded the model's context window."""
 

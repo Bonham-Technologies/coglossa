@@ -13,7 +13,9 @@ without it, and is recorded as the block's literals, checked to come back unchan
 
 CGL-197: an image's alt text (<img>, <area>, <input type="image">) is a block of its own after
 the block the image sits in, so it never splits a sentence; not an empty alt, a decorative
-image (role="presentation" or "none"), a file name, or one marked not to translate."""
+image (role="presentation" or "none"), a file name, or one marked not to translate. CGL-213: nor
+an image hidden from screen readers (aria-hidden="true" on it or on an element around it, which
+aria-hidden="false" inside cannot undo), whose alt text is never read out."""
 
 import re
 from pathlib import Path
@@ -226,6 +228,7 @@ class _Collector:
         self._keys: frozenset[MarkKey] = frozenset()  # the formatting of the text being read
         self._code = 0  # inside this many code elements
         self._no_translate = False  # inside translate="no"
+        self._hidden = False  # inside aria-hidden="true": screen readers skip it (CGL-213)
         self._alt: list[str] = []  # alt text read since the last block ended (CGL-197)
 
     def _text(self, text: str) -> None:
@@ -250,7 +253,9 @@ class _Collector:
         """An image's alt text, read unless it is decorative or not to be translated."""
         if tag == "input" and (el.get("type") or "").strip().lower() != "image":
             return
-        if self._no_translate or (el.get("role") or "").strip().lower() in ("presentation", "none"):
+        if self._no_translate or self._hidden:
+            return
+        if (el.get("role") or "").strip().lower() in ("presentation", "none"):
             return
         text = alt_text(_WHITESPACE.sub(" ", strip_nul(el.get("alt") or "")))
         if text is not None:
@@ -304,6 +309,7 @@ class _Collector:
                 kind = BlockKind.FOOTNOTE if footnote else _KIND_OF_TAG.get(tag, outer)
             self._kinds.append(kind)
         outer_keys, outer_code, outer_no = self._keys, self._code, self._no_translate
+        outer_hidden = self._hidden
         mark = _mark(el, tag)
         if mark is not None:
             self._keys = outer_keys | {mark}
@@ -312,6 +318,8 @@ class _Collector:
             self._no_translate = translate.strip().lower() == "no"
         elif "notranslate" in (el.get("class") or "").split():
             self._no_translate = True
+        if (el.get("aria-hidden") or "").strip().lower() == "true":
+            self._hidden = True  # for the whole subtree: aria-hidden="false" does not undo it
         if tag in _IMAGES:
             self._image(el, tag)
         if tag in _CODE_TAGS:
@@ -328,6 +336,7 @@ class _Collector:
                 if child.tail:
                     self._text(_clean(child.tail))
         self._keys, self._code, self._no_translate = outer_keys, outer_code, outer_no
+        self._hidden = outer_hidden
         if block:
             self.flush()
             self._kinds.pop()

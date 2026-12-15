@@ -1,5 +1,6 @@
 """The OpenDocument download (CGL-146): the translation written back into a copy of the file."""
 
+import hashlib
 import io
 import json
 import zipfile
@@ -11,12 +12,13 @@ from lxml import etree
 from coglossa.export.odf import translated_odf
 from coglossa.export.office import ExportError
 from coglossa.ingest import registry
-from coglossa.ingest.odf import FORMATS, NS, q, read_package, walk
+from coglossa.ingest.odf import CELL, FORMATS, NS, STYLE_NAME, P, q, read_package, walk
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.schema import BlockKind, FlagCode, InlineMark, MarkKind, Report, SpanFormatting
 from tests.export.conftest import translated_report
 from tests.ingest.odf_files import (
     AUTOMATIC_STYLES,
+    COMMON_STYLES,
     MIMETYPES,
     TRACKED_BODY,
     alt_text_files,
@@ -593,3 +595,289 @@ def test_a_comment_without_a_translation_keeps_its_words_and_lines_become_paragr
     ]
     data = translated_odf(report.model_copy(update={"spans": two}), original, "odt")
     assert _comments(data, "odt") == ["[en] Un\ncommentaire."]
+
+
+def _fixed_time(data: bytes) -> bytes:
+    """The package with every part dated the same, so its bytes are the same on every run."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as z:
+        for info in src.infolist():
+            fixed = zipfile.ZipInfo(info.filename, (2026, 1, 1, 0, 0, 0))
+            fixed.compress_type = info.compress_type
+            z.writestr(fixed, src.read(info))
+    return out.getvalue()
+
+
+def _members(data: bytes) -> str:
+    """A digest of the package's parts: their names, order, compression, dates and unpacked
+    bytes. The packed bytes are left out: they are whatever the zlib build deflates them to,
+    which differs between builds (zlib-ng's from zlib's) for the same parts."""
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            part = hashlib.sha256(z.read(info)).hexdigest()
+            fields = (info.filename, info.compress_type, info.date_time, info.external_attr, part)
+            digest.update(repr(fields).encode())
+    return digest.hexdigest()
+
+
+# The French downloads of the three files, as made before right-to-left targets were marked
+LTR_DOWNLOADS = {
+    "odt": "1ff42432bbd267818db15784f5b18f2e71998fb70b79f81ae815b61db362245c",
+    "ods": "aa097c3374f29b9eb2406bacd94bedaa50dde313b6d57607a07bc47e11a092be",
+    "odp": "c5fd4a4af9173187beb0acf79bbaafc8599a6f68e11bdd7a791b2eb85756b53c",
+}
+
+
+@pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
+def test_a_left_to_right_target_downloads_as_before(tmp_path, fmt):
+    """CGL-205, acceptance 3: a left-to-right target's download is the one made before
+    right-to-left targets were marked: the same parts, in the same order, compressed the same
+    way, with the same bytes once unpacked."""
+    original = _fixed_time(BUILDERS[fmt](tmp_path).read_bytes())
+    data = translated_odf(_report_of(original, tmp_path, fmt, "fr"), original, fmt)
+    assert _members(data) == LTR_DOWNLOADS[fmt]
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        content = z.read("content.xml")
+    assert b"writing-mode" not in content and b"CgP" not in content and b"CgC" not in content
+
+
+def _rtl_language(lang: str) -> dict[str, str]:
+    language, _, country = lang.partition("-")
+    country = country or "none"
+    return {
+        "language": language,
+        "country": country,
+        "language-complex": language,
+        "country-complex": country,
+    }
+
+
+def _any_style(document, family: str, name: str):
+    return document.content.find(
+        f"{q('office:automatic-styles')}/{q('style:style')}"
+        f"[@{q('style:name')}='{name}'][@{q('style:family')}='{family}']"
+    )
+
+
+def _props(style, kind: str) -> dict[str, str]:
+    """A style's paragraph or text properties, with short names."""
+    props = style.find(q(f"style:{kind}-properties"))
+    attrib = props.attrib if props is not None else {}
+    return {etree.QName(k).localname: v for k, v in attrib.items()}
+
+
+def _direction(document, family: str, name: str | None) -> tuple[str | None, str | None, dict]:
+    """The writing mode, parent and language of an automatic style."""
+    style = _any_style(document, family, name)
+    text = _props(style, "text")
+    language = {k: text[k] for k in _rtl_language("x") if k in text}
+    return (
+        _props(style, "paragraph").get("writing-mode"),
+        style.get(q("style:parent-style-name")),
+        language,
+    )
+
+
+RTL_AUTOMATIC = AUTOMATIC_STYLES + (
+    '<style:style style:name="P2" style:family="paragraph" style:parent-style-name="Heading_20_2" '
+    'style:list-style-name="L1" style:master-page-name="Standard">'
+    '<style:paragraph-properties fo:text-align="center" style:page-number="auto"/>'
+    '<style:text-properties fo:font-size="18pt" fo:language="fr" fo:country="FR"/></style:style>'
+    '<style:style style:name="T8" style:family="text"><style:text-properties fo:font-size="9pt" '
+    'fo:language="fr" fo:country="FR" style:language-complex="fr" style:country-complex="FR"/>'
+    "</style:style>"
+)
+
+
+@pytest.mark.parametrize("lang", ["ar", "he-IL"])
+def test_a_right_to_left_text_documents_paragraphs_are_marked_right_to_left(tmp_path, lang):
+    """CGL-205, acceptance 1 and 2: each translated paragraph takes an automatic paragraph style
+    based on its own, written right to left in the target language; a paragraph left as it was
+    keeps its style."""
+    body = (
+        '<text:h text:style-name="P2" text:outline-level="2">Le titre</text:h>'
+        '<text:p text:style-name="P2">Le même style</text:p>'
+        '<text:p text:style-name="Title">Le grand titre</text:p>'
+        "<text:p>Un paragraphe "
+        '<text:span text:style-name="T8">petit</text:span></text:p>'
+        '<text:p text:style-name="P1">Page <text:page-number>1</text:page-number></text:p>'
+        '<text:p text:style-name="P1">Une note <office:annotation><dc:creator>A</dc:creator>'
+        "<text:p>À voir.</text:p></office:annotation> ici.</text:p>"
+    )
+    original = package("odt", body, automatic=RTL_AUTOMATIC)
+    report = _report_of(original, tmp_path, "odt", lang)
+    report = _with_text(
+        report,
+        "Un paragraphe petit",
+        "A small paragraph",
+        [InlineMark(start=2, end=7, kind=MarkKind.BOLD)],
+    )
+    document, units = _units(translated_odf(report, original, "odt"), "odt")
+    heading, same, title, plain, note, comment = (u.element for u in units)
+    names = [p.get(STYLE_NAME) for p in (heading, same, title, plain, note, *comment.iter(P))]
+    assert names == ["CgP1", "CgP1", "CgP2", "CgP3", "CgP4", "CgP3"]
+    language = _rtl_language(lang)
+    assert _direction(document, "paragraph", "CgP2") == ("rl-tb", "Title", language)
+    assert _direction(document, "paragraph", "CgP3") == ("rl-tb", None, language)
+    assert _direction(document, "paragraph", "CgP4") == ("rl-tb", "Heading_20_2", language)
+    # an automatic style is copied whole: its parent, list, page and other settings stay
+    copied = _any_style(document, "paragraph", "CgP1")
+    assert {etree.QName(k).localname: v for k, v in copied.attrib.items()} == {
+        "name": "CgP1",
+        "family": "paragraph",
+        "parent-style-name": "Heading_20_2",
+        "list-style-name": "L1",
+        "master-page-name": "Standard",
+    }
+    assert [etree.QName(c).localname for c in copied] == [
+        "paragraph-properties",
+        "text-properties",
+    ]
+    assert _props(copied, "paragraph") == {
+        "text-align": "center",
+        "page-number": "auto",
+        "writing-mode": "rl-tb",
+    }
+    assert _props(copied, "text") == {"font-size": "18pt", **language}
+    # a run's own language, complex script's included, is the target's too
+    [(text, run, _)] = _runs(plain)
+    assert text == "small"
+    assert {k: v for k, v in _style(document, run).items() if k in language} == language
+    # the original styles stay, and so does a paragraph that was not translated
+    assert _any_style(document, "paragraph", "P2") is not None
+    page = next(p for p in document.content.iter(P) if p.find(q("text:page-number")) is not None)
+    assert page.get(STYLE_NAME) == "P1"
+
+
+@pytest.mark.parametrize("lang", ["ar", "he-IL"])
+def test_a_right_to_left_presentations_paragraphs_are_marked_right_to_left(tmp_path, lang):
+    original = presentation(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, "odp", lang)
+    document, units = _units(translated_odf(report, original, "odp"), "odp")
+    language = _rtl_language(lang)
+    styles = {p.get(STYLE_NAME) for u in units for p in u.element.iter(P)}
+    assert styles == {"CgP1"}  # no paragraph named a style: one without a parent
+    assert _direction(document, "paragraph", "CgP1") == ("rl-tb", None, language)
+    title = next(p for p in document.content.iter(P) if "Diapositive" in "".join(p.itertext()))
+    assert title.get(STYLE_NAME) is None  # a slide number's paragraph is not translated
+
+
+SHEET_COMMON = COMMON_STYLES + (
+    '<style:style style:name="Default" style:family="table-cell"/>'
+    '<style:style style:name="Accent" style:family="table-cell" style:parent-style-name="Default">'
+    '<style:text-properties fo:font-weight="bold"/></style:style>'
+)
+SHEET_AUTOMATIC = AUTOMATIC_STYLES + "".join(
+    f'<style:style style:name="{name}" style:family="table-cell" style:parent-style-name="Default"'
+    f' style:data-style-name="N{n}"><style:table-cell-properties fo:background-color="#ffff00"/>'
+    "</style:style>"
+    for n, name in enumerate(["ce1", "ce2", "ce3", "ce4"])
+)
+RTL_SHEET = (
+    '<table:table table:name="Feuille">'
+    '<table:table-column table:number-columns-repeated="2" table:default-cell-style-name="ce3"/>'
+    '<table:table-columns><table:table-column table:default-cell-style-name="ce4"/>'
+    "</table:table-columns>"
+    '<table:table-column table:number-columns-repeated="3"/>'
+    '<table:table-row table:default-cell-style-name="ce2">'
+    '<table:table-cell table:style-name="ce1" office:value-type="string"><text:p>Mot un</text:p>'
+    "</table:table-cell>"
+    '<table:table-cell office:value-type="string"><text:p>Mot deux</text:p></table:table-cell>'
+    '<table:table-cell table:style-name="ce1" office:value-type="float" office:value="3">'
+    "<text:p>3</text:p></table:table-cell>"
+    "</table:table-row>"
+    "<table:table-row>"
+    '<table:table-cell table:number-columns-spanned="2" office:value-type="string">'
+    "<text:p>Mot trois</text:p></table:table-cell><table:covered-table-cell/>"
+    '<table:table-cell office:value-type="string"><text:p>Mot quatre</text:p>'
+    "<office:annotation><dc:creator>A</dc:creator><text:p>Avis.</text:p></office:annotation>"
+    "</table:table-cell>"
+    '<table:table-cell table:style-name="Accent" office:value-type="string">'
+    "<text:p>Mot cinq</text:p></table:table-cell>"
+    '<table:table-cell office:value-type="string"><text:p>Mot six</text:p></table:table-cell>'
+    "</table:table-row>"
+    "</table:table>"
+)
+
+
+@pytest.mark.parametrize("lang", ["ar", "he-IL"])
+def test_a_right_to_left_spreadsheets_text_cells_are_marked_right_to_left(tmp_path, lang):
+    """CGL-205: Calc reads a cell's direction from its cell style, so a translated text cell
+    takes an automatic cell style based on the one it shows (its own, else its row's, else its
+    column's, else Default), written right to left in the target language; its paragraphs take
+    none, a comment's do, and a cell left as it was keeps its style."""
+    original = package("ods", RTL_SHEET, automatic=SHEET_AUTOMATIC, common=SHEET_COMMON)
+    report = _report_of(original, tmp_path, "ods", lang)
+    document, units = _units(translated_odf(report, original, "ods"), "ods")
+    one, two, three, four, five, six, comment = units
+    assert [u.element.get(q("table:style-name")) for u in units[:6]] == [
+        "CgC1",  # its own style, ce1
+        "CgC2",  # its row's, ce2
+        "CgC3",  # its column's: column 1, ce3
+        "CgC4",  # column 3 (the merged cell and the one it covers come first), ce4
+        "CgC5",  # a common style: the parent
+        "CgC6",  # column 5: no style, so Default
+    ]
+    language = _rtl_language(lang)
+    for name, source in (("CgC1", "ce1"), ("CgC2", "ce2"), ("CgC3", "ce3"), ("CgC4", "ce4")):
+        copied, original_style = (_any_style(document, "table-cell", n) for n in (name, source))
+        assert copied.get(q("style:data-style-name")) == original_style.get(
+            q("style:data-style-name")
+        )
+        assert _props(copied, "table-cell") == {"background-color": "#ffff00"}
+        assert [etree.QName(c).localname for c in copied] == [
+            "table-cell-properties",
+            "paragraph-properties",
+            "text-properties",
+        ]
+        assert _direction(document, "table-cell", name) == ("rl-tb", "Default", language)
+    assert _direction(document, "table-cell", "CgC5") == ("rl-tb", "Accent", language)
+    assert _direction(document, "table-cell", "CgC6") == ("rl-tb", "Default", language)
+    assert {p.get(STYLE_NAME) for u in units[:6] for p in u.element.iter(P)} - {"CgP1"} == {None}
+    assert [p.get(STYLE_NAME) for p in comment.paragraphs] == ["CgP1"]
+    assert _direction(document, "paragraph", "CgP1") == ("rl-tb", None, language)
+    number = document.content.xpath("//table:table-cell[@office:value='3']", namespaces=NS)[0]
+    assert number.get(q("table:style-name")) == "ce1"
+
+
+def test_a_right_to_left_cell_without_a_default_style_has_no_parent(tmp_path):
+    original = spreadsheet(tmp_path).read_bytes()  # its styles.xml has no Default cell style
+    report = _report_of(original, tmp_path, "ods", "ar")
+    document, units = _units(translated_odf(report, original, "ods"), "ods")
+    assert {u.element.get(q("table:style-name")) for u in units if u.element.tag == CELL} == {
+        "CgC1"
+    }
+    assert _direction(document, "table-cell", "CgC1") == ("rl-tb", None, _rtl_language("ar"))
+
+
+def test_a_right_to_left_cell_styles_conditions_stay_after_its_properties(tmp_path):
+    """The properties a right-to-left cell style adds go before a conditional style's
+    style:map, where the schema puts them."""
+    automatic = AUTOMATIC_STYLES + (
+        '<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default">'
+        '<style:table-cell-properties fo:background-color="#ffff00"/>'
+        '<style:map style:condition="cell-content()=1" style:apply-style-name="Accent" '
+        'style:base-cell-address="Feuille.A1"/></style:style>'
+        '<style:style style:name="ce2" style:family="table-cell" style:parent-style-name="Default">'
+        '<style:map style:condition="cell-content()=2" style:apply-style-name="Accent" '
+        'style:base-cell-address="Feuille.A1"/></style:style>'
+    )
+    sheet = (
+        '<table:table table:name="Feuille"><table:table-column table:number-columns-repeated="2"/>'
+        '<table:table-row><table:table-cell table:style-name="ce1" office:value-type="string">'
+        '<text:p>Mot un</text:p></table:table-cell><table:table-cell table:style-name="ce2" '
+        'office:value-type="string"><text:p>Mot deux</text:p></table:table-cell></table:table-row>'
+        "</table:table>"
+    )
+    original = package("ods", sheet, automatic=automatic, common=SHEET_COMMON)
+    report = _report_of(original, tmp_path, "ods", "ar")
+    document, _ = _units(translated_odf(report, original, "ods"), "ods")
+    order = {
+        name: [etree.QName(c).localname for c in _any_style(document, "table-cell", name)]
+        for name in ("CgC1", "CgC2")
+    }
+    assert order == {
+        "CgC1": ["table-cell-properties", "paragraph-properties", "text-properties", "map"],
+        "CgC2": ["paragraph-properties", "text-properties", "map"],
+    }

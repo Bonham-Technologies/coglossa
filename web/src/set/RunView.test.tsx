@@ -270,9 +270,22 @@ it("fetches the passages again when a retry ends, without live updates", async (
 it("shows why a run could not be loaded", async () => {
   server.use(
     http.get("*/api/runs/r-1", () =>
-      HttpResponse.json({ detail: "run r-1 not found" }, { status: 404 }),
+      HttpResponse.json({ detail: "the run store is busy" }, { status: 409 }),
     ),
   );
   renderAt(<RunView runId="r-1" onOpenGuide={() => {}} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("run r-1 not found");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the run store is busy");
+});
+
+it("says a run that is gone is gone, in plain words", async () => {
+  server.use(
+    http.get("*/api/runs/r-gone", () =>
+      HttpResponse.json({ detail: "run r-gone not found" }, { status: 404 }),
+    ),
+  );
+  const { container } = renderAt(<RunView runId="r-gone" onOpenGuide={() => {}} />);
+  expect(
+    await screen.findByRole("heading", { name: "This translation isn't here" }),
+  ).toBeInTheDocument();
+  expect(container).not.toHaveTextContent("r-gone");
 });
