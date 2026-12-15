@@ -266,3 +266,13 @@ def test_passages_from_an_uploaded_file_are_named_once_and_cut_short():
     assert passages(["p2", "p2", "p2"]) == "passage 2"
     assert passages(["q" * 5000]) == "passage " + "q" * 19 + "…"
     assert passages([""]) == "passage (unnamed)"
+
+
+def test_the_xliff_1_2_refusal_says_to_upload_the_downloaded_file_once():
+    """CGL-180: one sentence, not the same instruction twice."""
+    with pytest.raises(XliffError) as e:
+        read_xliff(b'<xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" version="1.2"/>')
+    assert str(e.value) == (
+        "This is an XLIFF 1.2 file, which Coglossa can't take back. "
+        "Upload the XLIFF file you downloaded from Coglossa for this translation."
+    )

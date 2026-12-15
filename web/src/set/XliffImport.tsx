@@ -78,7 +78,7 @@ export function XliffImportDialog({
         </p>
       ) : null}
       {result ? (
-        <div className="notice">
+        <div className="notice spaced">
           <p role="status">{xliffSummary(result)}</p>
           {changedHere.length > 0 ? (
             <>
@@ -117,17 +117,24 @@ export function XliffImportDialog({
         </div>
       ) : null}
       <div className="row end">
-        <button type="button" onClick={close}>
-          Close
-        </button>
+        {result ? null : (
+          <button type="button" onClick={close}>
+            Close
+          </button>
+        )}
         <button
           type="button"
-          className="primary"
+          className={result ? undefined : "primary"}
           disabled={upload.isPending}
           onClick={() => input.current?.click()}
         >
           {result || upload.isError ? "Choose another file…" : "Choose file…"}
         </button>
+        {result ? (
+          <button type="button" className="primary" onClick={close}>
+            Done
+          </button>
+        ) : null}
       </div>
     </Dialog>
   );
