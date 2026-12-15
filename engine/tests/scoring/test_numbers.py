@@ -1,4 +1,3 @@
-import time
 from decimal import Decimal
 
 import pytest
@@ -6,6 +5,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from coglossa.scoring.numbers import SPELLED_OUT, NumberMismatch, decimal_mark, number_check
+from tests._timing import assert_scales_linearly
 
 # --- changed, dropped and added numbers are flagged -----------------------------------------
 
@@ -380,9 +380,11 @@ def test_a_scaled_number_pairs_with_one_number_only():
 
 def test_a_long_table_of_numbers_is_checked_quickly():
     # every number differs, and one scale word sends the pairing down its slower path
-    source = " x ".join(str(n) for n in range(20_000)) + ", 1 million"
-    target = " x ".join(str(n + 100_000) for n in range(20_000)) + ", 1,000,000"
-    start = time.perf_counter()
-    found = number_check(source, target)
-    assert time.perf_counter() - start < 5
+    def table(size):
+        source = " x ".join(str(n) for n in range(size)) + ", 1 million"
+        target = " x ".join(str(n + 100_000) for n in range(size)) + ", 1,000,000"
+        return lambda: number_check(source, target)
+
+    assert_scales_linearly(table, 5_000)
+    found = table(20_000)()
     assert found is not None and len(found.source) == len(found.target) == 20_000

@@ -19,6 +19,13 @@ export class FakeEventSource implements EventSourceLike {
     this.closed = true;
   }
 
+  /** The connection gives up, as a real EventSource does when the server stops answering: it
+   * fires `error` and ends up CLOSED, so the browser will not reconnect. */
+  fail() {
+    this.readyState = 2;
+    this.listeners.get("error")?.({ data: "" } as MessageEvent<string>);
+  }
+
   emit(type: string, data: unknown) {
     this.listeners.get(type)?.({ data: JSON.stringify(data) } as MessageEvent<string>);
   }

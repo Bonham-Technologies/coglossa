@@ -1,10 +1,10 @@
 import itertools
 import json
-import time
 
 import pytest
 
 from coglossa.llm.loops import MAX_PERIOD, MIN_CHARS, Repetition, RepetitionGuard
+from tests._timing import assert_scales_linearly
 
 
 def _stream(text: str, *, context: str = "", step: int = 5) -> Repetition | None:
@@ -194,12 +194,15 @@ def test_repetition_the_source_has_too_is_not_a_loop_until_the_answer_outgrows_i
 
 
 def test_checking_is_cheap_on_a_long_answer():
-    text = _judge_answer(1500)  # about 140,000 characters, many times the output limit
-    assert len(text) > 100_000
-    started = time.perf_counter()
-    assert _stream(text, step=3) is None
+    assert len(_judge_answer(1500)) > 100_000  # many times the output limit
+
+    def answer(size):
+        text = _judge_answer(size)
+        return lambda: _stream(text, step=3)
+
     # incremental: a tail window every 256 characters, not the whole answer every chunk
-    assert time.perf_counter() - started < 1.0
+    assert_scales_linearly(answer, 1_500)
+    assert answer(1500)() is None
 
 
 # --- repetition the source has, translated -----------------------------------------------------
@@ -288,8 +291,8 @@ def test_a_copied_run_longer_than_the_window_is_measured_whole():
 def test_reading_the_prompt_is_cheap():
     from coglossa.llm.loops import LoopContext
 
-    prompts = [_judge_answer(1500), " " * 100_000, _form_prompt(2000)]
-    started = time.perf_counter()
-    for prompt in prompts:
-        LoopContext(prompt)
-    assert time.perf_counter() - started < 1.0
+    def read(size):
+        prompts = [_judge_answer(size), " " * (size * 70), _form_prompt(size)]
+        return lambda: [LoopContext(prompt) for prompt in prompts]
+
+    assert_scales_linearly(read, 2_400)
