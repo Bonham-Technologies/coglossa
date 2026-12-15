@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+import anyio
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -346,6 +347,7 @@ async def _store_and_queue(
 ) -> uuid.UUID:
     document_id = uuid.uuid4()
     stored_dir: str | None = None
+    committing = False
     try:
         async with db.session() as s, s.begin():
             if isinstance(project, uuid.UUID):
@@ -387,10 +389,20 @@ async def _store_and_queue(
                 await _new_run(s, doc.id, cfg, prompts, dataclasses.replace(opts, target_lang=lang))
                 for lang in also
             ]
+            committing = True  # the commit follows: from here the run may exist
     except BaseException:
-        if stored_dir is not None:  # the transaction rolled back: nothing points at the file
-            with contextlib.suppress(StorageError):
-                await _to_the_end(storage.delete_prefix, stored_dir)
+        if stored_dir is None:
+            raise
+        if committing:
+            # CGL-236: ended (cancelled, say) during or after the commit, which may have landed;
+            # a run whose file was deleted fails in the worker, a file no run uses only takes room
+            log.warning(
+                "kept %s: the submit ended once its commit had begun, so a run may use it",
+                stored_dir,
+            )
+            raise
+        with contextlib.suppress(StorageError):  # rolled back: nothing points at the file
+            await _to_the_end(storage.delete_prefix, stored_dir)
         raise
     for queued in (run_id, *others):
         await _queue_run_job(queue, TASK_START_RUN, queued)
@@ -403,14 +415,18 @@ async def _to_the_end[T](fn: Callable[..., T], *args: Any) -> T:
     file after the clean-up had looked, and leave it orphaned. The cancellation is raised once
     fn has returned, as the CancelledError that was delivered: its message is how a cancel scope
     (anyio's, under Starlette) knows the cancellation for its own. A cancelled task ends
-    cancelled even when fn failed meanwhile; fn's error is chained to it."""
+    cancelled even when fn failed meanwhile; fn's error is chained to it. The wait is shielded
+    from anyio's cancel scopes (CGL-236): a cancelled scope cancels its task again on every pass
+    of the event loop until the task leaves it, and would keep this loop busy; it cancels the
+    task at its first await after this returns instead."""
     work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
     cancelled: asyncio.CancelledError | None = None
-    while not work.done():
-        try:
-            await asyncio.wait([work])  # never cancels work, and never raises its error
-        except asyncio.CancelledError as e:
-            cancelled = cancelled or e  # the first, if cancelled again meanwhile
+    with anyio.CancelScope(shield=True):
+        while not work.done():
+            try:
+                await asyncio.wait([work])  # never cancels work, and never raises its error
+            except asyncio.CancelledError as e:
+                cancelled = cancelled or e  # the first, if cancelled again meanwhile
     if cancelled is not None:
         raise cancelled from (None if work.cancelled() else work.exception())
     return work.result()
