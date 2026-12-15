@@ -12,6 +12,11 @@ const STARTING: Status = { text: "starting…", symbol: "…", tone: "busy" };
 const RECHECKING: Status = { text: "rechecking…", symbol: "…", tone: "busy" };
 const RETRYING: Status = { text: "retrying…", symbol: "…", tone: "busy" };
 const READY: Status = { text: "ready", symbol: "✓", tone: "ok" };
+const STOPPED: Status = { text: "stopped", symbol: "■", tone: "none" };
+const WAITING: Status = { text: "waiting for you", symbol: "⚠", tone: "warn" };
+const NO_FILES: Status = { text: "no files yet", symbol: "", tone: "none" };
+/** A file translated into other languages but not the one shown (CGL-24). */
+export const NOT_STARTED: Status = { text: "not started", symbol: "○", tone: "none" };
 
 /** Spec §3.1: a set's row in the sidebar. */
 export function setStatus(p: ProjectInfo): Status {
@@ -19,8 +24,23 @@ export function setStatus(p: ProjectInfo): Status {
   if (p.files_translating > 0) return TRANSLATING;
   if (p.open_flags > 0) return { text: `${p.open_flags} to check`, symbol: "⚠", tone: "warn" };
   if (p.files_ready > 0) return READY;
-  return { text: "no files yet", symbol: "", tone: "none" };
+  return NO_FILES;
 }
+
+/** What each status says, for the Help window (CGL-183). "N to check" is shown there as an
+ * example, so it is not listed here. */
+export const STATUS_HELP: readonly { status: Status; meaning: string }[] = [
+  { status: READY, meaning: "translated, nothing left to check." },
+  { status: TRANSLATING, meaning: "still working. You can leave the page." },
+  { status: STARTING, meaning: "getting the file ready to translate." },
+  { status: WAITING, meaning: "the translation guide needs a look from you before it goes on." },
+  { status: RECHECKING, meaning: "checking a finished file again against the guide." },
+  { status: RETRYING, meaning: "trying the parts that didn't finish once more." },
+  { status: NEEDS_ATTENTION, meaning: "a file couldn't finish." },
+  { status: STOPPED, meaning: "someone stopped this translation before it finished." },
+  { status: NOT_STARTED, meaning: "this file hasn't been translated into this language yet." },
+  { status: NO_FILES, meaning: "nothing has been added to this translation yet." },
+];
 
 /** A file tab's status (spec §5.1): the run summary has its state only. */
 export function runStateStatus(run: { state: RunState; finished_at: string | null }): Status {
@@ -32,9 +52,9 @@ export function runStateStatus(run: { state: RunState; finished_at: string | nul
     case "failed":
       return NEEDS_ATTENTION;
     case "cancelled":
-      return { text: "stopped", symbol: "■", tone: "none" };
+      return STOPPED;
     case "awaiting_guide_approval":
-      return { text: "waiting for you", symbol: "⚠", tone: "warn" };
+      return WAITING;
     case "sweeping":
       // a finished file being rechecked against the guide
       return run.finished_at !== null ? RECHECKING : TRANSLATING;
@@ -104,6 +124,8 @@ const STEP_OF: Record<RunState, number> = {
 export function stepIndex(state: RunState): number {
   return STEP_OF[state];
 }
+
+export const RUN_STATES = Object.keys(STEP_OF) as RunState[];
 
 const STAGES = ["translate", "reconcile", "score"] as const;
 
