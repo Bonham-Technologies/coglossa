@@ -20,6 +20,7 @@ import {
   CHECKED,
   FORMATTING_WILL_GO,
   PassagePanel,
+  PAST_MATCHES,
   SPLIT_DIFFERENTLY,
 } from "./PassagePanel";
 
@@ -305,6 +306,88 @@ it("says in plain words when the original matches a translation approved before"
     "This original was translated before, and that translation was approved: “The cat sleeps.”",
   );
   expect(document.body).not.toHaveTextContent("approved_before");
+});
+
+describe("a passage with a translation approved before (CGL-207)", () => {
+  const past = "The cat is asleep by the window.";
+  const different: SpanDetail = { ...spanDetail, approved_before: past };
+
+  it("uses the approved translation as an edit, and marks the passage checked", async () => {
+    let sent: unknown;
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(different)),
+      http.post("*/api/runs/r-1/spans/s-2/edit", async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ...different, text: past });
+      }),
+      http.post("*/api/runs/r-1/spans/s-2/accept", () => {
+        accepted.push("s-2");
+        return HttpResponse.json({ ...different, text: past, flags: resolved.flags });
+      }),
+    );
+    const { user } = renderPanel();
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      `that translation was approved: “${past}”`,
+    );
+    await user.click(screen.getByRole("button", { name: "Use this translation" }));
+    // the same announcement as any other edit
+    expect(await screen.findByRole("status")).toHaveTextContent(CHANGED);
+    expect(sent).toEqual({ text: past, reason: null, base: spanDetail.text });
+    expect(accepted).toEqual(["s-2"]);
+    // the passage now reads the approved translation, so the button goes and focus moves on
+    expect(screen.getByRole("note")).toHaveTextContent(PAST_MATCHES);
+    expect(screen.queryByRole("button", { name: "Use this translation" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Next to check →" })).toHaveFocus();
+  });
+
+  it("says so, and saves nothing, when someone else changed the passage first", async () => {
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(different)),
+      http.post("*/api/runs/r-1/spans/s-2/edit", () => changed("Their cat naps.")),
+    );
+    const { user } = renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Use this translation" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Someone else changed this passage");
+    expect(alert).toHaveTextContent("Their cat naps.");
+    expect(alert).not.toHaveTextContent("passage_changed");
+    expect(accepted).toEqual([]);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("says before using it that the passage's formatting will go, as Edit does", async () => {
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () =>
+        HttpResponse.json({ ...different, formatted_text: spanDetail.text }),
+      ),
+    );
+    renderPanel();
+    const use = await screen.findByRole("button", { name: "Use this translation" });
+    expect(use).toHaveAccessibleDescription(FORMATTING_WILL_GO);
+    expect(screen.getByText(FORMATTING_WILL_GO)).toHaveAttribute("role", "note");
+  });
+
+  it("says nothing about formatting a passage has already lost", async () => {
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () =>
+        HttpResponse.json({ ...different, formatted_text: `${spanDetail.text} Before.` }),
+      ),
+    );
+    renderPanel();
+    const use = await screen.findByRole("button", { name: "Use this translation" });
+    expect(use).not.toHaveAccessibleDescription();
+    expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
+  });
+
+  it("says the passage already matches, with no button, when the texts are the same", async () => {
+    const same: SpanDetail = { ...spanDetail, approved_before: spanDetail.text };
+    server.use(http.get("*/api/runs/r-1/spans/s-2", () => HttpResponse.json(same)));
+    renderPanel();
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent(PAST_MATCHES);
+    expect(note).not.toHaveTextContent("“");
+    expect(screen.queryByRole("button", { name: "Use this translation" })).toBeNull();
+  });
 });
 
 it("uses a better version and marks the passage checked", async () => {
