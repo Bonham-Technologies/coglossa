@@ -129,6 +129,29 @@ def add_picture(
     paragraph._p.append(_run(drawing))
 
 
+def add_newer_chart(paragraph: Any, descr: str, *, in_run: bool = True) -> None:
+    """A newer chart type (CGL-213) as Word stores it: mc:AlternateContent whose mc:Choice is
+    the chart, with `descr` as its description, and whose mc:Fallback is a picture of it for
+    older readers with the same description; in a run, or (`in_run=False`) directly in the
+    paragraph."""
+    chart = (
+        f'<w:drawing><wp:inline><wp:docPr id="7" name="Chart 1" descr="{descr}"/>'
+        '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">'
+        "</a:graphicData></a:graphic></wp:inline></w:drawing>"
+    )
+    copy = picture_xml(descr, title="Copie")
+    if not in_run:
+        chart, copy = f"<w:r>{chart}</w:r>", f"<w:r>{copy}</w:r>"
+    alternate = (
+        f'<mc:AlternateContent {_NAMESPACES}><mc:Choice Requires="cx1">{chart}</mc:Choice>'
+        f"<mc:Fallback>{copy}</mc:Fallback></mc:AlternateContent>"
+    )
+    if in_run:
+        paragraph._p.append(_run(alternate))
+    else:
+        paragraph._p.append(parse_xml(alternate))
+
+
 def add_tracked_picture(paragraph: Any, descr: str, *, change: str = "del") -> None:
     """A picture with alt text in deleted (`del`) or moved-away (`moveFrom`) text kept by
     tracked changes."""

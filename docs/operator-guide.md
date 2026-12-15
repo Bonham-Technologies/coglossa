@@ -349,7 +349,9 @@ roles:
 Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to that model's server, asking for timed segments (`response_format: verbose_json`, `timestamp_granularities[]: segment`). The engine never decodes the recording and needs no other program; the only request goes to the backend you configured. Each segment the model hears becomes a subtitle cue with the times it was heard, and from there the run is a subtitle run: the reading-speed check below applies, and the translation downloads as an SRT or WebVTT file (`exports/srt`, `exports/vtt`), one cue per segment, written as UTF-8.
 
 - Every passage made from a recording carries the note "Transcribed from the recording by a speech model, which can mishear words; check it against the recording." Reviewers see it as a flag they can accept once they have checked it.
-- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries), or refuses the recording, the run fails and says so; retry it once the server is back or set up again.
+- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries), or fails in some other way, the run fails and says so; retry it once the server is back or set up again.
+- If the server refuses the file itself (HTTP 400; for example another kind of file renamed `.mp3`), the run fails, says to check that it is a real WAV, MP3 or M4A recording, and is not offered as a retry, because the same file fails the same way (CGL-226). A refusal that names something the model can't do (vLLM's "does not support Transcriptions API" for a model that isn't a speech model, or a server that can't give `verbose_json` or `timestamp_granularities`) is about the model's setup instead: the run fails with the server's words and can be retried once the speech model is set up again.
+- If the server gives the words without any times (plain text, or JSON with neither segments nor the recording's `duration`), the run fails and asks for a speech model that gives times: such words can't be placed as subtitles. A server that gives no segments but the recording's `duration` gets one cue over the whole recording.
 - The upload limit (`api.max_upload_mb`) applies as to any file, and the backend's `timeout_s` bounds the one request, so a long recording may need a longer timeout. The model's server has limits of its own: vLLM refuses recordings over 25 MB unless `VLLM_MAX_AUDIO_CLIP_FILESIZE_MB` is raised.
 - Video files (`.mp4`, `.mov`, `.mkv`, `.webm` and the like) are never read: the message asks for the sound saved as an audio file instead.
 
@@ -480,6 +482,7 @@ What the proxy must do:
 
 - **Upload size.** Set the proxy's body limit at or above `api.max_upload_mb` (200 MB by default). The API checks the size only after the whole body has arrived, so without a proxy limit a huge upload is still received.
 - **Live progress.** Progress is a server-sent event stream. Turn off response buffering for `/api/runs/*/events` and allow long reads.
+- **Compression.** Not needed: Coglossa gzips the web app's files and its JSON answers itself when the browser accepts it, and never the progress stream or a file download. A proxy that compresses too leaves an answer that is already compressed alone.
 - **CSRF.** If your SSO proxy uses a session cookie, set it `SameSite=Lax` or `Strict`. Otherwise another website could trigger actions such as cancel or retry on a run whose id it knows.
 - **TLS.** Terminate it at the proxy.
 - **HTTPS only (HSTS).** Once HTTPS works for everyone, have the proxy send

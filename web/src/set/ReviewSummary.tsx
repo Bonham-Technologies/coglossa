@@ -80,22 +80,24 @@ function Figures({ summary, lang }: { summary: LanguageReviewSummary; lang: stri
         ) : null}
       </ul>
       {summary.flags.length > 0 ? (
-        <table aria-label="Flags">
-          <thead>
-            <tr>
-              <th>Flag</th>
-              <th>Raised</th>
-              <th>Marked “{FLAG_STATUS_WORDS.dismissed}”</th>
-              <th>Passages changed afterwards</th>
-              <th>Reasons given</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.flags.map((flag) => (
-              <FlagRow key={flag.code} flag={flag} />
-            ))}
-          </tbody>
-        </table>
+        <div className="table-scroll" role="region" aria-label="Flags table" tabIndex={0}>
+          <table aria-label="Flags">
+            <thead>
+              <tr>
+                <th>Flag</th>
+                <th>Raised</th>
+                <th>Marked “{FLAG_STATUS_WORDS.dismissed}”</th>
+                <th>Passages changed afterwards</th>
+                <th>Reasons given</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.flags.map((flag) => (
+                <FlagRow key={flag.code} flag={flag} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <p>No flags were raised.</p>
       )}

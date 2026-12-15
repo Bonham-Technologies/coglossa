@@ -15,7 +15,8 @@ one is based on) and links to web and mail addresses (hyperlinks, and HYPERLINK 
 CGL-129) are recorded as the block's marks (CGL-108). A picture's (or another drawing object's)
 title and description (its alt text, wp:docPr, CGL-197) are blocks of their own after the
 paragraph, or the cell, it is in, unless it is marked decorative or the description is only a
-file name; pictures only in old-style (VML) markup are not read."""
+file name; the copy of a drawing object kept for older readers (mc:Fallback, CGL-213) and
+pictures only in old-style (VML) markup are not read."""
 
 import dataclasses
 import re
