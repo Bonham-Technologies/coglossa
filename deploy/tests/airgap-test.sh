@@ -59,6 +59,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A killed earlier run (its own temporary directory is gone) can leave this test project's
+# containers and volumes behind, and install.sh refuses to create .env over its database volume.
+step "remove what an interrupted earlier run of this test left behind"
+label="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
+docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null
+docker volume rm -f "${COMPOSE_PROJECT_NAME}_pgdata" "${COMPOSE_PROJECT_NAME}_files" >/dev/null
+docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null
+docker network ls -q --filter "$label" | xargs -r docker network rm >/dev/null
+
 step "build and check the bundle (no weights, CPU scorer, the stand-in FLORES tree)"
 "$repo/deploy/bundle.sh" --version "$version" --out "$work/dist" --no-weights --scorer cpu \
   --flores "$tests/flores-mini" --allow-dirty
