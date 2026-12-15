@@ -26,7 +26,7 @@ test("a set of one team is not found by another, and an admin sees it", async ({
   const ben = await browser.newContext({ extraHTTPHeaders: { "X-Remote-User": "ben" } });
   const other = await ben.newPage();
   await other.goto(address);
-  await expect(other.getByText(/not found/i).first()).toBeVisible();
+  await expect(other.getByRole("heading", { name: "This translation isn't here" })).toBeVisible();
 
   const admin = await browser.newContext({ extraHTTPHeaders: { "X-Remote-User": "e2e-admin" } });
   const third = await admin.newPage();
