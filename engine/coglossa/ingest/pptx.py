@@ -78,7 +78,7 @@ _DIAGRAM_URI = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
 _OLE = (MSO_SHAPE_TYPE.EMBEDDED_OLE_OBJECT, MSO_SHAPE_TYPE.LINKED_OLE_OBJECT)
 # What cannot be read, in the order a notice names it: (key, singular, plural)
 _UNREADABLE = (
-    ("chart", "chart", "charts"),  # one whose part the deck does not hold (CGL-201)
+    ("chart", "chart", "charts"),  # a missing part (CGL-201) or a newer kind (CGL-234)
     ("diagram", "diagram", "diagrams"),
     ("object", "embedded object", "embedded objects"),
     ("field", "paragraph with a slide number or date", "paragraphs with a slide number or date"),
@@ -102,6 +102,7 @@ _RT_MODERN_COMMENTS = "http://schemas.microsoft.com/office/2018/10/relationships
 _PML = "http://schemas.openxmlformats.org/presentationml/2006/main"
 _P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
 _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_RT_CHARTEX = "http://schemas.microsoft.com/office/2014/relationships/chartEx"
 _CONTENT_PART = qn("p:contentPart")  # ink, which python-pptx cannot make a shape of
 
 
@@ -405,6 +406,9 @@ class _Walker:
     def deck(self, presentation: Any) -> None:
         for number, slide in enumerate(presentation.slides, 1):
             self._shapes(slide.shapes, slide.part, f"slide {number}")
+            for rel in slide.part.rels.values():  # a newer kind of chart is not read (CGL-234)
+                if rel.reltype == _RT_CHARTEX:
+                    self.unread["chart"] += 1
             if slide.has_notes_slide:
                 notes = slide.notes_slide
                 frame = notes.notes_text_frame

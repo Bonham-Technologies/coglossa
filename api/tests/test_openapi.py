@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from coglossa_api.openapi import main, openapi_document
@@ -34,3 +35,46 @@ def test_main_writes_the_document(tmp_path):
     out = tmp_path / "openapi.json"
     assert main([str(out)]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["info"]["title"] == "Coglossa"
+
+
+README = Path(__file__).resolve().parents[2] / "README.md"
+
+
+def _readme_route_table() -> str:
+    lines = README.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| Area | Routes"))
+    table = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        table.append(line)
+    return "\n".join(table)
+
+
+def _mentioned(word: str, text: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text) is not None
+
+
+def test_readme_route_table_lists_every_openapi_path():
+    """Fails when a route in schema/openapi.json is missing from the README's route table.
+
+    The table abbreviates (`…/edit`, `exports/{html,docx}`), so each path is checked by its last
+    fixed segment, and every export kind by name.
+    """
+    document = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    table = _readme_route_table()
+    missing = []
+    for path in document["paths"]:
+        fixed = [s for s in path.split("/") if s and not s.startswith("{")]
+        if len(fixed) == 1 and fixed[0] == "api":
+            continue
+        segment = fixed[-1].removesuffix(".csv")
+        if segment.startswith("{"):
+            continue
+        if segment == "download":
+            continue  # `guide/download/{kind}`: each kind is checked below
+        if not _mentioned(segment, table):
+            missing.append(path)
+    kinds = document["components"]["schemas"]["ExportKind"]["enum"]
+    missing += [f"exports/{kind}" for kind in kinds if not _mentioned(kind, table)]
+    assert not missing, f"README.md's route table is missing: {missing}"

@@ -99,7 +99,7 @@ internal notes (`docs/m*-followups.md`, `docs/superpowers/`, bench notes) can be
 published; `check.mjs` also refuses ticket keys and similar internal markers on the pages. Each
 page's search description is in the page list at the top of the generator.
 
-`check.mjs` also holds the pages to their sources: the install pages' commands must appear word
+`check.mjs` checks that every page with the site's navigation links bonham.tech, unvarnish.tech, corelata.tech and escapesuite.tech from its footer, and no other site (CGL-189). It also holds the pages to their sources: the install pages' commands must appear word
 for word in the operator guide, the README or the home page; the settings on the model servers
 page must be in `deploy/config/coglossa.example.yaml`; the language tiers must match
 `engine/coglossa/scoring/tiers.yaml`; and the web app's labels in bold on the first-document page
