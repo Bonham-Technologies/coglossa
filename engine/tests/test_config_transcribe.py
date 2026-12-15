@@ -5,7 +5,7 @@ import pytest
 
 from coglossa.config import CoglossaConfig, config_hash, report_roles, validate_config
 from coglossa.llm.openai_compat import OpenAICompatBackend
-from coglossa.llm.types import PermanentBackendError, TranscriptionRequest
+from coglossa.llm.types import PermanentBackendError, TranscriptionRequest, UntimedTranscriptError
 from tests.conftest import BASE_CONFIG, build_config
 
 SPEECH = {**BASE_CONFIG["models"], "ears": {"backend": "fake", "context_window": 2048}}
@@ -161,15 +161,16 @@ async def test_times_before_the_start_or_ends_before_starts_are_tidied():
     assert [(s.start, s.end) for s in resp.segments] == [(0.0, 1.0), (3.0, 3.0)]
 
 
-async def test_a_server_that_answers_in_plain_text_gives_one_segment():
+async def test_a_server_that_answers_in_plain_text_is_refused_as_untimed():
+    # CGL-226: words with no times would be a one-millisecond cue at the start
     answers = iter(["Bonjour à tous.", "  "])
     backend = _backend(
         lambda _: httpx.Response(
             200, text=next(answers), headers={"content-type": "text/plain; charset=utf-8"}
         )
     )
-    whole = await backend.transcribe(_request())
-    assert [(s.start, s.end, s.text) for s in whole.segments] == [(0.0, 0.0, "Bonjour à tous.")]
+    with pytest.raises(UntimedTranscriptError):
+        await backend.transcribe(_request())
     assert (await backend.transcribe(_request())).segments == []
     await backend.aclose()
 

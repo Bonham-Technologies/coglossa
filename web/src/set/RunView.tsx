@@ -4,6 +4,7 @@ import { useRefreshAfterRecheck, useRun } from "../api/runs";
 import { useApproveAsIs } from "../api/sets";
 import type { RunDetail } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { isMissing, MissingTranslation } from "../components/MissingTranslation";
 import { Loading } from "../components/Loading";
 import type { GuideMode } from "../guide/mode";
 import { isTerminal } from "../lib/format";
@@ -81,7 +82,9 @@ export function RunView({
   useRunEvents(runId, detail !== undefined && !isTerminal(detail.run.state), onStreamFailed);
   useRunTitle(detail);
   useRefreshAfterRecheck(runId, detail);
-  if (run.isError) return <ErrorMessage error={run.error} />;
+  if (run.isError) {
+    return isMissing(run.error) ? <MissingTranslation /> : <ErrorMessage error={run.error} />;
+  }
   if (detail === undefined) return <Loading />;
   const { state } = detail.run;
   if (state === "awaiting_guide_approval") {

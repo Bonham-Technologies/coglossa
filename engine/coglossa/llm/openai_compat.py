@@ -21,11 +21,13 @@ from coglossa.llm.types import (
     ContextOverflowError,
     OutputTruncatedError,
     PermanentBackendError,
+    RefusedRequestError,
     RepetitionLoopError,
     TranscriptionRequest,
     TranscriptionResponse,
     TranscriptSegment,
     TransientBackendError,
+    UntimedTranscriptError,
 )
 
 _OVERFLOW_MARKERS = (
@@ -36,6 +38,11 @@ _OVERFLOW_MARKERS = (
     "too many tokens",
     "prompt is too long",
 )
+# A 400 that names something the model or its server can't do is about how it is set up, not
+# about what was sent (CGL-226): vLLM's "The model does not support Transcriptions API" for a
+# model that isn't a speech model, or a server that can't give timed segments
+# (`response_format`, `timestamp_granularities`). A retry can work once it is set up again.
+_SETUP_MARKERS = ("does not support", "response_format", "timestamp_granularities")
 _CHAT = "chat/completions"
 _TRANSCRIPTIONS = "audio/transcriptions"  # CGL-198: as vLLM serves it for speech models
 
@@ -303,8 +310,11 @@ def _raise_for_error(name: str, status: int, body: str) -> None:
     message = f"{name}: HTTP {status}: {body}"
     if status == 429 or status >= 500:
         raise TransientBackendError(message)
-    if any(marker in body.lower() for marker in _OVERFLOW_MARKERS):
+    lowered = body.lower()
+    if any(marker in lowered for marker in _OVERFLOW_MARKERS):
         raise ContextOverflowError(message)
+    if status == 400 and not any(marker in lowered for marker in _SETUP_MARKERS):
+        raise RefusedRequestError(message)  # what was sent is the problem (CGL-226)
     raise PermanentBackendError(message)
 
 
@@ -332,13 +342,15 @@ def _parse_chat(name: str, resp: httpx.Response, latency_ms: int) -> ChatRespons
 
 def _parse_transcription(name: str, resp: httpx.Response, latency_ms: int) -> TranscriptionResponse:
     """The timed segments of a transcription. A server that sends the text without segments
-    (or, ignoring `verbose_json`, as plain text) gives one segment for the whole recording;
-    silence gives none. A time before the start is the start, and an end before its start is
-    that start; a time that is not a number of seconds a subtitle can show is malformed."""
+    but with the recording's length gives one segment over the whole recording; one that gives
+    no times at all (no length, or, ignoring `verbose_json`, plain text) is refused, as its
+    words can't be placed as subtitles (CGL-226); silence gives none. A time before the start
+    is the start, and an end before its start is that start; a time that is not a number of
+    seconds a subtitle can show is malformed."""
     if resp.headers.get("content-type", "").startswith("text/plain"):
-        text = resp.text
-        segments = [TranscriptSegment(start=0.0, end=0.0, text=text)] if text.strip() else []
-        return TranscriptionResponse(segments=segments, latency_ms=latency_ms)
+        if resp.text.strip():
+            raise UntimedTranscriptError(f"{name}: the transcription has no times")
+        return TranscriptionResponse(segments=[], latency_ms=latency_ms)
     try:
         data = resp.json()
         raw = data.get("segments") or []
@@ -351,11 +363,16 @@ def _parse_transcription(name: str, resp: httpx.Response, latency_ms: int) -> Tr
             segments.append(
                 TranscriptSegment(start=start, end=max(start, _seconds(seg["end"])), text=text)
             )
+        untimed = False
         if not raw and isinstance(data.get("text"), str) and data["text"].strip():
             end = _seconds(data.get("duration") or 0.0)
+            untimed = end == 0.0  # a cue with no length would show for a millisecond
             segments = [TranscriptSegment(start=0.0, end=end, text=data["text"])]
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
+    # a time too large for a float (a JSON integer of hundreds of digits) is OverflowError
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as e:
         raise PermanentBackendError(f"{name}: malformed transcription response") from e
+    if untimed:
+        raise UntimedTranscriptError(f"{name}: the transcription has no times")
     return TranscriptionResponse(segments=segments, latency_ms=latency_ms)
 
 

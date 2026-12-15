@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import threading
 import uuid
 
 import pytest
@@ -105,6 +107,129 @@ async def test_a_failed_submit_leaves_no_stored_file(env, monkeypatch):
         await _submit(env)
     assert list((storage.root / "projects").rglob("*.txt")) == []
     assert queue.jobs == []
+
+
+class _HeldStorage:
+    """A storage whose put waits in its thread until the test releases it, so a submit can be
+    cancelled while the upload is still running."""
+
+    def __init__(self, inner: LocalStorage, hold: str) -> None:
+        self.inner = inner
+        self.hold = hold
+        self.started = threading.Event()
+        self.released = threading.Event()
+        self.finished = threading.Event()
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def _held(self, name, *args):
+        if name != self.hold:
+            return getattr(self.inner, name)(*args)
+        self.started.set()
+        self.released.wait(timeout=10)
+        try:
+            return getattr(self.inner, name)(*args)
+        finally:
+            self.finished.set()
+
+    def put(self, key, data):
+        return self._held("put", key, data)
+
+
+async def _cancel_once_started(task, held: _HeldStorage) -> None:
+    while not held.started.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()
+
+
+def _stored(storage: LocalStorage) -> list:
+    return sorted(p for p in (storage.root / "projects").rglob("*") if p.is_file())
+
+
+async def test_a_submit_cancelled_during_the_upload_leaves_no_stored_file(env):
+    """CGL-215: the upload runs in a thread that a cancellation cannot stop; the clean-up waits
+    for it, so the file it stores after the cancellation is deleted too."""
+    db, storage, queue, cfg, prompts = env
+    held = _HeldStorage(storage, "put")
+    task = asyncio.create_task(_submit((db, held, queue, cfg, prompts)))
+    await _cancel_once_started(task, held)
+    await asyncio.sleep(0.05)  # the cancellation has reached the submit; the upload is held
+    held.released.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert held.finished.wait(timeout=10)
+    assert _stored(storage) == []
+    assert queue.jobs == []
+    async with db.session() as s:
+        with pytest.raises(NotFoundError):
+            await runs.find_project(s, "novel")
+
+
+async def test_a_submit_cancelled_again_during_the_upload_leaves_no_stored_file(env):
+    """A server shutting down may cancel what is left more than once: the upload and its
+    clean-up still finish."""
+    db, storage, queue, cfg, prompts = env
+    held = _HeldStorage(storage, "put")
+    task = asyncio.create_task(_submit((db, held, queue, cfg, prompts)))
+    await _cancel_once_started(task, held)
+    for _ in range(3):
+        await asyncio.sleep(0.02)
+        task.cancel()
+    held.released.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert held.finished.wait(timeout=10)
+    assert _stored(storage) == []
+    assert queue.jobs == []
+
+
+async def _held_to_the_end(fn, *cancels: str):
+    """Run fn under service._to_the_end, cancelled once per message while fn is held."""
+    started, released = threading.Event(), threading.Event()
+
+    def held():
+        started.set()
+        released.wait(timeout=10)
+        return fn()
+
+    task = asyncio.create_task(service._to_the_end(held))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+    for message in cancels:
+        task.cancel(message)
+        await asyncio.sleep(0.01)
+    released.set()
+    return task
+
+
+async def test_to_the_end_raises_the_cancellation_it_was_given():
+    """The CancelledError delivered is the one raised: anyio's cancel scopes (Starlette's)
+    know their own cancellation by its message, and would let a new one escape them."""
+    task = await _held_to_the_end(lambda: "stored", "Cancelled by cancel scope 1", "again")
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await task
+    assert raised.value.args == ("Cancelled by cancel scope 1",)
+
+
+async def test_to_the_end_ends_cancelled_when_fn_fails_after_the_cancellation():
+    def fails():
+        raise StorageError("bucket gone")
+
+    task = await _held_to_the_end(fails, "stop")
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await task
+    assert isinstance(raised.value.__cause__, StorageError)
+
+
+async def test_to_the_end_returns_or_raises_as_fn_does_when_not_cancelled():
+    assert await service._to_the_end(lambda: 7) == 7
+
+    def fails():
+        raise StorageError("bucket gone")
+
+    with pytest.raises(StorageError, match="bucket gone"):
+        await service._to_the_end(fails)
 
 
 async def test_cleanup_errors_do_not_hide_the_original_error(env, monkeypatch):

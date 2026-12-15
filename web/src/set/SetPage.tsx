@@ -6,6 +6,7 @@ import { useMe } from "../api/system";
 import type { DocumentSummary, ProjectInfo, RunSummary } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
+import { isMissing, MissingTranslation } from "../components/MissingTranslation";
 import { GuidePanel } from "../guide/GuidePanel";
 import type { GuideMode } from "../guide/mode";
 import { languageName } from "../lib/languages";
@@ -121,7 +122,13 @@ export function SetPage() {
     [documents.data],
   );
   if (project.isPending) return <Loading />;
-  if (project.isError) return <ErrorMessage error={project.error} />;
+  if (project.isError) {
+    return isMissing(project.error) ? (
+      <MissingTranslation />
+    ) : (
+      <ErrorMessage error={project.error} />
+    );
+  }
   const p = project.data;
   const lang = currentLanguage(p, docs, runId, search.get("lang"));
   const picked = pickRun(docs, runId, search.get("file"), lang);

@@ -72,6 +72,65 @@ def test_bench_run_exits_1_when_a_pair_fails(tmp_path, mini_flores, capsys):
     assert all("Traceback" not in e for e in errors)
 
 
+def _scorer_seen_by_run(monkeypatch):
+    """Replace run_bench with one that records the headers of the scorer it is given."""
+    seen: list[dict[str, str] | None] = []
+
+    async def fake_run_bench(cfg, out, *, force, scorer, log):
+        seen.append(None if scorer is None else dict(scorer._client.headers))
+        return []
+
+    monkeypatch.setattr("coglossa.bench.cli.run_bench", fake_run_bench)
+    return seen
+
+
+def test_bench_run_sends_the_scorer_token_and_extra_headers(
+    tmp_path, mini_flores, monkeypatch, capsys
+):
+    """CGL-215: the bench's scorer is reached as the engine's is, with its token and the
+    headers of a hosting platform in front of it."""
+    monkeypatch.setenv("SCORER_TOKEN", "tok")
+    monkeypatch.setenv("PLATFORM_KEY", "wk-1")
+    monkeypatch.setenv("PLATFORM_SECRET", "ws-1")
+    bench = write_configs(tmp_path, mini_flores, "http://127.0.0.1:9/v1", "http://s/")
+    raw = yaml.safe_load(bench.read_text(encoding="utf-8"))
+    raw["scorer_api_key_env"] = "SCORER_TOKEN"
+    raw["scorer_extra_headers_env"] = {
+        "Modal-Key": "PLATFORM_KEY",
+        "Modal-Secret": "PLATFORM_SECRET",
+    }
+    bench.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    seen = _scorer_seen_by_run(monkeypatch)
+    assert main(["bench", "run", str(bench), "--out", str(tmp_path / "o")]) == 0
+    [headers] = seen
+    assert headers is not None
+    assert headers["authorization"] == "Bearer tok"
+    assert (headers["modal-key"], headers["modal-secret"]) == ("wk-1", "ws-1")
+
+
+def test_bench_run_sends_no_token_by_default(tmp_path, mini_flores, monkeypatch, capsys):
+    bench = write_configs(tmp_path, mini_flores, "http://127.0.0.1:9/v1", "http://s/")
+    seen = _scorer_seen_by_run(monkeypatch)
+    assert main(["bench", "run", str(bench), "--out", str(tmp_path / "o")]) == 0
+    [headers] = seen
+    assert headers is not None and "authorization" not in headers
+
+
+def test_bench_run_with_an_unset_scorer_variable_is_one_error_line(
+    tmp_path, mini_flores, monkeypatch, capsys
+):
+    monkeypatch.delenv("SCORER_TOKEN", raising=False)
+    bench = write_configs(tmp_path, mini_flores, "http://127.0.0.1:9/v1", "http://s/")
+    raw = yaml.safe_load(bench.read_text(encoding="utf-8"))
+    raw["scorer_api_key_env"] = "SCORER_TOKEN"
+    bench.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    seen = _scorer_seen_by_run(monkeypatch)
+    assert main(["bench", "run", str(bench), "--out", str(tmp_path / "o")]) == 1
+    assert seen == []
+    err = capsys.readouterr().err.strip().splitlines()
+    assert err == ["error: scorer: environment variable SCORER_TOKEN is not set"]
+
+
 def test_missing_bench_file_is_one_error_line(tmp_path, capsys):
     assert main(["bench", "run", str(tmp_path / "nope.yaml"), "--out", str(tmp_path / "o")]) == 1
     err = capsys.readouterr().err.strip().splitlines()

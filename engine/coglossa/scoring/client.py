@@ -188,19 +188,36 @@ async def probe_scorer(
     return health, warnings
 
 
+def http_scorer(
+    url: str,
+    *,
+    api_key_env: str | None,
+    extra_headers_env: Mapping[str, str],
+    **options: Any,
+) -> HttpScorer:
+    """An HttpScorer that sends the token and the extra headers held in the environment
+    variables named, as `scorer.api_key_env` and `scorer.extra_headers_env` configure them."""
+    return HttpScorer(
+        url,
+        api_key=os.environ.get(api_key_env) if api_key_env else None,
+        extra_headers=env_headers(dict(extra_headers_env)),
+        **options,
+    )
+
+
 def build_scorer(cfg: CoglossaConfig) -> Scorer | None:
     sc = cfg.scorer
     if sc is None or sc.kind == "none":
         return None
     if sc.kind == "http":
-        return HttpScorer(
+        return http_scorer(
             sc.url or "",
+            api_key_env=sc.api_key_env,
+            extra_headers_env=sc.extra_headers_env,
             timeout_s=sc.timeout_s,
             connect_timeout_s=sc.connect_timeout_s,
             max_batch=sc.max_batch,
             max_concurrency=sc.max_concurrency,
-            api_key=os.environ.get(sc.api_key_env) if sc.api_key_env else None,
-            extra_headers=env_headers(sc.extra_headers_env),
         )
     plugins = {ep.name: ep for ep in entry_points(group="coglossa.scorers")}
     if sc.kind not in plugins:

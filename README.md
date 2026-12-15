@@ -80,6 +80,14 @@ footers. A note's author name, which Excel writes at its start, stays as written
 uploaded before this change keeps its earlier reading: upload it again to have its comments,
 headers and footers translated.
 
+Right-to-left targets (CGL-205): in an OpenDocument download into Arabic, Hebrew or another
+right-to-left language, each translated paragraph, and each translated spreadsheet cell, runs
+right to left and is marked as the target language, as in the Word and PowerPoint downloads;
+the paragraphs and cells left as they were keep their settings. Sheets keep their direction: the
+Excel download marks nothing right to left, so a translated cell's words show right to left only
+as Excel's "Context" reading order lays them out, and neither an Excel nor an OpenDocument sheet
+is switched to run right to left (Excel's "Sheet Right-to-Left" setting does that).
+
 The user docs in [`docs/user/`](docs/user/README.md) (install, offline install, model servers,
 a first document, formats and languages, questions) are published at coglossa.tech/docs/
 (`site/tools/build-docs.mjs` builds the pages from them) and ship in the offline bundle's
@@ -513,6 +521,8 @@ systems:
   - { name: baseline, kind: baseline, config: coglossa.yaml, model: m1 }   # one model, one pass
   - { name: refined, kind: pipeline, config: coglossa.yaml, refine: true }  # refine on (CGL-159)
 scorer_url: http://127.0.0.1:8080 # MetricX-24 reference mode; without it, chrF only
+scorer_api_key_env: SCORER_TOKEN  # optional, as scorer.api_key_env: the variable with its token
+scorer_extra_headers_env: {}      # optional, as scorer.extra_headers_env: {header: variable}
 injector: { config: coglossa.yaml, model: m1 }   # optional: negation and register errors for flags
 tiers: { a_max: 5.0, b_max: 10.0 }                # MetricX cut-offs for the suggested tiers
 ```

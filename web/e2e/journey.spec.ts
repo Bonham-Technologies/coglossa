@@ -196,6 +196,55 @@ test("drop a file, check a passage, fix a term everywhere and download", async (
   expect(outside.map((r) => r.url())).toEqual([]);
 });
 
+test("use a translation approved before", async ({ page }) => {
+  // CGL-207: a past translation added to the set is offered on the passage with the same original
+  test.setTimeout(180_000);
+  await translateStory(page, `memoire-${Date.now()}.txt`);
+  await expect(page.getByRole("region", { name: "Summary" })).toContainText("Looks good.", {
+    timeout: 60_000,
+  });
+  // The story's first paragraph, whole and sentence by sentence, whichever way it was split.
+  const units = [
+    [
+      "Le chat dort près de la fenêtre. Il pleut sur la ville.",
+      "The cat sleeps by the window. It rains on the town.",
+    ],
+    ["Le chat dort près de la fenêtre.", "The cat sleeps by the window."],
+    ["Il pleut sur la ville.", "It rains on the town."],
+  ]
+    .map(
+      ([fr, en]) =>
+        `<tu><tuv xml:lang="fr"><seg>${fr}</seg></tuv><tuv xml:lang="en"><seg>${en}</seg></tuv></tu>`,
+    )
+    .join("");
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Add past translations…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add past translations" });
+  await dialog.getByLabel("Choose a TMX file").setInputFiles({
+    name: "past.tmx",
+    mimeType: "application/xml",
+    buffer: Buffer.from(
+      `<tmx version="1.4"><header srclang="fr"/><body>${units}</body></tmx>`,
+      "utf-8",
+    ),
+  });
+  await expect(dialog.getByRole("status")).toContainText("Added 3 past translations");
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("row").filter({ hasText: "fenêtre" }).first().click();
+  const panel = page.getByRole("complementary", { name: /Passage \d+/ });
+  await expect(
+    panel.getByRole("note").filter({ hasText: "that translation was approved" }),
+  ).toBeVisible();
+  await expectNoA11yViolations(page, "a passage with a translation approved before");
+  await panel.getByRole("button", { name: "Use this translation" }).click();
+  await expect(panel.getByRole("status")).toContainText("Changed and marked as checked.");
+  await expect(panel).toContainText(
+    "This original was translated before, and this passage already matches that approved translation.",
+  );
+  await expect(panel.getByRole("button", { name: "Use this translation" })).toHaveCount(0);
+});
+
 test("a reload keeps the open translation", async ({ page }) => {
   await translateStory(page, `reload-${Date.now()}.txt`); // this test makes its own set
   await expect(page.getByRole("table", { name: "Document" })).toBeVisible({ timeout: 60_000 });

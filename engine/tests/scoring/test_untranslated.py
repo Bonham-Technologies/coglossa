@@ -1,5 +1,3 @@
-import time
-
 import pytest
 
 from coglossa.schema import Entity, GlossaryEntry, Guide
@@ -12,6 +10,7 @@ from coglossa.scoring.untranslated import (
     target_scripts,
     untranslated_check,
 )
+from tests._timing import assert_scales_linearly
 
 # --- rule (a): the translation is the source, copied through --------------------------------
 
@@ -249,10 +248,12 @@ def test_a_blank_translation_is_not_flagged():
 
 
 def test_a_long_passage_is_checked_quickly():
-    passage = "the quick brown fox jumps over the lazy dog " * 2000
-    started = time.perf_counter()
-    assert untranslated_check(passage, passage, "am") is not None
-    assert time.perf_counter() - started < 1.0
+    def check(size):
+        passage = "the quick brown fox jumps over the lazy dog " * size
+        return lambda: untranslated_check(passage, passage, "am")
+
+    assert_scales_linearly(check, 500)
+    assert check(2000)() is not None
 
 
 @pytest.mark.parametrize(
@@ -265,12 +266,21 @@ def test_a_long_passage_is_checked_quickly():
     ],
 )
 def test_the_link_and_address_pattern_runs_in_linear_time(text):
-    started = time.perf_counter()
-    _URL.sub(" ", text)
-    assert time.perf_counter() - started < 1.0
-    started = time.perf_counter()
-    untranslated_check(text, text, "am")
-    assert time.perf_counter() - started < 2.0
+    def grown(size):
+        # the same text at `size` characters: whole repeats of it, so its shape is unchanged
+        part = text[: len(text) // 8]
+        return part * (size // len(part))
+
+    def strip(size):
+        t = grown(size)
+        return lambda: _URL.sub(" ", t)
+
+    def check(size):
+        t = grown(size)
+        return lambda: untranslated_check(t, t, "am")
+
+    assert_scales_linearly(strip, len(text) // 2)
+    assert_scales_linearly(check, len(text) // 2)
 
 
 @pytest.mark.parametrize(
@@ -288,12 +298,14 @@ def test_the_same_links_and_addresses_are_removed(text, removed):
 
 
 def test_a_large_guide_does_not_slow_the_check_down():
-    keep = [f"term number {n}" for n in range(20_000)] + ["the starship enterprise"]
     passage = "the voyage of the starship enterprise " * 20
-    started = time.perf_counter()
-    for _ in range(50):
-        untranslated_check(passage, passage, "fr", keep=keep)
-    assert time.perf_counter() - started < 2.0
+
+    def guide(size):
+        keep = [f"term number {n}" for n in range(size)] + ["the starship enterprise"]
+        return lambda: [untranslated_check(passage, passage, "fr", keep=keep) for _ in range(50)]
+
+    assert_scales_linearly(guide, 5_000)
+    keep = [f"term number {n}" for n in range(20_000)] + ["the starship enterprise"]
     # a name that occurs only in another case is still left out
     assert (
         untranslated_check("the starship ENTERPRISE", "the starship ENTERPRISE", "fr", keep=keep)
@@ -521,11 +533,12 @@ def test_acronyms_in_a_script_without_capitals_are_not_a_passage_in_capitals():
 
 
 def test_a_long_reference_like_passage_is_checked_quickly():
-    start = time.perf_counter()
     # each would take exponential time if a pattern could match the same text in two ways
-    for passage in ("Ab" + "-Ab" * 200 + " 1", ("A.  -  " * 200) + "1", "ab " * 200):
-        untranslated_check(passage, passage, "fr")
-    assert time.perf_counter() - start < 2
+    def passages(size):
+        shapes = ["Ab" + "-Ab" * size + " 1", ("A.  -  " * size) + "1", "ab " * size]
+        return lambda: [untranslated_check(p, p, "fr") for p in shapes]
+
+    assert_scales_linearly(passages, 200)
 
 
 @pytest.mark.parametrize(
@@ -545,9 +558,12 @@ def test_a_long_reference_like_passage_is_checked_quickly():
 def test_a_100_kb_reference_like_passage_is_checked_quickly(passage):
     # each is a long author list, or an entry's start, that turns out not to be an entry
     assert len(passage) >= 90_000
-    start = time.perf_counter()
     assert not _citation(passage)
-    assert time.perf_counter() - start < 0.5
-    start = time.perf_counter()
-    untranslated_check(passage, passage, "fr")
-    assert time.perf_counter() - start < 3
+    half = len(passage) // 2
+
+    def check(size):
+        # the first `size` characters: the same shape at half the length and at full length
+        text = passage[:size]
+        return lambda: (_citation(text), untranslated_check(text, text, "fr"))
+
+    assert_scales_linearly(check, half)
