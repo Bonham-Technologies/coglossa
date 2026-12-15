@@ -324,6 +324,16 @@ def browser_install_problems(name: str, lines: list[str]) -> list[str]:
     return found
 
 
+def pg_probe_problems(name: str, lines: list[str]) -> list[str]:
+    """A Postgres health check probes over TCP. Over the socket, pg_isready can pass against
+    initdb's temporary socket-only server before the real one listens (CGL-232)."""
+    return [
+        f"{name}:{number}: pg_isready must probe over TCP (-h 127.0.0.1), not the socket"
+        for number, line in enumerate(lines, 1)
+        if "pg_isready" in COMMENT.sub("", line) and "-h 127.0.0.1" not in line
+    ]
+
+
 def problems(
     path: Path, text: str | None = None, lock: dict[str, set[str]] | None = None
 ) -> list[str]:
@@ -335,6 +345,7 @@ def problems(
     lines = (path.read_text() if text is None else text).splitlines()
     found = runner_problems(path.name, lines) + checkout_problems(path.name, lines)
     found += browser_install_problems(path.name, lines)
+    found += pg_probe_problems(path.name, lines)
     if not any(line.startswith("permissions:") for line in lines):
         found.append(f"{path.name}: no top-level permissions: block")
     for number, line in enumerate(lines, 1):
@@ -501,6 +512,9 @@ BAD_RELEASES = [
     ),
 ]
 
+BAD_PG_PROBES = ["- run: pg_isready -U coglossa", "- run: pg_isready -h localhost -U coglossa"]
+GOOD_PG_PROBES = ["- run: pg_isready -h 127.0.0.1 -U coglossa -d coglossa"]
+
 
 def fixture(runners: list[str], steps: list[str]) -> str:
     jobs = "".join(f"  j{n}:\n    runs-on: {r}\n    steps: []\n" for n, r in enumerate(runners))
@@ -515,11 +529,12 @@ def self_test() -> list[str]:
             ("runs-on", BAD_RUNNERS, lambda c: fixture([c], [])),
             ("checkout", BAD_CHECKOUTS, lambda c: fixture([], [c])),
             ("browser install", BAD_BROWSER_STEPS, lambda c: fixture([], [c])),
+            ("pg_isready probe", BAD_PG_PROBES, lambda c: fixture([], [c])),
         )
         for case in cases
         if not problems(Path("fixture.yml"), make(case))
     ]
-    steps = GOOD_CHECKOUTS + GOOD_BROWSER_STEPS
+    steps = GOOD_CHECKOUTS + GOOD_BROWSER_STEPS + GOOD_PG_PROBES
     good = problems(Path("fixture.yml"), fixture(GOOD_RUNNERS, steps))
     for case, want in ((GATE_MISSING, True), (GATE_ALL, False)):
         if bool(problems(Path("fixture.yml"), case)) != want:
