@@ -306,3 +306,13 @@ def test_flag_wording_matches_the_web_app_for_rounding_and_judge_notes():
     )
     plain = Flag(code=FlagCode.NUMBER_MISMATCH, explanation="3 became 4.")
     assert flag_wording(plain) == "A number doesn't match the original: 3 became 4."
+
+
+def test_the_xliff_1_2_refusal_says_to_upload_the_downloaded_file_once():
+    """CGL-180: one sentence, not the same instruction twice."""
+    with pytest.raises(XliffError) as e:
+        read_xliff(b'<xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" version="1.2"/>')
+    assert str(e.value) == (
+        "This is an XLIFF 1.2 file, which Coglossa can't take back. "
+        "Upload the XLIFF file you downloaded from Coglossa for this translation."
+    )
