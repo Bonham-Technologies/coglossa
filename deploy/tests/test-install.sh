@@ -16,9 +16,10 @@ cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$DOCKER_LOG"
 if [ "$1 $2" = "compose version" ]; then echo "${STUB_COMPOSE_VERSION:-2.29.1}"; fi
-if [ "$1 $2" = "volume ls" ]; then  # the volumes named in $STUB_VOLUMES, or a daemon error
+if [ "$1 $2" = "volume ls" ]; then  # the volumes in $STUB_VOLUMES and $STUB_VOLUMES_FILE, or a daemon error
   if [ -n "${STUB_VOLUME_LS_FAIL:-}" ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
   for v in ${STUB_VOLUMES:-}; do echo "$v"; done
+  if [ -n "${STUB_VOLUMES_FILE:-}" ]; then cat "$STUB_VOLUMES_FILE"; fi
 fi
 EOF
 chmod +x "$work/bin/docker" "$work/bin/sha256"
@@ -257,6 +258,10 @@ fi
 refused "volume, no .env" coglossa
 if STUB_VOLUMES="coglossa_pgdata" install "$b" --gpu; then fail "--gpu wrote a new .env over an earlier database volume"; fi
 refused "volume, no .env, --gpu" coglossa
+# a host with many anonymous volumes: a list longer than a pipe's buffer, the match first
+{ echo coglossa_pgdata; seq -f '%064g' 1 3000; } >"$work/volumes"
+if STUB_VOLUMES_FILE="$work/volumes" install "$b"; then fail "a long volume list hid the database volume"; fi
+refused "volume first in a long list, no .env" coglossa
 echo "ok - without .env, an earlier database volume stops install.sh before it writes anything"
 
 # a volume whose name only contains the project's, or another project's, is not it

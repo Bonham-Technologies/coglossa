@@ -73,7 +73,9 @@ fi
 if [ ! -f .env ]; then
   project=${COMPOSE_PROJECT_NAME:-coglossa}
   volumes=$(docker volume ls --quiet) || die "docker could not list its volumes; is the Docker daemon running?"
-  if printf '%s\n' "$volumes" | grep -qxF -- "${project}_pgdata"; then
+  # a here-string, not a pipe: with pipefail, grep -q quitting early on a long list (anonymous
+  # volumes) would kill printf with SIGPIPE and turn a match into a miss
+  if grep -qxF -- "${project}_pgdata" <<<"$volumes"; then
     {
       echo "error: .env is missing, but the database volume ${project}_pgdata from an earlier install still exists. A new .env would hold a new password that this database does not accept, so nothing was changed."
       echo "To keep the data (an upgrade or a move): copy .env from the earlier Coglossa directory into this one, then run ./install.sh again."
