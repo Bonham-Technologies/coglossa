@@ -1,0 +1,32 @@
+{
+  "pages": {
+    "docs/index.html": {
+      "sha256": "919994f6d3a6e5d6a7ab641ff53c864aa3e1fc7fe44da487b93c153d53ffcceb",
+      "lastmod": "2026-12-13"
+    },
+    "docs/install/index.html": {
+      "sha256": "91f655a23315de8df716b46c7d08b788bba0d7e51e1065b4b1c81e01ee36b7b5",
+      "lastmod": "2026-12-13"
+    },
+    "docs/offline-install/index.html": {
+      "sha256": "6ec46c24f5907d6798389303346bb7bbffa6226f493273d223305998f899cd6b",
+      "lastmod": "2026-12-13"
+    },
+    "docs/model-servers/index.html": {
+      "sha256": "20af6b225bd13838972e78861e49274ac6aa673f572965fa614ac6fb16160be8",
+      "lastmod": "2026-12-13"
+    },
+    "docs/quickstart/index.html": {
+      "sha256": "359eac7c66f6631969d516eb2f61dbd793df9b5954edd7a606f9c8756da44f40",
+      "lastmod": "2026-12-13"
+    },
+    "docs/formats-and-languages/index.html": {
+      "sha256": "886a4e879a1f2da046b0cc360756fd6dc7b3a42dba383fc2baddaa9ce3496e0c",
+      "lastmod": "2026-12-13"
+    },
+    "docs/faq/index.html": {
+      "sha256": "dd7f6a80bf99949d33cf5fb741c45e0f5a66f794d5e580fca536afec2b9050ed",
+      "lastmod": "2026-12-13"
+    }
+  }
+}
