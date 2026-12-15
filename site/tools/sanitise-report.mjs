@@ -7,6 +7,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { iconLinks } from "./icons.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -60,16 +61,21 @@ refuseLeaks("report.json", json);
 
 // The web-page export, unchanged. vercel.json allows its one inline <style> block by its hash,
 // and check.mjs fails when the hash no longer matches.
-// The export is the app's own page; the site adds only a canonical tag, so its one public address
-// is clear (bonham-ops seo-check SEO-9), and a robots noindex, because it is a demo of the app's
-// output rather than a page to rank (CGL-186). Both go after </title>, outside the <style>.
+// The export is the app's own page; the site adds only its own head tags, all after </title> and
+// outside the <style>: a canonical tag, so its one public address is clear (bonham-ops seo-check
+// SEO-9), a robots noindex, because it is a demo of the app's output rather than a page to rank
+// (CGL-186), and the site's icon links, as on every other page (CGL-229).
 const CANONICAL = '<link rel="canonical" href="https://coglossa.tech/sample/export">';
 const NOINDEX = '<meta name="robots" content="noindex">';
 // The leak check runs on the app's page before the site's own tags go in: the canonical URL is
 // https:// and would trip the address pattern.
 const raw = await readFile(join(IN, "export.html"), "utf-8");
 refuseLeaks("export.html", raw);
-const tags = [raw.includes('rel="canonical"') ? "" : CANONICAL, raw.includes('name="robots"') ? "" : NOINDEX];
+const tags = [
+  raw.includes('rel="canonical"') ? "" : CANONICAL,
+  raw.includes('name="robots"') ? "" : NOINDEX,
+  /rel="(icon|apple-touch-icon|manifest)"/.test(raw) ? "" : iconLinks("", ">"),
+];
 const html = raw.replace("</title>", ["</title>", ...tags.filter(Boolean)].join("\n"));
 
 await mkdir(OUT, { recursive: true });
