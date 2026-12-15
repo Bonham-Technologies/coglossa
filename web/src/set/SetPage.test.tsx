@@ -451,12 +451,32 @@ it("shows Loading, not a blank body, while the files load for a file in the addr
 it("shows why the set could not be loaded", async () => {
   server.use(
     http.get("*/api/projects/p-1", () =>
-      HttpResponse.json({ detail: "project p-1 not found" }, { status: 404 }),
+      HttpResponse.json({ detail: "the set store is busy" }, { status: 409 }),
     ),
   );
   server.use(http.get("*/api/projects/p-1/documents", () => HttpResponse.json([])));
   open();
-  expect(await screen.findByRole("alert")).toHaveTextContent("project p-1 not found");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the set store is busy");
+});
+
+it("says a deleted translation is gone, in plain words, with a way on", async () => {
+  server.use(
+    http.get("*/api/projects/p-gone", () =>
+      HttpResponse.json({ detail: "project p-gone not found" }, { status: 404 }),
+    ),
+    http.get("*/api/projects/p-gone/documents", () => HttpResponse.json([])),
+  );
+  const { container } = open("/t/p-gone");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "This translation isn't here" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("It may have been deleted, or it belongs to another team."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "New translation" })).toHaveAttribute("href", "/");
+  expect(container).not.toHaveTextContent("p-gone");
+  expect(container.textContent?.toLowerCase()).not.toContain("project");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("picks the run to show", () => {
