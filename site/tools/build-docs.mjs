@@ -17,6 +17,7 @@
 import { readFile, readdir, rm, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { iconLinks } from "./icons.mjs";
 
 const SITE = fileURLToPath(new URL("..", import.meta.url));
 const PUBLIC = join(SITE, "public");
@@ -327,9 +328,7 @@ function page(doc, { title, body }) {
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+${iconLinks("    ")}
     <link
       rel="preload"
       href="/fonts/archivo-latin-wght-normal.woff2"
@@ -344,7 +343,7 @@ function page(doc, { title, body }) {
 
     <header class="site-header">
       <div class="wrap">
-        <a class="logo" href="/"><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
+        <a class="logo" href="/"><img class="logo-mark" src="/favicon.svg" alt="" aria-hidden="true" width="16" height="16" /><b>COGLOSSA</b> <span>by Bonham Technologies</span></a>
         <nav aria-label="Sections">
           <ul>
             <li><a href="/#how">How it works</a></li>
