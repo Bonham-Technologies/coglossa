@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from coglossa.export.rows import export_rows, source_name
+from coglossa.export.rows import export_rows, flag_wording, source_name
 from coglossa.export.tmx import tmx_lang
 from coglossa.schema import Report
 from coglossa.text import clean_text
@@ -106,7 +106,7 @@ def xliff_bytes(report: Report, *, run_id: str, checked: Mapping[str, str]) -> b
                 note = etree.SubElement(
                     notes, f"{x}note", category=flag.code.value, appliesTo="target"
                 )
-                note.text = clean_text(flag.explanation)
+                note.text = clean_text(flag_wording(flag))
         target = clean_text(span.text)
         if not target.strip():
             state = "initial"
