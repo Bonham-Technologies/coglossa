@@ -1,0 +1,12 @@
+{
+  "source": "641c54c3b485f1a3bddfb8ff2394dec3c068a07b75b439be4afdbacba1335cb8",
+  "files": {
+    "favicon.svg": "eb0111293f9fc8499068431da147255686ad677df252c737e28adf1106be99bf",
+    "favicon.ico": "a858e85d726d0862b347a63cdb3ac1ca02050ca4da30796c1e5a177d1e002c7a",
+    "apple-touch-icon.png": "d7ded78d33c8c497a3b8b02b554be8d46a3fd71e5bff054af3e52b5dc6389871",
+    "icon-192.png": "631a9ea4265f5e2ca67bafec8adca03d89e44ce1a99611b384c28fb991cc3791",
+    "icon-512.png": "d5973cce5d037c78603546f2a0375772b8d57f27bec910104fb3475a98e95483",
+    "icon-maskable-512.png": "dab1095a2964b913a1e8218bef5bd6f96b5fe7c8a44bb3ba173b679c802b2bcc",
+    "site.webmanifest": "16b5e3ea28997143d77f8ba03c2f21e8fd59fa5ff84400625c4e0efc2f96494c"
+  }
+}
