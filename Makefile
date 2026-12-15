@@ -103,18 +103,18 @@ schema:
 images: image-app image-scorer
 
 image-app:
-	docker build --platform $(PLATFORM) -f deploy/docker/app.Dockerfile \
+	docker build --platform $(PLATFORM) --provenance=false -f deploy/docker/app.Dockerfile \
 	  --build-arg VERSION=$(COGLOSSA_VERSION) -t coglossa/app:$(COGLOSSA_VERSION) .
 	deploy/tests/check-app-image.sh coglossa/app:$(COGLOSSA_VERSION)
 
 image-scorer:
-	docker build --platform $(PLATFORM) -f deploy/docker/scorer.Dockerfile \
+	docker build --platform $(PLATFORM) --provenance=false -f deploy/docker/scorer.Dockerfile \
 	  --build-arg VERSION=$(COGLOSSA_VERSION) --build-arg TORCH_INDEX=cpu \
 	  -t coglossa/scorer:$(COGLOSSA_VERSION) .
 	deploy/tests/check-scorer-image.sh coglossa/scorer:$(COGLOSSA_VERSION) cpu
 
 image-scorer-cuda:
-	docker build --platform $(PLATFORM) -f deploy/docker/scorer.Dockerfile \
+	docker build --platform $(PLATFORM) --provenance=false -f deploy/docker/scorer.Dockerfile \
 	  --build-arg VERSION=$(COGLOSSA_VERSION) --build-arg TORCH_INDEX=$(CUDA_INDEX) \
 	  -t coglossa/scorer:$(COGLOSSA_VERSION)-cuda .
 	deploy/tests/check-scorer-image.sh coglossa/scorer:$(COGLOSSA_VERSION)-cuda $(CUDA_INDEX)
@@ -151,6 +151,7 @@ deploy-check:
 	python3 deploy/tests/check_tracker_links.py
 	python3 deploy/tests/check_scorer_lock.py
 	python3 deploy/tests/check_api_lock.py
+	python3 deploy/tests/check_provenance.py
 
 # Needs network: reads download.pytorch.org's index pages (no image build).
 torch-wheel-check:
