@@ -307,6 +307,12 @@ table {
   width: 100%;
 }
 
+/* CGL-209: a table wider than the screen scrolls inside this box, not the page (reflow). */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 th,
 td {
   text-align: start;
