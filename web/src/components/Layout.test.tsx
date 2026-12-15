@@ -14,6 +14,7 @@ import {
   project,
   reviewSpans,
   runDetail,
+  spanDetail,
   tiers,
 } from "../test/fixtures";
 import { renderApp } from "../test/render";
@@ -210,10 +211,10 @@ it("skips to the main content from the first Tab stop", async () => {
   expect(screen.getByRole("main")).toHaveFocus();
   await user.tab(); // on into the page, not back to the top bar
   expect(screen.getByRole("main")).toContainElement(document.activeElement as HTMLElement);
+  expect(screen.getByRole("main")).not.toHaveAttribute("tabindex"); // focusable for the jump only
 });
 
-it("skips to the translation's current passage when a document is shown", async () => {
-  setEventSourceFactory(null);
+function serveCompleteRun() {
   const complete: RunDetail = {
     ...runDetail,
     run: { ...runDetail.run, state: "complete", finished_at: "2026-10-01T09:05:00Z" },
@@ -228,7 +229,15 @@ it("skips to the translation's current passage when a document is shown", async 
     http.get("*/api/runs/r-1/spans", () =>
       HttpResponse.json({ spans: reviewSpans, total: reviewSpans.length, offset: 0, limit: 100 }),
     ),
+    http.get("*/api/runs/r-1/spans/:spanId", ({ params }) =>
+      HttpResponse.json({ ...spanDetail, ...reviewSpans.find((s) => s.id === params["spanId"]) }),
+    ),
   );
+}
+
+it("skips to the translation's current passage when a document is shown", async () => {
+  setEventSourceFactory(null);
+  serveCompleteRun();
   const { user } = renderApp("/t/p-1/r-1");
   const table = await screen.findByRole("table", { name: "Document" });
   await user.tab();
@@ -236,5 +245,22 @@ it("skips to the translation's current passage when a document is shown", async 
   await user.keyboard("{Enter}");
   const [first] = within(table).getAllByRole("row").slice(1);
   expect(first).toHaveFocus();
+  setEventSourceFactory(undefined);
+});
+
+// The main area takes focus from the skip link only: a click on text in the page must leave it
+// unfocused, or Escape in the passage panel no longer hands focus back to the row.
+it("a click on the passage panel's text still lets Escape return focus to the row", async () => {
+  setEventSourceFactory(null);
+  serveCompleteRun();
+  const { user } = renderApp("/t/p-1/r-1");
+  await screen.findByRole("table", { name: "Document" });
+  await user.click(screen.getByText("The cat sleeps. It rains."));
+  const panel = await screen.findByRole("complementary", { name: "Passage 2" });
+  await user.click(within(panel).getByRole("heading", { name: /Passage 2/ }));
+  expect(screen.getByRole("main")).not.toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  expect(screen.getByText("The cat sleeps. It rains.").closest("tr")).toHaveFocus();
   setEventSourceFactory(undefined);
 });

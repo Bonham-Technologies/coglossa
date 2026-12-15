@@ -72,8 +72,8 @@ export function Layout() {
       {me.isError ? <ErrorMessage error={me.error} /> : null}
       <div className="workspace">
         <Sidebar open={navOpen} onNavigate={() => setNavOpen(false)} />
-        {/* tabIndex -1: the skip link can move focus here, Tab cannot */}
-        <main id={MAIN_ID} className="main" tabIndex={-1}>
+        {/* the skip link makes it focusable while it holds focus (SkipLink) */}
+        <main id={MAIN_ID} className="main">
           <TranslationShownProvider value={setTranslationShown}>
             <Outlet />
           </TranslationShownProvider>

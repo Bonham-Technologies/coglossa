@@ -30,9 +30,18 @@ export function SkipLink({ toTranslation }: { toTranslation: boolean }) {
       className="skip-link"
       onClick={(event) => {
         event.preventDefault(); // the address keeps no #fragment
-        const target =
-          document.querySelector<HTMLElement>(CURRENT_ROW) ?? document.getElementById(MAIN_ID);
-        target?.focus();
+        const row = document.querySelector<HTMLElement>(CURRENT_ROW);
+        if (row) {
+          row.focus();
+          return;
+        }
+        const main = document.getElementById(MAIN_ID);
+        if (!main) return;
+        // Focusable for this jump only: a main area that stayed focusable would take focus from
+        // every click on its text, where the passage panel and the menus expect none.
+        main.tabIndex = -1;
+        main.addEventListener("blur", () => main.removeAttribute("tabindex"), { once: true });
+        main.focus();
       }}
     >
       {toTranslation ? "Skip to the translation" : "Skip to the main content"}
