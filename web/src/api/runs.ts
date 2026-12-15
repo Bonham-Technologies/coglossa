@@ -34,7 +34,29 @@ export function pollInterval(
   return POLL_MS;
 }
 
+/** The sidebar's set list says "translating…" until it is fetched again; refetch it the moment a
+ * run seen under way turns terminal, by the live stream or by polling alike (CGL-181). */
+function useRefreshSetsWhenDone(detail: RunDetail | undefined): void {
+  const queryClient = useQueryClient();
+  const underWay = useRef(false);
+  const terminal = detail !== undefined && isTerminal(detail.run.state);
+  const known = detail !== undefined;
+  useEffect(() => {
+    if (!known) return;
+    if (terminal && underWay.current) {
+      void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
+    }
+    underWay.current = !terminal;
+  }, [known, terminal, queryClient]);
+}
+
 export function useRun(runId: string, streamFailed = false) {
+  const query = useRunQuery(runId, streamFailed);
+  useRefreshSetsWhenDone(query.data);
+  return query;
+}
+
+function useRunQuery(runId: string, streamFailed: boolean) {
   return useQuery({
     queryKey: runKeys.one(runId),
     queryFn: () =>
