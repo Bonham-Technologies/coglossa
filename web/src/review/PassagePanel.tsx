@@ -25,9 +25,11 @@ export const FORMATTING_WILL_GO =
   "This passage has formatting, such as bold text or links. If you save this change, downloads will show the passage as plain text.";
 export const SPLIT_DIFFERENTLY =
   "This version splits the text differently, so it can't replace the passage directly. Use Edit to copy in the parts you want.";
+export const PAST_MATCHES =
+  "This original was translated before, and this passage already matches that approved translation.";
 
 /** Resolves to whether the change itself went through (the follow-up check may still fail). */
-type Action = "choose" | "edit" | "accept";
+type Action = "choose" | "edit" | "accept" | "past";
 type Change = (change: () => Promise<SpanDetail>, from: Action) => Promise<boolean>;
 
 /** The last action that succeeded; the other actions drop their old errors (CGL-45). */
@@ -139,14 +141,93 @@ function Versions({
 export const CHANGED_BY_SOMEONE = "Someone else changed this passage";
 
 /** A version picked after someone else changed the passage: the panel now shows their text. */
-function VersionError({ error }: { error: unknown }) {
+function VersionError({
+  error,
+  again = "Pick a version again if you still want to replace it.",
+}: {
+  error: unknown;
+  again?: string;
+}) {
   const theirs = passageChangedTo(error);
   if (theirs === null) return <ErrorMessage error={error} />;
   return (
     <p role="alert" className="error">
       {CHANGED_BY_SOMEONE} just now, so your choice was not saved. It now reads: “
-      <span dir="auto">{theirs}</span>”. Pick a version again if you still want to replace it.
+      <span dir="auto">{theirs}</span>”. {again}
     </p>
+  );
+}
+
+/**
+ * CGL-92, CGL-207: the set's memory holds an approved translation of exactly this original. When
+ * the passage reads differently, the reviewer can use it: it is saved as their edit, with the same
+ * check that nobody else changed the passage meanwhile.
+ */
+function ApprovedBefore({
+  runId,
+  detail,
+  approved,
+  busy,
+  success,
+  onChange,
+  onUsed,
+}: {
+  runId: string;
+  detail: SpanDetail;
+  approved: string;
+  busy: boolean;
+  success: Success;
+  onChange: Change;
+  onUsed: () => void;
+}) {
+  const edit = useEditSpan(runId);
+  useClearOnOtherSuccess("past", success, edit);
+  const { target } = useRunLanguages();
+  const same = approved === detail.text;
+  return (
+    <div>
+      {same ? (
+        <p className="muted" role="note">
+          {PAST_MATCHES}
+        </p>
+      ) : (
+        <>
+          <p className="muted" role="note">
+            This original was translated before, and that translation was approved: “
+            <span dir="auto" lang={target}>
+              {approved}
+            </span>
+            ”
+          </p>
+          <button
+            type="button"
+            disabled={busy || edit.isPending}
+            onClick={() =>
+              void onChange(
+                () =>
+                  edit.mutateAsync({
+                    spanId: detail.id,
+                    text: approved,
+                    reason: null,
+                    base: detail.text,
+                  }),
+                "past",
+              ).then((saved) => {
+                if (saved) onUsed();
+              })
+            }
+          >
+            Use this translation
+          </button>
+        </>
+      )}
+      {edit.isError ? (
+        <VersionError
+          error={edit.error}
+          again="Use the approved translation again if you still want to replace it."
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -314,7 +395,8 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
   const detail = useSpanDetail(runId, spanId);
   const accept = useAcceptSpan(runId);
   const [status, setStatus] = useState<string | null>(null);
-  // "Use this version everywhere" goes with the flag it answers, so focus moves to Next
+  // "Use this version everywhere" goes with the flag it answers, and "Use this translation" once
+  // the passage reads it (CGL-207), so focus moves to Next
   const nextButton = useRef<HTMLButtonElement>(null);
   const [usedEverywhere, setUsedEverywhere] = useState(0);
   useEffect(() => {
@@ -435,10 +517,16 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
         </p>
       ) : null}
       {d.approved_before ? (
-        <p className="muted" role="note">
-          This original was translated before, and that translation was approved: “
-          <span dir="auto">{d.approved_before}</span>”
-        </p>
+        <ApprovedBefore
+          runId={runId}
+          detail={d}
+          approved={d.approved_before}
+          busy={busy}
+          success={success}
+          onChange={changeThenCheck}
+          // the button goes once the passage reads the approved translation: focus moves on
+          onUsed={() => setUsedEverywhere((n) => n + 1)}
+        />
       ) : null}
       <Versions runId={runId} detail={d} busy={busy} success={success} onChange={changeThenCheck} />
       <div className="row">
