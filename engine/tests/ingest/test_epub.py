@@ -231,3 +231,20 @@ def test_a_chapters_alt_text_is_read(tmp_path):
         (BlockKind.ALT_TEXT, "La pluie sur Paris"),
     ]
     assert doc.blocks[1].provenance.separate
+
+
+def test_a_chapters_alt_text_hidden_from_screen_readers_is_not_read(tmp_path):
+    """CGL-213: an image marked aria-hidden="true", or inside an element so marked, gives no
+    passage in a chapter either."""
+    path = tmp_path / "book.epub"
+    chapter = (
+        '<p>Il pleut.</p><img src="goutte.png" alt="Une goutte" aria-hidden="true"/>'
+        '<figure aria-hidden="true"><img src="nuage.png" alt="Un nuage"/></figure>'
+        '<img src="pluie.png" alt="La pluie sur Paris"/>'
+    )
+    make_epub(path, {"ch1.xhtml": chapter})
+    doc = EpubIngestor().ingest(path)
+    assert [(b.kind, b.text) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "Il pleut."),
+        (BlockKind.ALT_TEXT, "La pluie sur Paris"),
+    ]

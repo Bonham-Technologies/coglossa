@@ -9,8 +9,14 @@ from coglossa.export.subtitles import heard_subtitles, translated_subtitles
 from coglossa.ingest.audio import AudioNeedsSpeechModelError, VideoNotReadError
 from coglossa.ingest.base import IngestError, UnsupportedFormatError
 from coglossa.ingest.registry import check_extension, ingest_file
+from coglossa.ingest.subtitles import SRT, read_cues
 from coglossa.llm.agent import AgentRunner, CallLog
-from coglossa.llm.types import PermanentBackendError, TransientBackendError
+from coglossa.llm.types import (
+    PermanentBackendError,
+    RefusedRequestError,
+    TransientBackendError,
+    UntimedTranscriptError,
+)
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import FlagCode, Report
@@ -170,6 +176,66 @@ async def test_a_segment_of_only_formatting_tags_is_no_cue_and_still_downloads(
         ("Merci.", "cue 1 at 00:00:02,000")
     ]
     assert heard_subtitles(doc.blocks, "srt") == "1\n00:00:02,000 --> 00:00:03,000\nMerci.\n\n"
+
+
+async def test_a_segment_of_only_control_characters_is_no_cue_and_still_downloads(
+    tmp_path, ctx, fake_backend
+):
+    # CGL-226: characters a subtitle file (and XML, and Postgres) can't hold are taken out first
+    fake_backend.script(
+        "transcribe",
+        json.dumps(
+            [
+                {"start": 0.0, "end": 1.0, "text": "\u0001\u0002"},
+                {"start": 1.0, "end": 2.0, "text": "\u0000 \u001b\u000b"},
+                {"start": 2.0, "end": 3.0, "text": "Mer\u0000ci.\u000cAu revoir."},
+            ]
+        ),
+    )
+    doc = await read_file(_recording(tmp_path), ctx)
+    assert [(b.text, b.provenance.locator) for b in doc.blocks] == [
+        ("Merci. Au revoir.", "cue 1 at 00:00:02,000")
+    ]
+    for fmt in ("srt", "vtt"):
+        heard = heard_subtitles(doc.blocks, fmt)
+        assert len(read_cues(heard, "talk.wav", fmt)) == len(doc.blocks)
+    assert heard_subtitles(doc.blocks, SRT) == (
+        "1\n00:00:02,000 --> 00:00:03,000\nMerci. Au revoir.\n\n"
+    )
+
+
+async def test_words_heard_without_their_times_are_refused_in_plain_words(
+    tmp_path, ctx, fake_backend
+):
+    fake_backend.script(
+        "transcribe", UntimedTranscriptError("fake: the transcription has no times")
+    )
+    with pytest.raises(IngestError) as caught:
+        await read_file(_recording(tmp_path), ctx)
+    assert str(caught.value) == (
+        "talk.wav: the speech model gave the words it heard but not when they were said, so "
+        "they can't be made into subtitles; ask your administrator to set up a speech model "
+        "that gives the times of what it hears"
+    )
+    assert caught.value.retryable  # once the speech model gives times, a retry hears it
+    assert len(ctx.runner.log.records) == 1  # asking again gets the same answer
+
+
+async def test_a_file_the_speech_model_refuses_is_said_plainly_and_not_retried(
+    tmp_path, ctx, fake_backend
+):
+    fake_backend.script(
+        "transcribe", RefusedRequestError("fake: HTTP 400: Invalid audio file"), "[]"
+    )
+    with pytest.raises(IngestError) as caught:
+        await read_file(_recording(tmp_path, "notes.mp3"), ctx)
+    assert str(caught.value) == (
+        "notes.mp3: the speech model couldn't take this file as a recording; check that it is "
+        "a WAV, MP3 or M4A recording and not another kind of file given that name "
+        "(fake: HTTP 400: Invalid audio file)"
+    )
+    assert not caught.value.retryable  # the same file gets the same answer
+    assert len(ctx.runner.log.records) == 1
 
 
 async def test_a_recording_with_no_speech_is_refused(tmp_path, ctx, fake_backend):
