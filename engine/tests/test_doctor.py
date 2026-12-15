@@ -65,6 +65,7 @@ async def test_a_healthy_installation(tmp_path, server, monkeypatch, pg_url):
         "database",
         "storage",
         "leftover files",
+        "leftover documents",
     ):
         assert checks[name].status is CheckStatus.PASS, (name, checks[name])
     assert "fake-model" in checks["backend local"].message
@@ -194,6 +195,41 @@ async def test_leftover_files_are_listed_and_kept(tmp_path, server, monkeypatch,
     assert f"projects/{orphan}/" in check.message and str(kept.id) not in check.message
     assert "never deletes" in check.fix
     assert (files / str(orphan) / "documents" / "d" / "story.txt").exists()
+
+
+async def test_leftover_document_folders_are_listed_and_kept(
+    tmp_path, server, monkeypatch, db, pg_url
+):
+    """CGL-237: a document folder in a set that no document owns, left when a submit failed
+    after its file was stored, is reported; the real document's folder is not; nothing is
+    removed."""
+    async with db.session() as s, s.begin():
+        project = await runs.get_or_create_project(s, "kept")
+        real = uuid.uuid4()
+        await runs.add_document(
+            s,
+            project.id,
+            document_id=real,
+            filename="story.txt",
+            format="txt",
+            sha256="0" * 64,
+            storage_key=f"projects/{project.id}/documents/{real}/story.txt",
+        )
+    orphan = uuid.uuid4()
+    docs = tmp_path / "files" / "projects" / str(project.id) / "documents"
+    for folder in (real, orphan):
+        (docs / str(folder)).mkdir(parents=True)
+        (docs / str(folder) / "story.txt").write_text("x")
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    report = await run_doctor(_config(tmp_path, server.base_url), probe_context=False)
+    checks = _by_name(report)
+    assert checks["leftover files"].status is CheckStatus.PASS
+    check = checks["leftover documents"]
+    assert check.status is CheckStatus.WARN and report.ok
+    assert f"projects/{project.id}/documents/{orphan}/" in check.message
+    assert str(real) not in check.message
+    assert "never deletes" in check.fix
+    assert (docs / str(orphan) / "story.txt").exists()
 
 
 async def test_leftover_files_need_the_database_and_storage(tmp_path, server, monkeypatch):
