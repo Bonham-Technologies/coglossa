@@ -29,6 +29,7 @@ from coglossa.config import (
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
+from coglossa.ingest.pictures import is_picture
 from coglossa.ingest.registry import check_extension, check_supported
 from coglossa.ingest.xliff import FORMATS as XLIFF_FORMATS
 from coglossa.ingest.xliff import is_xliff, is_xliff_format
@@ -217,7 +218,10 @@ async def submit_bytes(
     every other language of the set (CGL-24), decided under the project lock so a language
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
-    check_extension(name, pictures=_reads_pictures(cfg, opts), audio=_hears(cfg, opts))
+    # CGL-214: with the set's languages, any one that reads pictures reads it for them all;
+    # they are known under the project lock, where _store_and_queue checks again
+    pictures = cfg.reads_pictures() if all_languages else _reads_pictures(cfg, [_pair(opts)])
+    check_extension(name, pictures=pictures, audio=_hears(cfg, opts))
     if is_xliff(name):  # CGL-195: a translation tool's file, in its own two languages only
         opts = await asyncio.to_thread(_xliff_options, name, data, opts)
         all_languages = False
@@ -236,10 +240,14 @@ async def submit_bytes(
     )
 
 
-def _reads_pictures(cfg: CoglossaConfig, opts: RunOptions) -> bool:
-    """CGL-160: an ocr role reads pictures of text; the run's file is read with the seats its
-    pair has before profiling (CGL-196)."""
-    return cfg.for_pair(opts.source_lang, opts.target_lang).roles.ocr is not None
+def _pair(opts: RunOptions) -> tuple[str | None, str]:
+    return opts.source_lang, opts.target_lang
+
+
+def _reads_pictures(cfg: CoglossaConfig, pairs: list[tuple[str | None, str]]) -> bool:
+    """CGL-160: an ocr role reads pictures of text. The runs of a file (`pairs`, oldest first)
+    share the reader the worker picks for them (CGL-196, CGL-214)."""
+    return cfg.picture_reader(pairs) is not None
 
 
 def _hears(cfg: CoglossaConfig, opts: RunOptions) -> bool:
@@ -362,6 +370,9 @@ async def _store_and_queue(
                 if all_languages
                 else []
             )
+            if is_picture(name) and all_languages:  # CGL-214: refused unless one of them reads it
+                pairs = [_pair(opts), *((opts.source_lang, lang) for lang in also)]
+                check_extension(name, pictures=_reads_pictures(cfg, pairs))
             doc = await runs.add_document(
                 s,
                 row.id,
@@ -414,7 +425,7 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path, pictures=_reads_pictures(cfg, opts), audio=_hears(cfg, opts))
+    check_supported(path, pictures=_reads_pictures(cfg, [_pair(opts)]), audio=_hears(cfg, opts))
     try:
         data = path.read_bytes()
     except OSError as e:
