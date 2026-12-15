@@ -70,7 +70,9 @@ it("uploads an edited file and says what was saved and what was not", async () =
     "Passage 4: yours “Chapter I”, now “Chapter 1”",
   );
   expect(dialog).not.toHaveTextContent("passage_changed");
-  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(within(dialog).queryByRole("button", { name: "Close" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Choose another file…" })).toBeEnabled();
+  await user.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.queryByText(/Saved your changes/)).not.toBeInTheDocument();
 });
 

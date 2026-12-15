@@ -490,6 +490,64 @@ it("Enter on a focused row opens its passage, and keeps it open", async () => {
   expect(screen.getByRole("complementary", { name: "Passage 2" })).toBeInTheDocument();
 });
 
+// CGL-177: the passages are one Tab stop; the arrow keys move between them (a roving tabindex).
+it("makes the passages one Tab stop, the current one", async () => {
+  serveSpans(reviewSpans);
+  const { user } = renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  expect(rows().map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+  await user.click(screen.getByText("The cat sleeps. It rains."));
+  await screen.findByRole("complementary", { name: "Passage 2" });
+  expect(rows().map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+});
+
+it("moves between passages with the arrow keys, Home and End", async () => {
+  serveSpans(reviewSpans);
+  const { user } = renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  act(() => rows()[0]!.focus());
+  await user.keyboard("{ArrowDown}");
+  expect(rows()[1]).toHaveFocus();
+  expect(rows()[1]).toHaveAttribute("aria-current", "true");
+  expect(rows().map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+  await user.keyboard("{ArrowDown}{ArrowDown}"); // the last passage stays put
+  expect(rows()[2]).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(rows()[1]).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(rows()[0]).toHaveFocus();
+  await user.keyboard("{ArrowUp}"); // the first stays put too
+  expect(rows()[0]).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(rows()[2]).toHaveFocus();
+  // Enter still opens the passage the keys moved to
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("complementary", { name: "Passage 3" })).toBeInTheDocument();
+});
+
+it("shows the passage the arrow keys move to in the open panel", async () => {
+  serveSpans(reviewSpans);
+  const { user } = renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  await user.click(screen.getByText("The cat sleeps. It rains."));
+  await screen.findByRole("complementary", { name: "Passage 2" });
+  await user.keyboard("{ArrowDown}");
+  expect(await screen.findByRole("complementary", { name: "Passage 3" })).toBeInTheDocument();
+  expect(rows()[2]).toHaveFocus();
+});
+
+it("leaves the passages with one Tab", async () => {
+  serveSpans(reviewSpans);
+  const { user } = renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  act(() => rows()[0]!.focus());
+  await user.tab();
+  for (const row of rows()) expect(row).not.toHaveFocus();
+  await user.tab({ shift: true });
+  expect(rows()[0]).toHaveFocus();
+});
+
 it("Escape in the panel closes it and returns focus to the row", async () => {
   serveSpans(reviewSpans);
   const { user } = renderAt(<DocumentView detail={complete} />);
