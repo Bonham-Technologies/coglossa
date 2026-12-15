@@ -482,6 +482,7 @@ What the proxy must do:
 
 - **Upload size.** Set the proxy's body limit at or above `api.max_upload_mb` (200 MB by default). The API checks the size only after the whole body has arrived, so without a proxy limit a huge upload is still received.
 - **Live progress.** Progress is a server-sent event stream. Turn off response buffering for `/api/runs/*/events` and allow long reads.
+- **Compression.** Not needed: Coglossa gzips the web app's files and its JSON answers itself when the browser accepts it, and never the progress stream or a file download. A proxy that compresses too leaves an answer that is already compressed alone.
 - **CSRF.** If your SSO proxy uses a session cookie, set it `SameSite=Lax` or `Strict`. Otherwise another website could trigger actions such as cancel or retry on a run whose id it knows.
 - **TLS.** Terminate it at the proxy.
 - **HTTPS only (HSTS).** Once HTTPS works for everyone, have the proxy send
