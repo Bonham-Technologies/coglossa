@@ -2,40 +2,17 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from coglossa.schema.common import LLMCallRecord as LLMCallRecord
+from coglossa.schema.common import Usage as Usage
 from coglossa.schema.document import Block, Chunk, Segment
 from coglossa.schema.guide import GlossaryEntry, Guide
 from coglossa.schema.profile import DocumentProfile
 from coglossa.schema.scorer_api import ScorerHealth
 from coglossa.schema.translation import Candidate, Flag, Reliability, Revision, Span
-
-
-class LLMCallRecord(BaseModel):
-    role: str
-    backend: str
-    model: str
-    prompt_id: str
-    prompt_version: int
-    attempt: int
-    ok: bool
-    latency_ms: int = 0
-    tokens_in: int | None = None
-    tokens_out: int | None = None
-    error: str | None = None
-    request: dict[str, Any] | None = None  # only when audit.store_llm_io
-    response: str | None = None  # only when audit.store_llm_io
-    # CGL-92: the ids of the set's past translations the call was given; left out when none
-    memory_units: list[str] | None = Field(None, exclude_if=lambda v: v is None)
-
-
-class Usage(BaseModel):
-    calls: int
-    tokens_in: int
-    tokens_out: int
-    by_role: dict[str, dict[str, int]]
 
 
 class RunStatus(StrEnum):

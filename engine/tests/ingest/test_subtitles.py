@@ -241,6 +241,21 @@ def test_a_broken_utf16_file_is_refused(tmp_path):
         _ingest_bytes(tmp_path, "odd.srt", data + b"\x00")
 
 
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("name", ["wide.srt", "wide.vtt"])
+def test_utf16_without_a_byte_order_mark_is_refused_in_plain_words(tmp_path, codec, name):
+    """CGL-184: not the misleading "line 1 should give the cue's times" message."""
+    body = "1\n00:00:01,000 --> 00:00:02,000\nOui.\n"
+    if name.endswith(".vtt"):
+        body = "WEBVTT\n\n00:01.000 --> 00:02.000\nOui.\n"
+    with pytest.raises(IngestError) as e:
+        _ingest_bytes(tmp_path, name, body.encode(codec))
+    assert str(e.value) == (
+        f"{name} looks like UTF-16 saved without its byte-order marker; "
+        "re-save it as UTF-8 and try again"
+    )
+
+
 # CGL-157: a UTF-8 file with a stray byte (cut in the middle of a letter, or two files joined)
 # is refused, not read as Windows-1252 with every accent turned into two wrong letters
 _CUT = (LEGACY + "3\r\n00:00:05,000 --> 00:00:06,000\r\nÀ bientôt…").encode("utf-8")[:-1]

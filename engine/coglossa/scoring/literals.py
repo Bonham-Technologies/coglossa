@@ -26,6 +26,13 @@ What is read, on both sides:
   be there once each, with no token the original doesn't have, and each pair opened before it
   is closed and not crossing another; codes out of shape are reported as changed, the
   original's tokens against the translation's, in order.
+- **Plural and select messages** (CGL-211): a string that is, as a whole, an ICU message with a
+  ``plural``, ``select`` or ``selectordinal`` ("{count, plural, one {# item} other {# items}}")
+  must keep its names, type keywords, choice keywords and ``#``; a translation may add the
+  plural forms its language needs, such as ``few`` or ``many``, and leave out the ones it
+  doesn't use, as long as it keeps ``other`` (`coglossa.scoring.icu`). In
+  such a message the braces around a choice's text ("=0 {nobody}") are not a placeholder. Any
+  other string is not read this way.
 
 Every item of the source must be in the translation; an item found in the translation only is
 not this check's concern. An item missing from the translation is paired with an item of the
@@ -37,15 +44,19 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from coglossa.scoring.icu import message_check
+
 LINK = "link"
 EMAIL = "email"
 PLACEHOLDER = "placeholder"
 CODE = "code"
+MESSAGE = "message"
 _WORDS = {
     LINK: ("web address", "web addresses"),
     EMAIL: ("email address", "email addresses"),
     PLACEHOLDER: ("placeholder", "placeholders"),
     CODE: ("piece of code or text marked not to translate", "pieces of code"),
+    MESSAGE: ("part of a plural or choice message", "parts of plural or choice messages"),
 }
 
 _URL_CHAR = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]"
@@ -178,6 +189,13 @@ class LiteralMismatch:
             " Web addresses, email addresses, placeholders and code must be copied exactly as "
             "they are."
         )
+        if any(item.kind == MESSAGE for item in (*self.changed, *self.missing)):
+            tail += (
+                " In a plural or choice message only the text inside the inner braces is "
+                "translated: its keywords, names and # stay as written, though a translation may "
+                "add the plural forms its language needs, such as few or many, and leave out "
+                "the ones it doesn't use."
+            )
         if len(self.changed) + len(self.missing) == 1:
             if self.changed:
                 c = self.changed[0]
@@ -206,8 +224,9 @@ def literal_check(
     """The web addresses, email addresses and placeholders of the source, and the `protected`
     text the file marks inside it (one entry per occurrence), that the translation does not
     have exactly as written (see the module docstring)."""
-    source = find_literals(source_text)
-    target = find_literals(final_text)
+    message = message_check(source_text, final_text)
+    source = find_literals(message.source_text)
+    target = find_literals(message.final_text)
     available = Counter(t.text for t in target)
     missing: list[Literal] = []
     for item in source:
@@ -244,6 +263,11 @@ def literal_check(
                 " ".join(_CODE_TOKEN.findall(final_text)),
             )
         )
+    for source_part, translated in message.differences:
+        if translated is None:
+            lost.append(Missing(MESSAGE, source_part))
+        else:
+            changed.append(Changed(MESSAGE, source_part, translated))
     if not changed and not lost:
         return None
     return LiteralMismatch(changed=tuple(changed), missing=tuple(lost))

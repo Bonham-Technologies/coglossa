@@ -1,3 +1,8 @@
+import asyncio
+import tempfile
+import threading
+from pathlib import Path
+
 import boto3
 import pytest
 from botocore.exceptions import ClientError
@@ -39,21 +44,123 @@ def test_prefix_is_prepended(s3):
     assert got["Body"].read() == b"x"
 
 
-def test_local_file_keeps_the_suffix_and_is_removed(s3):
+async def test_local_file_keeps_the_suffix_and_is_removed(s3):
     store = S3Storage(_cfg())
     store.put("d/report.docx", b"PK\x03\x04")
-    with store.local_file("d/report.docx") as path:
+    async with store.local_file("d/report.docx") as path:
         assert path.suffix == ".docx"
         assert path.read_bytes() == b"PK\x03\x04"
     assert not path.exists()
 
 
-def test_missing_key(s3):
+async def test_missing_key(s3):
     store = S3Storage(_cfg())
     with pytest.raises(StorageError, match="stored file not found: nope.txt"):
         store.get("nope.txt")
-    with pytest.raises(StorageError, match="stored file not found"), store.local_file("x.txt"):
-        pass
+    with pytest.raises(StorageError, match="stored file not found"):
+        async with store.local_file("x.txt"):
+            pass
+
+
+class _SlowBody:
+    """A download that takes as long as the test wants: read() waits until it is released."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.started = threading.Event()
+        self.released = threading.Event()
+        self.released_while_reading = False
+
+    def read(self) -> bytes:
+        self.started.set()
+        self.released_while_reading = self.released.wait(timeout=5)
+        return self.data
+
+
+class _SlowClient:
+    def __init__(self, body: _SlowBody) -> None:
+        self.body = body
+
+    def get_object(self, *, Bucket: str, Key: str) -> dict:  # noqa: N803 (boto3's names)
+        return {"Body": self.body}
+
+
+async def test_local_file_downloads_off_the_event_loop():
+    """CGL-215: the worker's loop keeps serving while a file downloads. The download waits
+    until a task on the loop releases it, so a blocked loop shows as a download that was
+    never released."""
+    body = _SlowBody(b"Il pleut.")
+    store = S3Storage(_cfg(), client=_SlowClient(body))
+
+    async def release_once_started() -> None:
+        while not body.started.is_set():
+            await asyncio.sleep(0.01)
+        body.released.set()
+
+    releaser = asyncio.create_task(release_once_started())
+    try:
+        async with store.local_file("d/story.txt") as path:
+            assert path.read_bytes() == b"Il pleut."
+            assert path.suffix == ".txt"
+    finally:
+        body.released.set()
+        await releaser
+    assert body.released_while_reading
+    assert not path.exists()
+
+
+async def test_a_download_cancelled_midway_leaves_no_temp_file(monkeypatch):
+    made: list[str] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def recording_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        made.append(name)
+        return fd, name
+
+    monkeypatch.setattr(tempfile, "mkstemp", recording_mkstemp)
+    body = _SlowBody(b"Il pleut.")
+    store = S3Storage(_cfg(), client=_SlowClient(body))
+
+    async def fetch() -> None:
+        async with store.local_file("d/story.txt"):
+            raise AssertionError("cancelled before the download finished")
+
+    task = asyncio.create_task(fetch())
+    while not body.started.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    body.released.set()  # the download finishes after its task was cancelled
+    for _ in range(500):
+        if made and not Path(made[0]).exists():
+            break
+        await asyncio.sleep(0.01)
+    assert len(made) == 1 and not Path(made[0]).exists()
+
+
+async def test_a_failed_download_leaves_no_temp_file(monkeypatch):
+    made: list[str] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def recording_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        made.append(name)
+        return fd, name
+
+    def full_disk(fd, mode):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tempfile, "mkstemp", recording_mkstemp)
+    body = _SlowBody(b"Il pleut.")
+    body.released.set()
+    store = S3Storage(_cfg(), client=_SlowClient(body))
+    monkeypatch.setattr("coglossa.storage.os.fdopen", full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        async with store.local_file("d/story.txt"):
+            pass
+    assert len(made) == 1 and not Path(made[0]).exists()
 
 
 @pytest.mark.parametrize("key", ["", "/etc/passwd", "../x", "a/../../x", "a\\b", "a//b", "a/./b"])

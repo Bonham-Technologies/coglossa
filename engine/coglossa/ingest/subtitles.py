@@ -96,6 +96,12 @@ def decode(data: bytes, name: str, fmt: str) -> tuple[str, Encoding]:
                 return data[len(bom) :].decode(codec), Encoding(codec, bom)
             except UnicodeDecodeError as e:
                 raise _not_valid(name, label, len(bom) + e.start) from e
+    if b"\x00" in data[:1024] and not data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        # NUL bytes at the start: UTF-16 saved without its byte order mark (CGL-184)
+        raise IngestError(
+            f"{name} looks like UTF-16 saved without its byte-order marker; "
+            "re-save it as UTF-8 and try again"
+        )
     try:
         return data.decode(UTF8), Encoding()
     except UnicodeDecodeError as e:

@@ -107,3 +107,27 @@ it("summarises a file with no changes", () => {
     "None of your changes were saved.",
   );
 });
+
+it("says a passage left as written was not saved, apart from one someone changed here", async () => {
+  const result: XliffImport = {
+    changed: 0,
+    unchanged: 1,
+    refused: [
+      {
+        span_id: "s-2",
+        number: 2,
+        code: "kept_as_written",
+        text: "print('salut') EDIT",
+        current_text: "print('salut')",
+      },
+    ],
+  };
+  answer(() => HttpResponse.json(result));
+  const { user, dialog } = await openDialog();
+  await user.upload(within(dialog).getByLabelText("Choose an XLIFF file"), xlf());
+  expect(await within(dialog).findByText(/this passage is left as written/)).toBeInTheDocument();
+  expect(within(dialog).queryByText(/someone changed/)).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("list")).toHaveTextContent(
+    "Passage 2: yours “print('salut') EDIT”, still “print('salut')”",
+  );
+});
