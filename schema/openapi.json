@@ -2789,11 +2789,14 @@
         "type": "object"
       },
       "RefusedPassage": {
-        "description": "CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in\nCoglossa after the file was downloaded (CGL-36's `passage_changed`).",
+        "description": "CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in\nCoglossa after the file was downloaded (CGL-36's `passage_changed`), or because Coglossa\nleaves it as written, as code (`kept_as_written`, CGL-175).",
         "properties": {
           "code": {
-            "const": "passage_changed",
             "default": "passage_changed",
+            "enum": [
+              "passage_changed",
+              "kept_as_written"
+            ],
             "title": "Code",
             "type": "string"
           },
@@ -6812,7 +6815,7 @@
     },
     "/api/runs/{run_id}/imports/xliff": {
       "post": {
-        "description": "CGL-90: an XLIFF file downloaded from this run and edited in a CAT tool. Each passage the\nfile changed becomes a user revision by the signed-in user; passages it left as they are\nwrite nothing. A passage someone changed in Coglossa since the download is not overwritten:\nit is listed under `refused` with its current text (CGL-36's `passage_changed`), and the\nother passages are still saved.",
+        "description": "CGL-90: an XLIFF file downloaded from this run and edited in a CAT tool. Each passage the\nfile changed becomes a user revision by the signed-in user; passages it left as they are\nwrite nothing. A passage someone changed in Coglossa since the download is not overwritten:\nit is listed under `refused` with its current text (CGL-36's `passage_changed`), as is a\nchanged passage Coglossa leaves as written, such as code (`kept_as_written`, CGL-175), and\nthe other passages are still saved.",
         "operationId": "import_xliff_api_runs__run_id__imports_xliff_post",
         "parameters": [
           {
