@@ -250,3 +250,39 @@ def test_every_route_prompt_is_checked_at_start(tmp_path):
     )
     with pytest.raises(ConfigError, match="prompt 'nope' is unusable"):
         validate_prompts(cfg, PromptLibrary(None))
+
+
+def test_a_picture_reader_is_the_oldest_pair_that_has_or_may_reach_one():
+    """CGL-214: the runs of a file (oldest first) share the ocr seat of the oldest pair whose
+    seats have one before profiling, or that may reach a route with one once profiling finds
+    its source; None: no run of the file can read pictures."""
+    models = {**MODELS, "vision": {"backend": "fake", "context_window": 8192}}
+    cfg = _cfg(
+        [
+            {"name": "hausa", "target": ["ha"], "roles": {"ocr": {"model": "vision"}}},
+            {"name": "amharic", "source": ["am"], "roles": {"ocr": {"model": "model-c"}}},
+        ],
+        models=models,
+    )
+    assert cfg.picture_reader([("fr", "en")]) is None
+    assert cfg.picture_reader([("fr", "en"), ("fr", "ha")]).roles.ocr.model == "vision"
+    assert cfg.picture_reader([(None, "en")]).roles.ocr.model == "model-c"
+    assert cfg.picture_reader([(None, "en"), (None, "ha")]).roles.ocr.model == "model-c"
+    assert cfg.picture_reader([("am", "en")]).roles.ocr.model == "model-c"
+    # the oldest pair's reader wins, so a language added later never changes it
+    assert cfg.picture_reader([(None, "ha"), (None, "en")]).roles.ocr.model == "vision"
+    assert cfg.picture_reader([("fr", "en"), (None, "de")]).roles.ocr.model == "model-c"
+    # a route an earlier one shadows for every source it names is never reached
+    shadowed = _cfg(
+        [
+            {"target": ["en"], "roles": {"reviewer": {"model": "model-c"}}},
+            {"source": ["am"], "roles": {"ocr": {"model": "vision"}}},
+        ],
+        models=models,
+    )
+    assert shadowed.picture_reader([(None, "en")]) is None
+    assert shadowed.picture_reader([(None, "de")]).roles.ocr.model == "vision"
+    plain = _cfg([], models=models)
+    assert plain.picture_reader([(None, "en")]) is None
+    with_ocr = _cfg([], models=models, roles={**BASE_CONFIG["roles"], "ocr": {"model": "vision"}})
+    assert with_ocr.picture_reader([(None, "en")]) is with_ocr

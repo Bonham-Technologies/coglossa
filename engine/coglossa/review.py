@@ -743,7 +743,8 @@ async def import_xliff(
     `user`, as an edit in the review view does; a unit left as it is, or left untranslated,
     writes nothing. A unit whose passage someone changed in Coglossa since the download (its
     marker no longer matches the text) is refused as CGL-36 refuses a stale edit, and listed
-    with the text it has now; the others are still saved. A file for another run, or with
+    with the text it has now, as is a changed passage Coglossa leaves as written (CGL-175); the
+    others are still saved. A file for another run, or with
     passages this run doesn't have, is refused whole before anything is written."""
     if file.run_id != str(run_id):
         raise service.InvalidRequestError(
@@ -762,6 +763,14 @@ async def import_xliff(
                 "renaming passages."
             )
         current_texts = await review_store.latest_texts(s, [rows[u.span_id][1] for u in file.units])
+        kept = set(
+            await s.scalars(
+                select(SpanRow.id).where(
+                    SpanRow.id.in_([rows[u.span_id][1] for u in file.units]),
+                    SpanRow.kept.is_not(None),
+                )
+            )
+        )
         changed = unchanged = 0
         edited: list[uuid.UUID] = []
         refused: list[RefusedPassage] = []
@@ -773,6 +782,17 @@ async def import_xliff(
                 # as it is now or as exported (less what XML can't hold), or not translated: a
                 # unit the file left alone keeps an edit made in Coglossa since the download
                 unchanged += 1
+                continue
+            if span_id in kept:  # CGL-175: left as written, so a tool's edit is not taken back
+                refused.append(
+                    RefusedPassage(
+                        span_id=str(span_id),
+                        number=number,
+                        code="kept_as_written",
+                        text=text,
+                        current_text=current,
+                    )
+                )
                 continue
             try:
                 _refuse_if_changed(text_digest(current) != unit.base, current, text)

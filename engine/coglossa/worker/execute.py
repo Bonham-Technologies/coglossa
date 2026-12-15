@@ -257,15 +257,15 @@ async def _ingest(
         notices = await runs.first_ingest_notices(s, doc.id) if blocks else []
         # CGL-92: a set with past translations into the language keeps room for them
         memory = await _memory_pair(svc, s, doc, run.source_lang, run.target_lang) is not None
-        reader: tuple[str | None, str] = (run.source_lang, run.target_lang)
+        reader = svc.cfg.for_pair(run.source_lang, run.target_lang)
         if not blocks and svc.cfg.routes:
             pairs = await runs.document_pairs(s, doc.id)
-            reader = _reader_pair(svc, pairs, reader, heard=is_audio_format(doc.format))
+            reader = _reader(svc, pairs, reader, heard=is_audio_format(doc.format))
     fresh = not blocks
     read_with: str | None = None
     heard_by: str | None = None
     if fresh:
-        with svc.storage.local_file(doc.storage_key) as path:
+        async with svc.storage.local_file(doc.storage_key) as path:
             try:
                 if made_elsewhere(doc.format):  # pairs translated elsewhere (CGL-145)
                     source = read_pairs(
@@ -278,7 +278,7 @@ async def _ingest(
                     # with a transcribe role, recordings are heard by its model (CGL-198)
                     ctx = dataclasses.replace(
                         svc.context(calls, run.target_lang, run.source_lang),
-                        cfg=svc.cfg.for_pair(*reader),
+                        cfg=reader,
                     )
                     source = await read_file(path, ctx)
                     if svc.cfg.routes:  # the model that read it, if a route chose it (CGL-196)
@@ -325,24 +325,23 @@ async def _ingest(
     return output, save
 
 
-def _reader_pair(
+def _reader(
     svc: WorkerServices,
     pairs: list[tuple[str | None, str]],
-    own: tuple[str | None, str],
+    own: CoglossaConfig,
     *,
     heard: bool = False,
-) -> tuple[str | None, str]:
-    """CGL-196: the pair whose seats read a document's file. Its runs (a set's languages) share
-    one reading, and may read it at the same time; so that each reads it with the same picture
-    reader, whichever is first, it is the ocr seat of the oldest run whose pair has one. With
-    none, the run's own pair. `heard`: the file is a recording (CGL-198), so it is the
-    transcribe seat instead."""
-
-    def reads(pair: tuple[str | None, str]) -> bool:
-        roles = svc.cfg.for_pair(*pair).roles
-        return (roles.transcribe if heard else roles.ocr) is not None
-
-    return next((p for p in pairs if reads(p)), own)
+) -> CoglossaConfig:
+    """CGL-196: the config whose seats read a document's file. Its runs (a set's languages)
+    share one reading, and may read it at the same time; so that each reads it with the same
+    picture reader, whichever is first, it is the one CoglossaConfig.picture_reader picks for
+    their pairs (CGL-214: a route the oldest such pair may take once profiled counts). With
+    none, the run's own pair's. `heard`: the file is a recording (CGL-198), so it is the
+    transcribe seat of the oldest run whose pair has one."""
+    if heard:
+        configs = (svc.cfg.for_pair(*pair) for pair in pairs)
+        return next((c for c in configs if c.roles.transcribe is not None), own)
+    return svc.cfg.picture_reader(pairs) or own
 
 
 async def _profile(

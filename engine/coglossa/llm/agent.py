@@ -32,7 +32,7 @@ from coglossa.llm.types import (
     TranscriptSegment,
 )
 from coglossa.prompts.library import PromptLibrary, RenderedPrompt
-from coglossa.schema import LLMCallRecord, Usage
+from coglossa.schema.common import LLMCallRecord, Usage
 
 MEMORY_PROMPT = "memory"  # CGL-92: added to a prompt given past translations
 # CGL-198: a speech model is sent the recording alone, with no prompt; its call records name
