@@ -38,6 +38,11 @@ _OVERFLOW_MARKERS = (
     "too many tokens",
     "prompt is too long",
 )
+# A 400 that names something the model or its server can't do is about how it is set up, not
+# about what was sent (CGL-226): vLLM's "The model does not support Transcriptions API" for a
+# model that isn't a speech model, or a server that can't give timed segments
+# (`response_format`, `timestamp_granularities`). A retry can work once it is set up again.
+_SETUP_MARKERS = ("does not support", "response_format", "timestamp_granularities")
 _CHAT = "chat/completions"
 _TRANSCRIPTIONS = "audio/transcriptions"  # CGL-198: as vLLM serves it for speech models
 
@@ -305,9 +310,10 @@ def _raise_for_error(name: str, status: int, body: str) -> None:
     message = f"{name}: HTTP {status}: {body}"
     if status == 429 or status >= 500:
         raise TransientBackendError(message)
-    if any(marker in body.lower() for marker in _OVERFLOW_MARKERS):
+    lowered = body.lower()
+    if any(marker in lowered for marker in _OVERFLOW_MARKERS):
         raise ContextOverflowError(message)
-    if status == 400:
+    if status == 400 and not any(marker in lowered for marker in _SETUP_MARKERS):
         raise RefusedRequestError(message)  # what was sent is the problem (CGL-226)
     raise PermanentBackendError(message)
 

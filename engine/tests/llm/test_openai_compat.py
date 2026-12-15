@@ -649,6 +649,23 @@ async def test_a_speech_model_that_refuses_the_file_is_a_refused_request():
 
 
 @pytest.mark.parametrize(
+    "detail",
+    [
+        "The model does not support Transcriptions API",  # vLLM, a model that isn't a speech model
+        "Currently only support response_format `text` or `json`",  # an older vLLM
+        "response_format 'verbose_json' is not compatible with model 'whisper-x'",
+        "timestamp_granularities[] is not supported",
+    ],
+)
+async def test_a_speech_model_set_up_wrongly_is_not_a_refused_file(detail):
+    # a 400 that names what the model can't do is its setup, not the file: a retry can work
+    backend = _backend(lambda r: httpx.Response(400, json={"error": {"message": detail}}))
+    with pytest.raises(PermanentBackendError, match="gpu-a: HTTP 400") as caught:
+        await backend.transcribe(_recording())
+    assert not isinstance(caught.value, RefusedRequestError)
+
+
+@pytest.mark.parametrize(
     ("status", "error"),
     [(404, PermanentBackendError), (500, TransientBackendError), (429, TransientBackendError)],
 )
