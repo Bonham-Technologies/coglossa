@@ -1,12 +1,14 @@
 import { useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { useImportMemory, useMemoryPairs } from "../api/memory";
+import { useTiers } from "../api/system";
 import type { MemoryImportResult, MemoryPair, ProjectInfo } from "../api/types";
 import { Dialog } from "../components/Dialog";
 import { messageOf } from "../components/ErrorMessage";
-import { LanguageInput, languageOk } from "../components/LanguageInput";
+import { languageOk } from "../components/LanguageInput";
 import { plural } from "../lib/flags";
 import { languageName } from "../lib/languages";
+import { LanguagePicker } from "../translate/LanguagePicker";
 
 export const MEMORY_FILES = [".tmx"];
 
@@ -55,6 +57,9 @@ function MemoryImportForm({ project, lang, onClose }: Omit<Props, "open">) {
   const input = useRef<HTMLInputElement>(null);
   const pairs = useMemoryPairs(project.id);
   const upload = useImportMemory(project.id);
+  const tiers = useTiers();
+  // The picker reads its list once on mount, so start it again when the languages arrive.
+  const pickerKey = tiers.data ? "ready" : "loading";
   const [source, setSource] = useState(project.source_lang ?? "");
   const [target, setTarget] = useState(lang || project.target_lang || "");
   const ready = languageOk(source, true) && languageOk(target, true);
@@ -68,19 +73,21 @@ function MemoryImportForm({ project, lang, onClose }: Omit<Props, "open">) {
         exactly says so.
       </p>
       {pairs.data ? <p>{heldText(pairs.data)}</p> : null}
-      <LanguageInput
+      <LanguagePicker
+        key={`source-${pickerKey}`}
         label="Language of the originals"
         value={source}
-        required
+        tiers={tiers.data}
         onChange={(code) => {
           upload.reset();
           setSource(code);
         }}
       />
-      <LanguageInput
+      <LanguagePicker
+        key={`target-${pickerKey}`}
         label="Language they were translated into"
         value={target}
-        required
+        tiers={tiers.data}
         onChange={(code) => {
           upload.reset();
           setTarget(code);

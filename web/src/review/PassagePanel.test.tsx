@@ -358,7 +358,7 @@ describe("a passage with a translation approved before (CGL-207)", () => {
   it("says before using it that the passage's formatting will go, as Edit does", async () => {
     server.use(
       http.get("*/api/runs/r-1/spans/s-2", () =>
-        HttpResponse.json({ ...different, formatted_text: spanDetail.text }),
+        HttpResponse.json({ ...different, formatted_text: spanDetail.text, candidates: [] }),
       ),
     );
     renderPanel();
@@ -405,6 +405,33 @@ it("uses a better version and marks the passage checked", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent(CHANGED);
   expect(chosen).toEqual({ translator: "contextual", base: spanDetail.text });
   expect(accepted).toEqual(["s-2"]);
+});
+
+it("says before using a version that the passage's formatting will go (CGL-231)", async () => {
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-2", () =>
+      HttpResponse.json({ ...spanDetail, formatted_text: spanDetail.text }),
+    ),
+  );
+  renderPanel();
+  const versions = await screen.findByRole("region", { name: "Better versions" });
+  const use = within(versions).getByRole("button", { name: "Use version 1" });
+  expect(use).toHaveAccessibleDescription(FORMATTING_WILL_GO);
+  expect(within(versions).getAllByText(FORMATTING_WILL_GO)).toHaveLength(1);
+  expect(within(versions).getByText(FORMATTING_WILL_GO)).toHaveAttribute("role", "note");
+});
+
+it("says nothing about formatting when a passage has already lost it (CGL-231)", async () => {
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-2", () =>
+      HttpResponse.json({ ...spanDetail, formatted_text: `${spanDetail.text} Before.` }),
+    ),
+  );
+  renderPanel();
+  const versions = await screen.findByRole("region", { name: "Better versions" });
+  const use = within(versions).getByRole("button", { name: "Use version 1" });
+  expect(use).not.toHaveAccessibleDescription();
+  expect(screen.queryByText(FORMATTING_WILL_GO)).not.toBeInTheDocument();
 });
 
 it("offers each version as the server would write it, and only those it accepts", async () => {
@@ -658,7 +685,7 @@ it("saves an edit and marks the passage checked", async () => {
 it("says before saving that a change drops the passage's formatting (CGL-169)", async () => {
   server.use(
     http.get("*/api/runs/r-1/spans/s-2", () =>
-      HttpResponse.json({ ...spanDetail, formatted_text: spanDetail.text }),
+      HttpResponse.json({ ...spanDetail, formatted_text: spanDetail.text, candidates: [] }),
     ),
   );
   const { user } = renderPanel();
