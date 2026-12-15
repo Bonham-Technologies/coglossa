@@ -31,6 +31,8 @@ from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
+from coglossa.text import drop_lone_surrogates
+
 Json = dict[str, Any]
 JsonList = list[Any]
 
@@ -41,10 +43,10 @@ def utcnow() -> datetime:
 
 def strip_nul(value: Any) -> Any:
     """Postgres rejects NUL characters in text and jsonb values, and model output can contain
-    them; every string written through these types loses its NUL characters instead of failing
-    the transaction. Dict keys and nested lists are cleaned too."""
+    them, and so do lone surrogates (CGL-220); every string written through these types loses
+    them instead of failing the transaction. Dict keys and nested lists are cleaned too."""
     if isinstance(value, str):
-        return value.replace("\x00", "")
+        return drop_lone_surrogates(value.replace("\x00", ""))
     if isinstance(value, dict):
         return {strip_nul(k): strip_nul(v) for k, v in value.items()}
     if isinstance(value, list | tuple):

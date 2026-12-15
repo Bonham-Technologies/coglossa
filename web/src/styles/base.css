@@ -184,6 +184,11 @@ dialog p.error:empty {
   padding: var(--space-3) var(--space-4);
 }
 
+/* A result box in a dialog keeps clear of the buttons below it (CGL-180). */
+.notice.spaced {
+  margin-bottom: var(--space-4);
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

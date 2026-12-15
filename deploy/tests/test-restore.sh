@@ -14,6 +14,7 @@ echo "$*" >>"$DOCKER_LOG"
 case "$*" in
   *"pg_restore -l"*) [ -z "${STUB_BAD_DUMP:-}" ] || exit 1 ;;
   *"pg_restore -f /dev/null"*) [ -z "${STUB_TRUNCATED_DUMP:-}" ] || exit 1 ;;
+  *"pg_restore --no-owner"*) [ -z "${STUB_DB_RESTORE_FAIL:-}" ] || exit 1 ;;  # the database step
   *"--entrypoint sh"*)  # the files step; STUB_FILES_NOSTART fails before it starts
     [ -z "${STUB_FILES_NOSTART:-}" ] || exit 1
     [ -n "${STUB_FILES_NO_MARKER:-}" ] || echo files-step-started
@@ -71,6 +72,17 @@ grep -q "BEGIN; DROP SCHEMA public CASCADE;" "$work/log" || fail "good restore: 
 grep -q 'pg_restore --no-owner -f - && echo "COMMIT;"' "$work/log" || fail "good restore: COMMIT does not wait for pg_restore"
 [ "$(tail -n1 "$work/log")" = "compose up -d --wait" ] || fail "good restore: not restarted: $(cat "$work/log")"
 echo "ok - a good restore stops, restores and restarts"
+
+# a failing database step (pg_restore or psql inside the one transaction): one plain error, the
+# files step never runs, and Coglossa is brought back up
+if STUB_DB_RESTORE_FAIL=1 restore "$work/db.dump" "$work/files.tar.gz"; then fail "a database restore failure was ignored"; fi
+grep -q "^error: the database restore failed and was rolled back" "$work/out" || fail "db fail: $(cat "$work/out")"
+[ "$(wc -l <"$work/out")" -eq 1 ] || fail "db fail: not one line: $(cat "$work/out")"
+if grep -q "\-\-entrypoint" "$work/log"; then fail "db fail: the files step ran: $(cat "$work/log")"; fi
+if grep -q "^compose up -d --wait$" "$work/log"; then fail "db fail: the final health wait ran: $(cat "$work/log")"; fi
+[ "$(grep -c "^compose stop" "$work/log")" -eq 1 ] || fail "db fail: services stopped other than once: $(cat "$work/log")"
+[ "$(tail -n1 "$work/log")" = "compose up -d" ] || fail "db fail: not restarted: $(cat "$work/log")"
+echo "ok - a failing database restore stops there, leaves the files alone and restarts Coglossa"
 
 if STUB_FILES_RC=4 restore "$work/db.dump" "$work/files.tar.gz"; then fail "a files failure was ignored"; fi
 grep -q "^error: the files restore failed after the old files were removed" "$work/out" || fail "files fail: $(cat "$work/out")"

@@ -4,7 +4,6 @@ place; the shape, keys, numbers and every non-string resource as they were."""
 import codecs
 import json
 import math
-import time
 from datetime import UTC, datetime
 
 import pytest
@@ -20,6 +19,7 @@ from coglossa.ingest.jsonfile import JsonIngestor
 from coglossa.ingest.strings import ends, translatable
 from coglossa.pipeline import RunOptions, run_document
 from coglossa.schema import Report
+from tests._timing import assert_scales_linearly
 from tests.export.conftest import make_span, translated_report
 from tests.ingest.test_strings import APP_JSON, RESX
 
@@ -301,11 +301,16 @@ def test_comments_inside_and_after_root_stay_in_their_places(tmp_path):
 def test_many_comments_in_a_row_are_written_back_quickly(tmp_path):
     """No pattern that backtracks over every way of reading a row of comments (40 in a row
     took hours)."""
+
+    def row(size):
+        data = b'<root><data name="A"><value>Oui</value></data>' + b"<!---->" * size + b"</root>"
+        report, _ = _report(tmp_path, "M.resx", data, "resx")
+        return lambda: translated_resx(report, data)
+
+    assert_scales_linearly(row, 1_000)
     original = b'<root><data name="A"><value>Oui</value></data>' + b"<!---->" * 5000 + b"</root>"
     report, _ = _report(tmp_path, "M.resx", original, "resx")
-    began = time.monotonic()
     got = translated_resx(report, original)
-    assert time.monotonic() - began < 5
     assert got == original.replace(b"<value>Oui", b"<value>[en] Oui")
 
 

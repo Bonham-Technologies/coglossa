@@ -1,13 +1,10 @@
 import { Link } from "react-router";
 import type { DocumentSummary } from "../api/types";
 import { StatusText } from "../components/StatusText";
-import { fileStatus, type Status } from "../lib/status";
+import { fileStatus, NOT_STARTED } from "../lib/status";
 import { dismissUpload, retryUpload, type UploadItem } from "../upload/queue";
 import { newestIn } from "./languages";
 import type { Picked } from "./SetPage";
-
-/** A file translated into other languages but not the one shown (CGL-24). */
-const NOT_STARTED: Status = { text: "not started", symbol: "○", tone: "none" };
 
 function UploadTab({ item }: { item: UploadItem }) {
   if (item.status === "failed") {

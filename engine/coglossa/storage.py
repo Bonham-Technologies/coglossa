@@ -1,14 +1,15 @@
 """Uploaded files (spec §2.1): a Storage interface with local-volume and S3 implementations.
 Keys are relative '/'-separated paths; nothing outside the storage root is reachable."""
 
+import asyncio
 import contextlib
 import os
 import re
 import shutil
 import tempfile
 import uuid
-from collections.abc import Iterator
-from contextlib import AbstractContextManager
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
@@ -24,7 +25,7 @@ class Storage(Protocol):
 
     def get(self, key: str) -> bytes: ...
 
-    def local_file(self, key: str) -> AbstractContextManager[Path]: ...
+    def local_file(self, key: str) -> AbstractAsyncContextManager[Path]: ...
 
     def delete_prefix(self, prefix: str) -> None: ...
 
@@ -105,8 +106,8 @@ class LocalStorage:
         except OSError as e:
             raise StorageError(f"cannot read {key}: {e.strerror or e}") from e
 
-    @contextlib.contextmanager
-    def local_file(self, key: str) -> Iterator[Path]:
+    @contextlib.asynccontextmanager
+    async def local_file(self, key: str) -> AsyncIterator[Path]:
         path = self._path(key)
         if not path.is_file():
             raise StorageError(f"stored file not found: {key}")
@@ -201,17 +202,32 @@ class S3Storage:
                 raise StorageError(f"stored file not found: {key}") from e
             raise StorageError(f"cannot read {key}: {_reason(e)}") from e
 
-    @contextlib.contextmanager
-    def local_file(self, key: str) -> Iterator[Path]:
+    @contextlib.asynccontextmanager
+    async def local_file(self, key: str) -> AsyncIterator[Path]:
+        # the download and the write are blocking I/O: off the event loop (CGL-215), so the
+        # worker's loop keeps serving while a large file comes down
+        download = asyncio.ensure_future(asyncio.to_thread(self._download, key))
+        try:
+            path = await asyncio.shield(download)
+        except asyncio.CancelledError:  # the thread still finishes: its file goes then
+            download.add_done_callback(_discard_download)
+            raise
+        try:
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+
+    def _download(self, key: str) -> Path:
         data = self.get(key)  # ingestors pick a format by the suffix, so the temp file keeps it
         fd, name = tempfile.mkstemp(suffix=PurePosixPath(key).suffix, prefix="coglossa-")
         path = Path(name)
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            yield path
-        finally:
+        except BaseException:
             path.unlink(missing_ok=True)
+            raise
+        return path
 
     def delete_prefix(self, prefix: str) -> None:
         base = self._key(prefix.rstrip("/"))
@@ -251,6 +267,11 @@ class S3Storage:
                 f"storage bucket {self.cfg.bucket} at {self.cfg.endpoint_url or 'AWS S3'} "
                 f"is not writable: {_reason(e)}"
             ) from e
+
+
+def _discard_download(download: "asyncio.Future[Path]") -> None:
+    if not download.cancelled() and download.exception() is None:
+        download.result().unlink(missing_ok=True)
 
 
 def _s3_errors() -> tuple[type[Exception], ...]:
