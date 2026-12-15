@@ -132,3 +132,13 @@ def test_tier_cuts_must_be_in_order(tmp_path):
     assert message.endswith("tiers: a_max (12) must not be above b_max (10)")
     cfg = load_bench_config(_write(tmp_path, MINIMAL + "tiers: {a_max: 7, b_max: 7}\n"))
     assert (cfg.tiers.a_max, cfg.tiers.b_max) == (7.0, 7.0)
+
+
+def test_scorer_credentials_default_to_none(tmp_path):
+    cfg = load_bench_config(_write(tmp_path, MINIMAL))
+    assert (cfg.scorer_api_key_env, cfg.scorer_extra_headers_env) == (None, {})
+
+
+def test_scorer_extra_header_names_are_checked(tmp_path):
+    message = _error(tmp_path, MINIMAL + 'scorer_extra_headers_env: {"Bad Header": X}\n')
+    assert "scorer_extra_headers_env" in message and "is not an HTTP header name" in message

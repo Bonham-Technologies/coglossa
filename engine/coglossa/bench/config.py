@@ -1,13 +1,14 @@
 """The bench config file: the dataset, the systems to compare, and the optional scorer and
 injector (spec: M6)."""
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from coglossa.config import (
     MAX_SEGMENTS_PER_CALL,
@@ -15,6 +16,7 @@ from coglossa.config import (
     ConfigError,
     TranslatorConfig,
     TranslatorOutput,
+    _check_header_names,
     _first_error,
 )
 
@@ -155,8 +157,22 @@ class BenchConfig(_Strict):
     dataset: DatasetConfig
     systems: list[SystemConfig] = Field(min_length=1)
     scorer_url: str | None = None
+    # the scorer's token and a hosting platform's headers, as `scorer.api_key_env` and
+    # `scorer.extra_headers_env` in a Coglossa config: names of the variables holding them
+    scorer_api_key_env: str | None = None
+    scorer_extra_headers_env: dict[str, str] = Field(default_factory=dict)
     injector: InjectorConfig | None = None
     tiers: TierCuts = Field(default_factory=TierCuts)
+
+    @field_validator("scorer_extra_headers_env")
+    @classmethod
+    def _header_names(cls, value: dict[str, str]) -> dict[str, str]:
+        return _check_header_names(value)
+
+    def missing_scorer_variables(self) -> list[str]:
+        """The scorer's credential variables that are not set."""
+        names = [self.scorer_api_key_env, *self.scorer_extra_headers_env.values()]
+        return [n for n in names if n and not os.environ.get(n)]
 
     @model_validator(mode="after")
     def _unique_names(self) -> "BenchConfig":
