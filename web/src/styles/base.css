@@ -365,3 +365,33 @@ pre.config {
   color: var(--ok);
   text-decoration: none;
 }
+
+/* CGL-210: the Settings page's option groups are cards like the other surfaces, not the browser's
+   grooved boxes. Scoped to Settings so the guide's row forms keep their own look. */
+.settings fieldset {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-2);
+}
+
+.settings legend {
+  padding: 0 var(--space-2);
+  font-weight: 700;
+}
+
+.settings fieldset p {
+  margin: 0 0 var(--space-2);
+}
+
+/* Each option is its own wrapping unit, so a narrow screen breaks between options. */
+.settings fieldset label {
+  display: inline-block;
+  margin: 0 0 var(--space-1);
+  margin-inline-end: var(--space-4);
+}
+
+.settings h2 {
+  margin-top: var(--space-5);
+}
