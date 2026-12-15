@@ -12,7 +12,10 @@ from coglossa.llm.types import (
     ContextOverflowError,
     OutputTruncatedError,
     PermanentBackendError,
+    RefusedRequestError,
+    TranscriptionRequest,
     TransientBackendError,
+    UntimedTranscriptError,
 )
 
 
@@ -578,3 +581,87 @@ async def test_streaming_can_be_turned_off():
 
     await _backend(handler, stream=False).chat(_req())
     assert "stream" not in seen[0] and "stream_options" not in seen[0]
+
+
+# CGL-226: odd answers from a speech model
+
+
+def _recording() -> TranscriptionRequest:
+    return TranscriptionRequest(model="ears", filename="talk.wav", audio=b"RIFF")
+
+
+HUGE = int("9" * 400)  # a JSON integer no float can hold
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"segments": [{"start": HUGE, "end": 1.0, "text": "a"}]},
+        {"segments": [{"start": 0.0, "end": HUGE, "text": "a"}]},
+        {"text": "a", "duration": HUGE},
+    ],
+)
+async def test_a_time_too_large_for_a_number_is_a_malformed_transcription(body):
+    backend = _backend(lambda r: httpx.Response(200, content=json.dumps(body).encode()))
+    with pytest.raises(PermanentBackendError, match="gpu-a: malformed transcription response"):
+        await backend.transcribe(_recording())
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"text": "Bonjour."}),
+        httpx.Response(200, json={"text": "Bonjour.", "duration": None}),
+        httpx.Response(200, json={"text": "Bonjour.", "duration": 0}),
+        httpx.Response(200, json={"text": "Bonjour.", "segments": []}),
+        httpx.Response(200, text="Bonjour.", headers={"content-type": "text/plain"}),
+    ],
+)
+async def test_words_heard_without_any_times_are_refused(response):
+    with pytest.raises(UntimedTranscriptError, match="gpu-a: the transcription has no times"):
+        await _backend(lambda r: response).transcribe(_recording())
+
+
+async def test_words_heard_with_only_the_recordings_length_are_one_cue_over_it():
+    body = {"text": "Bonjour.", "duration": 2.5}
+    resp = await _backend(lambda r: httpx.Response(200, json=body)).transcribe(_recording())
+    assert [(s.start, s.end, s.text) for s in resp.segments] == [(0.0, 2.5, "Bonjour.")]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"text": "  "}),
+        httpx.Response(200, json={"segments": []}),
+        httpx.Response(200, text=" ", headers={"content-type": "text/plain"}),
+    ],
+)
+async def test_silence_is_no_segments_with_or_without_times(response):
+    resp = await _backend(lambda r: response).transcribe(_recording())
+    assert resp.segments == []
+
+
+async def test_a_speech_model_that_refuses_the_file_is_a_refused_request():
+    msg = {"error": {"message": "Invalid audio file"}}
+    backend = _backend(lambda r: httpx.Response(400, json=msg))
+    with pytest.raises(RefusedRequestError, match="gpu-a: HTTP 400: .*Invalid audio file"):
+        await backend.transcribe(_recording())
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(404, PermanentBackendError), (500, TransientBackendError), (429, TransientBackendError)],
+)
+async def test_other_speech_model_errors_are_not_refused_requests(status, error):
+    backend = _backend(lambda r: httpx.Response(status, text="nope"))
+    with pytest.raises(error) as caught:
+        await backend.transcribe(_recording())
+    assert not isinstance(caught.value, RefusedRequestError)
+
+
+async def test_a_context_overflow_is_not_a_refused_request():
+    msg = {"error": {"message": "This model's maximum context length is 8192 tokens"}}
+    backend = _backend(lambda r: httpx.Response(400, json=msg))
+    with pytest.raises(ContextOverflowError) as caught:
+        await backend.chat(_req())
+    assert not isinstance(caught.value, RefusedRequestError)
