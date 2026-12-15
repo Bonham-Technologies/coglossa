@@ -2227,15 +2227,16 @@ export interface components {
         /**
          * RefusedPassage
          * @description CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in
-         *     Coglossa after the file was downloaded (CGL-36's `passage_changed`).
+         *     Coglossa after the file was downloaded (CGL-36's `passage_changed`), or because Coglossa
+         *     leaves it as written, as code (`kept_as_written`, CGL-175).
          */
         RefusedPassage: {
             /**
              * Code
              * @default passage_changed
-             * @constant
+             * @enum {string}
              */
-            code: "passage_changed";
+            code: "passage_changed" | "kept_as_written";
             /** Current Text */
             current_text: string;
             /** Number */
