@@ -60,6 +60,11 @@ make deploy-check
 
 - Keep PRs focused; follow the existing code style.
 - Add or update tests for behaviour changes.
+- A migration that adds a table in `public` must leave it with row security on and closed to
+  Supabase's `anon` and `authenticated` roles, as revisions 0013 and 0015 do; the hosted preview
+  serves `public` through Supabase's Data API, and
+  `test_every_public_table_is_closed_to_the_data_api` in `engine/tests/store/test_migrations.py`
+  fails until it does.
 - Conventional-commit style titles (`feat:`, `fix:`, `chore:`) are appreciated.
 - `main` is protected: open a pull request, wait for the `ci-status` check to
   pass, and squash-merge.

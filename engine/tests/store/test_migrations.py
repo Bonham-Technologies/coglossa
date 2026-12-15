@@ -904,6 +904,46 @@ def test_0015_downgrades_and_upgrades_again(pg_admin, data_api_roles):
         drop_test_database(pg_admin, url)
 
 
+def _data_api_gaps(conn) -> dict[str, list[str]]:
+    """What a Supabase Data API could still reach in public: tables without row security,
+    and every table, sequence or function either role can touch. Empty when it is closed."""
+    tables = conn.execute(_PUBLIC_TABLES).fetchall()
+    gaps = {"no row security": sorted(name for name, secured in tables if not secured)}
+    for role in _DATA_API_ROLES:
+        gaps[f"open to {role}"] = sorted(
+            name for (name,) in conn.execute(_OPEN_TO, {"role": role}).fetchall()
+        )
+    return {kind: names for kind, names in gaps.items() if names}
+
+
+@pytest.mark.parametrize(
+    ("revision", "expected"),
+    [
+        ("head", {}),
+        # CGL-194: 0014 made memory_unit without row security, which 0015 turned on; the check
+        # must catch that, so the next table made without it fails here
+        ("0014", {"no row security": ["memory_unit"]}),
+    ],
+    ids=["head", "before-0015"],
+)
+def test_every_public_table_is_closed_to_the_data_api(pg_admin, data_api_roles, revision, expected):
+    """CGL-206: on a database with Supabase's roles and default grants, every table in public,
+    whichever revision made it, has row security on, and neither Data API role can touch any
+    table, sequence or function there. A revision that adds a table must keep this true."""
+    url = create_test_database(pg_admin)
+    try:
+        # a new Supabase project grants the roles everything this role makes from the start
+        with psycopg.connect(to_libpq_url(url), autocommit=True) as conn:
+            conn.execute(_SUPABASE_GRANTS)
+        upgrade(url, revision)
+        with psycopg.connect(to_libpq_url(url)) as conn:
+            tables = {name for name, _ in conn.execute(_PUBLIC_TABLES).fetchall()}
+            assert tables >= {"project", "memory_unit", "procrastinate_jobs"}  # it looked
+            assert _data_api_gaps(conn) == expected
+    finally:
+        drop_test_database(pg_admin, url)
+
+
 def test_0015_changes_nothing_without_the_data_api_roles(pg_admin):
     url = create_test_database(pg_admin)
     try:
