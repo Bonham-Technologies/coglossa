@@ -13,9 +13,16 @@ they stood is not kept). A spreadsheet cell's lines are its paragraphs. A paragr
 sentences were translated together with an earlier one's is left empty. A picture's title or
 description without a translation keeps its words, and so does every one in a file translated
 before alt text was read; likewise a comment's paragraphs, which take the translation a line
-each."""
+each.
+
+For a right-to-left target (CGL-205) each translated paragraph takes an automatic paragraph style
+based on its own, written right to left (`style:writing-mode="rl-tb"`) in the target language
+(`fo:language`, `fo:country` and their complex-script equivalents); a spreadsheet cell, whose
+direction Calc reads from its cell style, takes such a cell style instead, based on the one it
+shows. A left-to-right target's download is as it was."""
 
 import re
+from copy import deepcopy
 from typing import Any
 
 from lxml import etree
@@ -31,11 +38,12 @@ from coglossa.export.office import (
     present_alt,
     translations,
 )
-from coglossa.export.rows import source_name
+from coglossa.export.rows import is_rtl, source_name
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.odf import (
     CELL,
     CONTENT,
+    COVERED,
     EDITOR,
     FORMATS,
     HREF,
@@ -44,12 +52,14 @@ from coglossa.ingest.odf import (
     SPAN,
     STYLE_NAME,
     TAB,
+    TABLE,
     VALUE_TYPE,
     A,
     Inline,
     S,
     Styles,
     Unit,
+    _count,
     q,
     read_package,
     walk,
@@ -71,6 +81,20 @@ _UNDERLINE = (
 )
 _FORMATTING = {q(a) for a in (*_WEIGHT, *_POSTURE, *_UNDERLINE, "style:text-position")}
 _LANGUAGE, _COUNTRY = q("fo:language"), q("fo:country")
+_PARA_PROPS = q("style:paragraph-properties")
+_STYLE, _NAME, _FAMILY, _PARENT = (
+    q("style:style"),
+    q("style:name"),
+    q("style:family"),
+    q("style:parent-style-name"),
+)
+_CELL_STYLE, _DEFAULT_CELL_STYLE = q("table:style-name"), q("table:default-cell-style-name")
+_COLUMN = q("table:table-column")
+_COLUMN_GROUPS = {
+    q("table:table-columns"),
+    q("table:table-header-columns"),
+    q("table:table-column-group"),
+}
 _PIECES = re.compile(r"( +|\n|\t)")  # spaces, a line break, a tab, or other text
 
 
@@ -169,12 +193,19 @@ class _Writer:
             name for _, name in styles.common
         }
         self.made: dict[tuple[Any, ...], str] = {}
+        # a right-to-left target's paragraph and cell styles (CGL-205), by the style each is
+        # based on; None for a left-to-right target, whose download is as it was
+        self.rtl = _rtl_language(lang) if is_rtl(lang) else None
+        self.paragraph_styles: dict[str | None, str] = {}
+        self.cell_styles: dict[str | None, str] = {}
 
     def write(self, unit: Unit, text: str, marks: list[InlineMark]) -> None:
         if unit.element.tag == CELL:
             self._cell(unit, text, marks)
         else:
             self._paragraph(unit.element, unit.inline, unit.inline.kept, text, marks)
+            if text:  # one left empty is not translated
+                self._right_to_left(unit.element)
 
     def _paragraph(
         self, p: Any, inline: Inline, kept: list[Any], text: str, marks: list[InlineMark]
@@ -232,7 +263,11 @@ class _Writer:
             kept = unit.inline.kept if n == 0 else []
             line_marks = clip_marks(marks, start, start + len(line))
             self._paragraph(p, unit.inline, kept, line, line_marks)
+            if cell.tag != CELL:  # a comment's; a cell's paragraphs take its direction
+                self._right_to_left(p)
             start += len(line) + 1
+        if cell.tag == CELL:
+            self._right_to_left_cell(cell)
 
     def _style(self, key: frozenset[MarkKey], inline: Inline, *, linked: bool) -> str | None:
         """The automatic text style of a run with this formatting, made the first time; None
@@ -260,10 +295,69 @@ class _Writer:
             attrs[q("style:text-position")] = "0% 100%"
         if parent is None and not attrs:
             return None
+        if self.rtl is not None:  # a run's own language would override the paragraph's
+            attrs.update(self.rtl)
         signature = (parent, tuple(sorted(attrs.items())))
         if signature not in self.made:
             self.made[signature] = self._new_style(parent, attrs)
         return self.made[signature]
+
+    def _right_to_left(self, p: Any) -> None:
+        """A right-to-left target's paragraph: an automatic paragraph style based on its own,
+        written right to left in the target language."""
+        if self.rtl is None:
+            return
+        name = p.get(STYLE_NAME)
+        if name not in self.paragraph_styles:
+            self.paragraph_styles[name] = self._direction_style("paragraph", name, "CgP", self.rtl)
+        p.set(STYLE_NAME, self.paragraph_styles[name])
+
+    def _right_to_left_cell(self, cell: Any) -> None:
+        """A right-to-left target's spreadsheet cell: an automatic cell style based on the one
+        it shows, written right to left in the target language."""
+        if self.rtl is None:
+            return
+        name = _cell_style(cell)
+        if name is None and self.styles.get("table-cell", "Default") is not None:
+            name = "Default"
+        if name not in self.cell_styles:
+            self.cell_styles[name] = self._direction_style("table-cell", name, "CgC", self.rtl)
+        cell.set(_CELL_STYLE, self.cell_styles[name])
+
+    def _direction_style(
+        self, family: str, based_on: str | None, prefix: str, language: dict[str, str]
+    ) -> str:
+        """A new automatic style written right to left in the target language: a copy of
+        `based_on` if it is one of content.xml's own (an automatic style cannot be a parent),
+        else based on it."""
+        name = self._free_name(prefix)
+        own = self.styles.own.get((family, based_on or ""))
+        if own is not None:
+            style = deepcopy(own)
+            style.tail = None
+            style.set(_NAME, name)
+            self.automatic.append(style)
+        else:
+            style = etree.SubElement(self.automatic, _STYLE, {_NAME: name, _FAMILY: family})
+            if based_on is not None and self.styles.get(family, based_on) is not None:
+                style.set(_PARENT, based_on)
+        text = style.find(_TEXT_PROPS)
+        if text is None:
+            text = etree.SubElement(style, _TEXT_PROPS)
+        paragraph = style.find(_PARA_PROPS)
+        if paragraph is None:
+            paragraph = etree.Element(_PARA_PROPS)
+            text.addprevious(paragraph)  # the order the schema sets
+        paragraph.set(q("style:writing-mode"), "rl-tb")
+        text.attrib.update(language)
+        return name
+
+    def _free_name(self, prefix: str) -> str:
+        n = 1
+        while f"{prefix}{n}" in self.taken:
+            n += 1
+        self.taken.add(f"{prefix}{n}")
+        return f"{prefix}{n}"
 
     def _base(self, name: str | None) -> tuple[str | None, dict[str, str]]:
         """The style a new run's style is based on, and the text properties it copies: those of
@@ -278,11 +372,9 @@ class _Writer:
         attrs = {} if props is None else {k: v for k, v in props.attrib.items()}
         attrs = {k: v for k, v in attrs.items() if k not in _FORMATTING}
         if _LANGUAGE in attrs:
-            language, _, region = self.lang.replace("_", "-").partition("-")
-            attrs[_LANGUAGE] = language.lower()
-            region = region.split("-")[-1]
-            if len(region) == 2 and region.isalpha():
-                attrs[_COUNTRY] = region.upper()
+            attrs[_LANGUAGE], country = _language(self.lang)
+            if country is not None:
+                attrs[_COUNTRY] = country
             else:
                 attrs.pop(_COUNTRY, None)
         return style.get(q("style:parent-style-name")), attrs
@@ -300,6 +392,55 @@ class _Writer:
             style.set(q("style:parent-style-name"), parent)
         etree.SubElement(style, _TEXT_PROPS, attrs)
         return name
+
+
+def _language(lang: str) -> tuple[str, str | None]:
+    """A language tag's language and its region, if it names a country."""
+    language, _, region = lang.replace("_", "-").partition("-")
+    region = region.split("-")[-1]
+    return language.lower(), region.upper() if len(region) == 2 and region.isalpha() else None
+
+
+def _rtl_language(lang: str) -> dict[str, str]:
+    """The text properties that set the target language, for Western and complex-script text
+    alike; "none" is LibreOffice's country for a language named without one."""
+    language, country = _language(lang)
+    return {
+        _LANGUAGE: language,
+        _COUNTRY: country or "none",
+        q("style:language-complex"): language,
+        q("style:country-complex"): country or "none",
+    }
+
+
+def _cell_style(cell: Any) -> str | None:
+    """The style a spreadsheet cell shows: its own, else its row's default, else its
+    column's."""
+    name = cell.get(_CELL_STYLE)
+    if name is not None:
+        return name
+    row = cell.getparent()
+    if row.get(_DEFAULT_CELL_STYLE) is not None:
+        return row.get(_DEFAULT_CELL_STYLE)
+    before = row[: row.index(cell)]  # the cell's column, counting repeated and covered cells
+    col = sum(
+        _count(c, "table:number-columns-repeated") for c in before if c.tag in (CELL, COVERED)
+    )
+    end = 0
+    for column in _columns(next(row.iterancestors(TABLE))):
+        end += _count(column, "table:number-columns-repeated")
+        if col < end:
+            return column.get(_DEFAULT_CELL_STYLE)
+    return None
+
+
+def _columns(parent: Any) -> Any:
+    """A table's columns, in their groups too (not those of a table inside a cell)."""
+    for child in parent:
+        if child.tag == _COLUMN:
+            yield child
+        elif child.tag in _COLUMN_GROUPS:
+            yield from _columns(child)
 
 
 def _href(key: frozenset[MarkKey]) -> str | None:
