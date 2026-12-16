@@ -108,6 +108,20 @@ def main() -> None:
     )
     for name in ("postgres", "scorer", "api"):
         check("test" in s[name].get("healthcheck", {}), f"{name}: health check")
+    # CGL-216: on first start initdb runs a temporary server on the Unix socket only, so a
+    # socket probe can pass before the real server listens. Probe over TCP instead.
+    pg_probe = ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U coglossa -d coglossa"]
+    check(
+        s["postgres"]["healthcheck"]["test"] == pg_probe,
+        f"postgres: the health check probes over TCP, not initdb's socket: "
+        f"{s['postgres']['healthcheck']['test']}",
+    )
+    dev = config("compose.dev.yaml")["services"]["postgres"]
+    check(
+        dev["healthcheck"]["test"] == pg_probe,
+        f"dev postgres: the health check probes over TCP, not initdb's socket: "
+        f"{dev['healthcheck']['test']}",
+    )
     # CGL-48: a slow CPU host loads MetricX for longer than ten minutes. The start period is
     # the scorer's whole loading budget (failures in it don't count); interval and retries stay
     # short, so a healthy scorer is seen within 15 s and a crashed one within about 75 s.

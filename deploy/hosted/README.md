@@ -5,11 +5,15 @@ zero, Supabase holds the data, and OpenRouter serves the language models. The de
 `docs/superpowers/specs/2026-10-14-coglossa-hosted-preview-design.md`. The air-gapped install
 is in `docs/operator-guide.md` and is unaffected by anything here.
 
+The preview is at https://demo.coglossa.tech, served by the Vercel project `coglossa-demo`
+(renamed from `coglossa-preview`; the old `vercel.app` address redirects there). It is not the
+local `coglossa-demo` compose project of the operator guide's demo.
+
 ## What runs where
 
 | Part | Runs | Cost when idle |
 |---|---|---|
-| Vercel project (`deploy/hosted/vercel`) | always | already paid (Pro) |
+| Vercel project `coglossa-demo` (`deploy/hosted/vercel`) | always | already paid (Pro) |
 | Supabase project (Postgres and Storage) | always | already paid, or about $10/month |
 | Modal `api`, `worker`, `scorer`, `kick` | on demand | $0 (the Starter plan includes $30/month of credit) |
 | Modal `cron` | 2-5 s of CPU every 5 min | cents per month |
@@ -70,7 +74,8 @@ PyYAML). After a Dependabot bump of that file, run it again with `--force`.
    3. Create a proxy-auth token: in the Modal dashboard, Settings > Proxy Auth Tokens > New
       Token. It shows a token ID (`wk-...`) and a secret (`ws-...`) once. They are
       `COGLOSSA_MODAL_KEY` and `COGLOSSA_MODAL_SECRET`: the Modal Secret, the Vercel project
-      (step 5) and GitHub (step 7) all need them.
+      (step 5) and GitHub (step 7) all need them. Allow the token in Modal's `main` environment,
+      the one the app deploys to: the endpoints refuse a token that environment does not allow.
    4. Create the two Secrets. Leave the two URLs as placeholders for now:
       ```
       scorer_token=$(openssl rand -base64 32)
@@ -93,7 +98,8 @@ PyYAML). After a Dependabot bump of that file, run it again with `--force`.
    `coglossa-kick` and `coglossa-scorer`. Put the kick and scorer URLs into the Secret
    `coglossa-hosted` (`modal secret create --force coglossa-hosted ...` with every value, or edit
    it in the dashboard), then run `modal deploy deploy/hosted/modal/app.py` again.
-5. **Vercel.** Create a project from `deploy/hosted/vercel` and set its env vars:
+5. **Vercel.** Create a project named `coglossa-demo` from `deploy/hosted/vercel`, with the domain
+   `demo.coglossa.tech`, and set its env vars:
    `COGLOSSA_API_ORIGIN` (the `coglossa-api` URL), `COGLOSSA_PROXY_SECRET`,
    `COGLOSSA_MODAL_KEY`, `COGLOSSA_MODAL_SECRET`,
    `COGLOSSA_SESSION_SECRET` (`openssl rand -base64 32`) and `COGLOSSA_USERS` (step 6). Leave **Root Directory** empty: the workflow's CLI deploys from
@@ -112,17 +118,21 @@ PyYAML). After a Dependabot bump of that file, run it again with `--force`.
 7. **GitHub.** The deploy workflow (`.github/workflows/hosted.yml`) runs after `ci` passes on
    `main`, or by hand from the Actions tab. The automatic run needs a push to `main` in this repository (not a fork) whose `ci` run
    passed. Running it by hand (`workflow_dispatch`) deploys `main` with no CI gate; a run
-   dispatched from any other branch is skipped. The job uses the `hosted-preview` Environment,
-   so each run waits for the owner's approval before it can read the deploy secrets.
+   dispatched from any other branch is skipped. What gates a deploy: the run must be for `main`
+   (the workflow's `if:`, and the `hosted-preview` Environment allows deployments from `main`
+   only); the automatic run needs a push to `main` in this repository whose `ci` run passed; and
+   after the deploy, `deploy/hosted/smoke.py` checks the live preview, and a failure turns the
+   run red (it does not roll back). No one approves a run: the Environment has no required
+   reviewer (owner, 2026-12-12), and it holds the deploy secrets.
    It skips with a notice when `MODAL_TOKEN_ID` or
    `VERCEL_TOKEN` is not set. It runs the migrations, deploys Modal, deploys Vercel
    (`build.sh`, then `vercel deploy --prod`) and runs `deploy/hosted/smoke.py`.
-   - Create the `hosted-preview` Environment (Settings → Environments) with the owner as a
-     required reviewer and deployments limited to `main`. Its secrets: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `VERCEL_TOKEN`,
+   - Create the `hosted-preview` Environment (Settings → Environments) with deployments
+     limited to `main` and no required reviewer. Its secrets: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `VERCEL_TOKEN`,
      `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `COGLOSSA_SMOKE_PASSWORD`, and `COGLOSSA_MODAL_KEY`
      and `COGLOSSA_MODAL_SECRET` (the proxy-auth token, step 2; the smoke test calls the API
      with it).
-   - Repository variables: `COGLOSSA_SITE_URL` (the Vercel site) and `COGLOSSA_API_ORIGIN`
+   - Repository variables: `COGLOSSA_SITE_URL` (the preview's address, `https://demo.coglossa.tech`) and `COGLOSSA_API_ORIGIN`
      (the `coglossa-api` URL).
    - The smoke test signs in as the user `ci`. Add it with `add-user.mjs ci` (step 6) using the
      password stored in `COGLOSSA_SMOKE_PASSWORD`. Without that secret the smoke test is skipped;
@@ -143,8 +153,9 @@ Redeploy the Vercel project after changing either variable.
 - `modal run deploy/hosted/modal/app.py::migrate` applies database migrations (forward only).
 - The deploy migrates first, while the previous deployment's API and any running worker still
   run the old code. Revision 0012 (the procrastinate 3.12 upgrade, CGL-106) removes the
-  functions older code calls to queue a job, so approve that `hosted` run only while no
-  translation is running (no running `worker` call in the Modal dashboard). Until the new
+  functions older code calls to queue a job. The `hosted` run starts by itself once `ci` passes
+  on `main`, so merge such a change only while no translation is running (no running `worker`
+  call in the Modal dashboard). Until the new
   deployment answers, starting a translation can fail; start it again after the deploy.
 - Rollback: deploy an earlier commit. Code refuses a database that is not at its own head
   revision, so once a migration has run, fix forward, or first downgrade the database to the

@@ -61,12 +61,13 @@ description, and that the docs match what `tools/build-docs.mjs` builds from `do
 "The docs" below) (CGL-190); that the home page has one JSON-LD block (`<script type="application/ld+json">`, data
 the browser never runs, so the CSP needs nothing for it) that parses and describes Bonham
 Technologies (`Organization`) and Coglossa (`SoftwareApplication`, publisher, Apache-2.0
-licence) (CGL-85); that there is no other script, inline style or event handler; that
+licence, version from `engine/pyproject.toml`, download (latest release), GitHub `sameAs` and a price-0
+offer) (CGL-85, CGL-188); that there is no other script, inline style or event handler; that
 `vercel.json` sends HSTS, nosniff, Referrer-Policy, Permissions-Policy and COOP, a CSP with no
 `unsafe-inline` or `unsafe-eval` for scripts, and `X-Robots-Tag: noindex` on the font licences,
 the sample's JSON and the captions and on nothing else (CGL-186); that `robots.txt` does not
 disallow the site (only the private preview does that); that the sample export is `noindex` and
-`sitemap.xml` lists only indexable pages, with no hand-typed `lastmod`; that the export's one inline `<style>` matches the hash its CSP
+`sitemap.xml` lists only indexable pages, its docs pages' `lastmod` dates match `docs.lock.json` and the home page has none (CGL-228); that the export's one inline `<style>` matches the hash its CSP
 allows; that the sample passage on the page still matches `sample/report.json`; that nothing
 links to GitHub yet (CGL-78); and that `public/` stays under 3 MB. Then it serves `public/` the
 way Vercel does (clean URLs, both forms of each page, and the headers from `vercel.json`) and, in Chromium at 1280 px and
@@ -85,7 +86,7 @@ changing a file there, rebuild the pages and commit them with it:
 
 ```bash
 cd site
-node tools/build-docs.mjs        # writes public/docs/; check.mjs fails while they differ
+node tools/build-docs.mjs        # writes public/docs/, public/sitemap.xml and docs.lock.json; check.mjs fails while they differ
 ```
 
 The generator needs nothing installed. It renders a strict subset of Markdown (headings, paragraphs,
@@ -103,6 +104,18 @@ for word in the operator guide, the README or the home page; the settings on the
 page must be in `deploy/config/coglossa.example.yaml`; the language tiers must match
 `engine/coglossa/scoring/tiers.yaml`; and the web app's labels in bold on the first-document page
 must be strings in `web/src`.
+
+**Sitemap dates** (CGL-228). Each docs page's `<lastmod>` in `public/sitemap.xml` is made by the
+same command, from `docs.lock.json` (outside `public/`, so it is never served): for each page, a
+SHA-256 of its Markdown source and description, and the date (UTC) that hash was first seen. The
+tool keeps the date while the hash is unchanged and sets today's when it changes, so a rebuild
+after editing a page moves that page's date and no other. The shared template and renderer are
+not hashed, so changing them moves no date. Git history is not used, because CI checks out a
+shallow clone. The home page has no `<lastmod>`: it is written by hand and has no source to hash.
+`check.mjs` fails when the sitemap differs from what the tool makes from the lock, when a hash no
+longer matches its source or description, when a date is not a real date or is in the future, or
+when a non-docs URL has a `<lastmod>`. It cannot tell a hand-edited date in the lock from a
+generated one when the hash still matches, so change dates only by running the tool.
 
 **URLs.** Each page is a folder's `index.html` (`public/docs/install/index.html`), and its
 canonical URL ends with a slash (`https://coglossa.tech/docs/install/`). `vercel.json` leaves
@@ -182,8 +195,9 @@ or any page's icon links differ from `ICON_LINKS` in `tools/icons.mjs` (which `b
   invitation, and uses hosted models.
 - **Structured data.** The JSON-LD in `index.html` gives Bonham Technologies the logo
   `apple-touch-icon.png`, which is Coglossa's mark: the site has no Bonham logo. Point `logo` at
-  a Bonham logo (112 × 112 or larger) when there is one. It has no `offers`: the README states
-  the licence but no price; add a price-0 offer only once that is a claim you want to make.
+  a Bonham logo (112 × 112 or larger) when there is one. The JSON-LD now carries a
+  price-0 USD offer; merging it is the owner's decision to make that claim (CGL-188). Its
+  `softwareVersion` follows `engine/pyproject.toml`, like the Download paragraph's version.
 - **HSTS** is two years with `includeSubDomains`, without `preload`: preloading is hard to undo.
 
 ## Regenerating the demo
