@@ -2,7 +2,8 @@
 # Build the offline bundle (spec §10) on a machine with Docker and internet access.
 #   deploy/bundle.sh --weights DIR        the full bundle (make weights fetches DIR once)
 #   deploy/bundle.sh --no-weights         without scorer weights (tests; the demo still works)
-# Options: --version V (default: the tag at HEAD, else <coglossa version>-g<sha>), --out DIR
+# Options: --version V (default: the tag at HEAD, else <coglossa version>-g<sha>; in a source
+# archive with no .git, the coglossa version), --out DIR
 # (default: dist), --scorer cuda|cpu (default: cuda, which also runs on CPU), --flores DIR
 # (FLORES-200 for bench, as `make flores` fetches it; shipped in bench/flores200/), --allow-dirty,
 # --keep-stage (keep the unpacked directory next to the tarball).
@@ -54,16 +55,29 @@ if [ -n "$flores" ]; then # CC BY-SA 4.0: the data ships only with its licence a
   done
   flores=$(cd "$flores" && pwd)
 fi
-if ! $allow_dirty && [ -n "$(git -C "$repo" status --porcelain)" ]; then
-  die "the working tree has uncommitted changes; commit them or pass --allow-dirty"
-fi
-if [ -z "$version" ]; then
-  if tag=$(git -C "$repo" describe --tags --exact-match 2>/dev/null); then
-    version=${tag#v}
-  else
-    base=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$repo/engine/coglossa/__init__.py")
-    version="$base-g$(git -C "$repo" rev-parse --short HEAD)"
+# a git checkout has a .git (a directory, or a file for a worktree); a release's source archive
+# (git archive) has none, and git must not be asked then: it could answer for a parent repository
+git_checkout=false
+[ -e "$repo/.git" ] && git_checkout=true
+base=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$repo/engine/coglossa/__init__.py")
+[ -n "$base" ] || die "no __version__ in engine/coglossa/__init__.py"
+commit=""
+if $git_checkout; then
+  if ! $allow_dirty && [ -n "$(git -C "$repo" status --porcelain)" ]; then
+    die "the working tree has uncommitted changes; commit them or pass --allow-dirty"
   fi
+  commit=$(git -C "$repo" rev-parse HEAD)
+  if [ -z "$version" ]; then
+    if tag=$(git -C "$repo" describe --tags --exact-match 2>/dev/null); then
+      version=${tag#v}
+    else
+      version="$base-g$(git -C "$repo" rev-parse --short HEAD)"
+    fi
+  fi
+else
+  echo "no git checkout: building from the source files as they are (version from" \
+    "engine/coglossa/__init__.py); pass --version to name a build that is not the release"
+  [ -n "$version" ] || version=$base
 fi
 
 name="coglossa-$version"
@@ -156,7 +170,7 @@ done
 sbom web dir:/src "$repo/web:/src:ro" --exclude './node_modules/**'
 
 echo "== manifest and checksums"
-python3 - "$stage" "$version" "$(git -C "$repo" rev-parse HEAD)" "$PLATFORM" "$scorer" "$torch_index" \
+python3 - "$stage" "$version" "$commit" "$PLATFORM" "$scorer" "$torch_index" \
   "$app" "$scorer_image" "$POSTGRES_IMAGE" <<'PY'
 import datetime, json, subprocess, sys
 from pathlib import Path
@@ -169,7 +183,7 @@ files = ["images/app.tar", "images/scorer.tar", "images/postgres.tar"]
 weights = Path(stage, "models", "weights.json")
 flores = Path(stage, "bench", "flores200")
 manifest = {
-    "version": version, "commit": commit, "platform": platform,
+    "version": version, "commit": commit or None, "platform": platform,
     "built_at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
     "scorer": {"build": scorer, "torch_index": torch_index},
     "images": [{"file": f, "tag": i, **inspect(i)} for f, i in zip(files, images)],

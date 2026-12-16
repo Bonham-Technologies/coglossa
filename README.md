@@ -583,9 +583,13 @@ user docs ([Install](docs/user/install.md), [Offline install](docs/user/offline-
 the rest of `docs/user/`, also `docs/` in the bundle and coglossa.tech/docs/) walk through the
 first install, connecting the model servers and a first document.
 
-Building the bundle needs a git checkout of the release's tag (`make bundle` names the bundle after
-the tag and refuses uncommitted changes, so it does not build from the release's source archive),
-Docker with BuildKit (version 23 or newer) and internet access:
+Building the bundle needs either a git checkout of the release's tag or the release's source
+archive (`coglossa-<version>-source.tar.gz`, unpacked; check it with `sha256sum -c` and
+`gh attestation verify` as below), plus Docker with BuildKit (version 23 or newer) and internet
+access. From a checkout `make bundle` names the bundle after the tag and refuses uncommitted
+changes; from the archive it has no git to ask, so it names the bundle after the package version and
+does not check for edits (the verified archive is what vouches for the files). Pass `--version` to
+name a build that is not the release.
 
 ```bash
 git clone --branch v<version> https://github.com/Bonham-Technologies/coglossa.git
