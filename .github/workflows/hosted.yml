@@ -18,7 +18,9 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    # The deploy secrets live in this Environment, which needs the owner's approval per run.
+    # The deploy secrets live in this Environment. It allows deployments from main only and has
+    # no required reviewer (owner, 2026-12-12), so a run deploys as soon as ci passes on main;
+    # the smoke test below then checks the live preview.
     environment: hosted-preview
     env:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
