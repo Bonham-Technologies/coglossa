@@ -2,7 +2,7 @@
 # The Coglossa app image (spec §10): the API serving the built web app, the worker, the CLI
 # (migrations, doctor) and the fake model and scorer servers of the demo. Build it from the
 # repository root (make image-app):
-#   docker build --platform linux/amd64 -f deploy/docker/app.Dockerfile -t coglossa/app:dev .
+#   docker build --platform linux/amd64 --provenance=false -f deploy/docker/app.Dockerfile -t coglossa/app:dev .
 
 FROM node:22-bookworm-slim AS web
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0

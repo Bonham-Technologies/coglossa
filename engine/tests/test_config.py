@@ -125,6 +125,26 @@ def test_load_config_ok_and_resolves_prompts_dir(tmp_path):
     assert cfg.prompts_dir == tmp_path / "my-prompts"
 
 
+def test_load_config_resolves_every_relative_path_against_the_config_folder(tmp_path):
+    data = {
+        **BASE_CONFIG,
+        "prompts_dir": "p",
+        "api": {"web_dir": "w"},
+        "scoring": {"language_tiers_file": "t.yaml"},
+        "auth": {"people_file": "people.yaml"},
+        "storage": {"kind": "local", "path": "files"},
+    }
+    (tmp_path / "t.yaml").write_text("{}", encoding="utf-8")
+    (tmp_path / "people.yaml").write_text("{}", encoding="utf-8")
+    cfg, _ = load_config(_write(tmp_path, data))
+    base = tmp_path.resolve()
+    assert cfg.prompts_dir == base / "p"
+    assert cfg.api.web_dir == base / "w"
+    assert cfg.scoring.language_tiers_file == base / "t.yaml"
+    assert cfg.auth.people_file == base / "people.yaml"
+    assert cfg.storage.path == base / "files"
+
+
 def test_load_config_accepts_reserved_future_sections(tmp_path):
     data = {**BASE_CONFIG, "scorer": {"url": "http://scorer:8080"}, "auth": {"mode": "none"}}
     cfg, _ = load_config(_write(tmp_path, data))

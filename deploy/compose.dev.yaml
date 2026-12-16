@@ -9,8 +9,8 @@ services:
       POSTGRES_DB: coglossa
     ports: ["127.0.0.1:55432:5432"]
     tmpfs: [/var/lib/postgresql/data]  # throwaway: tests create and drop their own databases
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U coglossa"]
+    healthcheck: # over TCP: initdb's temporary first-start server listens on the socket only
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U coglossa -d coglossa"]
       interval: 2s
       timeout: 3s
       retries: 30

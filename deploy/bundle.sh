@@ -9,6 +9,9 @@
 # --keep-stage (keep the unpacked directory next to the tarball).
 # The CUDA scorer image is tagged coglossa/scorer:<version>-cuda, the CPU one
 # coglossa/scorer:<version>; the bundle's compose files name the one it ships.
+# The build host needs BuildKit (Docker 23 or newer builds with it by default): the images build
+# with --provenance=false, so they are plain images and `docker save` writes archives that
+# `docker load` on the air-gapped host handles cleanly (CGL-218).
 # Disk: the weights (about 25 GB) are held three times at the peak: in --weights, copied into the
 # stage under --out, and in the tarball. A failed build removes the stage, so it leaves nothing
 # under --out but an earlier build's tarball.
@@ -100,9 +103,9 @@ scorer_image="coglossa/scorer:$version"
 if [ "$scorer" = cuda ]; then scorer_image+="-cuda"; fi
 
 echo "== images ($PLATFORM, scorer torch: $torch_index)"
-docker build --platform "$PLATFORM" -f "$repo/deploy/docker/app.Dockerfile" \
+docker build --platform "$PLATFORM" --provenance=false -f "$repo/deploy/docker/app.Dockerfile" \
   --build-arg VERSION="$version" -t "$app" "$repo"
-docker build --platform "$PLATFORM" -f "$repo/deploy/docker/scorer.Dockerfile" \
+docker build --platform "$PLATFORM" --provenance=false -f "$repo/deploy/docker/scorer.Dockerfile" \
   --build-arg VERSION="$version" --build-arg TORCH_INDEX="$torch_index" -t "$scorer_image" "$repo"
 "$repo/deploy/tests/check-app-image.sh" "$app"
 "$repo/deploy/tests/check-scorer-image.sh" "$scorer_image" "$torch_index"

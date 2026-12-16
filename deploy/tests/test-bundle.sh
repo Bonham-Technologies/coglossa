@@ -13,7 +13,8 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 REAL_DOCKER=$(command -v docker) || fail "needs docker with the Compose plugin"
 REAL_SHA256SUM=$(command -v sha256sum || true)
-export REAL_DOCKER REAL_SHA256SUM
+BUILD_LOG=$work/builds
+export REAL_DOCKER REAL_SHA256SUM BUILD_LOG
 
 # The files bundle.sh reads, in a repository of their own. The image checks are stubs: the images
 # are fakes.
@@ -55,7 +56,8 @@ cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 case $1 in
   compose) exec "$REAL_DOCKER" "$@" ;;
-  build | pull) ;;
+  build) printf '%s\n' "$*" >>"$BUILD_LOG" ;; # one line per build: its arguments
+  pull) ;;
   image) echo '[{"Id": "sha256:0", "RepoDigests": []}]' ;; # image inspect
   save) # save -o FILE TAG: a docker-archive of TAG whose config says linux/$STUB_ARCH
     [ -z "${STUB_SAVE_FAIL:-}" ] || exit 1
@@ -95,6 +97,7 @@ mkdir "$repo/.git" # a checkout, until the archive cases remove it
 build() { # bundle.sh into the directory $1, with more options; its output in $work/out
   local out=$1
   shift
+  : >"$BUILD_LOG"
   "$repo/deploy/bundle.sh" --no-weights --allow-dirty --version 1.0.0-test --out "$out" "$@" \
     >"$work/out" 2>&1
 }
@@ -111,7 +114,13 @@ build "$work/cpu" --scorer cpu || fail "CPU bundle: $(cat "$work/out")"
 [ "$(ls -A "$work/cpu")" = "$(printf '%s\n' coglossa-1.0.0-test-linux-amd64.tar coglossa-1.0.0-test-linux-amd64.tar.sha256)" ] \
   || fail "CPU bundle: --out holds more than the tarball: $(ls -A "$work/cpu")"
 check "$work/cpu" || fail "CPU bundle: $(cat "$work/out")"
-echo "ok - a CPU bundle passes check-bundle, every overlay naming coglossa/scorer:1.0.0-test"
+# CGL-218: both images build as plain images (no provenance attestation, so no manifest list that
+# docker save writes badly for the air-gapped host's docker load)
+[ "$(wc -l <"$BUILD_LOG")" -eq 2 ] || fail "CPU bundle: expected 2 docker builds, got: $(cat "$BUILD_LOG")"
+[ "$(grep -c 'app\.Dockerfile' "$BUILD_LOG")" -eq 1 ] || fail "CPU bundle: no single app build: $(cat "$BUILD_LOG")"
+[ "$(grep -c 'scorer\.Dockerfile' "$BUILD_LOG")" -eq 1 ] || fail "CPU bundle: no single scorer build: $(cat "$BUILD_LOG")"
+[ "$(grep -c -- '--provenance=false' "$BUILD_LOG")" -eq 2 ] || fail "CPU bundle: a build lacks --provenance=false: $(cat "$BUILD_LOG")"
+echo "ok - a CPU bundle passes check-bundle, every overlay naming coglossa/scorer:1.0.0-test, and both images build with --provenance=false"
 
 build "$work/cuda" --scorer cuda || fail "CUDA bundle: $(cat "$work/out")"
 check "$work/cuda" || fail "CUDA bundle: $(cat "$work/out")"

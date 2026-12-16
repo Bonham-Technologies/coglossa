@@ -48,7 +48,8 @@ it, choose **Update the translations** to bring the finished translations in lin
 
 **Download** gives the translation as a web page, a Word file, or a side-by-side Word file with
 the reviewer's notes. A PowerPoint, Excel, OpenDocument, subtitle, app text or XLIFF file also
-comes back as the same file, translated. A translation memory (TMX), of every passage or only the ones a person
+comes back as the same file, translated. A recording's translation downloads as a subtitle
+file, SRT or WebVTT. A translation memory (TMX), of every passage or only the ones a person
 checked, takes the translation to other translation tools.
 
 ## Already have a translation?

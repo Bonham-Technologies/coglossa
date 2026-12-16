@@ -67,7 +67,7 @@
 <h2 id="does-coglossa-need-the-internet">Does Coglossa need the internet?</h2>
 <p>No. It installs from one offline bundle and runs on one Linux computer with Docker. You build the bundle once on a computer that has internet access and carry it in. Once installed, Coglossa sends nothing outside that computer except requests to the model servers you configure. See <a href="/docs/offline-install/">Offline install</a>.</p>
 <h2 id="which-ai-models-does-it-use">Which AI models does it use?</h2>
-<p>Yours. Coglossa works with any model server that speaks the OpenAI-compatible API, such as vLLM, Ollama, TGI, the llama.cpp server or LM Studio, and you choose which model does each job: the two translators, the reviewer, the guide builder, and the optional judge, back-translator and picture reader. See <a href="/docs/model-servers/">Your model servers</a>.</p>
+<p>Yours. Coglossa works with any model server that speaks the OpenAI-compatible API, such as vLLM, Ollama, TGI, the llama.cpp server or LM Studio, and you choose which model does each job: the two translators, the reviewer, the guide builder, and the optional judge, back-translator, picture reader and speech model. See <a href="/docs/model-servers/">Your model servers</a>.</p>
 <h2 id="does-it-need-a-graphics-card">Does it need a graphics card?</h2>
 <p>Coglossa itself doesn't. Its scorer runs on the processor of a computer with at least 16 GB of memory, or faster on an NVIDIA graphics card with at least 24 GB of memory. The model servers are yours, and need whatever your models need.</p>
 <h2 id="where-do-my-documents-go">Where do my documents go?</h2>
@@ -77,7 +77,7 @@
 <h2 id="how-far-can-i-trust-the-scores">How far can I trust the scores?</h2>
 <p>Scores are more trustworthy in some languages than others, so each language has a reliability tier. The thresholds were calibrated in October 2026 so that each tier flags about one correct passage in ten. At that rate they caught 86% of the meaning errors planted in test translations in tier A, 84% in tier B and 68% in tier C, so passages in tier C deserve a closer look even when they are not flagged. The operator guide's Benchmark your models section shows how to measure this on your own models and languages. See <a href="/docs/formats-and-languages/">Formats and languages</a> for the tiers.</p>
 <h2 id="which-files-and-languages-does-it-translate">Which files and languages does it translate?</h2>
-<p>Word, PowerPoint, Excel, OpenDocument, PDF, HTML, EPUB, plain text and Markdown, subtitles, app text files and translation tools' XLIFF files, between any languages your models handle. See <a href="/docs/formats-and-languages/">Formats and languages</a>.</p>
+<p>Word, PowerPoint, Excel, OpenDocument, PDF, HTML, EPUB, plain text and Markdown, subtitles, app text files, translation tools' XLIFF files and recordings of speech (with a speech model), between any languages your models handle. See <a href="/docs/formats-and-languages/">Formats and languages</a>.</p>
 <h2 id="can-several-people-use-it">Can several people use it?</h2>
 <p>Yes. Behind your own sign-in proxy, people see the translations of their teams. Without one, everyone on the network sees everything. The operator guide's Users, access and the reverse proxy section sets it up.</p>
 <h2 id="how-do-i-try-it-before-i-connect-my-models">How do I try it before I connect my models?</h2>
@@ -101,6 +101,12 @@ operator guide, <code>operator-guide.md</code>.
         <p>
           <a href="/docs/">Documentation</a> · Coglossa is made by
           <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
+        </p>
+        <p>
+          More from Bonham Technologies:
+          <a href="https://unvarnish.tech/">unvarnish.tech</a> ·
+          <a href="https://corelata.tech/">corelata.tech</a> ·
+          <a href="https://escapesuite.tech/">escapesuite.tech</a>
         </p>
         <p>
           Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence

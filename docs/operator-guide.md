@@ -70,7 +70,7 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
    ./install.sh
    ```
 
-   It checks every file against `SHA256SUMS`, checks for Docker Compose 2.24 or newer, loads the three images into Docker, and creates three files if they do not exist: `config/coglossa.yaml` (a copy of the example), `config/tiers.yaml` (a copy of `config/tiers.example.yaml`) and `.env` (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in `SHA256SUMS`, so your edits never fail the check. It loads only the image archives that `SHA256SUMS` lists: any other `.tar` in `images/` was not checked, so it says so and skips it. `--gpu` also writes `COMPOSE_FILE=compose.yaml:compose.gpu.yaml` into `.env`. A plain `COMPOSE_FILE=compose.yaml` there is replaced; if `.env` sets `COMPOSE_FILE` to anything else without `compose.gpu.yaml`, it changes nothing and stops, naming the line to write; add `:compose.gpu.yaml` to that line and run `./install.sh --gpu` again. Keep `.env`: the database was created with that password.
+   It checks every file against `SHA256SUMS`, checks for Docker Compose 2.24 or newer, loads the three images into Docker, and creates three files if they do not exist: `config/coglossa.yaml` (a copy of the example), `config/tiers.yaml` (a copy of `config/tiers.example.yaml`) and `.env` (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in `SHA256SUMS`, so your edits never fail the check. It loads only the image archives that `SHA256SUMS` lists: any other `.tar` in `images/` was not checked, so it says so and skips it. `--gpu` also writes `COMPOSE_FILE=compose.yaml:compose.gpu.yaml` into `.env`. A plain `COMPOSE_FILE=compose.yaml` there is replaced; if `.env` sets `COMPOSE_FILE` to anything else without `compose.gpu.yaml`, it changes nothing and stops, naming the line to write; add `:compose.gpu.yaml` to that line and run `./install.sh --gpu` again. Keep `.env`: the database was created with that password. If `.env` is missing but the database volume of an earlier installation on this host still exists (`coglossa_pgdata`, or `<project>_pgdata` when `COMPOSE_PROJECT_NAME` is set), it stops before it loads or writes anything, because a new `.env` would hold a password that database does not accept; see "install.sh says .env is missing" in section 11.
 
    It also makes `config/`, `models/` and `bench/` world-readable (`chmod -R a+rX`), because the containers read them as uid 10001 and a strict umask (027, 077) would hide them; none holds a secret, since backend keys go in `.env`.
 
@@ -304,7 +304,7 @@ routes:
 - A route names `source` languages, `target` languages, or both; a list left out means any language. The first route that matches a run's pair gives it its seats; a run no route matches uses `roles`.
 - Under `roles`, a route sets only the seats it changes, each written as under the top-level `roles`: the others are kept. `extra_translators` replaces the whole list (`extra_translators: []` removes the extra translators for those pairs). A route can't remove a seat `roles` sets, such as the judge.
 - Language codes match in any case, with `-` or `_`: `pt-BR` matches `pt_br`. A bare language matches each of its variants (`pt` matches `pt-BR` and `pt-PT`); a variant matches only itself (`pt-BR` does not match `pt`). Quote `"no"` (Norwegian), or YAML reads it as false.
-- A route that names `source` applies from the moment the source language is known. When a run is given its source language, that is from the start. When the source is found by profiling, the steps before it (reading the file, including pictures, and the profile) use the seats the run's target alone picks, and the route applies from the translation guide on. The chunks are sized before profiling, so they fit every route the run may take. A file is read once for all the languages of its set: its pictures of text are read by the picture reader of the first of its runs whose pair has one, and the report of each run names that model as its `ocr`.
+- A route that names `source` applies from the moment the source language is known. When a run is given its source language, that is from the start. When the source is found by profiling, the steps before it (reading the file, including pictures, and the profile) use the seats the run's target alone picks, and the route applies from the translation guide on. The chunks are sized before profiling, so they fit every route the run may take. A file is read once for all the languages of its set: its pictures of text are read by the picture reader of the first of its runs whose pair has one, or, for a run whose source is left to profiling, whose target can reach a route that names a source and has one (the first such route), and the report of each run names that model as its `ocr`. So a picture is accepted when any language it is sent into has a reader, or when its source is left to profiling and a route that may apply once the source is found has one; it is refused only when none of them does.
 - The same rules as for `roles` hold for each route, which `doctor` and the services check with the route's name: models that exist, output limits, plain-text settings, and the reliability rule that the judge uses a different model from the reviewer and the roundtrip one no translator uses. That includes the seats a route keeps from `roles`: a route's reviewer that is the judge's model is refused. A route whose models leave a passage no room is refused too.
 - `coglossa doctor` asks each plain translator a route has (its own and those it keeps from `roles`) to translate a sentence in each pair the route serves: from each `source` (English when the route names none) into each `target`. A route that names only sources is tried into the targets the other routes name; with none, doctor says the languages were not checked. A seat whose model can't serve a pair is named in plain words, for example "route african: translator literal: model 'translategemma' can't translate English into Hausa".
 - A run's report names the model of each role its pair used and the route it took (`config.route`). When the source was found by profiling and the route changed then, `config.profile_route` names the one the earlier steps took (`none`: `roles`), and `config.roles.profiler` names the model that profiled the file if it was not the guide's.
@@ -482,6 +482,7 @@ What the proxy must do:
 
 - **Upload size.** Set the proxy's body limit at or above `api.max_upload_mb` (200 MB by default). The API checks the size only after the whole body has arrived, so without a proxy limit a huge upload is still received.
 - **Live progress.** Progress is a server-sent event stream. Turn off response buffering for `/api/runs/*/events` and allow long reads.
+- **Compression.** Not needed: Coglossa gzips the web app's files and its JSON answers itself when the browser accepts it, and never the progress stream or a file download. A proxy that compresses too leaves an answer that is already compressed alone.
 - **CSRF.** If your SSO proxy uses a session cookie, set it `SameSite=Lax` or `Strict`. Otherwise another website could trigger actions such as cancel or retry on a run whose id it knows.
 - **TLS.** Terminate it at the proxy.
 - **HTTPS only (HSTS).** Once HTTPS works for everyone, have the proxy send
@@ -732,7 +733,7 @@ like Word, PowerPoint and Excel files: a password-protected file is refused with
 saying how to remove the password, and so is a file that unpacks to more than 256 MB or holds
 more than 20,000 parts, or whose text would expand to a paragraph of more than a million
 characters or to more than a million spaces stored as a count (a run of spaces is kept to 100).
-What is not translated (charts, comments, page headers and footers,
+What is not translated (charts, comments holding a list, a field or a tracked change, page headers and footers,
 tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
 and listed in "OpenDocument files (LibreOffice)" in [Formats and languages](user/formats-and-languages.md#opendocument-files-libreoffice) (`docs/formats-and-languages.md` in the bundle). Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
@@ -752,7 +753,17 @@ translated: in a file of settings (such as `appsettings.json` or a `package.json
 that are names a program looks for (a theme, a route, a log level, a font) would be translated
 too, and the program may no longer find them. Split such files, or translate only the files
 that hold text for people to read. ICU messages (`{count, plural, one {# item} other {# items}}`)
-are translated whole: check their keywords after downloading. HTML inside a string is
+are translated whole, and a string that is such a message with a `plural`, `select` or
+`selectordinal` is checked (`literal_mismatch`, CGL-211): its argument names, its type
+keywords, the keywords of its choices (`one`, `other`, `=0`, `female`) and `#` must come back
+as written, and only the text inside the choices is translated. The plural forms (`zero`,
+`one`, `two`, `few`, `many`) follow the target language: a translation may add the ones its
+language needs and leave out the ones it doesn't use (Japanese or Chinese keep only `other`),
+and may add exact values such as `=0`; a choice for an exact value (`=1 {# item}`) may drop its
+`#`. A missing `other` or exact value, a translated keyword, a renamed argument or a message
+whose braces no longer match is flagged. A
+message is checked only when one passage holds all of it: one whose choices hold several
+sentences can be split across passages, so check those by hand. HTML inside a string is
 translated as text.
 
 The upload limit (`api.max_upload_mb`) applies to these files as to any other; the command
@@ -929,7 +940,7 @@ To bring Coglossa back on another machine, for example after losing the old one:
    docker compose exec api coglossa doctor
    ```
 
-If you lost `.env`, keep the one `install.sh` created: the database dump holds no passwords or database roles, so it restores under a new database password too. Add your backend API keys to it again. If you also lost `config/coglossa.yaml`, write it again (section 3, step 3) before you start.
+If you lost `.env`, keep the one `install.sh` created: the database dump holds no passwords or database roles, so it restores under a new database password too. Add your backend API keys to it again. On a host where the old installation's database volume is still there, `install.sh` refuses to create a new `.env` over it: if you are restoring a backup anyway, first delete that volume with `COGLOSSA_DB_PASSWORD=unused docker compose down -v` in the new directory (this deletes the old database and uploaded files), then run `./install.sh` again. If you also lost `config/coglossa.yaml`, write it again (section 3, step 3) before you start.
 
 ## 10. Upgrades
 
@@ -972,6 +983,7 @@ To go back: migrations only go forward. Stop the new version (`docker compose do
 | Permission errors on `config/` | `docker compose logs migrate` | The containers run as uid 10001. Make the files readable: `chmod -R a+rX config`. |
 | `install.sh` reports a damaged bundle | `sha256sum -c SHA256SUMS` | A file is missing or changed. Copy the bundle again (and check its `.sha256` file). |
 | Compose says "run ./install.sh first" | `ls -a` | `.env` is missing. Run `./install.sh` in this directory. If this is an upgrade, copy the old `.env`; do not create a new password. |
+| `install.sh` says `.env` is missing, but the database volume `<project>_pgdata` from an earlier install still exists | `docker volume ls` | An earlier installation's data is still on this host, and a new `.env` would not open it. To keep the data, copy `.env` from the earlier Coglossa directory into this one and run `./install.sh` again. To start over, back up first if you may need the data (section 8), then run `COGLOSSA_DB_PASSWORD=unused docker compose down -v` in this directory, which deletes `<project>_pgdata` and `<project>_files` (the database and the uploaded files), and run `./install.sh` again. `<project>` is `coglossa` unless you set `COMPOSE_PROJECT_NAME`. |
 
 ## 12. Benchmark your models
 

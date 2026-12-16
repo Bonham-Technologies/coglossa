@@ -16,6 +16,7 @@
 | App text files | `.json`, `.resx` |
 | XLIFF from a translation tool | `.xlf`, `.xliff` |
 | Scanned pages and pictures of text, with a vision model | `.pdf`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff` |
+| Recordings of speech, with a speech model | `.wav`, `.mp3`, `.m4a` |
 
 Coglossa reads plain text and Markdown (`.txt`, `.md`, `.markdown`), Word (`.docx`), PowerPoint
 (`.pptx`), Excel (`.xlsx`), OpenDocument text, spreadsheets and presentations (`.odt`, `.ods`,
@@ -25,7 +26,11 @@ layer, SRT and WebVTT subtitles (`.srt`, `.vtt`), and an app's text files in JSO
 PDF stops with `needs_ocr` and the pages that have no text, unless an optional `ocr` role names
 a vision model on one of your own model servers: then scanned pages, and pictures of text
 (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`), are read by that model, and every passage read this
-way says so (see "Reading scanned pages and pictures" in the operator guide). A
+way says so (see "Reading scanned pages and pictures" in the operator guide). Recordings of
+speech (`.wav`, `.mp3`, `.m4a`) are translated as subtitles when an optional `transcribe` role
+names a speech-to-text model on one of your own model servers (see "Translating recordings of
+speech" in the operator guide); without one they are refused with a message saying they need a
+speech model. Videos are never read: save their sound as a WAV, MP3 or M4A file first. A
 password-protected Word, PowerPoint, Excel or OpenDocument file is refused with a message saying
 so. So is one that unpacks to more than 256 MB or holds more than 20,000 parts, which keeps a
 small file built to fill the worker's memory (a "zip bomb") out.
@@ -33,48 +38,84 @@ small file built to fill the worker's memory (a "zip bomb") out.
 Every translation downloads as a web page, a Word file, or a side-by-side Word file with the
 reviewer's notes, and as a translation memory (TMX) for other translation tools. A PowerPoint,
 Excel, OpenDocument, subtitle, app text or XLIFF file also comes back as the same file with the
-translated text in place.
+translated text in place, and a recording's translation downloads as a subtitle file, SRT or
+WebVTT. The clean Word file leaves out chart text and comments, as it leaves out picture
+descriptions; diagram text stays in. The side-by-side Word file has them, each named chart text,
+diagram text or comment.
 
 ## What each format keeps
 
 ### PowerPoint and Excel
 
 PowerPoint: slide text (titles, text boxes, body text), table cells and speaker notes are
-translated; chart and SmartArt text, slide numbers and dates, and a paragraph that holds a slide
-number or date are not. Excel: only cells holding text are translated; formulas, numbers, dates,
-booleans and sheet names never change, and charts, comments, text boxes and the heading and
-totals rows of a table ("Format as Table", whose column names formulas refer to) keep their
-original text. Both download in their own format (`exports/pptx`, `exports/xlsx`): a copy of the
-original file with the translated text in place, so slides, layouts, pictures, formulas and
-sheets stay as they were. The document's properties and title, page headers and footers,
-data-validation lists, comments and text inside formulas also keep their original text; alt text
-is translated (see "Alt text" below). Translating a cell changes what formulas see in it: a
+translated, and so are the footer, header and date text on the slide masters, their layouts and
+the notes master, and a slide's date or slide number when it has words. Slide numbers and dates
+PowerPoint fills in are not, nor is a paragraph holding one (the file's notices name it when it
+has other words).
+
+Excel: only cells holding text are translated; formulas, numbers, dates, booleans and sheet names
+never change, and text boxes and the heading and totals rows of a table ("Format as Table", whose
+column names formulas refer to) keep their original text.
+
+Charts and SmartArt diagrams: chart titles, axis titles, a chart's own data labels, series names
+and category labels with words, and the text of each SmartArt diagram are translated, each as a
+passage of its own that the review screen and the downloads call chart text or diagram text.
+Values, number formats and categories that are numbers never change. In Excel, categories and
+series names a chart takes from cells are not passages: the chart shows the translated cells.
+Excel charts of the newer kinds (waterfall, treemap and the like) and text boxes drawn on an
+Excel chart are not read, and the file's notices name them. In PowerPoint, a chart's
+own data (what Edit Data opens) is not changed, so editing the chart's data brings back its
+original labels.
+
+Comments and printed headers and footers: Excel notes and threaded comments with their replies,
+and PowerPoint comments and replies, are translated, each as a passage of its own called a
+comment; the author name Excel writes at the start of a note stays as written. Excel's printed
+headers and footers are translated section by section (left, centre, right) with their codes
+(`&P`, `&N`, `&D` and the like) kept as written; a section whose translation would lose or change
+a code keeps its words, and so does a header or footer that would grow past Excel's 255
+characters. Still left as written, and named in the file's notices: comments in Word files, a
+comment that mentions someone, the copy of a threaded comment Excel keeps for its older versions,
+the printed headers and footers of chart sheets and of a sheet's saved custom views, and the
+headers and footers of PowerPoint handout pages.
+
+Both download in their own format (`exports/pptx`, `exports/xlsx`): a copy of the original file
+with the translated text in place, so slides, layouts, pictures, formulas and sheets stay as they
+were. The document's properties and title, data-validation lists and text inside formulas also
+keep their original text; alt text is translated (see "Alt text" below). Translating a cell changes what formulas see in it: a
 formula that compares a cell with a fixed text or looks it up (`IF`, `VLOOKUP` keys), or a
 validation list that limits a cell to certain words, may give a different result or reject the
 translated text, so check those workbooks after downloading.
+A file uploaded to an earlier version of Coglossa keeps its earlier reading: upload it again to
+have its charts, diagrams, comments and headers and footers translated.
 
 ### OpenDocument files (LibreOffice)
 
 `.odt`, `.ods` and `.odp` files follow the same rules and download in their own format
 (`exports/odt`, `exports/ods`, `exports/odp`): a copy of the original with the translated text
-in place, in which only the text of the paragraphs and cells that were translated changes;
-styles, pictures, charts, page layout, formulas, numbers and dates are byte for byte as they
-were. Text documents: headings, paragraphs, lists, table cells, text boxes, footnotes and
+in place, in which only the text of the paragraphs, cells and comments that were translated
+changes; pictures, charts, page layout, formulas, numbers and dates are byte for byte as they
+were, and so are styles, except the ones a right-to-left download adds (below). Text documents: headings, paragraphs, lists, table cells, text boxes, footnotes and
 endnotes are translated; a table cell holding a number, a date or a formula is not.
 Spreadsheets: only cells holding text, as for Excel. Presentations: slide text, tables, shapes
 and speaker notes. Bold, italic, underlined, superscript and subscript words and links come back
 on the translated words (or the passage is flagged `formatting_lost`). Not translated, and named
-in the file's notices: charts, embedded objects, comments, page headers and footers (printed
+in the file's notices: charts, embedded objects, page headers and footers (printed
 headers and footers of a spreadsheet too), a presentation's footer text, a spreadsheet's text
 boxes and shapes, tables of contents and indexes (update them in LibreOffice after downloading,
 and they take the translated headings), a paragraph holding a field (a page number, a date, a
 cross-reference) or a link to another place in the document, and a paragraph holding a tracked
 change (accept or reject the changes in LibreOffice before uploading to have it translated);
-these keep their original text. Slide and sheet names, validation messages, the document's
+these keep their original text. Comments are translated, each as a passage of its own called a
+comment, its paragraphs as lines; a comment holding a list, a field or a tracked change is named
+in the notices and keeps its words. Slide and sheet names, validation messages, the document's
 properties and title, master pages and deleted text kept by tracked changes are not translated
 either. In a translated paragraph, pictures, comments and bookmarks move to its start and
 footnotes to its end; a paragraph keeps its own style and the look of its first words.
-Right-to-left target languages are not marked right-to-left in the download.
+Into a right-to-left language such as Arabic or Hebrew, each translated paragraph and
+spreadsheet cell is set to run right to left in that language, through a style based on its own;
+paragraphs and cells left as they were keep their settings, and a sheet keeps its direction. By
+contrast, the Excel download marks nothing right to left: a translated cell's words show right to
+left only as Excel's "Context" reading order lays them out.
 
 ### Alt text
 
@@ -86,12 +127,11 @@ screen, the web page download and the side-by-side Word file call it a picture d
 PowerPoint, Excel and OpenDocument downloads write the translation in its place; an alt text
 left without a translation keeps its words. The clean Word download has no pictures, so it
 leaves them out. Not read: an empty description, one that is only a file name, and a picture
-marked decorative (or an HTML image with `role="presentation"`, an empty `alt` or marked not to
-translate). Still left as written: pictures only in old-style (VML) markup in Word files,
+marked decorative (or an HTML or EPUB image with `role="presentation"`, an empty `alt`,
+`aria-hidden="true"` on it or on an element around it, or marked not to translate). Still left as written: pictures only in old-style (VML) markup in Word files,
 pictures on PowerPoint layouts, masters and notes pages, pictures in an OpenDocument file's
 master pages, charts on an Excel chartsheet, Markdown image alt text and HTML `title`
-attributes; and everything the paragraphs above list as keeping its original text (such as the
-text inside charts and SmartArt, and comments) still does. A file uploaded to an earlier version of Coglossa
+attributes; and everything the paragraphs above list as keeping its original text still does. A file uploaded to an earlier version of Coglossa
 keeps its earlier reading: upload it again to have its alt text translated.
 
 ### Subtitles
@@ -114,7 +154,13 @@ can't hold, the download is UTF-8 with a byte order mark instead, and the run sa
 (`subtitles_as_utf8`). A cue whose translation is over 42 characters a line, 2 lines or 20
 characters a second (the config file's `subtitles` section sets or turns off each limit) is
 flagged "This subtitle may be too long to read", unless its original was already as far over
-(`subtitle_too_long`). Subtitle files are read as text: audio and video are not.
+(`subtitle_too_long`). Recordings of speech (`.wav`, `.mp3`, `.m4a`) become subtitles too when a `transcribe` role
+names a speech model: each stretch of speech the model hears becomes a cue with the times it was
+heard, every passage made this way is flagged "Transcribed from the recording by a speech model,
+which can mishear words; check it against the recording.", the reading-speed check above
+applies, and the translation downloads as SRT or WebVTT, written as UTF-8. A recording in which
+the model hears no speech is refused. Videos are not read: save their sound as a WAV, MP3 or M4A
+file first.
 
 ### App text files (JSON and RESX)
 

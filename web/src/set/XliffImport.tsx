@@ -43,8 +43,11 @@ export function XliffImportDialog({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const refusedId = useId();
+  const writtenId = useId();
   const upload = useImportXliff(runId);
   const result = upload.data;
+  const changedHere = result?.refused.filter((p) => p.code === "passage_changed") ?? [];
+  const asWritten = result?.refused.filter((p) => p.code === "kept_as_written") ?? [];
   const close = () => {
     upload.reset();
     onClose();
@@ -75,19 +78,36 @@ export function XliffImportDialog({
         </p>
       ) : null}
       {result ? (
-        <div className="notice">
+        <div className="notice spaced">
           <p role="status">{xliffSummary(result)}</p>
-          {result.refused.length > 0 ? (
+          {changedHere.length > 0 ? (
             <>
               <p id={refusedId}>
                 Not saved: someone changed{" "}
-                {result.refused.length === 1 ? "this passage" : "these passages"} here after you
+                {changedHere.length === 1 ? "this passage" : "these passages"} here after you
                 downloaded the file. Compare the texts and make your change in the review.
               </p>
               <ul aria-labelledby={refusedId}>
-                {result.refused.map((p) => (
+                {changedHere.map((p) => (
                   <li key={p.span_id}>
                     Passage {p.number}: yours “<span dir="auto">{p.text}</span>”, now “
+                    <span dir="auto">{p.current_text}</span>”
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {asWritten.length > 0 ? (
+            <>
+              <p id={writtenId}>
+                Not saved: {asWritten.length === 1 ? "this passage is" : "these passages are"} left
+                as written, such as code, so your translation tool's change was not taken back. To
+                change {asWritten.length === 1 ? "it" : "one"}, edit it in the review.
+              </p>
+              <ul aria-labelledby={writtenId}>
+                {asWritten.map((p) => (
+                  <li key={p.span_id}>
+                    Passage {p.number}: yours “<span dir="auto">{p.text}</span>”, still “
                     <span dir="auto">{p.current_text}</span>”
                   </li>
                 ))}
@@ -97,17 +117,24 @@ export function XliffImportDialog({
         </div>
       ) : null}
       <div className="row end">
-        <button type="button" onClick={close}>
-          Close
-        </button>
+        {result ? null : (
+          <button type="button" onClick={close}>
+            Close
+          </button>
+        )}
         <button
           type="button"
-          className="primary"
+          className={result ? undefined : "primary"}
           disabled={upload.isPending}
           onClick={() => input.current?.click()}
         >
           {result || upload.isError ? "Choose another file…" : "Choose file…"}
         </button>
+        {result ? (
+          <button type="button" className="primary" onClick={close}>
+            Done
+          </button>
+        ) : null}
       </div>
     </Dialog>
   );

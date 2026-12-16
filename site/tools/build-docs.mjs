@@ -1,7 +1,13 @@
 // Builds coglossa.tech/docs/ from the user docs in docs/user/ (CGL-190). The same Markdown files
 // ship in every release bundle (deploy/bundle.sh), so air-gapped readers have the pages too.
 //
-//   node tools/build-docs.mjs      write public/docs/ (commit the result; check.mjs compares)
+//   node tools/build-docs.mjs      write public/docs/, public/sitemap.xml and docs.lock.json
+//                                  (commit the result; check.mjs compares)
+//
+// The sitemap's <lastmod> dates (CGL-228) are not typed: docs.lock.json holds, for each docs page,
+// a hash of its Markdown source and description and the date that hash was first seen. The tool
+// keeps a page's date while its hash is unchanged and sets today's (UTC) when it changes.
+// Git history is not used, because CI checks out a shallow clone.
 //
 // It renders a small, strict subset of Markdown and stops with an error on anything else, so a
 // page can never come out half-rendered:
@@ -14,6 +20,7 @@
 // the operator guide (../operator-guide.md#part), which works in the repository and the bundle
 // but is not published, so on the site it is plain text. Any other link stops the build: it
 // would point at something the site doesn't publish.
+import { createHash } from "node:crypto";
 import { readFile, readdir, rm, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +29,7 @@ import { iconLinks } from "./icons.mjs";
 const SITE = fileURLToPath(new URL("..", import.meta.url));
 const PUBLIC = join(SITE, "public");
 export const SOURCE = join(SITE, "..", "docs", "user");
+export const LOCK = join(SITE, "docs.lock.json");
 const ORIGIN = "https://coglossa.tech";
 
 /** The pages, in the order the docs menu lists them. The description is the page's search
@@ -380,6 +388,12 @@ operator guide, <code>operator-guide.md</code>.
           <a href="https://bonham.tech/">Bonham Technologies</a>. © 2026 Bonham Technologies, LLC.
         </p>
         <p>
+          More from Bonham Technologies:
+          <a href="https://unvarnish.tech/">unvarnish.tech</a> ·
+          <a href="https://corelata.tech/">corelata.tech</a> ·
+          <a href="https://escapesuite.tech/">escapesuite.tech</a>
+        </p>
+        <p>
           Set in Archivo and IBM Plex Mono, under the SIL Open Font Licence
           (<a href="/fonts/OFL-archivo.txt">1</a>, <a href="/fonts/OFL-ibm-plex-mono.txt">2</a>).
         </p>
@@ -395,10 +409,44 @@ export async function build() {
   const out = new Map();
   for (const doc of DOCS) {
     const markdown = await readFile(join(SOURCE, doc.source), "utf-8");
-    const file = `docs/${doc.slug ? `${doc.slug}/` : ""}index.html`;
+    const file = docFile(doc);
     out.set(file, page(doc, render(markdown, `docs/user/${doc.source}`)));
   }
   return out;
+}
+
+/** The file under public/ a docs entry is built to. */
+export const docFile = (doc) => `docs/${doc.slug ? `${doc.slug}/` : ""}index.html`;
+
+/** What a docs page's date follows: its Markdown source and its description, nothing else, so a
+ * change to the shared template or the renderer moves no date. */
+export function contentHash(doc, markdown) {
+  return createHash("sha256").update(markdown).update("\0").update(doc.description).digest("hex");
+}
+
+/** public/sitemap.xml: the home page with no date (it is written by hand), then each docs page in
+ * menu order with the date docs.lock.json holds for it. */
+export function sitemap(lock) {
+  const url = (loc, lastmod) =>
+    `  <url>\n    <loc>${loc}</loc>\n${lastmod ? `    <lastmod>${lastmod}</lastmod>\n` : ""}  </url>\n`;
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    url(`${ORIGIN}/`) +
+    DOCS.map((d) => url(`${ORIGIN}/docs/${d.slug ? `${d.slug}/` : ""}`, lock.pages?.[docFile(d)]?.lastmod)).join("") +
+    `</urlset>\n`
+  );
+}
+
+/** The lock for the sources as they are now: an unchanged page keeps its date, a new or changed
+ * one gets `today`. */
+export async function nextLock(previous, today) {
+  const pages = {};
+  for (const doc of DOCS) {
+    const sha256 = contentHash(doc, await readFile(join(SOURCE, doc.source), "utf-8"));
+    const old = previous.pages?.[docFile(doc)];
+    pages[docFile(doc)] = { sha256, lastmod: old?.sha256 === sha256 ? old.lastmod : today };
+  }
+  return { pages };
 }
 
 async function walk(dir) {
@@ -422,5 +470,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await mkdir(dirname(join(PUBLIC, file)), { recursive: true });
     await writeFile(join(PUBLIC, file), text);
   }
-  console.log(`Built ${built.size} pages in public/docs/ from docs/user/.`);
+  const previous = JSON.parse(await readFile(LOCK, "utf-8").catch(() => "{}"));
+  const lock = await nextLock(previous, new Date().toISOString().slice(0, 10));
+  await writeFile(LOCK, `${JSON.stringify(lock, null, 2)}\n`);
+  await writeFile(join(PUBLIC, "sitemap.xml"), sitemap(lock));
+  console.log(`Built ${built.size} pages in public/docs/ from docs/user/, and the sitemap.`);
 }

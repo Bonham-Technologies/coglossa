@@ -254,6 +254,46 @@ test("a reload keeps the open translation", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Document" })).toBeVisible();
 });
 
+// CGL-177: the first Tab offers to skip the top bar and the sidebar, and the passages are one
+// Tab stop that the arrow keys walk.
+test("a keyboard user skips to the translation and walks its passages", async ({ page }) => {
+  await translateStory(page, `clavier-${Date.now()}.txt`); // this test makes its own set
+  const table = page.getByRole("table", { name: "Document" });
+  await expect(table).toBeVisible({ timeout: 60_000 });
+  await page.reload(); // start from the top of the page, with nothing focused
+  await expect(table).toBeVisible();
+  const passages = table.locator("tbody tr");
+  await expect(passages).not.toHaveCount(0);
+  expect(await passages.count()).toBeGreaterThan(1);
+
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to the translation" });
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport();
+  await expectNoA11yViolations(page, "the skip link");
+  await page.keyboard.press("Enter");
+  await expect(passages.nth(0)).toBeFocused();
+
+  await page.keyboard.press("ArrowDown");
+  await expect(passages.nth(1)).toBeFocused();
+  await expect(passages.nth(1)).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("ArrowUp");
+  await expect(passages.nth(0)).toBeFocused();
+  await page.keyboard.press("End");
+  const last = passages.last();
+  await expect(last).toBeFocused();
+
+  // one Tab leaves the passages, one Shift+Tab comes back to the current one
+  await page.keyboard.press("Tab");
+  await expect(table.locator("tr:focus")).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(last).toBeFocused();
+
+  // Enter still opens the passage
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("complementary", { name: /Passage \d+/ })).toBeVisible();
+});
+
 test("dark mode applies before the first paint", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => {

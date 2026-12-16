@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from lxml import etree
 
 from coglossa.schema import Block, BlockKind, InlineMark, KeepReason, Provenance, SourceDocument
+from coglossa.text import drop_lone_surrogates
 
 # How a document notice about content left out begins (CGL-87). The run and its report show it
 # as a document notice (FlagCode.UNREAD_CONTENT), not an error: the translation itself is fine.
@@ -184,8 +185,9 @@ def is_decorative(c_nv_pr: Any) -> bool:
 
 
 def strip_nul(text: str) -> str:
-    """NUL characters carry no text and Postgres cannot store them."""
-    return text.replace("\x00", "")
+    """NUL characters carry no text and Postgres cannot store them; nor can it store a lone
+    surrogate (CGL-220), which is dropped by the rule `coglossa.text` uses."""
+    return drop_lone_surrogates(text.replace("\x00", ""))
 
 
 def split_paragraphs(text: str) -> list[str]:

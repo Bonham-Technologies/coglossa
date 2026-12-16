@@ -2,6 +2,7 @@
 and the translated text of each source block. Exports read the Report, whose span text is
 always the latest revision, so they reflect every sweep and reviewer change."""
 
+import math
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -67,6 +68,41 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.TRANSLATED_ELSEWHERE: "Translated outside Coglossa",
     FlagCode.SUBTITLE_TOO_LONG: "This subtitle may be too long to read",
 }
+
+# The flags the web app words from their evidence (web/src/lib/flags.ts, `flagExplanation`).
+_SCORE_KINDS = {FlagCode.LOW_MEANING: "meaning", FlagCode.STYLE_DRIFT: "style"}
+
+
+def _is_number(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def flag_wording(flag: Flag) -> str:
+    """What a download says about a flag, as the web app's passage panel does (CGL-185): the
+    plain title, then, for a score under its threshold, "The checker rated the meaning 62 out of
+    100; passages under 86 get a second look." and the judge's note; any other flag keeps its
+    own explanation after its title, unless the explanation already opens with it. No raw
+    score, threshold or engine code."""
+    title = FLAG_TITLES[flag.code]
+    kind = _SCORE_KINDS.get(flag.code)
+    score = flag.evidence.get(kind) if kind else None
+    threshold = flag.evidence.get("threshold")
+    if not (_is_number(score) and _is_number(threshold) and score < threshold):
+        # Some explanations already open with the title ("This passage may not have been
+        # translated: …"); don't say it twice (CGL-238).
+        if flag.explanation.casefold().startswith(title.casefold()):
+            return flag.explanation
+        return f"{title}: {flag.explanation}"
+    # Never show a rounded score that reaches the threshold: 85.6 under 86 reads 85, not 86.
+    shown = round(score) if round(score) < threshold else math.floor(score)
+    text = f"{title}: The checker rated the {kind} {shown} out of 100; passages under "
+    text += f"{threshold:g} get a second look."
+    errors = [e for e in flag.evidence.get("judge_errors") or [] if isinstance(e, dict)]
+    errors = [e for e in errors if isinstance(e.get("explanation"), str) and e["explanation"]]
+    pick = next(
+        (e for e in errors if e.get("severity") == "critical"), errors[0] if errors else None
+    )
+    return f"{text} {pick['explanation']}" if pick else text
 
 
 @dataclass(frozen=True)
