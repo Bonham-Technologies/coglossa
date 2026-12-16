@@ -39,6 +39,7 @@ from coglossa.export.rows import (
     TranslatedBlock,
     export_basename,
     export_rows,
+    flag_wording,
     is_rtl,
     source_name,
     translated_blocks,
@@ -144,7 +145,7 @@ def bilingual_docx(report: Report, *, comments: bool = True) -> bytes:
             for flag in row.open_flags:
                 document.add_comment(
                     run,
-                    text=clean_text(flag.explanation),  # no engine code in what reviewers read
+                    text=clean_text(flag_wording(flag)),  # as the web app words it (CGL-238)
                     author=COMMENT_AUTHOR,
                     initials=COMMENT_INITIALS,
                 )
