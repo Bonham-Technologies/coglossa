@@ -607,12 +607,15 @@ make deploy-check   # shellcheck and the tests of the operator scripts and compo
 ```
 
 Each release on GitHub has the source archive, an SPDX SBOM, `SHA256SUMS` and a signed build
-provenance attestation for each file (`.github/workflows/release.yml`). Check a download with:
+provenance attestation for each file (`.github/workflows/release.yml`). Check a download with
+the first two commands; the last two unpack the archive to build from it:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify coglossa-<version>-source.tar.gz \
   --repo Bonham-Technologies/coglossa
+tar -xzf coglossa-<version>-source.tar.gz
+cd coglossa-<version>
 ```
 
 ## Development

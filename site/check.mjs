@@ -449,6 +449,14 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
     }
   }
 
+  // The offline install page gives both ways to get a release's source (CGL-233): a git
+  // checkout of the tag, and the release's source archive, which make bundle builds from too.
+  const offlineBlocks = fenced(await user("offline-install.md"), "sh|bash|").join("\n");
+  for (const way of ["git clone --branch v<version>", "tar -xzf coglossa-<version>-source.tar.gz"]) {
+    if (!offlineBlocks.includes(way))
+      fail(`docs/user/offline-install.md: no command block gives "${way}" (both ways to get the source)`);
+  }
+
   // The settings shown on the model servers page exist in the example config.
   const example = await readFile(join(SITE, "..", "deploy", "config", "coglossa.example.yaml"), "utf-8");
   for (const block of fenced(await user("model-servers.md"), "yaml")) {

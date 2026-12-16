@@ -67,17 +67,21 @@
 <p>Coglossa is built for networks with no internet access. Everything it needs comes in one offline bundle: the app, the scoring service and its models, the database, the scripts for installing, backing up and restoring, the operator guide, these pages and a test set for measuring quality. You build the bundle once on a computer that has internet access, carry it onto the closed network, and install it there.</p>
 <p>The bundle is not attached to the release on GitHub: with its scoring models it is far over GitHub's 2 GB limit for one file. Each release has the source you build it from.</p>
 <h2 id="1-get-a-releases-source">1. Get a release's source</h2>
-<p>On a computer with internet access, check out the release you want with git, at its tag (the latest is on <a href="https://github.com/Bonham-Technologies/coglossa/releases/latest">the releases page</a>):</p>
+<p>On a computer with internet access, get the source of the release you want (the latest is on <a href="https://github.com/Bonham-Technologies/coglossa/releases/latest">the releases page</a>) in one of two ways.</p>
+<p><strong>With git.</strong> Check out the release at its tag:</p>
 <pre tabindex="0" role="region" aria-label="1. Get a release's source, example 1"><code>git clone --branch v&lt;version&gt; https://github.com/Bonham-Technologies/coglossa.git
 cd coglossa</code></pre>
-<p><code>make bundle</code> needs this git checkout: it names the bundle after the release's tag, and it refuses a checkout with uncommitted changes. It does not build from the release's source archive, which is not a git checkout.</p>
-<p>Each release also has the source archive (<code>coglossa-&lt;version&gt;-source.tar.gz</code>), a <code>SHA256SUMS</code> file, a list of the packages Coglossa depends on (an SPDX software bill of materials) and, for each file, a signed record of how GitHub built it. To check them, download them from the release and run:</p>
+<p>From a git checkout, <code>make bundle</code> names the bundle after the release's tag, and it refuses a checkout with uncommitted changes.</p>
+<p><strong>From the source archive.</strong> Each release has the source archive (<code>coglossa-&lt;version&gt;-source.tar.gz</code>), a <code>SHA256SUMS</code> file, a list of the packages Coglossa depends on (an SPDX software bill of materials) and, for each file, a signed record of how GitHub built it. Download the archive and <code>SHA256SUMS</code> from the release into one folder, then, in a terminal in that folder, check them and unpack the archive:</p>
 <pre tabindex="0" role="region" aria-label="1. Get a release's source, example 2"><code>sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify coglossa-&lt;version&gt;-source.tar.gz \
-  --repo Bonham-Technologies/coglossa</code></pre>
-<p>The second command needs the GitHub command-line tool, <code>gh</code>, signed in.</p>
+  --repo Bonham-Technologies/coglossa
+tar -xzf coglossa-&lt;version&gt;-source.tar.gz
+cd coglossa-&lt;version&gt;</code></pre>
+<p>The second command needs the GitHub command-line tool, <code>gh</code>, signed in. The same two checks also work on the bill of materials. They do not cover the &quot;Source code&quot; links GitHub adds to every release, so download <code>coglossa-&lt;version&gt;-source.tar.gz</code>, not those.</p>
+<p>An archive has no git history, so <code>make bundle</code> names the bundle after the version in the source, and it does not look for edits: the checks above are what vouch for the files. To give a build another name, for example a build from files you have changed, run <code>deploy/bundle.sh</code> (the script <code>make bundle</code> runs) yourself with <code>--version</code> and the name, as well as <code>--weights</code> and the other options the <code>bundle</code> target in the <code>Makefile</code> passes. Then check the result as <code>make bundle</code> does: <code>deploy/tests/check-bundle.sh dist/coglossa-&lt;name&gt;-linux-amd64.tar</code>.</p>
 <h2 id="2-build-the-bundle">2. Build the bundle</h2>
-<p>Build it on the same connected computer. It needs Docker with internet access, git, make, and Python 3.12 with uv. In the checkout, run:</p>
+<p>Build it on the same connected computer. It needs Docker with internet access, make, Python 3.12 with uv, and git if you used a git checkout. In the checkout or the unpacked archive, run:</p>
 <pre tabindex="0" role="region" aria-label="2. Build the bundle, example 1"><code>make weights
 make flores
 make bundle</code></pre>
