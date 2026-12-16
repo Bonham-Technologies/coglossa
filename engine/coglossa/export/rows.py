@@ -81,12 +81,17 @@ def flag_wording(flag: Flag) -> str:
     """What a download says about a flag, as the web app's passage panel does (CGL-185): the
     plain title, then, for a score under its threshold, "The checker rated the meaning 62 out of
     100; passages under 86 get a second look." and the judge's note; any other flag keeps its
-    own explanation. No raw score, threshold or engine code."""
+    own explanation after its title, unless the explanation already opens with it. No raw
+    score, threshold or engine code."""
     title = FLAG_TITLES[flag.code]
     kind = _SCORE_KINDS.get(flag.code)
     score = flag.evidence.get(kind) if kind else None
     threshold = flag.evidence.get("threshold")
     if not (_is_number(score) and _is_number(threshold) and score < threshold):
+        # Some explanations already open with the title ("This passage may not have been
+        # translated: …"); don't say it twice (CGL-238).
+        if flag.explanation.casefold().startswith(title.casefold()):
+            return flag.explanation
         return f"{title}: {flag.explanation}"
     # Never show a rounded score that reaches the threshold: 85.6 under 86 reads 85, not 86.
     shown = round(score) if round(score) < threshold else math.floor(score)
