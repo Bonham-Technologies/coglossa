@@ -66,6 +66,27 @@ if [ "$(printf '%s\n%s\n' "$MIN_COMPOSE" "$compose" | sort -V | head -n1)" != "$
   die "Docker Compose $compose is too old; Coglossa needs $MIN_COMPOSE or newer"
 fi
 
+# A new .env over an earlier install's database would hold a password that database does not
+# accept, so without .env an existing database volume stops the install before anything is
+# written. Compose names the volume <project>_pgdata; the project is compose.yaml's `name:`
+# unless the shell sets COMPOSE_PROJECT_NAME (.env cannot set it here: there is none).
+if [ ! -f .env ]; then
+  project=${COMPOSE_PROJECT_NAME:-coglossa}
+  volumes=$(docker volume ls --quiet) || die "docker could not list its volumes; is the Docker daemon running?"
+  # a here-string, not a pipe: with pipefail, grep -q quitting early on a long list (anonymous
+  # volumes) would kill printf with SIGPIPE and turn a match into a miss
+  if grep -qxF -- "${project}_pgdata" <<<"$volumes"; then
+    {
+      echo "error: .env is missing, but the database volume ${project}_pgdata from an earlier install still exists. A new .env would hold a new password that this database does not accept, so nothing was changed."
+      echo "To keep the data (an upgrade or a move): copy .env from the earlier Coglossa directory into this one, then run ./install.sh again."
+      echo "To start over and delete the data: back it up first if you may need it (operator guide, \"Backups\"), then run"
+      echo "  COGLOSSA_DB_PASSWORD=unused docker compose down -v"
+      echo "in this directory, which deletes ${project}_pgdata and ${project}_files (the database and the uploaded files), then run ./install.sh again."
+    } >&2
+    exit 1
+  fi
+fi
+
 # 3. The images: only the archives SHA256SUMS lists, which step 1 checked. A line is
 # "<hash>  ./images/app.tar", or "<hash> *images/app.tar" when written in binary mode.
 listed=$(sed -nE 's#^[0-9a-f]{64} [ *](\./)?(images/[^/]+\.tar)$#\2#p' SHA256SUMS)

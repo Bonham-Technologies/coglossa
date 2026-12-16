@@ -70,7 +70,7 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
    ./install.sh
    ```
 
-   It checks every file against `SHA256SUMS`, checks for Docker Compose 2.24 or newer, loads the three images into Docker, and creates three files if they do not exist: `config/coglossa.yaml` (a copy of the example), `config/tiers.yaml` (a copy of `config/tiers.example.yaml`) and `.env` (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in `SHA256SUMS`, so your edits never fail the check. It loads only the image archives that `SHA256SUMS` lists: any other `.tar` in `images/` was not checked, so it says so and skips it. `--gpu` also writes `COMPOSE_FILE=compose.yaml:compose.gpu.yaml` into `.env`. A plain `COMPOSE_FILE=compose.yaml` there is replaced; if `.env` sets `COMPOSE_FILE` to anything else without `compose.gpu.yaml`, it changes nothing and stops, naming the line to write; add `:compose.gpu.yaml` to that line and run `./install.sh --gpu` again. Keep `.env`: the database was created with that password.
+   It checks every file against `SHA256SUMS`, checks for Docker Compose 2.24 or newer, loads the three images into Docker, and creates three files if they do not exist: `config/coglossa.yaml` (a copy of the example), `config/tiers.yaml` (a copy of `config/tiers.example.yaml`) and `.env` (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in `SHA256SUMS`, so your edits never fail the check. It loads only the image archives that `SHA256SUMS` lists: any other `.tar` in `images/` was not checked, so it says so and skips it. `--gpu` also writes `COMPOSE_FILE=compose.yaml:compose.gpu.yaml` into `.env`. A plain `COMPOSE_FILE=compose.yaml` there is replaced; if `.env` sets `COMPOSE_FILE` to anything else without `compose.gpu.yaml`, it changes nothing and stops, naming the line to write; add `:compose.gpu.yaml` to that line and run `./install.sh --gpu` again. Keep `.env`: the database was created with that password. If `.env` is missing but the database volume of an earlier installation on this host still exists (`coglossa_pgdata`, or `<project>_pgdata` when `COMPOSE_PROJECT_NAME` is set), it stops before it loads or writes anything, because a new `.env` would hold a password that database does not accept; see "install.sh says .env is missing" in section 11.
 
    It also makes `config/`, `models/` and `bench/` world-readable (`chmod -R a+rX`), because the containers read them as uid 10001 and a strict umask (027, 077) would hide them; none holds a secret, since backend keys go in `.env`.
 
@@ -733,7 +733,7 @@ like Word, PowerPoint and Excel files: a password-protected file is refused with
 saying how to remove the password, and so is a file that unpacks to more than 256 MB or holds
 more than 20,000 parts, or whose text would expand to a paragraph of more than a million
 characters or to more than a million spaces stored as a count (a run of spaces is kept to 100).
-What is not translated (charts, comments, page headers and footers,
+What is not translated (charts, comments holding a list, a field or a tracked change, page headers and footers,
 tables of contents, paragraphs with fields or tracked changes) is named in the file's notices
 and listed in "OpenDocument files (LibreOffice)" in [Formats and languages](user/formats-and-languages.md#opendocument-files-libreoffice) (`docs/formats-and-languages.md` in the bundle). Flat OpenDocument files (`.fodt`, `.fods`, `.fodp`) and drawings (`.odg`) are not
 read: save them as `.odt`, `.ods` or `.odp` first.
@@ -940,7 +940,7 @@ To bring Coglossa back on another machine, for example after losing the old one:
    docker compose exec api coglossa doctor
    ```
 
-If you lost `.env`, keep the one `install.sh` created: the database dump holds no passwords or database roles, so it restores under a new database password too. Add your backend API keys to it again. If you also lost `config/coglossa.yaml`, write it again (section 3, step 3) before you start.
+If you lost `.env`, keep the one `install.sh` created: the database dump holds no passwords or database roles, so it restores under a new database password too. Add your backend API keys to it again. On a host where the old installation's database volume is still there, `install.sh` refuses to create a new `.env` over it: if you are restoring a backup anyway, first delete that volume with `COGLOSSA_DB_PASSWORD=unused docker compose down -v` in the new directory (this deletes the old database and uploaded files), then run `./install.sh` again. If you also lost `config/coglossa.yaml`, write it again (section 3, step 3) before you start.
 
 ## 10. Upgrades
 
@@ -983,6 +983,7 @@ To go back: migrations only go forward. Stop the new version (`docker compose do
 | Permission errors on `config/` | `docker compose logs migrate` | The containers run as uid 10001. Make the files readable: `chmod -R a+rX config`. |
 | `install.sh` reports a damaged bundle | `sha256sum -c SHA256SUMS` | A file is missing or changed. Copy the bundle again (and check its `.sha256` file). |
 | Compose says "run ./install.sh first" | `ls -a` | `.env` is missing. Run `./install.sh` in this directory. If this is an upgrade, copy the old `.env`; do not create a new password. |
+| `install.sh` says `.env` is missing, but the database volume `<project>_pgdata` from an earlier install still exists | `docker volume ls` | An earlier installation's data is still on this host, and a new `.env` would not open it. To keep the data, copy `.env` from the earlier Coglossa directory into this one and run `./install.sh` again. To start over, back up first if you may need the data (section 8), then run `COGLOSSA_DB_PASSWORD=unused docker compose down -v` in this directory, which deletes `<project>_pgdata` and `<project>_files` (the database and the uploaded files), and run `./install.sh` again. `<project>` is `coglossa` unless you set `COMPOSE_PROJECT_NAME`. |
 
 ## 12. Benchmark your models
 

@@ -54,7 +54,7 @@ def test_bilingual_table_with_open_flags_as_comments(report):
     ]
     comments = list(document.comments)
     assert [(c.text, c.author, c.initials) for c in comments] == [
-        ("Meaning score 55 is below 70.", COMMENT_AUTHOR, "CG")
+        ("The meaning may have shifted: Meaning score 55 is below 70.", COMMENT_AUTHOR, "CG")
     ]
     # reviewers and clients read these: no engine codes such as "low_meaning:" (CGL-120)
     assert not any(code.value in c.text for c in comments for code in FlagCode)
@@ -75,7 +75,9 @@ def test_an_empty_translation_still_carries_its_flags():
     )
     document = _open(bilingual_docx(report))
     assert document.tables[0].rows[2].cells[2].text == ""
-    assert [c.text for c in document.comments] == ["No translation was produced."]
+    assert [c.text for c in document.comments] == [
+        "Some checking didn't finish: No translation was produced."
+    ]
 
 
 def test_a_passage_left_untranslated_is_a_comment():
@@ -110,7 +112,7 @@ def test_a_changed_web_address_is_a_comment():
         ]
     )
     [comment] = _open(bilingual_docx(report)).comments
-    assert comment.text == found.explanation()
+    assert comment.text == "A link, email or placeholder was changed: " + found.explanation()
     assert "A web address was changed" in comment.text
     assert "https://example.com/a" in comment.text and "https://example.com/b" in comment.text
 
@@ -169,7 +171,9 @@ def test_control_characters_do_not_break_the_documents():
         ["2", "Le chat\ndort. Il pleut.", "The cat\nsleeps."],
         ["3", "Fin <du> & monde.", "End."],
     ]
-    assert [c.text for c in bilingual.comments] == ["Meaning\n drops."]
+    assert [c.text for c in bilingual.comments] == [
+        "The meaning may have shifted: Meaning\n drops."
+    ]
     assert bilingual.paragraphs[1].text.endswith("review more broadly.\n")
     clean = _open(clean_docx(report))
     assert [p.text for p in clean.paragraphs] == [
@@ -633,3 +637,36 @@ def test_comments_are_left_out_of_the_clean_document_and_named_in_the_bilingual_
     rows = {r.cells[2].text: r.cells[1].text for r in table.rows[1:]}
     assert rows["[en] Prix hors taxes"] == "Comment: Prix hors taxes"
     assert rows["[en] Bonjour"] == "Bonjour"
+
+
+def test_a_word_comment_reads_as_the_web_app_words_a_low_meaning_flag():
+    """CGL-238: the same plain wording as the XLIFF note; no raw score, threshold or code."""
+    flag = Flag(
+        code=FlagCode.LOW_MEANING,
+        explanation="Meaning score 61.9 is below the 86 threshold. Wrong tense.",
+        evidence={
+            "meaning": 61.9,
+            "threshold": 86,
+            "judge_errors": [
+                {"severity": "minor", "explanation": "Stiff."},
+                {"severity": "critical", "explanation": "Wrong tense."},
+            ],
+        },
+    )
+    report = make_report(spans=[make_span("p1", "s1", "s1", "Chapter One", flags=[flag])])
+    [comment] = _open(bilingual_docx(report)).comments
+    assert comment.text == (
+        "The meaning may have shifted: The checker rated the meaning 62 out of 100; "
+        "passages under 86 get a second look. Wrong tense."
+    )
+    assert "61.9" not in comment.text and "threshold" not in comment.text
+    assert not any(code.value in comment.text for code in FlagCode)
+
+
+def test_a_title_the_explanation_already_opens_with_is_not_said_twice():
+    """CGL-238: "This passage may not have been translated: …" keeps one title."""
+    from coglossa.export.rows import FLAG_TITLES, flag_wording
+
+    title = FLAG_TITLES[FlagCode.UNTRANSLATED]
+    flag = Flag(code=FlagCode.UNTRANSLATED, explanation=f"{title}: the text is unchanged.")
+    assert flag_wording(flag) == f"{title}: the text is unchanged."

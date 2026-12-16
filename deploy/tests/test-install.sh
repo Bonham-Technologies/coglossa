@@ -16,9 +16,15 @@ cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$DOCKER_LOG"
 if [ "$1 $2" = "compose version" ]; then echo "${STUB_COMPOSE_VERSION:-2.29.1}"; fi
+if [ "$1 $2" = "volume ls" ]; then  # the volumes in $STUB_VOLUMES and $STUB_VOLUMES_FILE, or a daemon error
+  if [ -n "${STUB_VOLUME_LS_FAIL:-}" ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
+  for v in ${STUB_VOLUMES:-}; do echo "$v"; done
+  if [ -n "${STUB_VOLUMES_FILE:-}" ]; then cat "$STUB_VOLUMES_FILE"; fi
+fi
 EOF
 chmod +x "$work/bin/docker" "$work/bin/sha256"
 export PATH="$work/bin:$PATH"
+unset COMPOSE_PROJECT_NAME  # install.sh reads it for the volume names; the tests set it themselves
 
 new_bundle() {  # a fresh bundle directory, checksummed as bundle.sh does; prints its path
   # $1: the scorer build its manifest.json names (cpu or cuda); without it, no manifest
@@ -56,6 +62,7 @@ grep -Eq '^COGLOSSA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail ".env has no 48
   || fail "the next steps are not printed"
 grep -q "docker compose up -d --wait --force-recreate migrate api worker" "$work/out" \
   || fail "how to apply a config change is not printed"
+grep -qx "volume ls --quiet" "$work/log" || fail "fresh install: no database volume check: $(cat "$work/log")"
 echo "ok - a fresh install"
 
 # Review Focus 1: a second run keeps the config, the tiers and .env; the edited tiers are not
@@ -229,6 +236,64 @@ b=$(new_bundle)
 [ "$(find "$b/bench" ! -perm -o=r)" = "" ] || fail "umask 077: a file under bench/ is not world-readable"
 [ "$(find "$b/bench" -type d ! -perm -o=x)" = "" ] || fail "umask 077: a directory under bench/ is not world-searchable"
 echo "ok - under umask 077 the bench data becomes readable by the worker"
+
+# CGL-217: without .env, an earlier install's database volume stops install.sh before it writes
+# anything, since a new .env would hold a password that database does not accept
+refused() {  # $1: the test's name; $2: the project name the message should use
+  grep -qx "error: .env is missing, but the database volume $2_pgdata from an earlier install still exists.*" "$work/out" \
+    || fail "$1: $(cat "$work/out")"
+  grep -q "copy .env from the earlier Coglossa directory" "$work/out" || fail "$1: no way to keep the data: $(cat "$work/out")"
+  grep -Fq "COGLOSSA_DB_PASSWORD=unused docker compose down -v" "$work/out" \
+    || fail "$1: no way to start over: $(cat "$work/out")"
+  grep -Fq "$2_pgdata and $2_files" "$work/out" || fail "$1: the volumes are not named: $(cat "$work/out")"
+  if grep -q "^load" "$work/log"; then fail "$1: an image was loaded"; fi
+  if [ -e "$b/.env" ] || [ -e "$b/config/coglossa.yaml" ] || [ -e "$b/config/tiers.yaml" ]; then
+    fail "$1: a file was written: $(ls -A "$b" "$b/config")"
+  fi
+}
+b=$(new_bundle)
+if STUB_VOLUMES="other_files coglossa_pgdata coglossa_files" install "$b"; then
+  fail "install.sh wrote a new .env over an earlier database volume"
+fi
+refused "volume, no .env" coglossa
+if STUB_VOLUMES="coglossa_pgdata" install "$b" --gpu; then fail "--gpu wrote a new .env over an earlier database volume"; fi
+refused "volume, no .env, --gpu" coglossa
+# a host with many anonymous volumes: a list longer than a pipe's buffer, the match first
+{ echo coglossa_pgdata; seq -f '%064g' 1 3000; } >"$work/volumes"
+if STUB_VOLUMES_FILE="$work/volumes" install "$b"; then fail "a long volume list hid the database volume"; fi
+refused "volume first in a long list, no .env" coglossa
+echo "ok - without .env, an earlier database volume stops install.sh before it writes anything"
+
+# a volume whose name only contains the project's, or another project's, is not it
+b=$(new_bundle)
+STUB_VOLUMES="coglossa_pgdata_old xcoglossa_pgdata coglossa-demo_pgdata other_pgdata" install "$b" \
+  || fail "other volumes: $(cat "$work/out")"
+grep -Eq '^COGLOSSA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail "other volumes: no .env"
+echo "ok - other projects' volumes do not stop a fresh install"
+
+# COMPOSE_PROJECT_NAME in the shell renames the project, and so its volumes
+b=$(new_bundle)
+if COMPOSE_PROJECT_NAME=site STUB_VOLUMES="site_pgdata" install "$b"; then fail "COMPOSE_PROJECT_NAME: accepted"; fi
+refused "COMPOSE_PROJECT_NAME" site
+COMPOSE_PROJECT_NAME=site STUB_VOLUMES="coglossa_pgdata" install "$b" || fail "COMPOSE_PROJECT_NAME: $(cat "$work/out")"
+echo "ok - COMPOSE_PROJECT_NAME names the database volume"
+
+# with .env, a re-run does not look for volumes and keeps .env (an upgrade or a second run)
+b=$(new_bundle)
+install "$b" || fail "both: first run: $(cat "$work/out")"
+cp "$b/.env" "$work/env.before"
+STUB_VOLUMES="coglossa_pgdata coglossa_files" install "$b" || fail "both: $(cat "$work/out")"
+cmp -s "$b/.env" "$work/env.before" || fail "both: .env changed"
+if grep -q "^volume" "$work/log"; then fail "both: volumes listed with .env present: $(cat "$work/log")"; fi
+echo "ok - with .env and a database volume, a re-run keeps .env"
+
+# a daemon that cannot list its volumes stops install.sh before it writes anything
+b=$(new_bundle)
+if STUB_VOLUME_LS_FAIL=1 install "$b"; then fail "a failed volume list was ignored"; fi
+grep -qx "error: docker could not list its volumes; is the Docker daemon running?" "$work/out" \
+  || fail "volume ls fails: $(cat "$work/out")"
+if [ -e "$b/.env" ] || grep -q "^load" "$work/log"; then fail "volume ls fails: something was written or loaded"; fi
+echo "ok - a failed volume list stops install.sh"
 
 b=$(new_bundle)
 (cd / && "$b/install.sh" --help) >"$work/out" 2>&1 || fail "--help failed: $(cat "$work/out")"
