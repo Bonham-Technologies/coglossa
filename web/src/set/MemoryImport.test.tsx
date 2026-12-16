@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { MemoryImportResult, MemoryPair } from "../api/types";
 import { project, tiers } from "../test/fixtures";
@@ -71,9 +71,9 @@ it("imports a TMX file for the set's languages and says what it added in plain w
       "very long.",
   );
   expect(sent).toEqual([{ file: "past.tmx", source_lang: "fr", target_lang: "en" }]);
-  expect(
-    await within(dialog).findByText("This set has 15 past translations from French into English."),
-  ).toBeVisible();
+  expect(await within(dialog).findByRole("listitem")).toHaveTextContent(
+    "15 past translations from French into English",
+  );
   expect(dialog).not.toHaveTextContent("already_there");
 });
 
@@ -140,4 +140,169 @@ it("words what a set holds and an import that added nothing", () => {
   expect(
     memorySummary({ ...result, added: 0, already_there: 1, other_languages: 0, left_out: 0 }),
   ).toBe("Nothing new to add. 1 translation the set already had.");
+});
+
+describe("removing a language pair (CGL-208)", () => {
+  let removed: { source_lang: string | null; target_lang: string | null }[];
+
+  beforeEach(() => {
+    removed = [];
+    pairs = [
+      { source_lang: "fr", target_lang: "de", units: 1 },
+      { source_lang: "fr", target_lang: "en", units: 15 },
+    ];
+  });
+
+  function answerRemove(response: () => Response | Promise<Response>) {
+    server.use(
+      http.delete("*/api/projects/p-1/memory", async ({ request }) => {
+        const url = new URL(request.url);
+        removed.push({
+          source_lang: url.searchParams.get("source_lang"),
+          target_lang: url.searchParams.get("target_lang"),
+        });
+        const reply = await response();
+        if (reply.ok) pairs = pairs.filter((p) => p.target_lang !== "en");
+        return reply;
+      }),
+    );
+  }
+
+  const removedEnglish = () =>
+    HttpResponse.json({ source_lang: "fr", target_lang: "en", removed: 15 });
+
+  async function openWithPairs() {
+    const onClose = vi.fn();
+    const view = renderAt(
+      <MemoryImportDialog project={project} lang="en" open onClose={onClose} />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Add past translations" });
+    const button = await within(dialog).findByRole("button", {
+      name: "Remove past translations from French into English",
+    });
+    return { ...view, dialog, button, onClose };
+  }
+
+  it("lists each pair with its count and a Remove button named for the pair", async () => {
+    const { dialog } = await openWithPairs();
+    const items = within(dialog).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      "1 past translation from French into GermanRemove",
+      "15 past translations from French into EnglishRemove",
+    ]);
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Remove past translations from French into German",
+      }),
+    ).toBeVisible();
+  });
+
+  it("asks first, naming the pair and the count; Cancel changes nothing", async () => {
+    answerRemove(removedEnglish);
+    const { user, dialog, button } = await openWithPairs();
+    await user.click(button);
+    const question = within(dialog).getByRole("alertdialog", { name: "Remove past translations" });
+    expect(question).toHaveAccessibleDescription(
+      "Remove 15 past translations from French into English? Later translations in this set " +
+        "won't use them. This can't be undone.",
+    );
+    const cancel = within(question).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    await user.click(cancel);
+    expect(within(dialog).queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(removed).toEqual([]);
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  // jsdom has no Escape on a <dialog>: the browser's "cancel" event stands in for it
+  const escape = (dialog: HTMLElement) =>
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+  it("Escape closes only the question and removes nothing", async () => {
+    answerRemove(removedEnglish);
+    const { user, dialog, button, onClose } = await openWithPairs();
+    await user.click(button);
+    escape(dialog);
+    expect(within(dialog).queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(removed).toEqual([]);
+    escape(dialog);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("removes the pair, says so, moves focus to that line and lists what is left", async () => {
+    answerRemove(removedEnglish);
+    const { user, dialog, button } = await openWithPairs();
+    await user.click(button);
+    const question = within(dialog).getByRole("alertdialog");
+    await user.click(within(question).getByRole("button", { name: "Remove" }));
+    const done = await within(dialog).findByText(
+      "Removed 15 past translations from French into English.",
+    );
+    expect(done).toHaveFocus();
+    expect(removed).toEqual([{ source_lang: "fr", target_lang: "en" }]);
+    expect(within(dialog).queryByRole("alertdialog")).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(within(dialog).getAllByRole("listitem")).toHaveLength(1));
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent(
+      "1 past translation from French into German",
+    );
+  });
+
+  it("keeps the question open while the removal is under way", async () => {
+    let release = () => {};
+    answerRemove(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(removedEnglish());
+        }),
+    );
+    const { user, dialog, button, onClose } = await openWithPairs();
+    await user.click(button);
+    const question = within(dialog).getByRole("alertdialog");
+    const confirm = within(question).getByRole("button", { name: "Remove" });
+    await user.click(confirm);
+    await vi.waitFor(() => expect(removed).toHaveLength(1));
+    await user.click(confirm);
+    await user.click(within(question).getByRole("button", { name: "Cancel" }));
+    escape(dialog);
+    expect(within(dialog).getByRole("alertdialog")).toBe(question);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(removed).toHaveLength(1);
+    release();
+    expect(
+      await within(dialog).findByText("Removed 15 past translations from French into English."),
+    ).toHaveFocus();
+  });
+
+  it("closes the question and shows why when the removal fails, keeping the pair", async () => {
+    answerRemove(() => HttpResponse.json({ detail: "boom" }, { status: 500 }));
+    const { user, dialog, button } = await openWithPairs();
+    await user.click(button);
+    await user.click(
+      within(within(dialog).getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toBeVisible();
+    expect(within(dialog).queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("clears an earlier import's summary once a pair is removed", async () => {
+    answer(() => HttpResponse.json(result));
+    answerRemove(removedEnglish);
+    const { user, dialog } = await openWithPairs();
+    await within(dialog).findAllByRole("option", { name: "French" });
+    await user.upload(within(dialog).getByLabelText("Choose a TMX file"), tmx());
+    expect(await within(dialog).findByText(/Added 12 past translations/)).toBeVisible();
+    const button = await within(dialog).findByRole("button", {
+      name: "Remove past translations from French into English",
+    });
+    await user.click(button);
+    await user.click(
+      within(within(dialog).getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    await within(dialog).findByText("Removed 15 past translations from French into English.");
+    expect(within(dialog).queryByText(/Added 12 past translations/)).not.toBeInTheDocument();
+  });
 });

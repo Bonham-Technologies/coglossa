@@ -1,4 +1,4 @@
-"""CGL-92: a set's past approved translations, imported from TMX."""
+"""CGL-92: a set's past approved translations, imported from TMX; CGL-208: one pair removed."""
 
 import pytest
 from coglossa.store.models import MemoryUnitRow
@@ -23,6 +23,12 @@ def _tmx(*units: tuple[str, str], other: bool = False) -> bytes:
     if other:
         body += '<tu><tuv xml:lang="de"><seg>Hund</seg></tuv><tuv xml:lang="es"><seg>perro</seg>'
         body += "</tuv></tu>"
+    return f'<tmx version="1.4"><header srclang="fr"/><body>{body}</body></tmx>'.encode()
+
+
+def _tmx_into(lang: str, source: str, target: str) -> bytes:
+    body = f'<tu><tuv xml:lang="fr"><seg>{source}</seg></tuv><tuv xml:lang="{lang}">'
+    body += f"<seg>{target}</seg></tuv></tu>"
     return f'<tmx version="1.4"><header srclang="fr"/><body>{body}</body></tmx>'.encode()
 
 
@@ -127,8 +133,46 @@ async def test_only_those_who_see_the_set_import_or_list_its_memory(people, make
         member = await api.client.post(
             url, files=_upload(_tmx(("a", "b"))), data=form, headers=as_("tevita")
         )
+        pair = {"source_lang": "fr", "target_lang": "en"}
+        outsider.append(await api.client.delete(url, params=pair, headers=as_("maria", "spanish")))
         pairs = await api.client.get(url, headers=as_("tevita"))
-    assert [r.status_code for r in outsider] == [404, 404]
+        removed = await api.client.delete(url, params=pair, headers=as_("tevita"))
+        after = await api.client.get(url, headers=as_("tevita"))
+    assert [r.status_code for r in outsider] == [404, 404, 404]
     assert all(r.json()["detail"].startswith("project ") for r in outsider)
     assert member.status_code == 200, member.text
     assert pairs.json() == [{"source_lang": "fr", "target_lang": "en", "units": 1}]
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["removed"] == 1
+    assert after.json() == []
+
+
+async def test_remove_a_pair_and_say_how_many(api, db):
+    seeded = await seed_run(db)
+    url = f"/api/projects/{seeded.project_id}/memory"
+    data = _tmx(("Chapitre un", "Chapter One"), ("Fin.", "The End."))
+    await api.client.post(url, files=_upload(data), data={"source_lang": "fr"})
+    for lang in ("de", "en-GB"):
+        added = await api.client.post(
+            url,
+            files=_upload(_tmx_into(lang, "Fin.", "Ende.")),
+            data={"source_lang": "fr", "target_lang": lang},
+        )
+        assert added.status_code == 200, added.text
+    removed = await api.client.delete(url, params={"source_lang": "FR", "target_lang": "en"})
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {"source_lang": "fr", "target_lang": "en", "removed": 2}
+    assert (await api.client.get(url)).json() == [
+        {"source_lang": "fr", "target_lang": "de", "units": 1},
+        {"source_lang": "fr", "target_lang": "en-gb", "units": 1},
+    ]
+    again = await api.client.delete(url, params={"source_lang": "fr", "target_lang": "en"})
+    assert (again.status_code, again.json()["removed"]) == (200, 0)
+    no_target = await api.client.delete(url, params={"source_lang": "fr"})
+    assert no_target.status_code == 422
+    bad = await api.client.delete(url, params={"source_lang": "no_such!", "target_lang": "en"})
+    assert bad.status_code == 422
+    missing = "/api/projects/00000000-0000-0000-0000-000000000000/memory"
+    gone = await api.client.delete(missing, params={"source_lang": "fr", "target_lang": "en"})
+    assert gone.status_code == 404
+    assert len((await api.client.get(url)).json()) == 2
