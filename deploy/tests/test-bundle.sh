@@ -3,7 +3,8 @@
 # chosen platform) and SBOMs; its `compose` calls go to the real docker, whose `config` needs no
 # daemon. A failed build must leave nothing under --out; CPU and CUDA bundles must pass
 # check-bundle with their own scorer tags; a docs/ other than docs/user/ and an arm64 image must
-# fail it.
+# fail it. Without a .git (a release's source archive) the version is the package's __version__,
+# the commit is null and git is never called.
 # Usage: deploy/tests/test-bundle.sh (Docker with the Compose plugin; no daemon, no images)
 set -euo pipefail
 deploy=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +23,9 @@ mkdir -p "$repo/deploy/tests" "$repo/engine/coglossa/scoring" "$repo/docs" "$rep
 cp "$deploy"/*.sh "$deploy"/compose*.yaml "$repo/deploy/"
 cp -R "$deploy/config" "$deploy/docker" "$repo/deploy/"
 cp "$deploy/../engine/coglossa/scoring/tiers.yaml" "$repo/engine/coglossa/scoring/"
+cp "$deploy/../engine/coglossa/__init__.py" "$repo/engine/coglossa/"
+base=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$repo/engine/coglossa/__init__.py")
+[ -n "$base" ] || fail "no __version__ in engine/coglossa/__init__.py"
 cp "$deploy/../docs/operator-guide.md" "$repo/docs/"
 cp -R "$deploy/../docs/user" "$repo/docs/"
 for f in check-app-image.sh check-scorer-image.sh; do
@@ -30,9 +34,18 @@ for f in check-app-image.sh check-scorer-image.sh; do
 done
 
 mkdir -p "$work/bin"
+# a git that answers like the real one: every call is logged; describe fails (128) unless
+# STUB_GIT_TAG names the tag at HEAD
 cat >"$work/bin/git" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in *"rev-parse HEAD") echo 0123456789abcdef0123456789abcdef01234567 ;; esac
+echo "$*" >>"$GIT_CALLS"
+case "$*" in
+  *"describe --tags --exact-match"*) if [ -n "${STUB_GIT_TAG:-}" ]; then echo "$STUB_GIT_TAG"; else exit 128; fi ;;
+  *"rev-parse --short HEAD") echo 0123456 ;;
+  *"rev-parse HEAD") echo 0123456789abcdef0123456789abcdef01234567 ;;
+  *"status --porcelain") ;;
+  *) exit 128 ;;
+esac
 EOF
 cat >"$work/bin/sha256sum" <<'EOF'
 #!/usr/bin/env bash
@@ -77,6 +90,9 @@ esac
 EOF
 chmod +x "$work/bin"/*
 export PATH="$work/bin:$PATH"
+export GIT_CALLS=$work/git-calls
+: >"$GIT_CALLS"
+mkdir "$repo/.git" # a checkout, until the archive cases remove it
 
 build() { # bundle.sh into the directory $1, with more options; its output in $work/out
   local out=$1
@@ -124,5 +140,45 @@ STUB_ARCH=arm64 build "$work/arm" --scorer cpu || fail "arm64 bundle: $(cat "$wo
 if check "$work/arm"; then fail "check-bundle accepted arm64 images"; fi
 grep -q "the image is linux/arm64, not linux/amd64" "$work/out" || fail "arm64: $(cat "$work/out")"
 echo "ok - check-bundle reads each image's platform and refuses arm64"
+
+# a checkout with no tag at HEAD: <__version__>-g<short sha>; no --allow-dirty, so the dirty check runs
+plain() { # bundle.sh into $1 with no --version and no --allow-dirty; its output in $work/out
+  local out=$1
+  shift
+  "$repo/deploy/bundle.sh" --no-weights --out "$out" "$@" >"$work/out" 2>&1
+}
+checkname() { "$deploy/tests/check-bundle.sh" "$1/$2-linux-amd64.tar" >"$work/out" 2>&1; }
+plain "$work/untagged" --scorer cpu || fail "checkout, no tag: $(cat "$work/out")"
+checkname "$work/untagged" "coglossa-$base-g0123456" || fail "checkout, no tag: $(cat "$work/out")"
+grep -q 'status --porcelain' "$GIT_CALLS" || fail "checkout, no tag: the dirty check did not run"
+echo "ok - a checkout with no tag is named coglossa-<version>-g<sha>"
+
+STUB_GIT_TAG=v9.9.9 plain "$work/tagged" --scorer cpu || fail "checkout at a tag: $(cat "$work/out")"
+checkname "$work/tagged" coglossa-9.9.9 || fail "checkout at a tag: $(cat "$work/out")"
+echo "ok - a checkout at a tag is named after the tag"
+
+# a release's source archive: no .git, no git call, the version is __version__, the commit is null
+rm -rf "$repo/.git"
+: >"$GIT_CALLS"
+plain "$work/archive" --scorer cpu || fail "no git checkout: $(cat "$work/out")"
+! grep -q 'fatal:' "$work/out" || fail "no git checkout: $(cat "$work/out")"
+grep -q 'pass --version to name a build that is not the release' "$work/out" || fail "no git checkout: no notice"
+[ "$(ls -A "$work/archive")" = "$(printf '%s\n' "coglossa-$base-linux-amd64.tar" "coglossa-$base-linux-amd64.tar.sha256")" ] \
+  || fail "no git checkout: --out holds: $(ls -A "$work/archive")"
+checkname "$work/archive" "coglossa-$base" || fail "no git checkout: $(cat "$work/out")"
+[ "$(tar -xOf "$work/archive/coglossa-$base-linux-amd64.tar" "coglossa-$base/VERSION")" = "$base" ] \
+  || fail "no git checkout: VERSION is not $base"
+tar -xOf "$work/archive/coglossa-$base-linux-amd64.tar" "coglossa-$base/manifest.json" \
+  | grep -q '"commit": null' || fail "no git checkout: the manifest's commit is not null"
+[ ! -s "$GIT_CALLS" ] || fail "no git checkout: git was called: $(cat "$GIT_CALLS")"
+echo "ok - with no .git the bundle is named for __version__, records no commit and calls no git"
+
+: >"$GIT_CALLS"
+plain "$work/archive-v" --scorer cpu --version 2.0.0-x || fail "no git checkout, --version: $(cat "$work/out")"
+checkname "$work/archive-v" coglossa-2.0.0-x || fail "no git checkout, --version: $(cat "$work/out")"
+tar -xOf "$work/archive-v/coglossa-2.0.0-x-linux-amd64.tar" coglossa-2.0.0-x/manifest.json \
+  | grep -q '"commit": null' || fail "no git checkout, --version: the manifest's commit is not null"
+[ ! -s "$GIT_CALLS" ] || fail "no git checkout, --version: git was called: $(cat "$GIT_CALLS")"
+echo "ok - with no .git and --version the commit is null and git is not called"
 
 echo "bundle.sh: all tests passed"

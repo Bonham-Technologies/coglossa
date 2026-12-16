@@ -3,10 +3,11 @@
 //
 // Static: every internal link, fragment and asset resolves; each page has its metadata; the
 // Open Graph image is 1200 × 630; the home page has one JSON-LD block that parses and names the
-// Organization and the SoftwareApplication with their fields (CGL-85); vercel.json sends the
+// Organization and the SoftwareApplication with their fields (CGL-85), including its version, download
+// link, GitHub sameAs and one price-0 USD offer (CGL-188); vercel.json sends the
 // security headers and a CSP that allows no inline or eval'd script, and X-Robots-Tag: noindex
 // only on the licence, data and caption files (CGL-186); the sample export is noindex and out of
-// the sitemap, and the sitemap has no hand-typed lastmod;
+// the sitemap; the sitemap's lastmod dates are generated from docs.lock.json, never typed;
 // robots.txt and sitemap.xml agree with the canonical URL and robots.txt does not shut crawlers
 // out; the site is under its size budget; GitHub links go only to the repository and its latest
 // release, and the page names the release version the packages carry (CGL-167).
@@ -77,6 +78,10 @@ const fail = (msg) => failures.push(msg);
 const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt((hex ?? "#000000").slice(i, i + 2), 16));
 
 const config = JSON.parse(await readFile(join(SITE, "vercel.json"), "utf-8"));
+// The version the packages carry (CGL-167): the release workflow tags it, and the page follows it.
+const PACKAGE_VERSION = (await readFile(join(SITE, "..", "engine", "pyproject.toml"), "utf-8")).match(
+  /^version = "([^"]+)"$/m,
+)?.[1];
 
 // ---------------------------------------------------------------- files and HTML
 
@@ -322,8 +327,17 @@ function checkJsonLd(blocks) {
     fail(`index.html: JSON-LD license ${license} is not the Apache License 2.0 (README.md, LICENSE)`);
   if (!text(org["@id"]) || app.publisher?.["@id"] !== org["@id"])
     fail("index.html: JSON-LD publisher is not the Organization's @id");
-  // Offers only for a price the README states: free to use is price 0, with a currency.
-  for (const offer of [app.offers ?? []].flat()) {
+  // The version, the download and the repository (CGL-188): the version follows the packages.
+  if (app.softwareVersion !== PACKAGE_VERSION)
+    fail(`index.html: JSON-LD softwareVersion ${app.softwareVersion} is not v${PACKAGE_VERSION} (engine/pyproject.toml)`);
+  if (app.downloadUrl !== RELEASE_URL) fail(`index.html: JSON-LD downloadUrl is not ${RELEASE_URL}`);
+  if (![app.sameAs ?? []].flat().some((url) => url === REPO_URL)) fail(`index.html: JSON-LD sameAs does not include ${REPO_URL}`);
+  // One offer, price 0 in USD (CGL-188): a price-0 offer is a claim the owner makes by merging it
+  // (README.md, Owner checks); any offer must be price 0 with a currency.
+  const offers = [app.offers ?? []].flat();
+  if (offers.length !== 1 || offers[0]["@type"] !== "Offer" || String(offers[0].price) !== "0" || offers[0].priceCurrency !== "USD")
+    fail("index.html: JSON-LD needs exactly one Offer with price 0 and priceCurrency USD");
+  for (const offer of offers) {
     if (String(offer.price) !== "0" || !text(offer.priceCurrency))
       fail("index.html: a JSON-LD offer is not price 0 with a priceCurrency");
   }
@@ -474,8 +488,7 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
 // in engine/pyproject.toml, so a version bump that the page doesn't follow fails here.
 {
   const page = await html("index.html");
-  const pyproject = await readFile(join(SITE, "..", "engine", "pyproject.toml"), "utf-8");
-  const version = pyproject.match(/^version = "([^"]+)"$/m)?.[1];
+  const version = PACKAGE_VERSION;
   if (!tags(page, "a").some((a) => a.href === RELEASE_URL))
     fail(`index.html: does not link the latest release, ${RELEASE_URL}`);
   const shown = page.match(/id="release-version">v([^<]+)</)?.[1];
@@ -663,8 +676,57 @@ for (const file of DOC_PAGES) {
 for (const loc of locs)
   if (loc.startsWith(`${ORIGIN}/docs`) && !DOC_PAGES.includes(`${loc.slice(ORIGIN.length + 1)}index.html`))
     fail(`sitemap.xml lists ${loc}, which is not a docs page's canonical URL`);
-// No hand-typed dates (CGL-186): they go stale the day after they are typed.
-if (/<lastmod>/i.test(sitemap)) fail("sitemap.xml has a <lastmod>: leave it out rather than type a date by hand");
+// No hand-typed dates (CGL-186, CGL-228): a docs page's <lastmod> comes from docs.lock.json, which
+// tools/build-docs.mjs writes and moves only when the page's source or description changes. The
+// home page is written by hand and has no source to hash, so it has no <lastmod>.
+{
+  const gen = await import("./tools/build-docs.mjs").catch(() => null);
+  const lockText = await readFile(join(SITE, "docs.lock.json"), "utf-8").catch(() => null);
+  let lock = null;
+  try {
+    lock = lockText === null ? null : JSON.parse(lockText);
+  } catch (e) {
+    fail(`docs.lock.json does not parse: ${e.message}`);
+  }
+  if (!gen?.sitemap || !gen?.contentHash) fail("tools/build-docs.mjs does not export sitemap() and contentHash()");
+  else if (lock === null) fail("site/docs.lock.json is missing: run node tools/build-docs.mjs");
+  else {
+    const today = new Date().toISOString().slice(0, 10);
+    const docFile = (d) => `docs/${d.slug ? `${d.slug}/` : ""}index.html`;
+    for (const d of gen.DOCS) {
+      const file = docFile(d);
+      const entry = lock.pages?.[file];
+      if (!entry) {
+        fail(`docs.lock.json has no entry for ${file}: run node tools/build-docs.mjs`);
+        continue;
+      }
+      const markdown = await readFile(join(gen.SOURCE, d.source), "utf-8").catch(() => "");
+      if (entry.sha256 !== gen.contentHash(d, markdown))
+        fail(`docs/user/${d.source} or its description changed since ${file}'s lastmod was set: run node tools/build-docs.mjs`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.lastmod ?? "") || Number.isNaN(Date.parse(entry.lastmod)))
+        fail(`docs.lock.json: ${file} has lastmod ${entry.lastmod}, not a YYYY-MM-DD date`);
+      else if (entry.lastmod > today) fail(`docs.lock.json: ${file} has lastmod ${entry.lastmod}, which is in the future`);
+    }
+    for (const file of Object.keys(lock.pages ?? {}))
+      if (!gen.DOCS.some((d) => docFile(d) === file)) fail(`docs.lock.json has an entry for ${file}, which is not a docs page`);
+    if (sitemap !== gen.sitemap(lock)) fail("sitemap.xml does not match tools/build-docs.mjs and docs.lock.json: run node tools/build-docs.mjs");
+    // Generator self-tests.
+    const fake = { pages: Object.fromEntries(gen.DOCS.map((d, i) => [docFile(d), { sha256: "x", lastmod: `2026-01-0${i + 1}` }])) };
+    const made = gen.sitemap(fake);
+    const dates = [...made.matchAll(/<lastmod>([^<]*)<\/lastmod>/g)].map((m) => m[1]);
+    if (dates.join() !== Object.values(fake.pages).map((e) => e.lastmod).join())
+      fail("tools/build-docs.mjs: sitemap() does not give each docs page its own lastmod, in menu order");
+    if (!made.includes(`<loc>${ORIGIN}/</loc>\n  </url>`)) fail("tools/build-docs.mjs: sitemap() gives the home page a lastmod");
+    const a = { slug: "a", source: "a.md", description: "d" };
+    if (gen.contentHash(a, "x") === gen.contentHash(a, "y") || gen.contentHash(a, "x") === gen.contentHash({ ...a, description: "e" }, "x"))
+      fail("tools/build-docs.mjs: contentHash() ignores the source or the description");
+    if (gen.contentHash(a, "x") !== gen.contentHash({ ...a, menu: "other" }, "x"))
+      fail("tools/build-docs.mjs: contentHash() changes with something other than the source and description");
+  }
+}
+// lastmod belongs on docs pages only.
+for (const m of sitemap.matchAll(/<url>\s*<loc>([^<]*)<\/loc>\s*<lastmod>/g))
+  if (!m[1].startsWith(`${ORIGIN}/docs/`)) fail(`sitemap.xml gives ${m[1]} a <lastmod>: only docs pages have one`);
 // Every listed URL is a page of the site that search engines may index.
 for (const [, loc] of sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)) {
   if (!loc.startsWith(`${ORIGIN}/`)) {

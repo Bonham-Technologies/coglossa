@@ -314,10 +314,16 @@ export interface paths {
          *     source language and its first language) to the set's past translations, all or nothing.
          *     Units in other languages are skipped and counted, as are units missing a side or with a
          *     side over 2,000 characters; units the set already has are counted, not added again.
-         *     Deleting the set deletes them.
+         *     Remove a pair's with DELETE, or all of them by deleting the set.
          */
         post: operations["import_memory_api_projects__project_id__memory_post"];
-        delete?: never;
+        /**
+         * Remove Memory
+         * @description Remove every past translation the set holds from `source_lang` into `target_lang`
+         *     (exactly that pair, never a related regional one), and say how many. Later runs of the set
+         *     take no examples from them. A pair the set does not hold removes nothing (`removed` 0).
+         */
+        delete: operations["remove_memory_api_projects__project_id__memory_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2134,6 +2140,18 @@ export interface components {
             units: number;
         };
         /**
+         * MemoryRemoveResult
+         * @description CGL-208: what removing a language pair from a set's past translations did.
+         */
+        MemoryRemoveResult: {
+            /** Removed */
+            removed: number;
+            /** Source Lang */
+            source_lang: string;
+            /** Target Lang */
+            target_lang: string;
+        };
+        /**
          * PipelineProfile
          * @enum {string}
          */
@@ -3746,6 +3764,49 @@ export interface operations {
                 };
             };
             /** @description The file is not a TMX file Coglossa can read, has no translations in the two languages, or would take the set past 50,000 for the pair; or a language is missing. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_memory_api_projects__project_id__memory_delete: {
+        parameters: {
+            query: {
+                source_lang: string;
+                target_lang: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRemoveResult"];
+                };
+            };
+            /** @description No such set. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A language is missing or not a language code. */
             422: {
                 headers: {
                     [name: string]: unknown;

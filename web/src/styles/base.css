@@ -167,6 +167,16 @@ dialog p.error:empty {
   margin: 0;
 }
 
+/* The language pairs of a set's past translations, each with its Remove button (CGL-208). */
+.memory-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+
 .notice {
   background: var(--surface-2);
   border: var(--border-width) solid var(--border);
