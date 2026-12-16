@@ -55,6 +55,7 @@ from coglossa.schema.views import (
     GuideView,
     MemoryImportResult,
     MemoryPair,
+    MemoryRemoveResult,
     ProjectInfo,
     RunDetail,
     RunSummary,
@@ -814,6 +815,21 @@ async def memory_pairs(db: Database, project_id: uuid.UUID) -> list[MemoryPair]:
             MemoryPair(source_lang=p.source_lang, target_lang=p.target_lang, units=p.units)
             for p in await memory_store.memory_pairs(s, project_id)
         ]
+
+
+async def remove_memory(
+    db: Database, project_id: uuid.UUID, source_lang: str, target_lang: str
+) -> MemoryRemoveResult:
+    """Deletes the set's past translations for exactly this pair, in one transaction. Later
+    runs of the set take no examples from it. A pair the set does not hold removes nothing."""
+    async with db.session() as s, s.begin():
+        await runs.get_project(s, project_id)
+        removed = await memory_store.remove_pair(s, project_id, source_lang, target_lang)
+    return MemoryRemoveResult(
+        source_lang=memory_store.language_key(source_lang),
+        target_lang=memory_store.language_key(target_lang),
+        removed=removed,
+    )
 
 
 def _read_memory_file(data: bytes, filename: str, source_lang: str, target_lang: str) -> TmxRead:

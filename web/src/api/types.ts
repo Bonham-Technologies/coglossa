@@ -25,6 +25,7 @@ export type GlossaryImportResult = S["GlossaryImportResult"];
 export type XliffImport = S["XliffImport"];
 export type MemoryPair = S["MemoryPair"];
 export type MemoryImportResult = S["MemoryImportResult"];
+export type MemoryRemoveResult = S["MemoryRemoveResult"];
 export type GlossaryImportTerm = S["GlossaryImportTerm"];
 export type Entity = S["Entity"];
 export type SpanPage = S["SpanPage"];
