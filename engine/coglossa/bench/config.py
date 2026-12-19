@@ -87,6 +87,10 @@ class SystemConfig(_Strict):
     model: str | None = None  # the model key a baseline translates with
     prompt: str | None = None  # plain only; unset: the built-in plain prompt
     segments_per_call: int | None = Field(None, ge=1, le=MAX_SEGMENTS_PER_CALL)  # plain only
+    # plain only (CGL-243): a glossary (CSV, TSV or TBX, read as a set's import reads it) whose
+    # entries the seat's template gets as `terms`; two systems with one model and prompt, one
+    # with it and one without, measure what the terms gain
+    glossary: Path | None = None
     # pipeline only (CGL-159): refine on (true) or off (false) for every profile of the config;
     # unset: as the config says. Two systems with one config compare refine on and off.
     refine: bool | None = None
@@ -110,6 +114,8 @@ class SystemConfig(_Strict):
             raise ValueError(f"{what} needs model: the model key it translates with")
         if self.kind != "plain" and (self.prompt is not None or self.segments_per_call):
             raise ValueError("prompt and segments_per_call are for a plain system only")
+        if self.kind != "plain" and self.glossary is not None:
+            raise ValueError("glossary is for a plain system only")
         if self.kind != "pipeline" and self.refine is not None:
             raise ValueError("refine is for a pipeline system only")
         if self.kind != "pipeline" and self.memory is not None:
@@ -224,6 +230,7 @@ def load_bench_config(path: Path) -> BenchConfig:
             update={
                 "config": resolve(s.config),
                 "memory": resolve(s.memory) if s.memory is not None else None,
+                "glossary": resolve(s.glossary) if s.glossary is not None else None,
             }
         )
         for s in cfg.systems

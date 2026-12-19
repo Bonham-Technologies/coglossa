@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from coglossa.bench.config import BenchConfig, DatasetConfig, InjectorConfig, Pair
-from coglossa.bench.fingerprint import prompt_hashes
+from coglossa.bench.fingerprint import HY_MT2_PROMPT, drop_unseated, prompt_hashes
 from coglossa.bench.flores import FLAGS_MODIFIED, FloresData, write_attribution
 from coglossa.bench.inject import (
     SOURCE_KINDS,
@@ -474,7 +474,9 @@ def _shaping(cfg: CoglossaConfig) -> dict:
     tiers = cfg.scoring.language_tiers_file
     return {
         "config": json.loads(cfg.model_dump_json(exclude=_NOT_SHAPING)),
-        "prompts": prompt_hashes(cfg),
+        # CGL-243: hy-mt2 counts only with a seat that uses it, so results made before it was
+        # built in still match (translategemma was in these hashes from the start, so it stays)
+        "prompts": drop_unseated(cfg, prompt_hashes(cfg), (HY_MT2_PROMPT,)),
         "tiers": hashlib.sha256(tiers.read_bytes()).hexdigest() if tiers else None,
     }
 
