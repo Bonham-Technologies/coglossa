@@ -71,6 +71,7 @@ On Podman, type `podman compose` wherever this guide says `docker compose`, and 
 
   `chcon -R -t container_file_t config models bench` labels them until the next full relabel. The database and the uploaded files live in named volumes, which Podman labels itself. Docker on an SELinux host needs the same labels.
 - **Logs:** Podman keeps one log file of up to 50 MB per service, not five.
+- **Your own compose files** (an overlay in `COMPOSE_FILE`): write a health check as `CMD-SHELL`, as Coglossa's do. Podman before 5.8 splits an exec-form (`CMD`) health check on its spaces, so a check such as `["CMD", "python", "-c", "import urllib.request; ..."]` always fails and the service never becomes healthy.
 - **Benchmarks:** in a rootless install, run `coglossa bench` with `--user 0:0` (section 12).
 
 ### GPU with Podman (CDI)

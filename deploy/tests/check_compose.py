@@ -213,6 +213,30 @@ def main() -> None:
         f"demo: the worker waits for the fake model server, the scorer and migrate: {waits}",
     )
 
+    # CGL-242: Podman before 5.8 joins an exec-form health check with spaces and splits it again
+    # on every space, so an argument that holds one (python -c "import x; ...") breaks the probe.
+    # The shipped checks use CMD-SHELL; an exec-form test may only have space-free arguments.
+    probes = {"api", "scorer", "fake-openai"}
+    for files in (
+        ("compose.yaml",),
+        ("compose.yaml", "compose.gpu.yaml"),
+        ("compose.yaml", "compose.demo.yaml"),
+        ("compose.dev.yaml",),
+    ):
+        for name, svc in config(*files)["services"].items():
+            test = svc.get("healthcheck", {}).get("test") or []
+            if test[:1] == ["CMD"]:
+                check(
+                    not any(any(c.isspace() for c in arg) for arg in test[1:]),
+                    f"{' + '.join(files)}: {name}'s exec-form health check has an argument with a "
+                    f"space, which Podman before 5.8 splits; use CMD-SHELL: {test}",
+                )
+            if name in probes:
+                check(
+                    test[:1] == ["CMD-SHELL"] and test[1].startswith("exec python -c "),
+                    f"{' + '.join(files)}: {name} probes with CMD-SHELL and exec python: {test}",
+                )
+
     missing = subprocess.run(
         [
             "docker",
