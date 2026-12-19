@@ -6,6 +6,7 @@ import struct
 import zipfile
 import zlib
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import docx
 import pytest
@@ -164,8 +165,24 @@ async def test_a_word_file_whose_only_text_is_in_a_picture_is_read(tmp_path, ctx
 
 async def test_a_word_file_with_no_text_anywhere_is_still_refused(tmp_path, ctx):
     path = _docx(tmp_path, lambda d: d.add_picture(io.BytesIO(solid(GREY))))
-    with pytest.raises(IngestError, match="contains no translatable text"):
+    with pytest.raises(IngestError) as e:
         await read_file(path, ctx)
+    assert str(e.value) == (
+        f"rapport.docx contains no translatable text. {UNREAD_PREFIX}1 picture in which no "
+        "text could be read (image 1)."
+    )
+    assert not e.value.retryable
+
+
+async def test_a_file_whose_only_picture_the_model_failed_on_may_be_retried(
+    tmp_path, ctx, fake_backend
+):
+    # as a scanned page the model failed on (CGL-170): a model set up again may read it
+    fake_backend.script("picture", PermanentBackendError("fake: HTTP 400: bad image"))
+    path = _docx(tmp_path, lambda d: d.add_picture(io.BytesIO(solid(GREEN))))
+    with pytest.raises(IngestError, match="contains no translatable text. ") as e:
+        await read_file(path, ctx)
+    assert e.value.retryable
 
 
 async def test_decorative_tiny_and_unreadable_pictures(tmp_path, ctx, fake_backend):
@@ -566,6 +583,50 @@ async def test_a_pdf_with_scanned_pages_and_pictures_on_its_text_pages(tmp_path,
         (2, PAGE_TEXTS[RED], "picture_text"),
     ]
     assert [b.provenance.index for b in doc.blocks] == [0, 1, 2, 3]
+
+
+async def test_a_text_page_drawn_from_too_many_pictures_is_read_from_its_text(
+    tmp_path, ctx, monkeypatch, fake_backend
+):
+    # strips, tiles or a pattern: never a page with pictures of text of its own, and the
+    # coverage check would grow with the square of the pictures' number
+    monkeypatch.setattr("coglossa.ingest.pdf.MAX_PAGE_PICTURES", 1)
+    scans = [_placed(RED, 72, 100, 272, 300), _placed(BLUE, 300, 100, 500, 300)]
+    doc = await read_file(_pdf(tmp_path, Pictured(["Texte."], scans), ["Page deux."]), ctx)
+    assert [b.text for b in doc.blocks] == ["Texte.", "Page deux."]
+    assert doc.notices == []
+    assert _requests(fake_backend) == []
+
+
+def test_a_picture_drawn_on_many_pages_is_hashed_once(tmp_path, monkeypatch):
+    calls = []
+
+    def key(picture):
+        calls.append(picture)
+        return "k"
+
+    monkeypatch.setattr("coglossa.ingest.pdf.pdf_picture_key", key)
+    stored, inline = (SimpleNamespace(stream=SimpleNamespace(objid=i, genno=0)) for i in (7, None))
+    keys: dict = {}
+    assert [pdf_ingest._key(p, keys) for p in (stored, stored, inline, inline)] == ["k"] * 4
+    assert calls == [stored, inline, inline]  # a stored object once; inline ones each time
+    calls.clear()
+    path = _deck(tmp_path, [[("picture", RED)], [("picture", RED)], [("picture", RED)]])
+    monkeypatch.setattr("coglossa.ingest.pptx.picture_key", key)
+    _, found = pptx_ingest.read_with_pictures(path)
+    assert len(found) == 3
+    assert len(calls) == 1  # python-pptx stores the same picture once
+
+
+async def test_too_many_scanned_pages_are_refused_before_any_picture_is_read(
+    tmp_path, ctx, monkeypatch, fake_backend
+):
+    monkeypatch.setattr("coglossa.stages.ocr.MAX_PAGES", 1)
+    text_page = Pictured(["Texte."], [_placed(RED, 72, 100, 272, 300)])
+    path = _pdf(tmp_path, jpeg_scan(BLUE), jpeg_scan(GREEN), text_page)
+    with pytest.raises(IngestError, match="has 2 pages to read from pictures, and at most 1"):
+        await read_file(path, ctx)
+    assert fake_backend.requests == []
 
 
 async def test_a_pdf_picture_that_cannot_be_found_again_is_named(tmp_path, ctx, monkeypatch):

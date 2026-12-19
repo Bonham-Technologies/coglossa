@@ -128,6 +128,7 @@ async def read_file(path: Path, ctx: StageContext) -> SourceDocument:
         except PictureError as e:
             raise IngestError(f"{path.name} can't be read: {e}") from e
         pages, blocks, render = list(range(1, count + 1)), [], render_picture
+        failed = False
         fmt = path.suffix.lower().lstrip(".")
     elif not holds_pictures(path.name):
         return ingest_file(path)
@@ -135,17 +136,21 @@ async def read_file(path: Path, ctx: StageContext) -> SourceDocument:
         try:
             doc, found = ingest_with_pictures(path)
         except NeedsOCRError as e:
-            blocks, extra = await add_picture_text(path, e.blocks, e.pictures, ctx, role)
+            _check_pages(path, e.pages)  # before any picture is sent to the model
+            blocks, extra, failed = await add_picture_text(path, e.blocks, e.pictures, ctx, role)
             pages, render, fmt = e.pages, render_pdf_page, "pdf"
         else:
-            blocks, extra = await add_picture_text(path, doc.blocks, found, ctx, role)
+            blocks, extra, failed = await add_picture_text(path, doc.blocks, found, ctx, role)
             update = {"blocks": numbered(blocks), "notices": [*doc.notices, *extra]}
-            return finish_document(path, doc.model_copy(update=update))
-    if len(pages) > MAX_PAGES:
-        raise IngestError(
-            f"{path.name} has {len(pages)} pages to read from pictures, and at most {MAX_PAGES} "
-            "can be read in one file; split it into smaller files and try again"
-        )
+            try:
+                return finish_document(path, doc.model_copy(update=update))
+            except IngestError as e:
+                if not extra:
+                    raise
+                # nothing to translate: say which pictures weren't read; one the model failed
+                # on may be read on a retry, as a scanned page (CGL-170)
+                raise IngestError(f"{e}. {' '.join(extra)}", retryable=failed) from e
+    _check_pages(path, pages)
     read = await _read_pages(path, pages, render, ctx, role)
     for number in pages:
         for text in read[number] if isinstance(read[number], list) else []:
@@ -160,7 +165,7 @@ async def read_file(path: Path, ctx: StageContext) -> SourceDocument:
     unread = [n for n in pages if not isinstance(read[n], list)]
     if unread and not blocks:
         reason = read[unread[0]]
-        model_failed = any(str(read[n]).startswith(MODEL_FAILED) for n in unread)  # CGL-170
+        model_failed = failed or any(str(read[n]).startswith(MODEL_FAILED) for n in unread)
         raise IngestError(
             f"{path.name} contains no text that could be read: {pages_text(unread)} couldn't be "
             f"read from {'its picture' if len(unread) == 1 else 'their pictures'} ({reason})",
@@ -180,6 +185,14 @@ async def read_file(path: Path, ctx: StageContext) -> SourceDocument:
         notices=notices,
     )
     return finish_document(path, doc)
+
+
+def _check_pages(path: Path, pages: list[int]) -> None:
+    if len(pages) > MAX_PAGES:
+        raise IngestError(
+            f"{path.name} has {len(pages)} pages to read from pictures, and at most {MAX_PAGES} "
+            "can be read in one file; split it into smaller files and try again"
+        )
 
 
 def numbered(blocks: Sequence[Block]) -> list[Block]:
@@ -342,9 +355,10 @@ async def add_picture_text(
     pictures: list[EmbeddedPicture],
     ctx: StageContext,
     role: RoleConfig,
-) -> tuple[list[Block], list[str]]:
+) -> tuple[list[Block], list[str], bool]:
     """`blocks` with the text read in each of `pictures` where it is (CGL-241), not yet
-    numbered, and the notices naming the pictures that weren't read."""
+    numbered; the notices naming the pictures that weren't read; and whether the model failed
+    on any of them (it may read them another time)."""
     pictures = sorted(pictures, key=lambda p: p.after)  # stable: a place's own order
     outcome = await asyncio.to_thread(_sorted_out, pictures)
     first: dict[str, EmbeddedPicture] = {}
@@ -374,9 +388,11 @@ async def add_picture_text(
         ctx,
         role,
     )
+    failed = False
     for key, result in read.items():
         if not isinstance(result, list):
             outcome[key] = _why(result)
+            failed = failed or (isinstance(result, str) and result.startswith(MODEL_FAILED))
     added: dict[int, list[Block]] = {}
     left_out: dict[str, list[str]] = {}
     for p in pictures:
@@ -414,4 +430,4 @@ async def add_picture_text(
         if where:
             what = "1 picture" if len(where) == 1 else f"{len(where)} pictures"
             notices.append(f"{UNREAD_PREFIX}{what} {_phrase(why)} ({_listed(where)}).")
-    return out, notices
+    return out, notices, failed
