@@ -266,6 +266,7 @@ class _Reader:
         self.find_pictures = pictures  # CGL-241: with an ocr role
         self.embedded: list[EmbeddedPicture] = []
         self.images = 0  # pictures found, numbered apart from those whose alt text is read
+        self.keys: dict[str, str] = {}  # picture_key by stored part: each is hashed once
         self.styles = {s.style_id: s.name for s in document.styles if s.style_id}
         default = document.styles.default(WD_STYLE_TYPE.PARAGRAPH)
         self.default_style = default.name if default is not None else ""
@@ -457,12 +458,17 @@ class _Reader:
         stored in the file, or (no blip, or one that links to another file) named only."""
         self.images += 1
         rel = self.part.rels.get(blip.get(qn("r:embed")) or "") if blip is not None else None
-        data = rel.target_part.blob if rel is not None and not rel.is_external else None
+        stored = rel is not None and not rel.is_external
+        data = rel.target_part.blob if stored else None
+        key = None
+        if data is not None:
+            name = str(rel.target_part.partname)
+            key = self.keys.get(name) or self.keys.setdefault(name, picture_key(data))
         self.embedded.append(
             EmbeddedPicture(
                 after=len(self.blocks),
                 locator=_join(ctx.locator, f"image {self.images}") or "",
-                key=picture_key(data) if data is not None else None,
+                key=key,
                 source=data,
                 region=ctx.region,
                 cell=ctx.cell,

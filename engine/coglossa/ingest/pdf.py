@@ -8,7 +8,8 @@ With an ocr role the pictures on the pages with text are found too (CGL-241,
 `read_with_pictures`), each where its top edge falls among the page's paragraphs (pdfminer
 lists a page's pictures after all of its text). A page whose pictures cover three quarters of
 it with most of its text over them is a scan with a text layer: its text is read, its pictures
-are not."""
+are not. So is a page drawn from more than MAX_PAGE_PICTURES pictures (strips, tiles or a
+pattern), as a scanned page is never drawn from more."""
 
 import re
 from collections.abc import Iterator
@@ -22,7 +23,13 @@ from pdfminer.pdfdocument import PDFPasswordIncorrect
 from pdfminer.pdftypes import resolve1
 
 from coglossa.ingest.base import IngestError, error_reason, file_sha256, strip_nul
-from coglossa.ingest.pictures import EmbeddedPicture, PdfPicture, pdf_picture_key, pdf_pictures
+from coglossa.ingest.pictures import (
+    MAX_PAGE_PICTURES,
+    EmbeddedPicture,
+    PdfPicture,
+    pdf_picture_key,
+    pdf_pictures,
+)
 from coglossa.schema import Block, BlockKind, Provenance, SourceDocument
 
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1
@@ -128,13 +135,32 @@ def _size(value: Any) -> int:
     return value if isinstance(value, int) else 0
 
 
+def _key(picture: Any, keys: dict[tuple[int, int], str]) -> str:
+    """pdf_picture_key, once for each picture the file stores, however often it is drawn."""
+    stream = picture.stream
+    if stream.objid is None:  # an inline picture, part of the page's own content
+        return pdf_picture_key(picture)
+    ident = (stream.objid, stream.genno or 0)
+    if ident not in keys:
+        keys[ident] = pdf_picture_key(picture)
+    return keys[ident]
+
+
 def _pictures(
-    path: Path, page: Any, number: int, start: int, texts: list[Box]
+    path: Path,
+    page: Any,
+    number: int,
+    start: int,
+    texts: list[Box],
+    keys: dict[tuple[int, int], str],
 ) -> list[EmbeddedPicture]:
     """The pictures on a page with text, each after the page's paragraphs above it (CGL-241);
-    none on a scan with a text layer. `start`: the page's first block."""
+    none on a scan with a text layer. `start`: the page's first block; `keys`: the pictures'
+    keys found so far, by stored object."""
     found = pdf_pictures(page)
-    if _is_scan(page.bbox, [p.bbox for p in found], texts):
+    # past MAX_PAGE_PICTURES the page is tiled or striped, and the coverage check below would
+    # take time that grows with the square of the pictures' number
+    if len(found) > MAX_PAGE_PICTURES or _is_scan(page.bbox, [p.bbox for p in found], texts):
         return []
     out = []
     for nth, picture in enumerate(found):
@@ -145,7 +171,7 @@ def _pictures(
             EmbeddedPicture(
                 after=start + before,
                 locator=f"page {number}, picture {nth + 1}",
-                key=pdf_picture_key(picture),
+                key=_key(picture, keys),
                 source=PdfPicture(path, number, nth, width, height),
                 place=number,
                 page=number,
@@ -163,6 +189,7 @@ def read_with_pictures(path: Path) -> tuple[SourceDocument, list[EmbeddedPicture
 def _read(path: Path, *, pictures: bool) -> tuple[SourceDocument, list[EmbeddedPicture]]:
     blocks: list[Block] = []
     found: list[EmbeddedPicture] = []
+    keys: dict[tuple[int, int], str] = {}
     scanned: list[int] = []
     pages = 0
     try:
@@ -175,7 +202,7 @@ def _read(path: Path, *, pictures: bool) -> tuple[SourceDocument, list[EmbeddedP
                 scanned.append(number)
             if pictures and texts:
                 boxes = [box for _, box in texts]
-                found += _pictures(path, page, number, len(blocks), boxes)
+                found += _pictures(path, page, number, len(blocks), boxes, keys)
             for text, _ in texts:
                 index = len(blocks)
                 blocks.append(

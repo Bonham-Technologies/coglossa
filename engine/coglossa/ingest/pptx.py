@@ -411,6 +411,7 @@ class _Walker:
         self.find_pictures = pictures  # CGL-241: with an ocr role
         self.embedded: list[EmbeddedPicture] = []
         self.slide = 0
+        self.keys: dict[str, str] = {}  # picture_key by stored part: each is hashed once
         self.unread: Counter[str] = Counter()
         self.tables = 0
         self.comment_parts: dict[str, Any] = {}  # comments part name -> its XML, as read
@@ -546,11 +547,15 @@ class _Walker:
             return
         rel = part.rels.get(blip.get(qn("r:embed")) or "")
         data = rel.target_part.blob if rel is not None and not rel.is_external else None
+        key = None
+        if data is not None:
+            name = str(rel.target_part.partname)
+            key = self.keys.get(name) or self.keys.setdefault(name, picture_key(data))
         self.embedded.append(
             EmbeddedPicture(
                 after=len(self.paragraphs),
                 locator=f"{locator}, text in picture",
-                key=picture_key(data) if data is not None else None,
+                key=key,
                 source=data,
                 place=self.slide,
             )
