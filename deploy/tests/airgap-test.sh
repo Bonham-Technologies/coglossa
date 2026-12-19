@@ -175,7 +175,24 @@ edit config/tiers.yaml 'pairs: {}' 'pairs: { "en>yo": B }'
 printf 'scoring: { language_tiers_file: tiers.yaml }\n' >>config/coglossa.yaml
 apply_config
 [ "$(started worker)" != "$worker_started" ] || fail "the worker kept running with the old config"
-[ "$(started scorer)" = "$scorer_started" ] || fail "applying a config change restarted the scorer"
+# Podman before 5.4 reports a container's network by its name where Docker Compose 2.32 and newer
+# compare the network's id, so compose takes every running container for changed and recreates
+# it on each `up`, the scorer included (CGL-242; operator guide, Podman). Assert what happens.
+scorer_kept=true
+if [ "$engine" = podman ]; then
+  podman_version=$(podman --version) && podman_version=${podman_version##* }
+  provider_version=$(podman compose version --short 2>/dev/null) && provider_version=${provider_version#v}
+  if [ "$(printf '%s\n' 5.4.0 "$podman_version" | sort -V | head -n1)" != 5.4.0 ] \
+    && [ "$(printf '%s\n' 2.32.0 "$provider_version" | sort -V | head -n1)" = 2.32.0 ]; then
+    scorer_kept=false
+  fi
+fi
+if $scorer_kept; then
+  [ "$(started scorer)" = "$scorer_started" ] || fail "applying a config change restarted the scorer"
+else
+  [ "$(started scorer)" != "$scorer_started" ] \
+    || fail "Podman $podman_version with Docker Compose $provider_version kept the scorer running; the guide says it restarts"
+fi
 [ "$(pair_tier 'en>yo')" = B ] || fail "the API does not serve the edited config/tiers.yaml"
 "${compose[@]}" exec -T api coglossa doctor >/dev/null || fail "doctor failed after the config change"
 # the change alters the config hash: a worker still on the old config would end this run
