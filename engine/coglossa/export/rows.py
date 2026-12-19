@@ -39,6 +39,7 @@ KIND_LABELS = {
     BlockKind.CHART_TEXT: "Chart text",
     BlockKind.DIAGRAM_TEXT: "Diagram text",
     BlockKind.COMMENT: COMMENT,
+    BlockKind.PICTURE_TEXT: "Text in a picture",  # CGL-241
 }
 
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):

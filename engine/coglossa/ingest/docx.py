@@ -16,7 +16,11 @@ CGL-129) are recorded as the block's marks (CGL-108). A picture's (or another dr
 title and description (its alt text, wp:docPr, CGL-197) are blocks of their own after the
 paragraph, or the cell, it is in, unless it is marked decorative or the description is only a
 file name; the copy of a drawing object kept for older readers (mc:Fallback, CGL-213) and
-pictures only in old-style (VML) markup are not read."""
+pictures only in old-style (VML) markup are not read.
+
+With an ocr role the pictures themselves are found too (CGL-241, `read_with_pictures`): each
+non-decorative picture, after its alt text, so the text a model reads in it comes where the
+picture is. A picture in old-style markup or linked from another file is named, not read."""
 
 import dataclasses
 import re
@@ -42,6 +46,7 @@ from coglossa.ingest.base import (
     is_decorative,
     is_scene_break,
 )
+from coglossa.ingest.pictures import EmbeddedPicture, picture_key
 from coglossa.schema import (
     Block,
     BlockKind,
@@ -68,12 +73,19 @@ _NS = {
     "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    "v": "urn:schemas-microsoft-com:vml",
 }
 # A drawing object's alt text, in the order it is read: (attribute, what its locator calls it)
 _ALT = (("title", "alt title"), ("descr", "alt text"))
 _P, _TBL, _SDT, _SDT_CONTENT = qn("w:p"), qn("w:tbl"), qn("w:sdt"), qn("w:sdtContent")
 _CUSTOM_XML, _ALT_CHUNK = qn("w:customXml"), qn("w:altChunk")
 _TR, _TC = qn("w:tr"), qn("w:tc")
+_PICT = qn("w:pict")
+# A drawing object's picture, under its wp:inline or wp:anchor (CGL-241)
+_BLIP = "./a:graphic/a:graphicData/pic:pic/pic:blipFill/a:blip"
+_LIVE = "[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
 _HEADING_RE = re.compile(r"heading\s*(\d+)")
 # A HYPERLINK field's instruction and its address: `HYPERLINK "https://…" \o "tip"`
 _HYPERLINK_FIELD = re.compile(r'\s*HYPERLINK\s+(?:"([^"]*)"|([^\s"\\]\S*))', re.IGNORECASE)
@@ -248,9 +260,12 @@ def _shape(provenance: Provenance) -> tuple[Any, ...]:
 
 
 class _Reader:
-    def __init__(self, document: Any, source_path: str) -> None:
+    def __init__(self, document: Any, source_path: str, *, pictures: bool = False) -> None:
         self.document = document
         self.source_path = source_path
+        self.find_pictures = pictures  # CGL-241: with an ocr role
+        self.embedded: list[EmbeddedPicture] = []
+        self.images = 0  # pictures found, numbered apart from those whose alt text is read
         self.styles = {s.style_id: s.name for s in document.styles if s.style_id}
         default = document.styles.default(WD_STYLE_TYPE.PARAGRAPH)
         self.default_style = default.name if default is not None else ""
@@ -344,7 +359,9 @@ class _Reader:
             boxes=find("w:txbxContent"),
             marks=marks_from_keys(text, keys) if any(keys) else [],
             # not a picture in deleted or moved-away text kept by tracked changes
-            pictures=find("wp:docPr[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"),
+            pictures=find("wp:docPr[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
+            # CGL-241: old-style pictures, named when pictures are read
+            + (find(f"w:pict[.//v:imagedata]{_LIVE}") if self.find_pictures else []),
         )
 
     def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
@@ -417,17 +434,41 @@ class _Reader:
     def _alt(self, pictures: list[Any], ctx: _Context) -> None:
         """The title and description of each drawing object, unless it is decorative."""
         for doc_pr in pictures:
+            if doc_pr.tag == _PICT:  # old-style markup, found only with an ocr role
+                self._picture(None, ctx)
+                continue
             if is_decorative(doc_pr):
                 continue
             texts = [(name, alt_text(doc_pr.get(attr))) for attr, name in _ALT]
-            if all(text is None for _, text in texts):
-                continue
-            self.pictures += 1
+            if any(text is not None for _, text in texts):
+                self.pictures += 1
             for name, text in texts:
                 if text is not None:
                     where = _join(ctx.locator, f"picture {self.pictures}, {name}")
                     alt_ctx = dataclasses.replace(ctx, locator=where)
                     self._add(BlockKind.ALT_TEXT, text, alt_ctx, separate=True)
+            if self.find_pictures:
+                blips = _xpath(doc_pr.getparent(), _BLIP)
+                if blips:  # a picture, not a chart, a diagram or a shape
+                    self._picture(blips[0], ctx)
+
+    def _picture(self, blip: Any | None, ctx: _Context) -> None:
+        """A picture whose text a model may read (CGL-241), after the blocks read so far:
+        stored in the file, or (no blip, or one that links to another file) named only."""
+        self.images += 1
+        rel = self.part.rels.get(blip.get(qn("r:embed")) or "") if blip is not None else None
+        data = rel.target_part.blob if rel is not None and not rel.is_external else None
+        self.embedded.append(
+            EmbeddedPicture(
+                after=len(self.blocks),
+                locator=_join(ctx.locator, f"image {self.images}") or "",
+                key=picture_key(data) if data is not None else None,
+                source=data,
+                region=ctx.region,
+                cell=ctx.cell,
+                note=ctx.note,
+            )
+        )
 
     def _paragraph_block(self, p: Any, paragraph: _Paragraph, ctx: _Context) -> None:
         text, marks = strip_marked(paragraph.text, paragraph.marks)
@@ -501,20 +542,23 @@ class _Reader:
 
     def _furniture_part(self, element: Any, region: Region, locator: str) -> None:
         start, tables, boxes = len(self.blocks), self.tables, self.text_boxes
-        pictures = self.pictures
+        pictures, found, images = self.pictures, len(self.embedded), self.images
         unread = self.unread.copy()
         self._container(element, _Context(region=region, locator=locator))
         added = self.blocks[start:]
         # what this part could not hold makes it differ too, even with no text or the same text
         left_out = tuple(sorted((self.unread - unread).items()))
         key = (region, left_out, *((b.kind, b.text, _shape(b.provenance)) for b in added))
+        if self.find_pictures:  # CGL-241: and so do its pictures
+            key += tuple((p.key, p.after - start) for p in self.embedded[found:])
         if key not in self.furniture:
             self.furniture.add(key)
             return
-        # a repeat: forget it, its tables and text boxes, and what it could not hold
+        # a repeat: forget it, its tables, text boxes and pictures, and what it could not hold
         del self.blocks[start:]
+        del self.embedded[found:]
         self.tables, self.text_boxes, self.unread = tables, boxes, unread
-        self.pictures = pictures
+        self.pictures, self.images = pictures, images
 
     def _notes(self, kind: str, reltype: str, region: Region) -> None:
         part = _related_part(self.document.part, reltype)
@@ -535,27 +579,37 @@ class _Reader:
         self.part = self.document.part
 
 
+def _read(path: Path, *, pictures: bool) -> tuple[SourceDocument, list[EmbeddedPicture]]:
+    check_office_file(path, "Word", ".docx")
+    try:
+        document = docx.Document(str(path))
+    except Exception as e:  # python-docx raises several unrelated types for bad files
+        raise IngestError(f"{path.name} is not a readable DOCX file ({e})") from e
+    reader = _Reader(document, str(path), pictures=pictures)
+    try:
+        reader.read()
+    except Exception as e:  # malformed markup in a file that opens: bad numbers, ids, parts
+        raise IngestError(
+            f"{path.name} is not a readable DOCX file: part of it is damaged ({e})"
+        ) from e
+    doc = SourceDocument(
+        source_path=str(path),
+        format=DocxIngestor.format,
+        sha256=file_sha256(path),
+        blocks=reader.blocks,
+        notices=unread_notice(reader.unread),
+    )
+    return doc, reader.embedded
+
+
+def read_with_pictures(path: Path) -> tuple[SourceDocument, list[EmbeddedPicture]]:
+    """The document, and the pictures in it (CGL-241)."""
+    return _read(path, pictures=True)
+
+
 class DocxIngestor:
     format = "docx"
     extensions = (".docx",)
 
     def ingest(self, path: Path) -> SourceDocument:
-        check_office_file(path, "Word", ".docx")
-        try:
-            document = docx.Document(str(path))
-        except Exception as e:  # python-docx raises several unrelated types for bad files
-            raise IngestError(f"{path.name} is not a readable DOCX file ({e})") from e
-        reader = _Reader(document, str(path))
-        try:
-            reader.read()
-        except Exception as e:  # malformed markup in a file that opens: bad numbers, ids, parts
-            raise IngestError(
-                f"{path.name} is not a readable DOCX file: part of it is damaged ({e})"
-            ) from e
-        return SourceDocument(
-            source_path=str(path),
-            format=self.format,
-            sha256=file_sha256(path),
-            blocks=reader.blocks,
-            notices=unread_notice(reader.unread),
-        )
+        return _read(path, pictures=False)[0]

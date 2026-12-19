@@ -21,6 +21,9 @@ class BlockKind(StrEnum):
     DIAGRAM_TEXT = "diagram_text"
     # CGL-202: a comment (or a reply to one) someone left on the file; always `separate`
     COMMENT = "comment"
+    # CGL-241: the text a model read in a picture inside a Word, PowerPoint or PDF file (the ocr
+    # role); always `separate` and `from_picture`
+    PICTURE_TEXT = "picture_text"
 
 
 class Region(StrEnum):

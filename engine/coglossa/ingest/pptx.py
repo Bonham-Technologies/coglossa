@@ -26,7 +26,12 @@ So is the text of each point of a SmartArt diagram's data model. Each is a block
 
 The PowerPoint download (`coglossa.export.pptx`) writes the translation back into a copy of the
 original deck. It walks the deck the same way (`walk`), so the n-th paragraph it finds is the
-paragraph the n-th block was read from."""
+paragraph the n-th block was read from.
+
+With an ocr role the pictures on the slides are found too (CGL-241, `read_with_pictures`):
+each non-decorative picture, after its shape's alt text, so the text a model reads in it comes
+where the picture is; not a video's or a sound's poster. A picture linked from another file is
+named, not read. The download leaves every picture as it is."""
 
 import dataclasses
 from collections import Counter
@@ -52,6 +57,7 @@ from coglossa.ingest.base import (
     unread_notices,
     xml_parser,
 )
+from coglossa.ingest.pictures import EmbeddedPicture, picture_key
 from coglossa.schema import (
     Block,
     BlockKind,
@@ -104,6 +110,9 @@ _P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
 _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _RT_CHARTEX = "http://schemas.microsoft.com/office/2014/relationships/chartEx"
 _CONTENT_PART = qn("p:contentPart")  # ink, which python-pptx cannot make a shape of
+_PIC, _NV_PR, _BLIP = qn("p:pic"), qn("p:nvPr"), f"{qn('p:blipFill')}/{qn('a:blip')}"
+# What a picture that stands for a video or a sound holds in its p:nvPr (CGL-241)
+_MEDIA = {"videoFile", "audioFile", "quickTimeFile", "wavAudioFile", "media"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -397,14 +406,18 @@ def _mentions(element: Any) -> bool:
 
 
 class _Walker:
-    def __init__(self) -> None:
+    def __init__(self, *, pictures: bool = False) -> None:
         self.paragraphs: list[Item] = []
+        self.find_pictures = pictures  # CGL-241: with an ocr role
+        self.embedded: list[EmbeddedPicture] = []
+        self.slide = 0
         self.unread: Counter[str] = Counter()
         self.tables = 0
         self.comment_parts: dict[str, Any] = {}  # comments part name -> its XML, as read
 
     def deck(self, presentation: Any) -> None:
         for number, slide in enumerate(presentation.slides, 1):
+            self.slide = number
             self._shapes(slide.shapes, slide.part, f"slide {number}")
             for rel in slide.part.rels.values():  # a newer kind of chart is not read (CGL-234)
                 if rel.reltype == _RT_CHARTEX:
@@ -515,6 +528,33 @@ class _Walker:
                 kind = BlockKind.PARAGRAPH if level is None else BlockKind.HEADING
                 self._frame(shape.text_frame, part, locator, kind, level=level)
             self._alt(element, locator)
+            if self.find_pictures and element.tag == _PIC:
+                self._picture(element, part, locator)
+
+    def _picture(self, element: Any, part: Any, locator: str) -> None:
+        """A picture whose text a model may read (CGL-241), after what has been read so far."""
+        c_nv_pr = element[0].find(_C_NV_PR) if len(element) else None
+        if c_nv_pr is not None and is_decorative(c_nv_pr):
+            return
+        nv_pr = element[0].find(_NV_PR) if len(element) else None
+        if nv_pr is not None and any(
+            etree.QName(e).localname in _MEDIA for e in nv_pr.iter(etree.Element)
+        ):
+            return  # the poster of a video or a sound
+        blip = element.find(_BLIP)
+        if blip is None:
+            return
+        rel = part.rels.get(blip.get(qn("r:embed")) or "")
+        data = rel.target_part.blob if rel is not None and not rel.is_external else None
+        self.embedded.append(
+            EmbeddedPicture(
+                after=len(self.paragraphs),
+                locator=f"{locator}, text in picture",
+                key=picture_key(data) if data is not None else None,
+                source=data,
+                place=self.slide,
+            )
+        )
 
     def _alt(self, element: Any, locator: str) -> None:
         """The shape's description and title, unless it is decorative (CGL-197)."""
@@ -632,14 +672,56 @@ def open_deck(source: Any, name: str) -> Any:
 def walk(presentation: Any, name: str) -> tuple[list[Item], Counter[str], dict[str, Any]]:
     """Every paragraph with text, alt text and comment in reading order, what could not be
     read, and the comments parts as read (by part name), which hold the comments' elements."""
-    walker = _Walker()
+    walker = _walk(presentation, name, pictures=False)
+    return walker.paragraphs, walker.unread, walker.comment_parts
+
+
+def _walk(presentation: Any, name: str, *, pictures: bool) -> _Walker:
+    walker = _Walker(pictures=pictures)
     try:
         walker.deck(presentation)
     except Exception as e:  # malformed markup in a file that opens
         raise IngestError(
             f"{name} is not a readable {APP} file: part of it is damaged ({error_reason(e)})"
         ) from e
-    return walker.paragraphs, walker.unread, walker.comment_parts
+    return walker
+
+
+def _read(path: Path, *, pictures: bool) -> tuple[SourceDocument, list[EmbeddedPicture]]:
+    check_office_file(path, APP, EXTENSION)
+    walker = _walk(open_deck(str(path), path.name), path.name, pictures=pictures)
+    blocks = [
+        Block(
+            id=f"b{i + 1}",
+            kind=p.kind,
+            text=p.text,
+            provenance=Provenance(
+                source_path=str(path),
+                index=i,
+                locator=p.locator,
+                level=p.level,
+                cell=p.cell,
+                marks=p.marks,
+                # CGL-197, CGL-201, CGL-202
+                separate=is_added(p),
+            ),
+        )
+        for i, p in enumerate(walker.paragraphs)
+    ]
+    unread = walker.unread
+    doc = SourceDocument(
+        source_path=str(path),
+        format=PptxIngestor.format,
+        sha256=file_sha256(path),
+        blocks=blocks,
+        notices=unread_notices((unread[k], one, many) for k, one, many in _UNREADABLE),
+    )
+    return doc, walker.embedded
+
+
+def read_with_pictures(path: Path) -> tuple[SourceDocument, list[EmbeddedPicture]]:
+    """The document, and the pictures on its slides (CGL-241)."""
+    return _read(path, pictures=True)
 
 
 class PptxIngestor:
@@ -647,30 +729,4 @@ class PptxIngestor:
     extensions = (EXTENSION,)
 
     def ingest(self, path: Path) -> SourceDocument:
-        check_office_file(path, APP, EXTENSION)
-        paragraphs, unread, _ = walk(open_deck(str(path), path.name), path.name)
-        blocks = [
-            Block(
-                id=f"b{i + 1}",
-                kind=p.kind,
-                text=p.text,
-                provenance=Provenance(
-                    source_path=str(path),
-                    index=i,
-                    locator=p.locator,
-                    level=p.level,
-                    cell=p.cell,
-                    marks=p.marks,
-                    # CGL-197, CGL-201, CGL-202
-                    separate=is_added(p),
-                ),
-            )
-            for i, p in enumerate(paragraphs)
-        ]
-        return SourceDocument(
-            source_path=str(path),
-            format=self.format,
-            sha256=file_sha256(path),
-            blocks=blocks,
-            notices=unread_notices((unread[k], one, many) for k, one, many in _UNREADABLE),
-        )
+        return _read(path, pictures=False)[0]

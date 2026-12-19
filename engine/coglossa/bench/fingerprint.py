@@ -83,6 +83,8 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if cfg.roles.ocr is None:
             # CGL-160: likewise for a system that reads no pictures and the ocr prompt
             shaping["prompts"].pop("ocr", None)
+            # CGL-241: and the prompt for pictures inside documents
+            shaping["prompts"].pop("ocr_picture", None)
         seated = [routed for _, routed in cfg.route_configs()] if cfg.routes else [cfg]
         if all(t.prompt != GEMMA_PROMPT for c in seated for t in c.roles.translators()):
             # CGL-161: likewise for a system with no seat that uses the translategemma prompt
