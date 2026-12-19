@@ -256,10 +256,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - name: Podman and its compose provider
-        run: |
-          podman version
-          podman compose version
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -279,6 +275,12 @@ jobs:
           echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
           systemctl --user enable --now podman.socket
           podman info --format 'rootless={{.Host.Security.Rootless}} socket={{.Host.RemoteSocket.Exists}}'
+      - name: Podman and its compose provider
+        # after the step above: a rootless podman run before XDG_RUNTIME_DIR is set would put its
+        # runtime state under /tmp, and later runs would keep using it
+        run: |
+          podman version
+          podman compose version
       - run: make airgap-test-podman
 
   # Aggregate job: the single required check. List EVERY other job in `needs`.
