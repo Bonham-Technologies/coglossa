@@ -125,6 +125,7 @@ cp "$repo/deploy/config/coglossa.example.yaml" "$repo/deploy/config/coglossa.dem
 # install.sh copies it to config/tiers.yaml once: an edited copy is not in SHA256SUMS
 cp "$repo/engine/coglossa/scoring/tiers.yaml" "$stage/config/tiers.example.yaml"
 cp "$repo/deploy/install.sh" "$repo/deploy/backup.sh" "$repo/deploy/restore.sh" "$stage/"
+cp "$repo/deploy/engine.sh" "$stage/" # sourced by the three scripts: Docker or Podman (CGL-242)
 chmod 755 "$stage"/*.sh
 cp "$repo/docs/operator-guide.md" "$stage/operator-guide.md"
 # the user docs, the same pages as coglossa.tech/docs/ (site/tools/build-docs.mjs builds those
