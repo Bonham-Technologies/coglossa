@@ -1,6 +1,6 @@
 """Fail fast on unusable prompts: test-render every prompt a run uses, before any model call."""
 
-from jinja2 import TemplateError
+from jinja2 import TemplateError, UndefinedError
 
 from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
 from coglossa.llm.agent import MEMORY_PROMPT
@@ -9,12 +9,33 @@ from coglossa.stages.ocr import OCR_PROMPT, ocr_vars
 from coglossa.stages.plain import plain_vars
 
 _LANGS = {"source_lang": "xx", "target_lang": "yy"}
+# CGL-243: a plain template is rendered with sample guide terms, context and style, and without
+# any, so both sides of an `{% if terms %}` are tried
+SAMPLE_TERMS = [
+    {"source": "library", "target": "bibliothèque", "locked": True},
+    {"source": "morning", "target": "matin", "locked": False},
+]
+_SAMPLE = "The library opens every morning."
 
 
-def _translator_vars(t: TranslatorConfig) -> dict[str, object]:
+def _translator_vars(t: TranslatorConfig) -> list[dict[str, object]]:
     if t.plain:
-        return plain_vars("xx", "yy", "A test sentence.")
-    return {**_LANGS, "genre": "other", "register": "neutral"}
+        return [
+            plain_vars(
+                "xx",
+                "yy",
+                _SAMPLE,
+                terms=SAMPLE_TERMS,
+                context_before="The town has a new library.",
+                style="Plain and friendly.",
+            ),
+            plain_vars("xx", "yy", _SAMPLE),
+        ]
+    return [{**_LANGS, "genre": "other", "register": "neutral"}]
+
+
+def _plain_names() -> str:
+    return ", ".join(plain_vars("xx", "yy", ""))
 
 
 def validate_prompts(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
@@ -29,7 +50,7 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         ("profile", {"target_lang": "yy"}),
         *(("guide", {**_LANGS, "depth": depth}) for depth in ("light", "full", "partial")),
         ("guide_merge", dict(_LANGS)),
-        *((t.prompt, _translator_vars(t)) for t in translators),
+        *((t.prompt, v) for t in translators for v in _translator_vars(t)),
         ("reconcile", {**_LANGS, "translators": [t.name for t in translators]}),
         ("sweep", dict(_LANGS)),
     ]
@@ -43,11 +64,19 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         checks.append(("refine", dict(_LANGS)))
     if cfg.memory.examples:  # CGL-92: added to the prompts given past translations
         checks.append((MEMORY_PROMPT, {}))
+    plain = {t.prompt for t in translators if t.plain}
     for prompt_id, variables in checks:
         try:
             prompts.render(prompt_id, **variables)
         except (PromptNotFoundError, TemplateError, OSError, UnicodeDecodeError) as e:
-            raise ConfigError(f"prompt '{prompt_id}' is unusable: {e}") from e
+            detail = str(e)
+            if isinstance(e, UndefinedError) and prompt_id in plain:
+                # CGL-243: name what a plain translator's template can use
+                detail = (
+                    f"it uses an unknown variable ({e}); a plain translator's template can use "
+                    f"{_plain_names()}"
+                )
+            raise ConfigError(f"prompt '{prompt_id}' is unusable: {detail}") from e
 
 
 def run_prompt_ids(cfg: CoglossaConfig) -> list[str]:

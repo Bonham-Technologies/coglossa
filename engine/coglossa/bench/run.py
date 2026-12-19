@@ -21,7 +21,12 @@ from coglossa.bench.metrics import (
     shared_metricx,
     summarise,
 )
-from coglossa.bench.systems import SystemOutput, run_baseline_system, run_pipeline_system
+from coglossa.bench.systems import (
+    SystemOutput,
+    glossary_guide,
+    run_baseline_system,
+    run_pipeline_system,
+)
 from coglossa.bench.units import Unit
 from coglossa.config import (
     ROUTE_NONE,
@@ -99,7 +104,10 @@ def load_systems(cfg: BenchConfig) -> dict[str, CoglossaConfig]:
             prompt = spec.translator().prompt
             try:
                 PromptLibrary(configs[spec.name].prompts_dir).resolve(prompt)
-            except PromptNotFoundError as e:
+                if spec.glossary is not None:  # CGL-243: read for every pair, before any call
+                    for pair in cfg.dataset.parsed_pairs():
+                        glossary_guide(spec.glossary, pair)
+            except (PromptNotFoundError, ConfigError) as e:
                 raise ConfigError(f"system '{spec.name}': {e}") from e
     return configs
 
@@ -169,6 +177,7 @@ class _System:
             workdir,
             backends=self.backends,
             translator=self.spec.translator(),
+            guide=glossary_guide(self.spec.glossary, pair) if self.spec.glossary else None,
         )
 
     async def aclose(self) -> None:

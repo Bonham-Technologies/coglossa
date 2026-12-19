@@ -5,8 +5,11 @@ only. Such a translator gets one segment per call, or with `segments_per_call` a
 consecutive segments, one per line, and must answer with as many lines. An answer of another
 shape is never mapped back by guesswork: a group is asked again one segment at a time, and a
 segment whose answer is still the wrong shape fails that translator for the chunk, as an
-invalid JSON answer does. The model sees no guide, context or formatting markers; the reviewer
-and the sweep still apply the guide.
+invalid JSON answer does. The model sees no formatting markers. Its template may use the guide's
+entries found in the sentences sent (`terms`), the text before them (`context_before`) and the
+guide's style (`style`), CGL-243; the built-in `plain` and `translategemma` templates use none
+of them, and the reviewer and the sweep still apply the guide. The literal seat gets terms alone,
+as its JSON prompt does: no names, context or style.
 
 Each call holds only its own segments, so a plain translator's context window does not limit
 the chunk size of the other roles (segment.chunking); a group is kept small enough for it."""
@@ -14,23 +17,43 @@ the chunk size of the other roles (segment.chunking); a group is kept small enou
 import asyncio
 import json
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from coglossa.config import ModelConfig, TranslatorConfig
 from coglossa.languages import base_code, language_name
 from coglossa.llm.agent import UNUSABLE_OUTPUT, StructuredOutputError, extract_json
 from coglossa.llm.types import OVERSIZE_ERRORS
-from coglossa.schema import Candidate, DocumentProfile, Segment
+from coglossa.schema import Candidate, DocumentProfile, Entity, GlossaryEntry, Guide, Segment
 from coglossa.segment.text_metrics import estimate_tokens
 from coglossa.stages.context import StageContext
 
+if TYPE_CHECKING:
+    from coglossa.stages.translate import ChunkInput
+
 OUTPUT_RATIO = 1.5  # an answer may be this much longer than its source, as in chunking
 RESERVE_TOKENS = 128  # the chat template and a margin, per call
+CONTEXT_CHARS = 800  # the text before a passage a translator sees, at most
+MAX_PLAIN_TERMS = 20  # guide entries a plain translator's template is given per call (CGL-243)
+LITERAL_SEAT = "literal"  # the literal_translator's seat: terms alone, as its JSON prompt has
+
+# What `terms` holds: one per guide entry found in the sentences sent.
+Term = dict[str, object]
 
 
-def plain_vars(source_lang: str, target_lang: str, text: str) -> dict[str, object]:
+def plain_vars(
+    source_lang: str,
+    target_lang: str,
+    text: str,
+    *,
+    terms: Sequence[Term] = (),
+    context_before: str = "",
+    style: str = "",
+) -> dict[str, object]:
     """What a plain translator's template sees: the languages as labels ("Hausa (ha)"), as
     names ("Hausa"), as bare codes as configured ("zh-Hans", CGL-161) and as the language
-    subtag alone ("zh"), and the text to translate."""
+    subtag alone ("zh"), and the text to translate; and (CGL-243) the guide's entries found in
+    that text (`terms`: each a `source`, `target` and `locked`), the text before it and the
+    guide's style. A template that uses none of them renders as before."""
     return {
         "source_lang": source_lang,
         "target_lang": target_lang,
@@ -41,7 +64,63 @@ def plain_vars(source_lang: str, target_lang: str, text: str) -> dict[str, objec
         "source_base_code": base_code(source_lang),
         "target_base_code": base_code(target_lang),
         "text": text,
+        "terms": list(terms),
+        "context_before": context_before,
+        "style": style,
     }
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _found(entry: GlossaryEntry | Entity, folded: str) -> list[str]:
+    """The entry's source words (the term or name first) found in `folded`, on one line each."""
+    words = (_one_line(w) for w in entry.source_words)
+    return [w for w in words if w and w.casefold() in folded]
+
+
+def _entries(guide: Guide, names: bool) -> list[GlossaryEntry | Entity]:
+    entries: list[GlossaryEntry | Entity] = [*guide.glossary, *(guide.entities if names else [])]
+    return [e for e in entries if _one_line(e.rendering)]
+
+
+def plain_terms(guide: Guide, text: str, *, names: bool = True) -> list[Term]:
+    """The guide's entries found in `text`, as matched for the JSON translators (guide_slice):
+    locked ones first, then in the guide's order (terms, then names), at most MAX_PLAIN_TERMS.
+    `source` is the first of the entry's term and source forms found, so an inflected form the
+    text uses is shown as written in the guide; an entry with no rendering is left out."""
+    folded = text.casefold()
+    found: list[Term] = []
+    for entry in _entries(guide, names):
+        words = _found(entry, folded)
+        if words:
+            found.append(
+                {"source": words[0], "target": _one_line(entry.rendering), "locked": entry.locked}
+            )
+    found.sort(key=lambda t: not t["locked"])  # stable: the guide's order within each
+    return found[:MAX_PLAIN_TERMS]
+
+
+def _widest_terms(guide: Guide, text: str, names: bool) -> list[Term]:
+    """For the room estimate: the MAX_PLAIN_TERMS entries found in `text` that take the most
+    bytes, each with its longest source word found, so no group's own terms are longer."""
+    folded = text.casefold()
+    found: list[Term] = []
+    for entry in _entries(guide, names):
+        words = _found(entry, folded)
+        if words:
+            source = max(words, key=lambda w: len(w.encode("utf-8")))
+            found.append({"source": source, "target": _one_line(entry.rendering), "locked": True})
+    found.sort(key=lambda t: -len(f"{t['source']}{t['target']}".encode()))
+    return found[:MAX_PLAIN_TERMS]
+
+
+def _before(ci: "ChunkInput", index: int) -> str:
+    """The text before the chunk's segment at `index`: the chunk's context and the segments
+    before it, never text left as written (CGL-111), at most CONTEXT_CHARS."""
+    own = [s.text for s in ci.segments[:index] if s.id not in ci.keep.kept]
+    return "\n".join(t for t in (ci.context_before, *own) if t)[-CONTEXT_CHARS:]
 
 
 def _lines(text: str) -> list[str]:
@@ -111,23 +190,27 @@ def plain_groups(
 async def translate_plain(
     ctx: StageContext,
     profile: DocumentProfile,
-    chunk_id: str,
-    segments: Sequence[Segment],
+    guide: Guide,
+    ci: "ChunkInput",
     t: TranslatorConfig,
 ) -> list[Candidate]:
     """One plain translator renders a chunk's segments: one candidate per segment."""
     model = ctx.cfg.models[t.model]
     limit = ctx.cfg.output_limit(t)
-    empty = ctx.runner.prompts.render(
-        t.prompt, **plain_vars(profile.source_lang, profile.target_lang, "")
-    )
+    ask = _Asker(ctx, profile, guide, ci, t, limit)
+    segments = ci.segments
+    # The prompt without the text, at its longest: the chunk's widest terms and longest context
+    # (CGL-243); a template that uses neither renders as before, so its groups are unchanged.
+    chunk_text = "\n".join(s.text for s in segments)
+    befores = (ask.before(k) for k in range(len(segments)))
+    widest = max(befores, key=lambda b: len(b.encode("utf-8")), default="")
+    terms = _widest_terms(guide, chunk_text, ask.full)
+    empty = ctx.runner.prompts.render(t.prompt, **ask.vars("", terms=terms, context_before=widest))
     room = group_room(model, estimate_tokens(empty.text, model.bytes_per_token), limit)
     groups = plain_groups(
         segments, size=t.segments_per_call or 1, room=room, bytes_per_token=model.bytes_per_token
     )
-    results = await asyncio.gather(
-        *(_group(ctx, profile, t, g, limit) for g in groups), return_exceptions=True
-    )
+    results = await asyncio.gather(*(ask.group(g) for g in groups), return_exceptions=True)
     texts: list[str] = []
     for result in results:
         if isinstance(result, BaseException):
@@ -136,7 +219,7 @@ async def translate_plain(
     served = model.name or t.model
     return [
         Candidate(
-            chunk_id=chunk_id,
+            chunk_id=ci.chunk.id,
             translator=t.name,
             model=served,
             start=s.id,
@@ -148,55 +231,76 @@ async def translate_plain(
     ]
 
 
-async def _group(
-    ctx: StageContext,
-    profile: DocumentProfile,
-    t: TranslatorConfig,
-    group: list[Segment],
-    limit: int | None,
-) -> list[str]:
-    if len(group) > 1:
-        sources = [s.text.strip() for s in group]
+class _Asker:
+    """One plain translator's calls for one chunk: what each call's template sees."""
+
+    def __init__(
+        self,
+        ctx: StageContext,
+        profile: DocumentProfile,
+        guide: Guide,
+        ci: "ChunkInput",
+        t: TranslatorConfig,
+        limit: int | None,
+    ) -> None:
+        self.ctx = ctx
+        self.profile = profile
+        self.guide = guide
+        self.ci = ci
+        self.t = t
+        self.limit = limit
+        # the literal seat gets the guide's terms alone, as its JSON prompt does (CGL-243)
+        self.full = t.name != LITERAL_SEAT
+        self.index = {s.id: k for k, s in enumerate(ci.segments)}
+
+    def before(self, index: int) -> str:
+        return _before(self.ci, index) if self.full else ""
+
+    def vars(self, text: str, *, terms: list[Term], context_before: str = "") -> dict[str, object]:
+        return plain_vars(
+            self.profile.source_lang,
+            self.profile.target_lang,
+            text,
+            terms=terms,
+            context_before=context_before,
+            style=self.guide.style_guide if self.full else "",
+        )
+
+    async def group(self, group: list[Segment]) -> list[str]:
+        if len(group) > 1:
+            try:
+                answer = await self.ask(group)
+            except UNUSABLE_OUTPUT:
+                pass  # the wrong shape, or too long: ask again one segment at a time
+            else:
+                return _lines(answer)
+        return [await self.one(s) for s in group]
+
+    async def one(self, segment: Segment) -> str:
+        if not segment.text.strip():
+            return ""  # nothing to translate: no call, which no answer could pass
         try:
-            answer = await _ask(ctx, profile, t, sources, limit)
-        except UNUSABLE_OUTPUT:
-            pass  # the wrong shape, or too long: ask again one segment at a time
-        else:
-            return _lines(answer)
-    return [await _one(ctx, profile, t, s, limit) for s in group]
+            return await self.ask([segment])
+        except OVERSIZE_ERRORS as e:
+            # Splitting the chunk cannot help a single segment, and the other translators have
+            # their answers: this translator fails for the chunk instead.
+            raise StructuredOutputError(
+                f"translator:{self.t.name}: segment {segment.id} is too long for model "
+                f"'{self.t.model}': {e}"
+            ) from e
 
-
-async def _one(
-    ctx: StageContext,
-    profile: DocumentProfile,
-    t: TranslatorConfig,
-    segment: Segment,
-    limit: int | None,
-) -> str:
-    if not segment.text.strip():
-        return ""  # nothing to translate: no call, which no answer could pass
-    try:
-        return await _ask(ctx, profile, t, [segment.text.strip()], limit)
-    except OVERSIZE_ERRORS as e:
-        # Splitting the chunk cannot help a single segment, and the other translators have
-        # their answers: this translator fails for the chunk instead.
-        raise StructuredOutputError(
-            f"translator:{t.name}: segment {segment.id} is too long for model '{t.model}': {e}"
-        ) from e
-
-
-async def _ask(
-    ctx: StageContext,
-    profile: DocumentProfile,
-    t: TranslatorConfig,
-    sources: list[str],
-    limit: int | None,
-) -> str:
-    return await ctx.runner.run_plain(
-        role=f"translator:{t.name}",
-        model_key=t.model,
-        prompt_id=t.prompt,
-        prompt_vars=plain_vars(profile.source_lang, profile.target_lang, "\n".join(sources)),
-        validate=lambda answer: check_plain_answer(sources, answer),
-        max_output_tokens=limit,
-    )
+    async def ask(self, group: list[Segment]) -> str:
+        sources = [s.text.strip() for s in group]
+        text = "\n".join(sources)
+        return await self.ctx.runner.run_plain(
+            role=f"translator:{self.t.name}",
+            model_key=self.t.model,
+            prompt_id=self.t.prompt,
+            prompt_vars=self.vars(
+                text,
+                terms=plain_terms(self.guide, text, names=self.full),
+                context_before=self.before(self.index[group[0].id]),
+            ),
+            validate=lambda answer: check_plain_answer(sources, answer),
+            max_output_tokens=self.limit,
+        )
