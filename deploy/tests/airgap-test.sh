@@ -181,7 +181,9 @@ apply_config
 scorer_kept=true
 if [ "$engine" = podman ]; then
   podman_version=$(podman --version) && podman_version=${podman_version##* }
-  provider_version=$(podman compose version --short 2>/dev/null) && provider_version=${provider_version#v}
+  provider_version=$(podman compose version --short 2>/dev/null) \
+    || fail "podman compose version --short failed: no compose provider?"
+  provider_version=${provider_version#v}
   if [ "$(printf '%s\n' 5.4.0 "$podman_version" | sort -V | head -n1)" != 5.4.0 ] \
     && [ "$(printf '%s\n' 2.32.0 "$provider_version" | sort -V | head -n1)" = 2.32.0 ]; then
     scorer_kept=false
