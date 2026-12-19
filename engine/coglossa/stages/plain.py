@@ -102,18 +102,32 @@ def plain_terms(guide: Guide, text: str, *, names: bool = True) -> list[Term]:
     return found[:MAX_PLAIN_TERMS]
 
 
-def _widest_terms(guide: Guide, text: str, names: bool) -> list[Term]:
-    """For the room estimate: the MAX_PLAIN_TERMS entries found in `text` that take the most
-    bytes, each with its longest source word found, so no group's own terms are longer."""
+def _size(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _widest_terms(guide: Guide, text: str, names: bool) -> list[list[Term]]:
+    """For the room estimate: as many terms as a call in `text` can get, the longest source
+    words found paired with the longest renderings, so no call's own terms are longer whichever
+    of the two a template shows; once all locked, once none and twice mixed, so a template that
+    writes more for one kind is covered too."""
     folded = text.casefold()
-    found: list[Term] = []
+    sources: list[str] = []
+    targets: list[str] = []
     for entry in _entries(guide, names):
         words = _found(entry, folded)
         if words:
-            source = max(words, key=lambda w: len(w.encode("utf-8")))
-            found.append({"source": source, "target": _one_line(entry.rendering), "locked": True})
-    found.sort(key=lambda t: -len(f"{t['source']}{t['target']}".encode()))
-    return found[:MAX_PLAIN_TERMS]
+            sources.append(max(words, key=_size))
+            targets.append(_one_line(entry.rendering))
+    sources = sorted(sources, key=_size, reverse=True)[:MAX_PLAIN_TERMS]
+    targets = sorted(targets, key=_size, reverse=True)[:MAX_PLAIN_TERMS]
+    n = len(sources)
+    patterns = [[True] * n, [False] * n, [k == 0 for k in range(n)], [k != 0 for k in range(n)]]
+    pairs = list(zip(sources, targets, strict=True))
+    return [
+        [{"source": s, "target": t, "locked": lk} for (s, t), lk in zip(pairs, locked, strict=True)]
+        for locked in patterns
+    ]
 
 
 def _before(ci: "ChunkInput", index: int) -> str:
@@ -203,9 +217,14 @@ async def translate_plain(
     # (CGL-243); a template that uses neither renders as before, so its groups are unchanged.
     chunk_text = "\n".join(s.text for s in segments)
     befores = (ask.before(k) for k in range(len(segments)))
-    widest = max(befores, key=lambda b: len(b.encode("utf-8")), default="")
-    terms = _widest_terms(guide, chunk_text, ask.full)
-    empty = ctx.runner.prompts.render(t.prompt, **ask.vars("", terms=terms, context_before=widest))
+    widest = max(befores, key=_size, default="")
+    empty = max(
+        (
+            ctx.runner.prompts.render(t.prompt, **ask.vars("", terms=terms, context_before=widest))
+            for terms in _widest_terms(guide, chunk_text, ask.full)
+        ),
+        key=lambda p: _size(p.text),
+    )
     room = group_room(model, estimate_tokens(empty.text, model.bytes_per_token), limit)
     groups = plain_groups(
         segments, size=t.segments_per_call or 1, room=room, bytes_per_token=model.bytes_per_token

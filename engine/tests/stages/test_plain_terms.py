@@ -117,11 +117,30 @@ def test_the_room_estimate_takes_the_widest_entries_and_forms():
     long = GlossaryEntry(term="lang", rendering="a much longer rendering", source_forms=["langes"])
     guide = _guide(*entries, long)
     text = " ".join(f"w{k:02}" for k in range(25)) + " langes"
-    widest = _widest_terms(guide, text, True)
+    widest = _widest_terms(guide, text, True)[0]
     assert len(widest) == MAX_PLAIN_TERMS
     assert widest[0] == {"source": "langes", "target": long.rendering, "locked": True}
     # the 19 others are the next widest: one of the 25 short entries is left out
     assert sum(t["target"] == "r" for t in widest) == MAX_PLAIN_TERMS - 1
+
+
+def test_the_room_estimate_bounds_a_template_that_shows_only_one_side_or_one_kind():
+    # long sources with short renderings, and one short source with a long rendering: a
+    # template that shows only the rendering must still be covered by the estimate
+    entries = [GlossaryEntry(term=f"w{k:02}" + "x" * 40, rendering="r") for k in range(25)]
+    wide = GlossaryEntry(term="kurz", rendering="t" * 100)
+    text = " ".join(e.term for e in entries) + " kurz"
+    sets = _widest_terms(_guide(*entries, wide), text, True)
+    assert all(len(terms) == MAX_PLAIN_TERMS for terms in sets)
+    assert sets[0][0]["target"] == "t" * 100 and len(sets[0][0]["source"]) == 43
+    # all locked, none, and each mixed way round
+    assert [[t["locked"] for t in terms[:2]] for terms in sets] == [
+        [True, True],
+        [False, False],
+        [True, False],
+        [False, True],
+    ]
+    assert _widest_terms(_guide(), text, True) == [[], [], [], []]
 
 
 async def test_a_template_sees_the_text_before_and_the_style(
