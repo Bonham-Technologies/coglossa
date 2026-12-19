@@ -232,7 +232,7 @@ Translate the following segment into {{ target_language }}, without additional e
 {{ text }}
 ```
 
-A plain translator sees only that one message: no system message, no guide, no surrounding text and no formatting marks. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. An entry under `extra_translators` names its template with `prompt` (`prompt: plain` for the built-in one, which asks for a translation into the target language with no explanation); on `literal_translator` and `contextual_translator`, `prompt` is optional and defaults to `plain`. A template can use these variables:
+A plain translator sees only that one message: no system message and no formatting marks. Its template decides what else goes in: it can list the guide's terms and names found in the sentences sent, the text before them and the guide's style (the last three rows of the table below), for a model whose documentation says how to give them, such as Hy-MT2 (below). The built-in `plain` and `translategemma` templates use none of them. The reviewer weighs its translation against the others' and applies the guide, and the sweep, where it runs, still enforces locked guide entries. An entry under `extra_translators` names its template with `prompt` (`prompt: plain` for the built-in one, which asks for a translation into the target language with no explanation); on `literal_translator` and `contextual_translator`, `prompt` is optional and defaults to `plain`. A template can use these variables:
 
 | Variable | For `de` into `zh-Hans` |
 |---|---|
@@ -241,6 +241,13 @@ A plain translator sees only that one message: no system message, no guide, no s
 | `{{ source_lang }}`, `{{ target_lang }}` | `German (de)`, `Chinese, in Simplified Chinese characters (zh-Hans)` |
 | `{{ source_code }}`, `{{ target_code }}` | `de`, `zh-Hans`: the language codes exactly as the run has them |
 | `{{ source_base_code }}`, `{{ target_base_code }}` | `de`, `zh`: the language code alone, without script or region, in lower case |
+| `{{ terms }}` | the guide's entries whose term or name, or one of its other source forms, is in the sentences sent, each with `.source` (the form found, as the guide writes it), `.target` (the guide's translation) and `.locked`: locked entries first, then in the guide's order (terms, then names), at most 20. Empty when none is found; an entry without a translation is left out |
+| `{{ context_before }}` | the text before the sentences sent: the end of the passage before and the earlier sentences of this one, at most 800 characters, never text left as written |
+| `{{ style }}` | the guide's style notes, as written in the guide |
+
+On `literal_translator`, `{{ terms }}` holds the guide's terms but not its names, and `{{ context_before }}` and `{{ style }}` are empty, as the literal translator's own prompt has them. A request holds the terms of its own sentences only. A template that uses them makes each request longer, so fewer sentences go in one request: Coglossa leaves room for the 20 longest entries of the passage and the longest text before.
+
+`coglossa doctor` and every run first render each plain template twice, with sample terms, text before and style and with none, and name a variable the template uses that does not exist, such as `{{ t.rendering }}` for `{{ t.target }}`.
 
 `literal_translator` and `contextual_translator` can take `output: plain` (and `prompt`, `segments_per_call`) too.
 
@@ -277,6 +284,40 @@ roles:
 ```
 
 The template sends the language code without its script or region (`zh` for `zh-Hans`, `pt` for `pt-BR`), because the model refuses a code it does not know, and it does not know script codes such as `Hans`. If you translate into a regional variant the model knows, such as `pt-BR`, copy the template into your `prompts_dir` under a name of your own and use `{{ target_code }}` there. In a language the model does not support, its server refuses every request: that translator is left out, the run's problems list it, and the other translators carry on. Give it a seat only for the languages it supports with a route (below); `coglossa doctor` checks a seat under `roles` with English into French, and a route's seat in each pair the route serves.
+
+#### Hy-MT2
+
+Coglossa ships a built-in `hy-mt2` template for Tencent's Hy-MT2 translation models (Hy-MT2-1.8B, -7B and -30B-A3B), written from the English prompts of the "Hy-MT2 Translation Task Instruction Examples" table in the model's README (github.com/Tencent-Hunyuan/Hy-MT2). With guide terms found in the sentences it sends the "Terminology" prompt, and otherwise the "Default Translation" one:
+
+```
+Reference the following translations:
+Rathaus translates to town hall
+
+Translate the following text into English. Note that you must ONLY output the translated result without any additional explanation:
+
+Das Rathaus ist alt.
+```
+
+```
+Translate the following text into English. Note that you should only output the translated result without any additional explanation:
+
+Das Rathaus ist alt.
+```
+
+The README shows these prompts in a Markdown table; the template leaves out its bold and italic marks. Its "Style" and "Background Information" prompts are not used: the README gives no prompt that combines them with terms, and the guide's style is written as notes, not the short style name that prompt expects. Write your own template (with `{{ style }}` or `{{ context_before }}`) to try them. The template asks in English and names the target language with `{{ target_language }}`, its English name as Coglossa writes it: "Chinese, in Simplified Chinese characters" for `zh-Hans`, not a bare "Chinese". The README also gives Chinese prompts, which it says take Chinese language names, without saying when to prefer them; copy the template into your `prompts_dir` to use them. Measure a seat with and without terms with `coglossa bench` (section 12) before you rely on it.
+
+Read the licence yourself before you install Hy-MT2: Coglossa has not confirmed its terms from a primary source.
+
+A seat that uses it:
+
+```yaml
+roles:
+  extra_translators:
+    - name: hunyuan
+      model: hy-mt2-7b
+      output: plain
+      prompt: hy-mt2
+```
 
 ### Other models for some languages (routes)
 
@@ -1030,6 +1071,15 @@ systems:
 ```
 
 A plain model gets no formatting marks, so its "markers kept" is 0.
+
+A plain system can take a `glossary`: a CSV, TSV or TBX file, read as a set's glossary import reads it, whose terms in each pair's languages reach the template as `{{ terms }}` (section 5). Its path is relative to the bench configuration. Two systems with one model and prompt, one with the glossary and one without, show what the terms gain:
+
+```yaml
+  - { name: hy-bare, kind: plain, config: /etc/coglossa/coglossa.mt.yaml, model: hy-mt2-7b, prompt: hy-mt2 }
+  - { name: hy-terms, kind: plain, config: /etc/coglossa/coglossa.mt.yaml, model: hy-mt2-7b, prompt: hy-mt2, glossary: terms.csv }
+```
+
+The terms are imported unlocked, so they come in the file's order; in a run, the guide's locked entries come first. Bench reads the file for every pair before it translates anything, and stops with one line naming the system if it cannot. Editing the file runs that system again.
 
 ### Run it
 

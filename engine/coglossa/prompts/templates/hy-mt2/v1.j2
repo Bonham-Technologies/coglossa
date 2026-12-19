@@ -1,0 +1,10 @@
+{#- CGL-243: Tencent Hy-MT2, in the English prompts of its README ("Hy-MT2 Translation Task
+Instruction Examples", github.com/Tencent-Hunyuan/Hy-MT2): "Terminology" with the guide's
+terms, "Default Translation" without; the README's Markdown emphasis is left out. -#}
+{% if terms %}Reference the following translations:
+{% for t in terms %}{{ t.source }} translates to {{ t.target }}
+{% endfor %}
+Translate the following text into {{ target_language }}. Note that you must ONLY output the translated result without any additional explanation:
+{% else %}Translate the following text into {{ target_language }}. Note that you should only output the translated result without any additional explanation:
+{% endif %}
+{{ text }}
