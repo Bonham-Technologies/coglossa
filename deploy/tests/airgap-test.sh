@@ -65,7 +65,23 @@ shipped_name() { # the project name compose.yaml in directory $1 gives, without 
   (cd "$1" && env -u COMPOSE_PROJECT_NAME "${compose[@]}" -f compose.yaml config --format json) \
     | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'
 }
+diagnose() { # after a failure, before cleanup removes them: what the test's containers did
+  local site id name
+  printf '\n== diagnostics: the containers of %s\n' "$COMPOSE_PROJECT_NAME"
+  for site in "$site2" "$site1"; do
+    if [ -f "$site/compose.yaml" ]; then (cd "$site" && "${compose[@]}" ps -a); break; fi
+  done
+  for id in $("$ctr" ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"); do
+    name=$("$ctr" inspect --format '{{.Name}}' "$id")
+    printf '\n--- %s: health\n' "$name"
+    "$ctr" inspect --format '{{json .State.Health}}' "$id"
+    printf -- '--- %s: the last 200 log lines\n' "$name"
+    "$ctr" logs --tail 200 "$id" 2>&1
+  done
+}
 cleanup() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then (diagnose) || true; fi
   for site in "$site2" "$site1"; do
     if [ -f "$site/compose.yaml" ]; then (cd "$site" && "${compose[@]}" down -v --remove-orphans) >/dev/null 2>&1 || true; fi
   done
