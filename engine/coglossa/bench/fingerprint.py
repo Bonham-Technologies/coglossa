@@ -103,6 +103,8 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if cfg.roles.ocr is None:
             # CGL-160: likewise for a system that reads no pictures and the ocr prompt
             shaping["prompts"].pop("ocr", None)
+            # CGL-241: and the prompt for pictures inside documents
+            shaping["prompts"].pop("ocr_picture", None)
         # CGL-161, CGL-243: likewise for a system with no seat that uses the translategemma or
         # hy-mt2 prompt
         drop_unseated(cfg, shaping["prompts"], SEAT_ONLY_PROMPTS)

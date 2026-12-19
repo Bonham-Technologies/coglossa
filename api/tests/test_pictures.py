@@ -1,4 +1,7 @@
-"""CGL-160: pictures of text and scanned PDFs over HTTP, read by a fake vision endpoint."""
+"""CGL-160: pictures of text and scanned PDFs over HTTP, read by a fake vision endpoint; and
+(CGL-241) the pictures inside a PowerPoint file."""
+
+import io
 
 import yaml
 from coglossa.config import load_config
@@ -6,9 +9,19 @@ from coglossa.stages.ocr import READ_FROM_PICTURE
 from coglossa.testing.fake_openai import FakeOpenAIServer
 from coglossa.testing.fake_scorer import FakeScorerServer
 from coglossa.testing.pdf import make_pdf
-from coglossa.testing.pictures import BLUE, PAGE_TEXTS, RED, jpeg_scan, read_colour, solid
+from coglossa.testing.pictures import (
+    BLUE,
+    GREEN,
+    PAGE_TEXTS,
+    RED,
+    jpeg_scan,
+    read_colour,
+    solid,
+)
 from coglossa.testing.seed import SEED_CONFIG
 from coglossa.worker.app import run_worker
+from pptx import Presentation
+from pptx.util import Inches
 
 from coglossa_api.app import create_app
 from tests.conftest import serve
@@ -64,6 +77,7 @@ async def test_scanned_pdfs_and_pictures_are_read_by_the_vision_model(
             for name, content, kind in [
                 ("scan.pdf", make_pdf([["Du texte."], jpeg_scan(RED)]), "application/pdf"),
                 ("page.png", solid(BLUE), "image/png"),
+                ("deck.pptx", _deck(), PPTX),
             ]:
                 uploaded = await client.post(
                     f"/api/projects/{project['id']}/runs", files={"file": (name, content, kind)}
@@ -88,9 +102,40 @@ async def test_scanned_pdfs_and_pictures_are_read_by_the_vision_model(
             assert [s["text"] for s in picture["spans"]] == [
                 f"[en] {t}" for t in PAGE_TEXTS[BLUE].split("\n\n")
             ]
+            # CGL-241: the text in a slide's picture is a passage of its own, with the note
+            deck = (await client.get(f"/api/runs/{runs['deck.pptx']}/report")).json()
+            notes = {
+                s["text"]: [f["explanation"] for f in s["flags"] if f["code"] == picture_code]
+                for s in deck["spans"]
+            }
+            assert notes == {
+                "[en] Une diapositive.": [],
+                f"[en] {PAGE_TEXTS[GREEN]}": [READ_FROM_PICTURE],
+            }
+            kinds = {b["text"]: b["kind"] for b in deck["blocks"]}
+            assert kinds[PAGE_TEXTS[GREEN]] == "picture_text"
+            got = await client.get(f"/api/runs/{runs['deck.pptx']}/exports/pptx")
+            assert got.status_code == 200
+            shapes = list(Presentation(io.BytesIO(got.content)).slides[0].shapes)
+            assert shapes[0].text_frame.text == "[en] Une diapositive."
+            assert shapes[1].image.blob == solid(GREEN)  # the picture as it was
     pictures = [r for r in llm.requests if isinstance(r["messages"][0]["content"], list)]
-    assert len(pictures) == 2
+    assert len(pictures) == 3
     assert {r["model"] for r in pictures} == {"fake-vision"}
     parts = pictures[0]["messages"][0]["content"]
     assert [p["type"] for p in parts] == ["text", "image_url"]
     assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+def _deck() -> bytes:
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = (Inches(1), Inches(1), Inches(2), Inches(2))
+    slide.shapes.add_textbox(*box).text_frame.text = "Une diapositive."
+    slide.shapes.add_picture(io.BytesIO(solid(GREEN)), *box)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()

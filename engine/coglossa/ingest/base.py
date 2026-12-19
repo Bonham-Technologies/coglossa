@@ -206,8 +206,11 @@ def trim_blank_lines(lines: Sequence[str]) -> str:
 
 
 # The kinds of block translated on their own, never joined with the text around them: a
-# picture's description (CGL-197) and the text of a chart or a diagram (CGL-201)
-OWN_PASSAGE_KINDS = frozenset({BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT})
+# picture's description (CGL-197), the text of a chart or a diagram (CGL-201) and the text a
+# model read in a picture (CGL-241)
+OWN_PASSAGE_KINDS = frozenset(
+    {BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT, BlockKind.PICTURE_TEXT}
+)
 
 
 # Text a file marks to leave as written (CGL-111): the whole block, or pieces inside it

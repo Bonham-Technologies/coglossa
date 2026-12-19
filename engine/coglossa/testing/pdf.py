@@ -1,9 +1,11 @@
 """Builds small PDFs for tests: text pages (Helvetica, WinAnsi encoding), image-only
 "scanned" pages and blank pages; a Scan page (coglossa.testing.pictures) shows a real picture
 for a model that reads pictures (CGL-160). Paragraphs are drawn 40 points apart, so pdfminer
-sees each one as its own text box; "\\n" inside a paragraph starts a new line 14 points down."""
+sees each one as its own text box; "\\n" inside a paragraph starts a new line 14 points down.
+A Pictured page (CGL-241) is a text page that shows pictures too."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -33,10 +35,19 @@ def _text_stream(paragraphs: list[str]) -> bytes:
 _IMAGE_PAGE = b"q 200 0 0 200 100 400 cm /Im1 Do Q"
 
 
-def make_pdf(pages: Sequence["list[str] | str | Scan"], *, rotate: int = 0) -> bytes:
+@dataclass(frozen=True)
+class Pictured:
+    """A text page with pictures (CGL-241): its paragraphs, then each Scan drawn by its
+    matrix. The first paragraph's baseline is at 760 points, each next one 54 points down."""
+
+    paragraphs: list[str]
+    scans: list["Scan"] = field(default_factory=list)
+
+
+def make_pdf(pages: Sequence["list[str] | str | Scan | Pictured"], *, rotate: int = 0) -> bytes:
     """pages: per page, a list of paragraphs, [] for a blank page, "image" for a page that
-    shows a 1-pixel picture and has no text (a scanned page), or a Scan. `rotate`: every
-    page's /Rotate."""
+    shows a 1-pixel picture and has no text (a scanned page), a Scan, or a Pictured text page.
+    `rotate`: every page's /Rotate."""
     from coglossa.testing.pictures import Scan, draw, image_object
 
     objects: list[bytes] = [b"", b""]  # 1: catalog, 2: page tree (filled in at the end)
@@ -56,6 +67,12 @@ def make_pdf(pages: Sequence["list[str] | str | Scan"], *, rotate: int = 0) -> b
             objects.append(image_object(page))
             scan = b" /Scan %d 0 R" % len(objects)
             content = draw(page)
+        elif isinstance(page, Pictured):
+            content = _text_stream(page.paragraphs)
+            for n, picture in enumerate(page.scans, 1):
+                objects.append(image_object(picture))
+                scan += b" /P%d %d 0 R" % (n, len(objects))
+                content += b"\n" + draw(picture, b"/P%d" % n)
         else:
             content = _IMAGE_PAGE if page == "image" else _text_stream(list(page))
         objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")

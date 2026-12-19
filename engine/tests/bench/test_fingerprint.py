@@ -241,6 +241,20 @@ def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):
     assert output_hash(edited, PIPELINE) != before
 
 
+def test_an_ocr_role_adds_the_ocr_picture_prompt_to_the_pipeline_hash(tmp_path):
+    # CGL-241: without the role the prompt for pictures inside documents is left out, so a
+    # pipeline keeps the hash above; with it, an edit to that prompt counts
+    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
+    prompts = write_prompts(tmp_path / "a", ocr_picture="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    assert output_hash(edited, PIPELINE) == output_hash(base(), PIPELINE)
+    on = variant(["roles", "ocr"], {"model": "model-a"})
+    edited = edited.model_copy(update={"roles": on.roles})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "ocr_picture" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before
+
+
 def test_turning_refine_on_changes_the_pipeline_hash(tmp_path):
     on = variant(["profiles", "refine"], {"standard": True})
     assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)

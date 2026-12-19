@@ -5,7 +5,7 @@ from jinja2 import TemplateError, UndefinedError
 from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
 from coglossa.llm.agent import MEMORY_PROMPT
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
-from coglossa.stages.ocr import OCR_PROMPT, ocr_vars
+from coglossa.stages.ocr import OCR_PICTURE_PROMPT, OCR_PROMPT, ocr_vars, picture_vars
 from coglossa.stages.plain import plain_vars
 
 _LANGS = {"source_lang": "xx", "target_lang": "yy"}
@@ -60,6 +60,7 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         checks.append(("back_translate", {"from_lang": "yy", "to_lang": "xx"}))
     if cfg.roles.ocr is not None:
         checks.append((OCR_PROMPT, ocr_vars(1)))
+        checks.append((OCR_PICTURE_PROMPT, picture_vars("page 1, picture 1")))
     if cfg.profiles.refine_on():
         checks.append(("refine", dict(_LANGS)))
     if cfg.memory.examples:  # CGL-92: added to the prompts given past translations
@@ -88,7 +89,7 @@ def run_prompt_ids(cfg: CoglossaConfig) -> list[str]:
     if cfg.roles.roundtrip is not None:
         ids.append("back_translate")
     if cfg.roles.ocr is not None:
-        ids.append(OCR_PROMPT)
+        ids += [OCR_PROMPT, OCR_PICTURE_PROMPT]  # CGL-241: pictures inside documents
     if cfg.profiles.refine_on():  # CGL-159; a run without it names the prompts it did before
         ids.append("refine")
     return ids

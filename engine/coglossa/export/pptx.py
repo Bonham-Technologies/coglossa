@@ -197,7 +197,8 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
         paragraphs, _, comment_parts = walk(presentation, name)
     except IngestError as e:
         raise ExportError(str(e)) from e
-    blocks = blocks_in_order(report)
+    # CGL-241: the text read in a picture has no paragraph; the picture is left as it is
+    blocks = [b for b in blocks_in_order(report) if not b.provenance.from_picture]
     # what a run from before alt text, a chart's or diagram's text, comments, headers and
     # footers were read has no block for keeps its words (CGL-197, CGL-201, CGL-202)
     paragraphs = present_alt(paragraphs, report, is_added)
