@@ -775,6 +775,24 @@ serves the same (`GET /api/runs/{id}/scorecard`, `GET /api/projects/{id}/scoreca
 after either), for admins only. `coglossa bench run` prints the same figures for each system and
 pair, and keeps them in `summary.json`.
 
+### Checking Office files after an upgrade
+
+Upload older files again to pick up newly supported comments, headers and footers.
+Coglossa keeps the text it read at upload time. Check the file's notices for anything
+left in the original language.
+
+- Word page headers and footers and PowerPoint slide footers are translated. PowerPoint
+  comments and replies can use either the older or the modern comment format.
+- Excel's printed headers and footers keep formatting codes such as `&"font"` as well as
+  page and date codes. Check the left, centre and right sections separately.
+- For Arabic, Hebrew and other right-to-left languages, Word, PowerPoint and OpenDocument
+  downloads mark translated paragraphs with the target language and reading direction.
+  OpenDocument does the same for translated spreadsheet cells. Neither OpenDocument nor
+  Excel reverses the sheet. Excel uses its "Context" reading order for cell text. To reverse
+  the columns as well, use Excel's "Sheet Right-to-Left" setting.
+
+See [Formats and languages](user/formats-and-languages.md) for the rules for each file type.
+
 ### OpenDocument files (LibreOffice)
 
 Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,
