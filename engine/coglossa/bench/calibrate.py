@@ -1,5 +1,6 @@
 """`coglossa bench calibrate`: turn the bench results into a suggested `scoring:` section (meaning
-thresholds per tier and one style threshold) and a calibrated language-tiers file."""
+thresholds per tier and one style threshold), a calibrated language-tiers file, and suggested
+signal weights per tier, written apart and never applied (CGL-245)."""
 
 import json
 from collections.abc import Callable
@@ -11,21 +12,29 @@ import yaml
 from pydantic import ValidationError
 
 from coglossa.bench.config import TierCuts
-from coglossa.bench.flagtest import CLEAN, SpanRecord
-from coglossa.bench.inject import MEANING_KINDS, STYLE_KINDS, InjectionKind
+from coglossa.bench.flagtest import (
+    CLEAN,
+    MAX_FALSE_POSITIVE_RATE,
+    SIGNAL_KINDS,
+    WEIGHTED_SIGNALS,
+    SignalMetrics,
+    SpanRecord,
+    signal_metrics,
+)
+from coglossa.bench.inject import STYLE_KINDS, InjectionKind
 from coglossa.bench.metrics import SummaryRow
 from coglossa.bench.run import META_FILE, write_atomic
-from coglossa.config import ConfigError, ScoringConfig, load_config
+from coglossa.config import ConfigError, ScoringConfig, SignalWeights, load_config
+from coglossa.scoring.aggregate import MODEL_SIGNALS, SIGNALS, _weighted_meaning
 from coglossa.scoring.tiers import LanguageTiers
 
 MIN_SAMPLES = 30  # positives and negatives needed per tier before a threshold is fitted
 MIN_KIND_SAMPLES = 10  # injected spans a kind needs to count in the recall average
-MAX_FALSE_POSITIVE_RATE = 0.10  # default share of clean spans a threshold may flag
 TIER_NAMES = ("A", "B", "C")
-# Kinds only rules are meant to catch: their detection does not depend on the threshold, and
-# would inflate recall.
-_RULE_ONLY = (InjectionKind.LOCKED_TERM, InjectionKind.UNTRANSLATED, InjectionKind.AVOIDED_TERM)
-_FITTED_MEANING = [k.value for k in InjectionKind if k in MEANING_KINDS and k not in _RULE_ONLY]
+# The meaning kinds less those only rules are meant to catch (flagtest.RULE_ONLY_KINDS): their
+# detection does not depend on the threshold, and would inflate recall.
+_FITTED_MEANING = SIGNAL_KINDS
+WEIGHTS_FILE = "weights.suggested.yaml"
 _STYLE = [k.value for k in InjectionKind if k in STYLE_KINDS]
 
 HEADER = (
@@ -47,6 +56,26 @@ HEADER = (
     "  before trusting these thresholds.\n"
 )
 
+WEIGHTS_HEADER = (
+    "Suggested signal weights from `coglossa bench calibrate`, from the bench run in {run}, on\n"
+    "{today}.\n"
+    "NOT APPLIED: Coglossa never reads this file. Runs keep the weights in coglossa.yaml until\n"
+    "you copy a tier's weights under `scoring: weights_by_tier:` there yourself.\n"
+    "The rule: in each tier with at least {min} injected and {min} clean spans, each signal is\n"
+    "measured alone on the injected {kinds} errors against the clean spans\n"
+    "(AUC: the chance a clean span's value is above an injected one's; 0.5 is chance).\n"
+    "The signals found on at least {min} of each share the weight the current config gives\n"
+    "them together (1 if that is 0), in proportion to AUC - 0.5; one at or below 0.5 gets 0.\n"
+    "A signal on fewer spans keeps its current weight; agreement always does, since injected\n"
+    "spans carry none.\n"
+    "Recall is the share of injected errors caught, averaged over the kinds with at least\n"
+    "{min_kind} examples, at the threshold refitted for each set of weights to flag at most\n"
+    "{target} of clean spans.\n"
+    "Thresholds belong to the weights they were fitted with: if you take new weights,\n"
+    "rerun `bench flags` and `bench calibrate` before trusting calibration.yaml's thresholds.\n"
+    "{lines}\n"
+)
+
 Item = tuple[float | None, bool]  # (score, critical error)
 
 
@@ -59,6 +88,18 @@ class Fit:
     counts: dict[str, tuple[int, int]]  # (caught, total) per kind
 
 
+@dataclass(frozen=True)
+class WeightSuggestion:
+    """One tier's suggested signal weights (CGL-245), with each set's recall at the cap."""
+
+    current: SignalWeights
+    suggested: SignalWeights
+    signals: dict[str, SignalMetrics]  # every weighted signal, measured alone
+    measured: dict[str, SignalMetrics]  # those with MIN_SAMPLES injected and clean spans
+    current_fit: Fit | None  # the threshold fitted with the current weights, or None
+    suggested_fit: Fit | None
+
+
 @dataclass
 class Calibration:
     meaning: dict[str, float]
@@ -67,6 +108,8 @@ class Calibration:
     notes: list[str] = field(default_factory=list)
     scores: dict[str, Fit] = field(default_factory=dict)  # "tier A", "tier B", "tier C", "style"
     tier_system: str = ""
+    weights: dict[str, WeightSuggestion] = field(default_factory=dict)  # by tier
+    weight_notes: dict[str, str] = field(default_factory=dict)  # by tier, when none is suggested
 
 
 def _flagged(item: Item, t: int) -> bool:
@@ -158,12 +201,119 @@ def calibrate(
     for tier in TIER_NAMES:
         rows = [r for r in records if r.tier == tier]
         cal.meaning[tier] = fit(f"tier {tier}", rows, False, cal.meaning[tier])
+        weights = _suggest_weights(rows, current.weights_by_tier[tier], max_false_positive_rate)
+        if isinstance(weights, str):
+            cal.weight_notes[tier] = weights
+        else:
+            cal.weights[tier] = weights
     cal.style = fit("style", records, True, cal.style)
     if unscored:
         cal.notes.append(
             f"{unscored} span{_s(unscored)} had no meaning score; only a critical error flags them"
         )
     return cal
+
+
+def _meaning(signals: dict[str, float | None], weights: SignalWeights) -> float | None:
+    """The meaning score the scoring stage gives a bench span's signals with `weights` (the bench
+    document's genre is "other": no literary roundtrip factor)."""
+    full = {name: signals.get(name) for name in SIGNALS}
+    scored = any(full[name] is not None for name in MODEL_SIGNALS)
+    meaning = _weighted_meaning(full, weights, 1.0) if scored else None
+    return None if meaning is None else round(meaning, 1)
+
+
+def _weights_fit(rows: list[SpanRecord], weights: SignalWeights, max_fpr: float) -> Fit | None:
+    def item(r: SpanRecord) -> Item:
+        return _meaning(r.signals, weights), r.critical_accuracy
+
+    positives = {k: [item(r) for r in rows if r.kind == k] for k in _FITTED_MEANING}
+    return _fit(positives, [item(r) for r in rows if r.kind == CLEAN], max_fpr)
+
+
+def _suggest_weights(
+    rows: list[SpanRecord], current: SignalWeights, max_fpr: float
+) -> WeightSuggestion | str:
+    """A tier's suggested weights, or why there are none: the signals measured on MIN_SAMPLES
+    injected and clean spans share the current weight of those signals (1 when that is 0) in
+    proportion to AUC - 0.5; every other signal keeps its current weight."""
+    injected = sum(r.kind in _FITTED_MEANING for r in rows)
+    clean = sum(r.kind == CLEAN for r in rows)
+    if min(injected, clean) < MIN_SAMPLES:
+        return (
+            f"not enough data ({injected} injected and {clean} clean spans; at least "
+            f"{MIN_SAMPLES} of each are needed)"
+        )
+    signals = signal_metrics(rows, max_fpr)
+    measured = {s: m for s, m in signals.items() if min(m.injected, m.clean) >= MIN_SAMPLES}
+    if not measured:
+        return (
+            f"not enough data (no signal is on {MIN_SAMPLES} injected and {MIN_SAMPLES} clean "
+            "spans)"
+        )
+    gains = {s: max(m.auc - 0.5, 0.0) for s, m in measured.items()}
+    gain = sum(gains.values())
+    if not gain:
+        return (
+            "no signal separates injected errors from clean spans better than chance, no suggestion"
+        )
+    share = sum(getattr(current, s) for s in measured) or 1.0
+    suggested = current.model_copy(update={s: round(share * g / gain, 3) for s, g in gains.items()})
+    return WeightSuggestion(
+        current=current,
+        suggested=suggested,
+        signals=signals,
+        measured=measured,
+        current_fit=_weights_fit(rows, current, max_fpr),
+        suggested_fit=_weights_fit(rows, suggested, max_fpr),
+    )
+
+
+def weight_lines(cal: Calibration) -> list[str]:
+    """Per tier, the suggested weights against the current ones with each set's recall at the
+    cap and each signal's numbers, or why nothing is suggested: for the weights file and the
+    CLI."""
+    cap = _percent(cal.max_false_positive_rate)
+    lines = []
+    for tier in TIER_NAMES:
+        label = f"tier {tier} weights"
+        if tier in cal.weight_notes:
+            lines.append(f"{label}: {cal.weight_notes[tier]}")
+            continue
+        w = cal.weights[tier]
+        suggested, now = _weights_text(w.suggested), _weights_text(w.current)
+        lines.append(
+            f"{label}: suggested {suggested} (current {now}); "
+            f"recall with at most {cap} of clean spans flagged: current "
+            f"{_fit_text(w.current_fit)}, suggested {_fit_text(w.suggested_fit)}"
+        )
+        for name, m in w.signals.items():
+            kept = f"weight kept at {getattr(w.current, name):g}"
+            if name in w.measured:
+                lines.append(
+                    f"  {name}: AUC {m.auc:.2f}, recall {_percent(m.recall)} at {cap} false "
+                    f"positives ({m.injected} injected, {m.clean} clean)"
+                )
+            elif not m.injected and not m.clean:
+                lines.append(f"  {name}: missing on every span, no suggestion; {kept}")
+            else:
+                lines.append(
+                    f"  {name}: {m.injected} injected and {m.clean} clean spans have it, too "
+                    f"few; {kept}"
+                )
+    return lines
+
+
+def _weights_text(w: SignalWeights) -> str:
+    return ", ".join(f"{name} {getattr(w, name):g}" for name in WEIGHTED_SIGNALS)
+
+
+def _fit_text(f: Fit | None) -> str:
+    if f is None:
+        return "n/a (critical errors alone flag more clean spans)"
+    if f.recall is None:
+        return f"n/a at threshold {f.threshold} (too few examples of each kind to average)"
+    return f"{_percent(f.recall)} at threshold {f.threshold}"
 
 
 def _s(n: int) -> str:
@@ -287,6 +437,27 @@ def _calibration_yaml(cal: Calibration, run: str, today: date) -> str:
     return comment + yaml.safe_dump(body, sort_keys=False)
 
 
+def _weights_yaml(cal: Calibration, run: str, today: date) -> str:
+    header = WEIGHTS_HEADER.format(
+        run=run,
+        today=today.isoformat(),
+        min=MIN_SAMPLES,
+        min_kind=MIN_KIND_SAMPLES,
+        kinds=", ".join(_FITTED_MEANING),
+        target=_percent(cal.max_false_positive_rate),
+        lines="\n".join(f"  {line}" for line in weight_lines(cal)),
+    )
+    body = {
+        "scoring": {
+            "weights_by_tier": {
+                tier: w.suggested.model_dump() for tier, w in cal.weights.items()
+            }  # only the tiers with enough data
+        }
+    }
+    comment = "".join(f"# {line}".rstrip() + "\n" for line in header.splitlines())
+    return comment + yaml.safe_dump(body, sort_keys=False)
+
+
 def _tiers_yaml(current: LanguageTiers, suggested: dict[str, str]) -> str:
     languages: dict[str, list[str]] = {}
     for code, tier in sorted(current.languages.items()):
@@ -331,6 +502,7 @@ def run_calibrate(
     cal = calibrate(records, scoring, max_false_positive_rate)
     cal.tier_system = system
     write_atomic(out / "calibration.yaml", _calibration_yaml(cal, str(out), today()))
+    write_atomic(out / WEIGHTS_FILE, _weights_yaml(cal, str(out), today()))
     tiers = LanguageTiers.load(scoring.language_tiers_file)
     write_atomic(
         out / "tiers.calibrated.yaml", _tiers_yaml(tiers, suggest_tiers(rows, system, cuts))

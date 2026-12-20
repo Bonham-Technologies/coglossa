@@ -1,5 +1,6 @@
 import json
 import random
+from datetime import date
 
 import pytest
 import yaml
@@ -12,6 +13,7 @@ from coglossa.bench.calibrate import (
     result_lines,
     run_calibrate,
     suggest_tiers,
+    weight_lines,
 )
 from coglossa.bench.config import TierCuts
 from coglossa.bench.flagtest import SpanRecord
@@ -447,3 +449,188 @@ def test_damaged_inputs_are_one_line_errors(tmp_path):
     (out / "summary.json").write_text("[", encoding="utf-8")
     with pytest.raises(ConfigError, match="not a bench summary: Expecting value"):
         run_calibrate(out, scoring, None, log=lambda m: None)
+
+
+# CGL-245: suggested signal weights, never applied
+
+
+def signal_span(kind, tier="A", critical=False, **signals):
+    """A span whose meaning is what the scoring stage gives its signals with CURRENT's weights."""
+    w = CURRENT.weights_by_tier[tier]
+    present = [(v, getattr(w, k)) for k, v in signals.items() if v is not None]
+    meaning = round(100 * sum(v * x for v, x in present) / sum(x for _, x in present), 1)
+    return span(kind, meaning, tier=tier, critical=critical).model_copy(
+        update={"signals": {**dict.fromkeys(WEIGHTED, None), **signals}}
+    )
+
+
+WEIGHTED = ("qe", "xsim", "roundtrip", "judge", "agreement")
+
+
+def separable_tier(tier="A", n=40):
+    """qe separates perfectly (AUC 1), xsim half the time (0.75), judge not at all (0.5),
+    roundtrip the wrong way (0); agreement is missing, as on every injected span."""
+    clean = [
+        signal_span("clean", tier, qe=0.80 + i / 200, xsim=0.6, judge=i / n, roundtrip=0.3)
+        for i in range(n)
+    ]
+    injected = [
+        signal_span(
+            "omission",
+            tier,
+            qe=0.1 + i / 100,
+            xsim=0.4 if i % 2 else 0.6,
+            judge=i / n,
+            roundtrip=0.7,
+        )  # fmt: skip
+        for i in range(n)
+    ]
+    return clean + injected
+
+
+def test_weights_follow_how_well_each_signal_alone_separates():
+    small = [signal_span("clean", "B", qe=0.9) for _ in range(10)]
+    small += [signal_span("omission", "B", qe=0.2) for _ in range(10)]
+    cal = calibrate(separable_tier() + small, CURRENT)
+    a = cal.weights["A"]
+    assert {s: m.auc for s, m in a.measured.items()} == {
+        "qe": 1.0, "xsim": 0.75, "roundtrip": 0.0, "judge": 0.5,
+    }  # fmt: skip
+    # the measured signals share what the current tier-A weights give them (0.95), in
+    # proportion to AUC - 0.5; agreement has no data and keeps its 0.05
+    assert a.suggested.model_dump() == {
+        "qe": 0.633, "xsim": 0.317, "roundtrip": 0.0, "judge": 0.0, "agreement": 0.05,
+    }  # fmt: skip
+    assert a.current == CURRENT.weights_by_tier["A"]
+    # recall at the false-positive cap, for both sets of weights, each with its own threshold
+    assert a.current_fit.threshold == cal.meaning["A"]  # the current weights' own threshold
+    assert a.suggested_fit.recall == 1.0 and a.suggested_fit.false_positive_rate <= 0.10
+    assert a.current_fit.recall < a.suggested_fit.recall
+    assert "B" not in cal.weights and "C" not in cal.weights
+    lines = weight_lines(cal)
+    [tier_a] = [line for line in lines if line.startswith("tier A weights:")]
+    assert tier_a == (
+        "tier A weights: suggested qe 0.633, xsim 0.317, roundtrip 0, judge 0, agreement 0.05 "
+        "(current qe 0.35, xsim 0.1, roundtrip 0.2, judge 0.3, agreement 0.05); recall with at "
+        f"most 10% of clean spans flagged: current {round(a.current_fit.recall * 100)}% at "
+        f"threshold {a.current_fit.threshold}, suggested 100% at threshold "
+        f"{a.suggested_fit.threshold}"
+    )
+    assert "  qe: AUC 1.00, recall 100% at 10% false positives (40 injected, 40 clean)" in lines
+    assert "  agreement: missing on every span, no suggestion; weight kept at 0.05" in lines
+    assert (
+        "tier B weights: not enough data (10 injected and 10 clean spans; at least "
+        f"{MIN_SAMPLES} of each are needed)" in lines
+    )
+    assert "tier C weights: not enough data (0 injected and 0 clean spans; at least" in "\n".join(
+        lines
+    )
+
+
+def test_a_signal_with_too_few_values_keeps_its_weight():
+    records = separable_tier()
+    for r in records[:15] + records[40:55]:  # xsim on 25 clean and 25 injected spans only
+        r.signals["xsim"] = None
+    a = calibrate(records, CURRENT).weights["A"]
+    assert "xsim" not in a.measured and a.suggested.xsim == 0.10
+    assert a.suggested.qe == 0.85  # qe alone shares 0.85 (qe, roundtrip and judge)
+    lines = weight_lines(calibrate(records, CURRENT))
+    assert "  xsim: 25 injected and 25 clean spans have it, too few; weight kept at 0.1" in lines
+
+
+def test_no_signal_better_than_chance_suggests_nothing():
+    records = [signal_span("clean", qe=0.5, judge=0.5) for _ in range(30)]
+    records += [signal_span("number", qe=0.5, judge=0.6) for _ in range(30)]
+    cal = calibrate(records, CURRENT)
+    assert cal.weights == {}
+    assert (
+        "tier A weights: no signal separates injected errors from clean spans better than "
+        "chance, no suggestion"
+    ) in weight_lines(cal)
+
+
+def test_measured_signals_with_no_current_weight_share_one():
+    current = ScoringConfig(
+        thresholds=PRE_CALIBRATION_THRESHOLDS,
+        weights_by_tier={
+            "A": {"qe": 0, "xsim": 0, "roundtrip": 0, "judge": 0, "agreement": 1},
+        },
+    )
+    a = calibrate(separable_tier(), current).weights["A"]
+    assert a.suggested.qe == 0.667 and a.suggested.xsim == 0.333 and a.suggested.agreement == 1
+    assert a.current_fit.recall == 0.0  # agreement alone gives no score: only critical errors flag
+
+
+def test_critical_errors_alone_over_the_cap_give_no_recall():
+    records = [r.model_copy(update={"critical_accuracy": True}) for r in separable_tier()]
+    cal = calibrate(records, CURRENT)
+    a = cal.weights["A"]
+    assert a.current_fit is None and a.suggested_fit is None
+    [line] = [line for line in weight_lines(cal) if line.startswith("tier A weights:")]
+    assert line.endswith(
+        "current n/a (critical errors alone flag more clean spans), "
+        "suggested n/a (critical errors alone flag more clean spans)"
+    )
+
+
+def test_too_few_of_each_kind_says_so_instead_of_a_recall():
+    records = separable_tier()
+    kinds = ["omission", "number", "name", "negation"]
+    records = records[:40] + [
+        r.model_copy(update={"kind": kinds[i % 4]}) for i, r in enumerate(records[40:72])
+    ]  # 8 of each kind
+    [line] = [
+        line for line in weight_lines(calibrate(records, CURRENT)) if line.startswith("tier A w")
+    ]
+    assert (
+        "current n/a at threshold " in line and "(too few examples of each kind to average)" in line
+    )
+
+
+def test_spans_with_a_scoring_error_do_not_count_toward_weights():
+    records = separable_tier()
+    records = [r.model_copy(update={"errors": ["scorer failed"]}) for r in records[:20]] + records[
+        20:
+    ]
+    assert "A" not in calibrate(records, CURRENT).weights  # 20 clean spans left
+
+
+def test_the_suggestion_is_a_separate_file_and_nothing_is_applied(tmp_path):
+    out = populate(tmp_path)
+    text = "".join(r.model_dump_json() + "\n" for r in separable_tier("A"))
+    (out / "flags" / "en-es.jsonl").write_text(text, encoding="utf-8")
+    scoring = write_scoring(tmp_path)
+    before = scoring.read_bytes()
+    run_calibrate(out, scoring, None, log=lambda m: None, today=lambda: date(2026, 12, 20))
+    assert scoring.read_bytes() == before  # the live config is never changed
+    assert "weights_by_tier" not in (out / "calibration.yaml").read_text(encoding="utf-8")
+    text = (out / "weights.suggested.yaml").read_text(encoding="utf-8")
+    assert text.startswith("# Suggested signal weights")
+    assert "# NOT APPLIED" in text
+    assert "in proportion to AUC - 0.5" in text and "keeps its current weight" in text
+    assert "omission, number, name, negation errors" in text
+    assert "rerun `bench flags` and `bench calibrate`" in text
+    assert "#   tier A weights: suggested qe 0.633" in text
+    assert "#   tier B weights: not enough data" in text
+    body = yaml.safe_load(text)
+    assert list(body["scoring"]["weights_by_tier"]) == ["A"]  # only tiers with enough data
+    weights = ScoringConfig.model_validate(body["scoring"]).weights_by_tier
+    assert weights["A"].qe == 0.633 and weights["B"] == CURRENT.weights_by_tier["B"]
+
+
+def test_with_no_tier_to_suggest_the_file_suggests_nothing(tmp_path, capsys):
+    out = populate(tmp_path)
+    argv = [
+        "bench",
+        "calibrate",
+        "--out",
+        str(out),
+        "--scoring-config",
+        str(write_scoring(tmp_path)),
+    ]
+    assert main(argv) == 0
+    printed = capsys.readouterr().out
+    assert "tier A weights: not enough data" in printed
+    assert str(out / "weights.suggested.yaml") in printed
+    body = yaml.safe_load((out / "weights.suggested.yaml").read_text(encoding="utf-8"))
+    assert body == {"scoring": {"weights_by_tier": {}}}

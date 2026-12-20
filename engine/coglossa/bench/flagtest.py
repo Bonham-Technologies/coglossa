@@ -5,10 +5,12 @@ they fire on clean text (false positives and precision), per language-pair tier.
 import asyncio
 import hashlib
 import json
+import math
 import random
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ from coglossa.bench.config import BenchConfig, DatasetConfig, InjectorConfig, Pa
 from coglossa.bench.fingerprint import HY_MT2_PROMPT, drop_unseated, prompt_hashes
 from coglossa.bench.flores import FLAGS_MODIFIED, FloresData, write_attribution
 from coglossa.bench.inject import (
+    MEANING_KINDS,
     SOURCE_KINDS,
     STYLE_KINDS,
     Injection,
@@ -34,7 +37,7 @@ from coglossa.bench.inject import (
 )
 from coglossa.bench.run import load_pair, pick_indexes, write_atomic
 from coglossa.bench.units import write_source_document
-from coglossa.config import CoglossaConfig, ConfigError, load_config
+from coglossa.config import CoglossaConfig, ConfigError, SignalWeights, load_config
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from coglossa.llm.registry import build_backends
@@ -91,6 +94,16 @@ MEANING_FLAGS = frozenset(
     }
 )
 STYLE_FLAGS = frozenset({"style_drift"})
+# CGL-245: the signals the meaning score weighs, each measured alone against the injected kinds
+# it should see: the meaning errors, less those only rules are meant to catch
+WEIGHTED_SIGNALS = tuple(SignalWeights.model_fields)
+RULE_ONLY_KINDS = (
+    InjectionKind.LOCKED_TERM,
+    InjectionKind.UNTRANSLATED,
+    InjectionKind.AVOIDED_TERM,
+)
+SIGNAL_KINDS = [k.value for k in InjectionKind if k in MEANING_KINDS and k not in RULE_ONLY_KINDS]
+MAX_FALSE_POSITIVE_RATE = 0.10  # default share of clean spans a threshold or a cut may flag
 NOTHING_TO_FLAG = "the scoring config has no judge and no scorer; nothing can raise a flag"
 NO_INJECTOR = "no injector configured: negation and register are not tested"
 MODEL_KINDS = (InjectionKind.NEGATION, InjectionKind.REGISTER)
@@ -112,6 +125,14 @@ MD_FOOTER = (
     "spans; precision reflects this bench's mix of injected and clean spans "
     "(several injected spans per clean one), while real translations have far fewer errors, so "
     "real precision is lower.\n\n"
+    "Under each table, each signal of the meaning score is measured alone on the injected "
+    f"{', '.join(SIGNAL_KINDS)} spans against the clean ones (the kinds only rules catch, "
+    "register and spans with a scoring error are left out), with how many of each had the "
+    "signal. AUC is the chance that a clean span's value is above an injected one's, ties "
+    "counting half: 0.50 is chance, 1.00 a perfect separation. Recall at 10% false positives is "
+    "the share of injected spans below the highest cut that puts at most 10% of clean spans "
+    "below it. A signal missing on every span shows n/a; injected spans never have agreement. "
+    "`bench calibrate` suggests weights from these numbers.\n\n"
     "Negation and register errors are written by a model and not checked, so some may not be "
     "errors at all: their recall is a lower bound. Sample injections of each kind are below, "
     "for a person to check.\n\n"
@@ -186,6 +207,15 @@ class InstructionMetrics(BaseModel):
     flagged_translated: int = 0  # flagged although the translation did not answer
 
 
+class SignalMetrics(BaseModel):
+    """How well one signal alone separates the injected SIGNAL_KINDS spans from clean ones."""
+
+    injected: int  # injected spans with this signal
+    clean: int  # clean spans with this signal
+    auc: float | None  # null without both
+    recall: float | None  # at MAX_FALSE_POSITIVE_RATE; null without both
+
+
 class TierMetrics(BaseModel):
     tier: str
     kinds: dict[str, KindMetrics]
@@ -195,6 +225,7 @@ class TierMetrics(BaseModel):
     precision: float | None  # null when nothing was flagged; depends on the bench's mix
     scoring_errors: int = 0  # spans whose scoring call failed in part (lost signals)
     instructions: InstructionMetrics = InstructionMetrics()
+    signals: dict[str, SignalMetrics] = {}  # CGL-245; empty in summaries written before it
 
 
 class Sample(BaseModel):
@@ -249,6 +280,54 @@ def _instruction_metrics(records: list[SpanRecord]) -> InstructionMetrics:
     )
 
 
+def auc(clean: list[float], injected: list[float]) -> float | None:
+    """The chance that a clean value is above an injected one, ties counting half (the
+    Mann-Whitney U statistic over the number of pairs, from mid-ranks): 0.5 is chance."""
+    if not clean or not injected:
+        return None
+    ranked = sorted([(v, 1) for v in clean] + [(v, 0) for v in injected])
+    rank = 0
+    clean_ranks = 0.0
+    for _, tied in groupby(ranked, key=lambda pair: pair[0]):
+        labels = [is_clean for _, is_clean in tied]
+        clean_ranks += (rank + (len(labels) + 1) / 2) * sum(labels)  # the tied ranks' mean
+        rank += len(labels)
+    return (clean_ranks - len(clean) * (len(clean) + 1) / 2) / (len(clean) * len(injected))
+
+
+def recall_at(clean: list[float], injected: list[float], max_rate: float) -> float | None:
+    """The share of injected values below the highest cut that puts at most `max_rate` of the
+    clean values below it: the recall of "value < cut" at that clean false-positive rate."""
+    if not clean or not injected:
+        return None
+    allowed = math.floor(max_rate * len(clean) + 1e-9)  # clean values that may fall below
+    cut = sorted(clean)[allowed]  # max_rate < 1, so allowed < len(clean)
+    return sum(v < cut for v in injected) / len(injected)
+
+
+def signal_metrics(
+    records: list[SpanRecord], max_rate: float = MAX_FALSE_POSITIVE_RATE
+) -> dict[str, SignalMetrics]:
+    """Each weighted signal alone, on the spans without a scoring error (CGL-245)."""
+    kept = [r for r in records if not r.errors]
+    out: dict[str, SignalMetrics] = {}
+    for name in WEIGHTED_SIGNALS:
+        values = {CLEAN: [], "injected": []}
+        for r in kept:
+            value = r.signals.get(name)
+            group = CLEAN if r.kind == CLEAN else "injected" if r.kind in SIGNAL_KINDS else None
+            if group and value is not None:
+                values[group].append(value)
+        clean, injected = values[CLEAN], values["injected"]
+        out[name] = SignalMetrics(
+            injected=len(injected),
+            clean=len(clean),
+            auc=auc(clean, injected),
+            recall=recall_at(clean, injected, max_rate),
+        )
+    return out
+
+
 def _tier_metrics(tier: str, records: list[SpanRecord]) -> TierMetrics:
     kinds: dict[str, KindMetrics] = {}
     for kind in REFERENCE_KINDS:
@@ -269,6 +348,7 @@ def _tier_metrics(tier: str, records: list[SpanRecord]) -> TierMetrics:
         precision=_ratio(caught, caught + false_positives),
         scoring_errors=sum(bool(r.errors) for r in records),
         instructions=_instruction_metrics(records),
+        signals=signal_metrics(records),
     )
 
 
@@ -316,7 +396,15 @@ def summary_markdown(summary: FlagSummary) -> str:
             f"Spans with a scoring error: {t.scoring_errors}",
             _instruction_line(t.instructions),
             "",
+            f"| signal | injected | clean | AUC | recall at {MAX_FALSE_POSITIVE_RATE:.0%} false "
+            "positives |",
+            "|---|---|---|---|---|",
         ]
+        lines += [
+            f"| {name} | {m.injected} | {m.clean} | {_fmt(m.auc)} | {_fmt(m.recall)} |"
+            for name, m in t.signals.items()
+        ]
+        lines.append("")
     lines += [MD_FOOTER, ""]
     if summary.samples:
         lines += ["## Sample injections", ""]
