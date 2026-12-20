@@ -19,6 +19,24 @@ from coglossa.prompts.library import (
 from coglossa.segment.chunking import compute_budget
 
 GEMMA_PROMPT = "translategemma"  # a built-in prompt only a seat that names it uses (CGL-161)
+HY_MT2_PROMPT = "hy-mt2"  # likewise (CGL-243)
+SEAT_ONLY_PROMPTS = (GEMMA_PROMPT, HY_MT2_PROMPT)
+
+
+def seated_prompts(cfg: CoglossaConfig) -> set[str]:
+    """The prompts of every translator seat, those of `roles` and of every route (CGL-196)."""
+    seated = [routed for _, routed in cfg.route_configs()] if cfg.routes else [cfg]
+    return {t.prompt for c in seated for t in c.roles.translators()}
+
+
+def drop_unseated(cfg: CoglossaConfig, hashes: dict, prompt_ids: tuple[str, ...]) -> dict:
+    """`hashes` without the seat-only prompts in `prompt_ids` that no seat uses, so a config
+    keeps the hash it had before each of them was built in."""
+    used = seated_prompts(cfg)
+    for prompt_id in prompt_ids:
+        if prompt_id not in used:
+            hashes.pop(prompt_id, None)
+    return hashes
 
 
 def _backend(cfg: CoglossaConfig, key: str) -> dict:
@@ -42,11 +60,11 @@ def prompt_hashes(cfg: CoglossaConfig, ids: list[str] | None = None) -> dict:
     return out
 
 
-def _file_hash(path: Path) -> str:
+def _file_hash(path: Path, what: str = "memory") -> str:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as e:
-        raise ConfigError(f"cannot read the memory file {path}: {e.strerror or e}") from e
+        raise ConfigError(f"cannot read the {what} file {path}: {e.strerror or e}") from e
 
 
 def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
@@ -66,6 +84,8 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         }
         if spec.kind == "plain":  # CGL-91; a baseline's hash stays what it was
             shaping["translator"] = spec.translator().model_dump(mode="json")
+            if spec.glossary is not None:  # CGL-243; without one the hash stays
+                shaping["glossary"] = _file_hash(spec.glossary, "glossary")
         if cfg.routes:  # CGL-196: they shape the chunk budget; without them the hash stays
             shaping["routes"] = [r.model_dump(mode="json") for r in cfg.routes]
     else:
@@ -83,10 +103,11 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if cfg.roles.ocr is None:
             # CGL-160: likewise for a system that reads no pictures and the ocr prompt
             shaping["prompts"].pop("ocr", None)
-        seated = [routed for _, routed in cfg.route_configs()] if cfg.routes else [cfg]
-        if all(t.prompt != GEMMA_PROMPT for c in seated for t in c.roles.translators()):
-            # CGL-161: likewise for a system with no seat that uses the translategemma prompt
-            shaping["prompts"].pop(GEMMA_PROMPT, None)
+            # CGL-241: and the prompt for pictures inside documents
+            shaping["prompts"].pop("ocr_picture", None)
+        # CGL-161, CGL-243: likewise for a system with no seat that uses the translategemma or
+        # hy-mt2 prompt
+        drop_unseated(cfg, shaping["prompts"], SEAT_ONLY_PROMPTS)
         # CGL-196: each pair's route, when it takes them as a run would; a system's own route
         # (its seats are in `roles` then) counts too. Without either, the hash stays
         if cfg.routes:

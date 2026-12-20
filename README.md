@@ -51,42 +51,12 @@ register and pass it back with `--profile-file`.
 Exit codes: `0` complete, `1` failed, `2` usage error, `3` complete with errors, `130` interrupted (see `errors`
 and `engine_error` flags in the report).
 
-Supported input formats: Word, PowerPoint, Excel, OpenDocument (LibreOffice), PDF with a text
-layer, HTML, EPUB, plain text and Markdown, SRT and WebVTT subtitles, an app's text files (JSON
-and RESX) and a translation tool's XLIFF; scanned pages and pictures of text too, when an
-optional `ocr` role names a vision model; and recordings of speech (WAV, MP3, M4A), translated
-as subtitles, when an optional `transcribe` role names a speech-to-text model on your own model
-server (videos are not read: save their sound as an audio file first). What each format
-translates and keeps, how it
-downloads, and the language tiers are in
-[Formats and languages](docs/user/formats-and-languages.md).
-
-Comments and printed headers and footers (CGL-202): Excel notes and threaded comments (and their
-replies), PowerPoint comments and replies (older and modern kinds) and OpenDocument comments are
-translated, each as a passage of its own called a comment; Excel's printed headers and footers
-are translated section by section (left, centre, right) with their codes (`&P`, `&N`, `&D`,
-`&"font"`, …) kept as written, and a section whose translation drops a code, or a header that
-would grow past Excel's 255 characters, keeps its original words; PowerPoint's footer, header
-and date text on masters, layouts and the notes master, and a slide's date or slide number that
-has words, are translated too (a slide's footer already was). The PowerPoint, Excel and
-OpenDocument downloads write each translation in its place; the clean Word download leaves
-comments out, and the side-by-side Word file names them. Word headers and footers were already
-translated. Still left as written, and named in the file's notices: comments in Word files, a
-comment that mentions someone (Excel and PowerPoint) or that holds a list, a field or a tracked
-change (OpenDocument), the copy of a threaded comment Excel keeps for its older versions, the
-printed headers and footers of Excel chart sheets and of Excel's saved custom views, the headers
-and footers of PowerPoint handout pages, and OpenDocument page headers and footers and slide
-footers. A note's author name, which Excel writes at its start, stays as written. A file
-uploaded before this change keeps its earlier reading: upload it again to have its comments,
-headers and footers translated.
-
-Right-to-left targets (CGL-205): in an OpenDocument download into Arabic, Hebrew or another
-right-to-left language, each translated paragraph, and each translated spreadsheet cell, runs
-right to left and is marked as the target language, as in the Word and PowerPoint downloads;
-the paragraphs and cells left as they were keep their settings. Sheets keep their direction: the
-Excel download marks nothing right to left, so a translated cell's words show right to left only
-as Excel's "Context" reading order lays them out, and neither an Excel nor an OpenDocument sheet
-is switched to run right to left (Excel's "Sheet Right-to-Left" setting does that).
+Supported formats include Word, PowerPoint, Excel, OpenDocument, PDFs with a text layer,
+HTML, EPUB, plain text, Markdown, SRT and WebVTT subtitles, JSON, RESX and XLIFF.
+With an `ocr` vision model, Coglossa also reads scanned pages and pictures of text.
+With a `transcribe` speech model, it translates WAV, MP3 and M4A recordings into subtitles.
+For video, save the audio first. See [Formats and languages](docs/user/formats-and-languages.md)
+for what each format keeps, download options and language tiers.
 
 The user docs in [`docs/user/`](docs/user/README.md) (install, offline install, model servers,
 a first document, formats and languages, questions) are published at coglossa.tech/docs/
@@ -119,7 +89,7 @@ Sweep: after all chunks are done, the sweep rewrites passages that miss a locked
 records each change as a revision with a reason, and marks the fixed flag `resolved`. It is on for
 `standard` and `long-form` (`profiles.sweep`). Scores describe the reviewed draft.
 
-Refine (optional, off by default; CGL-159): with `profiles.refine` on for a pipeline profile, a
+Refine (optional, off by default): with `profiles.refine` on for a pipeline profile, a
 passage the judge found a major or critical error in, or that is flagged `low_meaning` with any
 judge error, gets one correction call (`roles.refine`, else the reviewer's model) with its
 source, its translation, the guide and the judge's errors. The correction is judged,
@@ -433,7 +403,7 @@ path outside `/api` returns the app.
 A new run of an uploaded document (`POST /documents/{id}/runs`) takes the project's defaults
 for the fields it leaves out, as an upload does.
 
-`POST /projects/{id}/checks` (CGL-145) takes a translation made elsewhere: a TMX file, or a CSV
+`POST /projects/{id}/checks` takes a translation made elsewhere: a TMX file, or a CSV
 or Excel (.xlsx, first sheet) file with the original in the first column and its translation in
 the second. A first row naming the columns ("source, target", "id, original, translation", or
 the two languages) is a header: the pairs come from the two columns it names, in any order, and
@@ -551,7 +521,11 @@ Everything lands under `--out`:
 - `calibrate` writes `calibration.yaml` (a `scoring:` section to paste into the config) and
   `tiers.calibrated.yaml` (a `tiers.yaml`). Each threshold is the highest that flags at most 10%
   of clean sentences with its own flag (`low_meaning` or `style_drift`, plus critical errors)
-  (`--max-false-positive-rate`). `flag-summary.md` gives the rate of all flags together.
+  (`--max-false-positive-rate`). `flag-summary.md` gives the rate of all flags together. It
+  also writes `weights.suggested.yaml`: `weights_by_tier` suggested from how well each signal
+  alone separates injected errors from clean spans (AUC, and recall at 10% false positives, which
+  `flag-summary.md` shows per tier), with recall for the current and the suggested weights side by
+  side; only tiers with enough data get one, and nothing applies it (CGL-245).
 - `ab` writes `ab-sheet.csv` for the judges and `ab-key.csv`, which says which system wrote which
   translation.
 

@@ -6,8 +6,9 @@ Where the blocks record the structure (DOCX sources, CGL-87) the clean document 
 it: headings at their levels, tables with their rows, columns, merged cells and nested tables,
 and the page header and footer, with a first-page and an even-page variant where the source has
 one (CGL-117). The clean document has one section, and no pictures or charts, so their alt text
-(CGL-197) and a chart's text (CGL-201) are left out of it; the bilingual document names each such
-passage a picture description or chart text, and a diagram's text diagram text. Comments
+(CGL-197), a chart's text (CGL-201) and the text read in a picture (CGL-241) are left out of it;
+the bilingual document names each such passage a picture description, chart text or text in a
+picture, and a diagram's text diagram text. Comments
 (CGL-202) are left out too, and the bilingual document names them. The
 page header comes from the first source section that has one (a cover section without a
 header leaves it to the next), and so does the footer; the headers and footers of later sections
@@ -337,8 +338,9 @@ def clean_docx(report: Report) -> bytes:
     clean = _CleanDocument(report)
     # alt text belongs to pictures, and a chart's labels to the chart, neither of which the clean
     # document has (CGL-197, CGL-201); comments belong to the original's text, which it does not
-    # keep (CGL-202); a diagram's text reads as paragraphs, so it stays
-    left_out = (BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.COMMENT)
+    # keep (CGL-202), and the text read in a picture to the picture (CGL-241); a diagram's text
+    # reads as paragraphs, so it stays
+    left_out = (BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.COMMENT, BlockKind.PICTURE_TEXT)
     items = [i for i in translated_blocks(report) if i.block.kind not in left_out]
     later = later_sections(items)
     for i, item in enumerate(items):

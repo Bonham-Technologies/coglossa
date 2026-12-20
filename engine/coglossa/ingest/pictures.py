@@ -8,19 +8,26 @@ encodings) make the page unreadable, and it is listed as such: never skipped sil
 
 Pictures are untrusted input. A picture is decoded only if it is at most MAX_PIXELS pixels, a
 compressed one only up to the size its dimensions allow (a "decompression bomb" is refused
-before it is unpacked), and a file is read from pictures only up to MAX_PAGES pages."""
+before it is unpacked), and a file is read from pictures only up to MAX_PAGES pages.
 
+Pictures inside a Word, PowerPoint or PDF file (CGL-241) are found by the file's ingestor
+(`EmbeddedPicture`) and drawn here: a picture stored in a Word or PowerPoint file only if it is
+a PNG, JPEG, GIF, BMP or TIFF picture (no other parser sees it), a PDF's picture as a scanned
+page's is decoded. coglossa.stages.picture_text reads them."""
+
+import hashlib
 import io
 import math
 import struct
 import warnings
 import zlib
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pdfminer.high_level import extract_pages
-from pdfminer.layout import LTFigure, LTImage, LTPage
+from pdfminer.layout import LAParams, LTFigure, LTImage, LTPage
 from pdfminer.pdftypes import (
     LITERALS_CCITTFAX_DECODE,
     LITERALS_DCT_DECODE,
@@ -33,6 +40,8 @@ from pdfminer.pdftypes import (
 from pdfminer.psparser import PSLiteral
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from coglossa.schema import Region, TableCellPosition
+
 PICTURE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
 # The formats Pillow may open a picture file as: no other parser sees an upload
 _FILE_FORMATS = ["PNG", "JPEG", "TIFF"]  # a multi-picture JPEG opens as JPEG (MPO)
@@ -40,10 +49,23 @@ MAX_SIDE = 1600  # the longest side of a picture sent to the model, in pixels
 MAX_PIXELS = 40_000_000  # the largest picture decoded: an A4 page scanned at 600 dpi is 35 million
 MAX_PAGE_PICTURES = 200  # pictures drawn on one scanned page (some scanners store strips)
 MAX_PAGES = 500  # pages read from pictures in one file
+# CGL-241: pictures inside a document. Smaller than either of the first two, a picture holds no
+# text worth reading (an icon, a bullet, a rule); past either of the last two, a file's other
+# pictures are not read
+MIN_SIDE = 24  # pixels on its shorter side
+MIN_PIXELS = 10_000
+MAX_FILE_PICTURES = 100
+MAX_FILE_PIXELS = 400_000_000
+# The formats a picture stored in a Word or PowerPoint file may be opened as
+_EMBEDDED_FORMATS = ["PNG", "JPEG", "GIF", "BMP", "TIFF"]
 
 
 class PictureError(Exception):
     """A page's picture cannot be made; the message says why, in plain words."""
+
+
+class PictureTooLarge(PictureError):
+    """A picture of more than MAX_PIXELS pixels, which is never decoded (CGL-241)."""
 
 
 def is_picture(name: str) -> bool:
@@ -70,7 +92,7 @@ def _check_size(width: int, height: int) -> None:
     if width <= 0 or height <= 0:
         raise PictureError("its picture has no size")
     if width * height > MAX_PIXELS:
-        raise PictureError(
+        raise PictureTooLarge(
             f"its picture is too large to read ({width} x {height} pixels; the most is "
             f"{MAX_PIXELS // 1_000_000} million)"
         )
@@ -84,7 +106,7 @@ def _open_file(path: Path) -> Image.Image:
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
             return Image.open(path, formats=_FILE_FORMATS)
     except Image.DecompressionBombError as e:
-        raise PictureError("its picture is too large to read") from e
+        raise PictureTooLarge("its picture is too large to read") from e
     except (UnidentifiedImageError, ValueError, SyntaxError, struct.error) as e:
         raise PictureError("it is not a picture Coglossa can open (PNG, JPEG or TIFF)") from e
 
@@ -114,14 +136,101 @@ def render_picture(path: Path, number: int) -> bytes:
             if not 1 <= number <= _page_count(image):
                 raise PictureError(f"the picture has no page {number}")
             image.seek(number - 1)
+            return _render(image)
+    except PictureError:
+        raise
+    except Exception as e:  # Pillow raises many unrelated types for damaged files
+        raise PictureError("its picture is damaged and can't be decoded") from e
+
+
+def _render(image: Image.Image) -> bytes:
+    """An opened, not yet decoded picture as a PNG for the model; its size is checked first."""
+    _check_size(*image.size)
+    if image.format in ("JPEG", "MPO"):
+        image.draft("RGB", (MAX_SIDE, MAX_SIDE))  # decode at a smaller scale
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        image.load()
+        upright = ImageOps.exif_transpose(image)  # a phone photo taken sideways
+    return _png(upright)
+
+
+# ------------------------------------------------------------------ pictures inside documents
+
+
+@dataclass(frozen=True)
+class PdfPicture:
+    """A picture on a PDF page with text (CGL-241): the `nth` (from 0) that pdf_pictures finds on
+    page `page` (from 1), of `width` x `height` stored pixels (0 when the file gives none)."""
+
+    path: Path
+    page: int
+    nth: int
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class EmbeddedPicture:
+    """A picture inside a Word, PowerPoint or PDF file (CGL-241), where its ingestor found it.
+    `after`: how many of the document's blocks come before it, so its text goes where it is
+    read; `key`: the sha256 of what the file stores of it (identical pictures are read once),
+    None for one the file does not hold (old-style VML markup, or a link to another file), which
+    is named and never read; `source`: the stored bytes of a Word or PowerPoint picture, or
+    where a PDF's is; `place`: its page or slide, for a picture repeated on many of them."""
+
+    after: int
+    locator: str
+    key: str | None
+    source: bytes | PdfPicture | None
+    place: int | None = None
+    page: int | None = None
+    region: Region | None = None
+    cell: TableCellPosition | None = None
+    note: str | None = None
+
+
+def picture_key(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _open_bytes(data: bytes) -> Image.Image:
+    """A picture stored in a document, opened without decoding it, only as one of
+    _EMBEDDED_FORMATS: never by guessing its format."""
+    try:
+        with warnings.catch_warnings():
+            # sizes are checked against MAX_PIXELS before anything is decoded
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            return Image.open(io.BytesIO(data), formats=_EMBEDDED_FORMATS)
+    except Image.DecompressionBombError as e:
+        raise PictureTooLarge("its picture is too large to read") from e
+    except (UnidentifiedImageError, ValueError, SyntaxError, struct.error) as e:
+        raise PictureError("it is not a picture Coglossa can open") from e
+
+
+def picture_size(source: bytes | PdfPicture) -> tuple[int, int]:
+    """A picture's stored size in pixels, from its header only; PictureTooLarge past
+    MAX_PIXELS, PictureError when it can't be opened."""
+    if isinstance(source, PdfPicture):
+        _check_size(source.width, source.height)
+        return source.width, source.height
+    try:
+        with _open_bytes(source) as image:
             _check_size(*image.size)
-            if image.format in ("JPEG", "MPO"):
-                image.draft("RGB", (MAX_SIDE, MAX_SIDE))  # decode at a smaller scale
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-                image.load()
-                upright = ImageOps.exif_transpose(image)  # a phone photo taken sideways
-            return _png(upright)
+            return image.size
+    except PictureError:
+        raise
+    except Exception as e:  # Pillow raises many unrelated types for damaged files
+        raise PictureError("its picture is damaged and can't be decoded") from e
+
+
+def render_embedded(source: bytes | PdfPicture) -> bytes:
+    """A picture inside a document as a PNG for the model."""
+    if isinstance(source, PdfPicture):
+        return render_pdf_picture(source)
+    try:
+        with _open_bytes(source) as image:
+            return _render(image)
     except PictureError:
         raise
     except Exception as e:  # Pillow raises many unrelated types for damaged files
@@ -139,6 +248,43 @@ def _page_pictures(container: Any) -> Iterator[tuple[LTFigure, LTImage]]:
                 if isinstance(child, LTImage):
                     yield element, child
             yield from _page_pictures(element)
+
+
+def pdf_pictures(page: Any) -> list[LTImage]:
+    """The pictures on a PDF page in one order, which both finding them (coglossa.ingest.pdf)
+    and drawing one (render_pdf_picture) count by (CGL-241)."""
+    return [picture for _, picture in _page_pictures(page)]
+
+
+def pdf_picture_key(picture: LTImage) -> str:
+    """What a PDF stores of a picture, hashed: the same picture on many pages has one key."""
+    width, height = (resolve1(v) for v in picture.srcsize)
+    return picture_key(_raw(picture.stream) + f"{width}x{height}".encode())
+
+
+def render_pdf_picture(picture: PdfPicture) -> bytes:
+    """A picture on a PDF page, its masks drawn on white, as a PNG for the model (CGL-241)."""
+    # read as the PDF ingestor reads the page, so pdf_pictures counts its pictures alike
+    pages = extract_pages(
+        picture.path, page_numbers=[picture.page - 1], laparams=LAParams(all_texts=True)
+    )
+    try:
+        page = next(pages, None)
+        found = pdf_pictures(page) if page is not None else []
+        if picture.nth >= len(found):
+            raise PictureError("the picture is missing from its page")
+        shown = (float(MAX_SIDE), float(MAX_SIDE))
+        image = _decode(found[picture.nth], shown)
+        cover = _cover(found[picture.nth], image, shown)
+        canvas = Image.new("RGB", image.size, "white")
+        canvas.paste(image.convert("RGB"), (0, 0), cover)
+        return _png(canvas)
+    except PictureError:
+        raise
+    except Exception as e:  # pdfminer and Pillow raise many unrelated types for damaged data
+        raise PictureError("its picture is damaged and can't be decoded") from e
+    finally:
+        pages.close()
 
 
 def render_pdf_page(path: Path, number: int) -> bytes:

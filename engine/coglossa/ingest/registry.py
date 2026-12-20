@@ -8,9 +8,11 @@ without one they are refused as needing OCR. Software string files (CGL-163) are
 RESX; a translation tool's XLIFF file (CGL-195) is read unit by unit; RTF and other XML are not
 read."""
 
+from collections.abc import Callable
 from importlib.metadata import entry_points
 from pathlib import Path, PurePosixPath
 
+from coglossa.ingest import docx, pdf, pptx
 from coglossa.ingest.audio import (
     AUDIO_EXTENSIONS,
     AudioNeedsSpeechModelError,
@@ -26,7 +28,7 @@ from coglossa.ingest.jsonfile import JsonIngestor
 from coglossa.ingest.markdown import MarkdownIngestor
 from coglossa.ingest.odf import OdpIngestor, OdsIngestor, OdtIngestor
 from coglossa.ingest.pdf import PdfIngestor
-from coglossa.ingest.pictures import PICTURE_EXTENSIONS, is_picture
+from coglossa.ingest.pictures import PICTURE_EXTENSIONS, EmbeddedPicture, is_picture
 from coglossa.ingest.pptx import PptxIngestor
 from coglossa.ingest.resx import ResxIngestor
 from coglossa.ingest.subtitles import SrtIngestor, VttIngestor
@@ -134,6 +136,31 @@ def ingest_file(path: Path) -> SourceDocument:
                 raise IngestError(message, retryable=True) from e  # the disk, not the file
             return finish_document(path, doc)
     raise AssertionError("unreachable")  # pragma: no cover - check_supported guarantees a match
+
+
+# CGL-241: the formats whose pictures are read with an ocr role, and how each finds them
+_PICTURE_READERS: dict[str, Callable[[Path], tuple[SourceDocument, list[EmbeddedPicture]]]] = {
+    ".docx": docx.read_with_pictures,
+    ".pptx": pptx.read_with_pictures,
+    ".pdf": pdf.read_with_pictures,
+}
+
+
+def holds_pictures(name: str) -> bool:
+    """A file whose pictures a model reads when there is an ocr role (CGL-241)."""
+    return PurePosixPath(name).suffix.lower() in _PICTURE_READERS
+
+
+def ingest_with_pictures(path: Path) -> tuple[SourceDocument, list[EmbeddedPicture]]:
+    """As ingest_file, for a Word, PowerPoint or PDF file read with an ocr role (CGL-241): the
+    document, not yet finished (finish_document comes once the text in its pictures is in),
+    and the pictures in it."""
+    check_supported(path, pictures=True)
+    try:
+        return _PICTURE_READERS[path.suffix.lower()](path)
+    except OSError as e:
+        message = f"{path.name} cannot be read: {e.strerror or e}"
+        raise IngestError(message, retryable=True) from e  # the disk, not the file
 
 
 def finish_document(path: Path, doc: SourceDocument) -> SourceDocument:

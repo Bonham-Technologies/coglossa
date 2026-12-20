@@ -116,3 +116,47 @@ def test_the_refine_prompt_is_checked_and_named_only_when_refine_is_on(make_conf
     assert "refine" not in rendered
     validate_prompts(on, Recording())
     assert rendered.count("refine") == 1
+
+
+def _plain_seat(tmp_path, body):
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "v1.j2").write_text(body, encoding="utf-8")
+    seat = {"name": "mt", "prompt": "mine", "model": "model-b", "output": "plain"}
+    return build_config(
+        prompts_dir=str(tmp_path), roles={**BASE_CONFIG["roles"], "extra_translators": [seat]}
+    )
+
+
+def test_a_plain_template_with_an_unknown_variable_names_it_and_what_it_can_use(tmp_path):
+    # CGL-243
+    cfg = _plain_seat(tmp_path, "{{ glossary }}\n\n{{ text }}")
+    with pytest.raises(ConfigError) as caught:
+        validate_prompts(cfg, PromptLibrary(cfg.prompts_dir))
+    assert str(caught.value) == (
+        "prompt 'mine' is unusable: it uses an unknown variable ('glossary' is undefined); a "
+        "plain translator's template can use source_lang, target_lang, source_language, "
+        "target_language, source_code, target_code, source_base_code, target_base_code, text, "
+        "terms, context_before, style"
+    )
+
+
+def test_a_plain_template_using_terms_context_and_style_renders(tmp_path):
+    cfg = _plain_seat(
+        tmp_path,
+        "{% if terms %}{% for t in terms %}{{ t.source }}: {{ t.target }}"
+        "{% if t.locked %}!{% endif %}\n{% endfor %}{% endif %}"
+        "{{ context_before }} {{ style }}\n\n{{ text }}",
+    )
+    validate_prompts(cfg, PromptLibrary(cfg.prompts_dir))
+
+
+def test_a_plain_template_is_also_rendered_without_terms(tmp_path):
+    cfg = _plain_seat(tmp_path, "{{ terms[0].source }}\n\n{{ text }}")
+    with pytest.raises(ConfigError, match="prompt 'mine' is unusable: it uses an unknown"):
+        validate_prompts(cfg, PromptLibrary(cfg.prompts_dir))
+
+
+def test_a_plain_template_with_a_syntax_error_is_unusable(tmp_path):
+    cfg = _plain_seat(tmp_path, "{% if terms %}")
+    with pytest.raises(ConfigError, match="prompt 'mine' is unusable: Unexpected end"):
+        validate_prompts(cfg, PromptLibrary(cfg.prompts_dir))

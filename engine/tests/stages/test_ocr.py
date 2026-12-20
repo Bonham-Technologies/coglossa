@@ -102,7 +102,8 @@ def test_picture_uploads_are_accepted_only_with_an_ocr_role():
 
 def test_without_an_ocr_role_the_prompts_are_unchanged():
     assert "ocr" not in run_prompt_ids(build_config())
-    assert run_prompt_ids(ocr_config())[-1] == "ocr"
+    assert "ocr_picture" not in run_prompt_ids(build_config())  # CGL-241
+    assert run_prompt_ids(ocr_config())[-2:] == ["ocr", "ocr_picture"]
     validate_prompts(ocr_config(), PromptLibrary())
 
 

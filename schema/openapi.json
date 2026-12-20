@@ -131,7 +131,8 @@
           "alt_text",
           "chart_text",
           "diagram_text",
-          "comment"
+          "comment",
+          "picture_text"
         ],
         "title": "BlockKind",
         "type": "string"

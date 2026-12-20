@@ -1082,7 +1082,7 @@ export interface components {
          * BlockKind
          * @enum {string}
          */
-        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text" | "chart_text" | "diagram_text" | "comment";
+        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text" | "chart_text" | "diagram_text" | "comment" | "picture_text";
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
             /**

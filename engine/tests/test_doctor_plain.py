@@ -189,3 +189,33 @@ async def test_a_translategemma_seat_passes_against_a_server_that_expects_its_fo
     # the same server refuses the built-in plain prompt, so the format is what passes
     refused = await _doctor(tmp_path, DelimiterModel(name="local", models=("fake-model", "mt")))
     assert refused["translator hunyuan"].status is CheckStatus.FAIL
+
+
+async def test_the_prompts_check_names_an_unknown_variable_of_a_plain_template(tmp_path):
+    # CGL-243: doctor renders the template with sample terms and says what it cannot fill
+    prompts = tmp_path / "prompts"
+    (prompts / "mine").mkdir(parents=True)
+    (prompts / "mine" / "v1.j2").write_text(
+        "{% for t in terms %}{{ t.source }} = {{ t.rendering }}\n{% endfor %}\n{{ text }}",
+        encoding="utf-8",
+    )
+    backend = FakeBackend(name="local", models=("fake-model", "mt"))
+    checks = await _doctor(tmp_path, backend, mt_prompt="mine", prompts_dir=str(prompts))
+    assert checks["prompts"].status is CheckStatus.FAIL
+    assert checks["prompts"].message.startswith(
+        "prompt 'mine' is unusable: it uses an unknown variable ("
+    )
+    assert "rendering" in checks["prompts"].message
+    assert "terms, context_before, style" in checks["prompts"].message
+
+
+async def test_a_plain_template_using_terms_passes_the_prompts_check(tmp_path):
+    prompts = tmp_path / "prompts"
+    (prompts / "mine").mkdir(parents=True)
+    (prompts / "mine" / "v1.j2").write_text(
+        "{% for t in terms %}{{ t.source }} = {{ t.target }}\n{% endfor %}\n{{ text }}",
+        encoding="utf-8",
+    )
+    backend = FakeBackend(name="local", models=("fake-model", "mt"))
+    checks = await _doctor(tmp_path, backend, mt_prompt="mine", prompts_dir=str(prompts))
+    assert checks["prompts"].status is CheckStatus.PASS

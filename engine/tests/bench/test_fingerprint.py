@@ -241,6 +241,20 @@ def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):
     assert output_hash(edited, PIPELINE) != before
 
 
+def test_an_ocr_role_adds_the_ocr_picture_prompt_to_the_pipeline_hash(tmp_path):
+    # CGL-241: without the role the prompt for pictures inside documents is left out, so a
+    # pipeline keeps the hash above; with it, an edit to that prompt counts
+    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
+    prompts = write_prompts(tmp_path / "a", ocr_picture="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    assert output_hash(edited, PIPELINE) == output_hash(base(), PIPELINE)
+    on = variant(["roles", "ocr"], {"model": "model-a"})
+    edited = edited.model_copy(update={"roles": on.roles})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "ocr_picture" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before
+
+
 def test_turning_refine_on_changes_the_pipeline_hash(tmp_path):
     on = variant(["profiles", "refine"], {"standard": True})
     assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)
@@ -282,3 +296,39 @@ def test_a_pipeline_without_a_memory_keeps_its_hash_and_one_with_it_counts_its_f
     assert output_hash(fewer, PIPELINE) == output_hash(base(), PIPELINE)
     with pytest.raises(ConfigError, match="cannot read the memory file"):
         output_hash(base(), PIPELINE.model_copy(update={"memory": tmp_path / "gone.tmx"}))
+
+
+def _without_hy_mt2(tmp_path, monkeypatch):
+    """The built-in prompts as they were before CGL-243 added hy-mt2."""
+    import shutil
+
+    from coglossa.prompts import library
+
+    before = tmp_path / "builtin"
+    shutil.copytree(library.BUILTIN_DIR, before, ignore=shutil.ignore_patterns("hy-mt2"))
+    monkeypatch.setattr(library, "BUILTIN_DIR", before)
+    monkeypatch.setattr("coglossa.bench.fingerprint.BUILTIN_DIR", before)
+
+
+def test_the_hy_mt2_template_leaves_the_bench_and_flag_test_hashes_alone(tmp_path, monkeypatch):
+    # CGL-243: built in, it counts only for a system with a seat that uses it
+    from coglossa.bench.flagtest import _shaping
+
+    now = (output_hash(base(), PIPELINE), _shaping(base()))
+    _without_hy_mt2(tmp_path, monkeypatch)
+    assert (output_hash(base(), PIPELINE), _shaping(base())) == now
+    assert "translategemma" in now[1]["prompts"] and "hy-mt2" not in now[1]["prompts"]
+
+
+def test_a_hy_mt2_seat_puts_its_prompt_in_the_bench_and_flag_test_hashes(tmp_path):
+    from coglossa.bench.flagtest import _shaping
+
+    seat = {"name": "hy", "prompt": "hy-mt2", "model": "model-b", "output": "plain"}
+    on = variant(["roles", "extra_translators"], [seat])
+    assert output_hash(on, PIPELINE) != output_hash(base(), PIPELINE)
+    assert "hy-mt2" in _shaping(on)["prompts"]
+    prompts = write_prompts(tmp_path / "a", **{"hy-mt2": "one"})
+    edited = on.model_copy(update={"prompts_dir": prompts})
+    before = output_hash(edited, PIPELINE)
+    (prompts / "hy-mt2" / "v1.j2").write_text("two", encoding="utf-8")
+    assert output_hash(edited, PIPELINE) != before

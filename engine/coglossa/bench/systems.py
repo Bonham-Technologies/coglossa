@@ -17,6 +17,7 @@ from coglossa.bench.units import (
     write_source_document,
 )
 from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
+from coglossa.glossary_import import GlossaryFileError, merge_import, parse_glossary, plan_import
 from coglossa.ingest.pairs import PairsError
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
@@ -105,6 +106,22 @@ async def run_pipeline_system(
     )
 
 
+def glossary_guide(path: Path, pair: Pair) -> Guide:
+    """A plain system's glossary file (CGL-243) as the guide its seat is given for `pair`: the
+    file's terms in the pair's languages, read as a set's import reads them, none locked, so
+    they come in the file's order."""
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise ConfigError(f"cannot read the glossary file {path}: {e.strerror or e}") from e
+    try:
+        parsed = parse_glossary(data, path.name, target_lang=pair.tgt, source_lang=pair.src)
+    except GlossaryFileError as e:
+        raise ConfigError(f"glossary file {path}: {e}") from e
+    plan = plan_import(None, parsed.terms)
+    return merge_import(None, plan, lock_all=False, overwrite_conflicts=False)[0]
+
+
 def memory_units(path: Path, pair: Pair) -> list[IndexedUnit]:
     """The units of a bench system's memory file in the pair's languages, each keyed by its
     place among them (u1, u2, …), so a selection names the same unit in every run."""
@@ -125,9 +142,11 @@ async def run_baseline_system(
     backends: dict[str, Backend],
     prompts: PromptLibrary | None = None,
     translator: TranslatorConfig | None = None,
+    guide: Guide | None = None,
 ) -> SystemOutput:
     """`translator`: how the model translates; unset, with the contextual prompt in one call
-    per chunk. A plain one (CGL-91) gets a segment or a few per call."""
+    per chunk. A plain one (CGL-91) gets a segment or a few per call. `guide`: what its
+    translator is given (CGL-243: a plain system's glossary); unset, an empty one."""
     if model_key not in cfg.models:
         raise ConfigError(f"model '{model_key}' is not defined in this config")
     path = write_source_document(sentences, workdir, formatting=True)
@@ -144,7 +163,7 @@ async def run_baseline_system(
         word_count=sum(len(s.text.split()) for s in segments),
         pipeline_profile=PipelineProfile.SHORT,
     )
-    guide = Guide(summary="", style_guide="")
+    guide = guide or Guide(summary="", style_guide="")
     log = CallLog(store_io=cfg.audit.store_llm_io)
     runner = AgentRunner(cfg, backends, prompts or PromptLibrary(cfg.prompts_dir), log)
     ctx = StageContext(cfg=cfg, runner=runner, target_lang=pair.tgt)
