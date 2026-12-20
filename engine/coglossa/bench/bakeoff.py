@@ -387,6 +387,8 @@ def _candidates(path: Path, manifest: dict[str, Any]) -> list[Candidate]:
             )
         if c.open_weight != "yes" and len(c.providers) != 1:
             raise ConfigError(f"{path}: {c.model} must be pinned to its own lab alone")
+        if len(c.providers) != 1:  # one host, so the rows name the host that served
+            raise ConfigError(f"{path}: {c.model} must be pinned to one host of the allowed list")
     return found
 
 
@@ -942,13 +944,19 @@ def _cell(value: float | None, digits: int = 2) -> str:
     return "not measured" if value is None else f"{value:.{digits}f}"
 
 
-def write_ledger(suite: Suite, out: Path, log: Callable[[str], None] = print) -> list[dict]:
+def write_ledger(
+    suite: Suite, out: Path, log: Callable[[str], None] = print, *, dry_run: bool = False
+) -> list[dict]:
     """`out/model-results.csv` and `out/results.md` from every model folder of this suite and
-    version, and a copy of the manifest beside them."""
+    version, and a copy of the manifest beside them. A dry run's rows and real ones never mix."""
     rows: list[dict[str, str]] = []
     table: list[str] = []
     for path in sorted(out.glob("*/result.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
+        if (data["candidate"]["model"] == STUB.model) != dry_run:
+            kind = "a dry run's" if dry_run else "a real run's"
+            log(f"ledger: left out {path.parent.name}: not {kind} results")
+            continue
         if (data["suite"], data["suite_version"]) != (suite.name, suite.version):
             log(
                 f"ledger: left out {path.parent.name}: suite {data['suite']} version "
@@ -1151,7 +1159,7 @@ def bakeoff_command(
                 await scorer.aclose()
 
     asyncio.run(go())
-    rows = write_ledger(suite, args.out, log)
+    rows = write_ledger(suite, args.out, log, dry_run=args.dry_run)
     print(f"wrote {len(rows)} ledger rows to {args.out / 'model-results.csv'}")
     print(f"wrote {args.out / 'results.md'} and {args.out / 'manifest.json'}")
     return 0

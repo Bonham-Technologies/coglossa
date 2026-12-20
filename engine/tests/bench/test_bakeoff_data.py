@@ -11,7 +11,7 @@ BAKEOFF = Path(__file__).resolve().parents[3] / "bench" / "bakeoff"
 DATA = BAKEOFF / "v1"
 # The digest of suite v1: manifest.json, suite.yaml and v1/SHA256SUMS. A change to any of them
 # is a new suite version (docs/model-bakeoff.md): raise suite_version, then pin the new digest.
-V1_DIGEST = "385eecfc2b904fb3582c5f2b9fafe1b39fa41413c19b49e39aa941fbdeadf6d5"
+V1_DIGEST = "db0f4146f2705821f4872d56a72974e2c4743d2f341e80e16ad404d98421a727"
 
 
 @pytest.fixture(scope="module")

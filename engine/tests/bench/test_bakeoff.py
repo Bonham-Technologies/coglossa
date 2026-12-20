@@ -440,6 +440,23 @@ async def test_rows_of_another_version_are_left_out_and_a_changed_suite_is_refus
         write_ledger(suite, out, logs.append)
 
 
+def test_a_dry_runs_rows_and_real_ones_never_mix(suite, tmp_path):
+    out = tmp_path / "out"
+    args = _args(suite.path, out, model=["open"])
+    assert bakeoff_command(args, make_backends=stub(), today=TODAY, log=lambda m: None) == 0
+    logs: list[str] = []
+    dry = _args(suite.path, out, dry_run=True)
+    assert bakeoff_command(dry, today=TODAY, log=logs.append) == 0
+    _, rows = read_csv(out / "model-results.csv")
+    assert {r["model"] for r in rows} == {"stub/fake"}
+    assert "ledger: left out open: not a dry run's results" in logs
+    logs.clear()
+    assert bakeoff_command(args, make_backends=stub(), today=TODAY, log=logs.append) == 0
+    _, rows = read_csv(out / "model-results.csv")
+    assert {r["model"] for r in rows} == {"lab/open-model"}
+    assert "ledger: left out stub: not a real run's results" in logs
+
+
 def test_an_invalid_row_is_never_written(suite, tmp_path):
     folder = tmp_path / "out" / "bad"
     folder.mkdir(parents=True)
@@ -447,6 +464,7 @@ def test_an_invalid_row_is_never_written(suite, tmp_path):
         "suite": suite.name,
         "suite_version": suite.version,
         "suite_digest": suite.digest,
+        "candidate": {"model": "m"},
         "model": "m",
         "rows": [dict.fromkeys(COLUMNS, "")],
         "summary": [],
@@ -631,6 +649,7 @@ def test_a_manifest_without_the_shared_fields_is_refused(tmp_path):
             "a host the suite does not allow",
         ),
         (({**CLOSED, "providers": ["a", "b"]},), "pinned to its own lab alone"),
+        (({**OPEN, "providers": ["deepinfra", "parasail"]},), "pinned to one host"),
         ((OPEN, {**OPEN, "key": "again"}), "listed twice"),
         (({**CLOSED, "self_hostable": "yes"},), "self-hostable without open weights"),
         (({**CLOSED, "weights": {"licence": "MIT"}},), "closed-weight model has no weights"),

@@ -39,7 +39,8 @@ test set: Loïc Barrault et al., "Findings of the 2019 Conference on Machine Tra
 (WMT19)", 2019, https://aclanthology.org/W19-5301 . The other languages are NTREX's human
 reference translations of it.
 Two whole documents, text unchanged, by the line numbers of NTREX-128/DOCUMENT_IDS.tsv and the
-line-aligned files (counted from 1):
+line-aligned files (counted from 1). The only change is the line endings: NTREX's files end
+their lines with CRLF, these with LF.
   bbc.381736  lines 1885 to 1898 (14 lines)
   bbc.381705  lines 1731 to 1744 (14 lines)
 from these files:
