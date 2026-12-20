@@ -40,6 +40,14 @@ def test_main_writes_the_document(tmp_path):
 README = Path(__file__).resolve().parents[2] / "README.md"
 
 
+def test_readme_paragraphs_are_not_ticket_headings():
+    """Keep release notes out of the README, but allow inline ticket references."""
+    heading = re.compile(r"^(?:#+ +)?(?:CGL-\d+\b|[^\n]*\([^()\n]*CGL-\d+\):)")
+    paragraphs = README.read_text(encoding="utf-8").split("\n\n")
+    offenders = [p.splitlines()[0] for p in paragraphs if heading.match(p)]
+    assert not offenders, f"Move ticket headings to the changelog: {offenders}"
+
+
 def _readme_route_table() -> str:
     lines = README.read_text(encoding="utf-8").splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("| Area | Routes"))
