@@ -521,7 +521,11 @@ Everything lands under `--out`:
 - `calibrate` writes `calibration.yaml` (a `scoring:` section to paste into the config) and
   `tiers.calibrated.yaml` (a `tiers.yaml`). Each threshold is the highest that flags at most 10%
   of clean sentences with its own flag (`low_meaning` or `style_drift`, plus critical errors)
-  (`--max-false-positive-rate`). `flag-summary.md` gives the rate of all flags together.
+  (`--max-false-positive-rate`). `flag-summary.md` gives the rate of all flags together. It
+  also writes `weights.suggested.yaml`: `weights_by_tier` suggested from how well each signal
+  alone separates injected errors from clean spans (AUC, and recall at 10% false positives, which
+  `flag-summary.md` shows per tier), with recall for the current and the suggested weights side by
+  side; only tiers with enough data get one, and nothing applies it (CGL-245).
 - `ab` writes `ab-sheet.csv` for the judges and `ab-key.csv`, which says which system wrote which
   translation.
 

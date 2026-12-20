@@ -340,7 +340,10 @@ async def test_flag_summary_markdown(tmp_path, mini_flores):
     lines = md.splitlines()
     assert lines.count("## Tier A") == 1
     rows = [line.split(" | ")[0].removeprefix("| ") for line in lines if line.startswith("| ")]
-    assert rows[1:] == TABLE_ROWS  # after the header row
+    split = rows.index("signal")  # the kinds table, then the signals table (CGL-245)
+    assert rows[1:split] == TABLE_ROWS  # after the header row
+    assert rows[split + 1 :] == ["qe", "xsim", "roundtrip", "judge", "agreement"]
+    assert "| agreement | 0 | 0 | n/a | n/a |" in lines  # injected spans carry no agreement
     assert "| negation | 8 | 8 | 1.00 |" in lines
     assert "| clean (false positives) | 0 | 8 | 0.00 |" in lines
     assert "Clean false-positive rate (any flag): 0.00" in lines
@@ -893,3 +896,80 @@ def test_a_planted_sum_is_never_one_the_reference_writes():
     planted = _instructions(sources, references, 5)
     assert [i for i, _ in planted] == [0, 1]
     assert planted[0][1].answer != first[0][1].answer
+
+
+# CGL-245: how well each signal alone separates injected errors from clean spans
+
+
+def signal_record(kind, tier="A", errors=(), **signals):
+    return record(kind, tier=tier).model_copy(update={"signals": signals, "errors": list(errors)})
+
+
+def test_auc_is_the_chance_a_clean_value_is_above_an_injected_one():
+    from coglossa.bench.flagtest import auc
+
+    assert auc([0.9, 0.8], [0.1, 0.2]) == 1.0
+    assert auc([0.1, 0.2], [0.9, 0.8]) == 0.0
+    assert auc([0.5, 0.5], [0.5]) == 0.5  # ties count half
+    # 3 clean x 2 injected = 6 pairs: 0.6 > 0.4 (both), 0.4 = 0.4 (half), 0.4 > 0.2, 0.2 < 0.4,
+    # 0.2 = 0.2 (half) -> 1 + 1 + 0.5 + 1 + 0 + 0.5 = 4 of 6
+    assert auc([0.6, 0.4, 0.2], [0.4, 0.2]) == pytest.approx(4 / 6)
+    assert auc([], [0.1]) is None and auc([0.1], []) is None
+
+
+def test_recall_at_a_false_positive_rate_takes_the_highest_cut_within_it():
+    from coglossa.bench.flagtest import recall_at
+
+    clean = [i / 10 for i in range(10)]  # 0.0 .. 0.9: one in ten may sit below the cut
+    assert recall_at(clean, [0.05, 0.05, 0.5, 0.95], 0.10) == 0.5  # cut 0.1: 0.05 and 0.05
+    assert recall_at(clean, [0.05, 0.15], 0.20) == 1.0  # cut 0.2
+    assert recall_at([0.5] * 10, [0.4, 0.5], 0.10) == 0.5  # ties at the cut are not flagged
+    assert recall_at(clean, [], 0.10) is None and recall_at([], [0.1], 0.10) is None
+
+
+def test_signal_separation_per_tier():
+    clean = [signal_record("clean", qe=0.9, judge=0.8, xsim=0.6) for _ in range(10)]
+    injected = [signal_record("omission", qe=0.2, judge=0.8, xsim=0.4) for _ in range(5)]
+    injected += [signal_record("negation", qe=0.3, judge=0.8, xsim=0.6) for _ in range(5)]
+    # not what the signals are meant to see: rule-only kinds, register, instructions, and spans
+    # whose scoring call failed
+    ignored = [
+        signal_record("locked_term", qe=0.0),
+        signal_record("untranslated", qe=0.0),
+        signal_record("avoided_term", qe=0.0),
+        signal_record("register", qe=0.0),
+        signal_record("instruction", qe=0.0),
+        signal_record("clean", errors=["judge failed"], qe=0.0),
+    ]
+    other = [signal_record("clean", tier="B", qe=0.5), signal_record("name", tier="B", qe=0.5)]
+    summary = flag_metrics(clean + injected + ignored + other)
+    a = summary.tiers[0].signals
+    assert list(a) == ["qe", "xsim", "roundtrip", "judge", "agreement"]
+    assert (a["qe"].injected, a["qe"].clean, a["qe"].auc, a["qe"].recall) == (10, 10, 1.0, 1.0)
+    assert (a["judge"].auc, a["judge"].recall) == (0.5, 0.0)
+    assert a["xsim"].auc == 0.75 and a["xsim"].recall == 0.5
+    for missing in ("roundtrip", "agreement"):  # missing on every span
+        assert (a[missing].injected, a[missing].clean) == (0, 0)
+        assert a[missing].auc is None and a[missing].recall is None
+    b = summary.tiers[1].signals
+    assert (b["qe"].injected, b["qe"].clean, b["qe"].auc) == (1, 1, 0.5)
+    assert summary.overall.signals["qe"].injected == 11
+
+    from coglossa.bench.flagtest import summary_markdown
+
+    md = summary_markdown(summary)
+    tier_a = md[md.index("## Tier A") : md.index("## Tier B")]
+    assert "| signal | injected | clean | AUC | recall at 10% false positives |" in tier_a
+    assert "| qe | 10 | 10 | 1.00 | 1.00 |" in tier_a
+    assert "| xsim | 10 | 10 | 0.75 | 0.50 |" in tier_a
+    assert "| agreement | 0 | 0 | n/a | n/a |" in tier_a
+    assert "AUC" in md[md.index("Recall counts") :]  # the footer explains the table
+
+
+def test_old_flag_summaries_without_signals_still_load():
+    from coglossa.bench.flagtest import FlagSummary
+
+    saved = flag_metrics([record("clean")]).model_dump()
+    for tier in [*saved["tiers"], saved["overall"]]:
+        del tier["signals"]
+    assert FlagSummary.model_validate(saved).overall.signals == {}

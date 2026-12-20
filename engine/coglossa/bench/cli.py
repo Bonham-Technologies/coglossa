@@ -7,7 +7,13 @@ from pathlib import Path
 
 from coglossa.bench.absheet import export_ab
 from coglossa.bench.bakeoff import add_bakeoff_command, bakeoff_command
-from coglossa.bench.calibrate import MAX_FALSE_POSITIVE_RATE, result_lines, run_calibrate
+from coglossa.bench.calibrate import (
+    MAX_FALSE_POSITIVE_RATE,
+    WEIGHTS_FILE,
+    result_lines,
+    run_calibrate,
+    weight_lines,
+)
 from coglossa.bench.config import BenchConfig, load_bench_config
 from coglossa.bench.flagtest import run_flag_test
 from coglossa.bench.flores import fetch_flores
@@ -124,10 +130,11 @@ def run_bench_command(args: argparse.Namespace) -> int:
                 max_false_positive_rate=args.max_false_positive_rate,
                 log=_say,
             )
-            for line in result_lines(cal):
+            for line in result_lines(cal) + weight_lines(cal):
                 print(line)
             print(f"tiers from system '{cal.tier_system}'")
             print(f"wrote {args.out / 'calibration.yaml'} and {args.out / 'tiers.calibrated.yaml'}")
+            print(f"wrote {args.out / WEIGHTS_FILE} (suggested weights, not applied)")
             return 0
         if args.bench_command == "flags":
             cfg = load_bench_config(args.bench_config)

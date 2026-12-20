@@ -71,9 +71,14 @@ def _mean(values: list[float | None]) -> float | None:
     return sum(present) / len(present) if present else None
 
 
-def _weighted_meaning(
+def meaning_score(
     signals: dict[str, float | None], weights: SignalWeights, roundtrip_factor: float
 ) -> float | None:
+    """The unrounded meaning score of a span's normalized signals: their weighted mean, out of
+    100, or None without a model signal or any weighted signal. Public so that `bench calibrate`
+    rescores bench spans exactly as this stage does (CGL-245)."""
+    if all(signals[name] is None for name in MODEL_SIGNALS):
+        return None
     pairs = [
         (signals["qe"], weights.qe),
         (signals["xsim"], weights.xsim),
@@ -109,12 +114,7 @@ def score_span(
         "guide_check": ev.guide_signal,
     }
     factor = cfg.literary_roundtrip_factor if ev.genre in LITERARY else 1.0
-    has_model_signal = any(signals[name] is not None for name in MODEL_SIGNALS)
-    meaning = (
-        _weighted_meaning(signals, cfg.weights_by_tier[tier.value], factor)
-        if has_model_signal
-        else None
-    )
+    meaning = meaning_score(signals, cfg.weights_by_tier[tier.value], factor)
     style = None if judge_style is None else 100 * judge_style
     missing = sum(signals[name] is None for name in MODEL_SIGNALS)
     if meaning is None and style is None:
