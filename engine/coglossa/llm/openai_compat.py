@@ -15,6 +15,8 @@ import httpx
 from coglossa.config import RESERVED_BODY_KEYS, StructuredOutput
 from coglossa.llm.loops import LoopContext, Repetition, RepetitionGuard
 from coglossa.llm.types import (
+    LOOP_MARKER,
+    TRUNCATED_MARKER,
     ChatMessage,
     ChatRequest,
     ChatResponse,
@@ -219,7 +221,7 @@ class OpenAICompatBackend:
             if choice.get("finish_reason"):
                 finish = choice["finish_reason"]
         if finish == "length":
-            raise OutputTruncatedError(f"{self.name}: output truncated (finish_reason=length)")
+            raise OutputTruncatedError(f"{self.name}: {TRUNCATED_MARKER}")
         if finish is None and not done:
             raise TransientBackendError(f"{self.name}: the stream ended before the answer did")
         if not has_text:
@@ -254,7 +256,7 @@ def _stop_on_loop(name: str, loop: Repetition | None, where: str) -> None:
         return
     raise RepetitionLoopError(
         f"{name}: stopped early: the {where} repeated a phrase of {loop.period} characters "
-        f"{loop.repeats} times in a row, {loop.at_chars} characters in (a repetition loop)"
+        f"{loop.repeats} times in a row, {loop.at_chars} characters in {LOOP_MARKER}"
     )
 
 
@@ -326,7 +328,7 @@ def _parse_chat(name: str, resp: httpx.Response, latency_ms: int) -> ChatRespons
     except (ValueError, KeyError, IndexError, TypeError) as e:
         raise PermanentBackendError(f"{name}: malformed chat completion response") from e
     if choice.get("finish_reason") == "length":
-        raise OutputTruncatedError(f"{name}: output truncated (finish_reason=length)")
+        raise OutputTruncatedError(f"{name}: {TRUNCATED_MARKER}")
     if not isinstance(content, str):
         raise PermanentBackendError(f"{name}: chat completion has no text content")
     usage = data.get("usage")

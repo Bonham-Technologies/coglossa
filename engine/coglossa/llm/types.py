@@ -83,6 +83,12 @@ class ContextOverflowError(PermanentBackendError):
     """The prompt exceeded the model's context window."""
 
 
+# What the messages of the two cut-offs below say, so a call record (which keeps only the
+# message) can be counted as one (CGL-230: the bake-off counts loops and truncations).
+TRUNCATED_MARKER = "output truncated (finish_reason=length)"
+LOOP_MARKER = "(a repetition loop)"
+
+
 class OutputTruncatedError(PermanentBackendError):
     """The model stopped because it hit its output token limit."""
 

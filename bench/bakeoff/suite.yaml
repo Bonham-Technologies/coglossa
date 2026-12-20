@@ -1,0 +1,30 @@
+# The translation bake-off suite (CGL-230). What it measures and how to run it:
+# docs/model-bakeoff.md. The fields every bake-off shares (suite, version, settings, floor,
+# allowed hosts) are in manifest.json; this file holds how Coglossa runs them.
+# Changing anything here, in manifest.json or in v1/ is a new suite version: raise
+# suite_version in manifest.json, update v1/SHA256SUMS and the pinned digest in
+# engine/tests/bench/test_bakeoff_data.py. Adding a model (candidates.yaml) is not.
+manifest: manifest.json
+sums: v1/SHA256SUMS
+candidates: candidates.yaml
+backend:
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: OPENROUTER_BAKEOFF_KEY   # the separate bake-off key with its own cap; never commit it
+  max_concurrency: 8
+  timeout_s: 300
+context_window: 65536
+quantizations: [bf16, fp8]               # open-weight hosts only, as in October
+sentences:
+  dir: v1/sentences
+  sentences: 20
+  pairs: ["en>es", "en>zh-Hans", "en>ar", "en>ja", "en>sw", "en>am", "en>ha", "en>km",
+          "sw>en", "ar>en"]
+documents:
+  dir: v1/documents
+  ids: [bbc.381736, bbc.381705]
+  pairs: ["en>am", "en>ha", "en>km", "en>sw", "en>es", "en>zh-Hans"]
+  chunking: { target_words: 100, max_words: 200 }   # about 3 chunks a document
+flags:
+  pairs: ["en>es", "en>zh-Hans", "en>ar", "en>sw", "en>ha", "en>km"]
+  sentences: 10
+  seed: 1

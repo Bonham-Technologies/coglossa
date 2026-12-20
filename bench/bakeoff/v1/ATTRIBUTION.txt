@@ -1,0 +1,52 @@
+Licence of this folder
+
+Everything in bench/bakeoff/v1/ is shared under the Creative Commons Attribution-ShareAlike
+4.0 International licence (CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/ .
+It stays under that licence: it is not covered by the Apache License 2.0 of the rest of this
+repository. The text is unchanged from its sources; only the lines listed below were taken.
+
+1. sentences/ : an excerpt of FLORES-200
+
+FLORES-200 evaluation benchmark. NLLB Team, Marta R. Costa-jussà et al., "No Language Left
+Behind: Scaling Human-Centered Machine Translation", 2022.
+https://github.com/facebookresearch/flores — CC BY-SA 4.0.
+Downloaded with `coglossa bench fetch-flores` from
+https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz (SHA-256
+b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6) on 2026-12-20.
+Excerpt of 20 of 1,012 devtest lines, text unchanged: devtest lines 30, 65, 97, 121, 138, 215,
+262, 389, 461, 484, 500, 508, 583, 668, 780, 783, 808, 822, 868 and 915 (counted from 1),
+in that order, from these files:
+  en.txt       eng_Latn.devtest
+  es.txt       spa_Latn.devtest
+  zh-Hans.txt  zho_Hans.devtest
+  ar.txt       arb_Arab.devtest
+  ja.txt       jpn_Jpan.devtest
+  sw.txt       swh_Latn.devtest
+  am.txt       amh_Ethi.devtest
+  ha.txt       hau_Latn.devtest
+  km.txt       khm_Khmr.devtest
+
+2. documents/ : two documents of NTREX-128
+
+NTREX-128: News Test References for MT Evaluation of 128 Languages. Christian Federmann, Tom
+Kocmi and Ying Xin, Proceedings of the First Workshop on Scaling Up Multilingual Evaluation
+(SUMEval), 2022, https://aclanthology.org/2022.sumeval-1.4 .
+https://github.com/MicrosoftTranslator/NTREX — released under CC BY-SA 4.0
+(https://github.com/MicrosoftTranslator/NTREX/blob/main/LICENSE.md), at commit
+468c6b69c7f6a75d31d4743d9daba2af566cc18d.
+The English side is NTREX's newstest2019-src.eng.txt, the English source of the WMT19 news
+test set: Loïc Barrault et al., "Findings of the 2019 Conference on Machine Translation
+(WMT19)", 2019, https://aclanthology.org/W19-5301 . The other languages are NTREX's human
+reference translations of it.
+Two whole documents, text unchanged, by the line numbers of NTREX-128/DOCUMENT_IDS.tsv and the
+line-aligned files (counted from 1):
+  bbc.381736  lines 1885 to 1898 (14 lines)
+  bbc.381705  lines 1731 to 1744 (14 lines)
+from these files:
+  en.txt       newstest2019-src.eng.txt
+  am.txt       newstest2019-ref.amh.txt
+  ha.txt       newstest2019-ref.hau.txt
+  km.txt       newstest2019-ref.khm.txt
+  sw.txt       newstest2019-ref.swa.txt
+  es.txt       newstest2019-ref.spa.txt
+  zh-Hans.txt  newstest2019-ref.zho-CN.txt

@@ -888,3 +888,27 @@ def test_the_scorecard_lines_of_each_system():
         "  fluency: 1 minor, 0 major, 0 critical",
         "plain en>es: no penalty, 1 of 1 passages not checked",
     ]
+
+
+class LoopsInYoruba(FakeBackend):
+    """Every call into Yoruba loops: the pair fails, but what it used is kept (CGL-230)."""
+
+    async def chat(self, request):
+        from coglossa.llm.types import LOOP_MARKER, RepetitionLoopError
+
+        if any('"target_lang": "yo"' in m.content for m in request.messages):
+            raise RepetitionLoopError(f"fake: repeated 'a' 9 times, 90 characters in {LOOP_MARKER}")
+        return await super().chat(request)
+
+
+async def test_a_failed_baseline_keeps_its_calls_and_loops(tmp_path, mini_flores):
+    cfg, out = bench_config(tmp_path, mini_flores), tmp_path / "out"
+    await run_bench(
+        cfg, out, backends_factory=factory(LoopsInYoruba()), scorer=ScorerDouble(), log=quiet
+    )
+    base = read(out, "baseline", "en-yo")
+    assert base.status == "failed" and base.units == []
+    assert base.calls > 0 and base.loops == base.calls
+    assert base.tokens_in == 0  # a cut-off call reports no usage
+    piped = read(out, "pipeline", "en-yo")
+    assert piped.status == "failed" and piped.calls == 0  # raised: nothing came back to count
