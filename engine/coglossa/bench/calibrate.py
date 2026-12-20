@@ -25,7 +25,7 @@ from coglossa.bench.inject import STYLE_KINDS, InjectionKind
 from coglossa.bench.metrics import SummaryRow
 from coglossa.bench.run import META_FILE, write_atomic
 from coglossa.config import ConfigError, ScoringConfig, SignalWeights, load_config
-from coglossa.scoring.aggregate import MODEL_SIGNALS, SIGNALS, _weighted_meaning
+from coglossa.scoring.aggregate import SIGNALS, meaning_score
 from coglossa.scoring.tiers import LanguageTiers
 
 MIN_SAMPLES = 30  # positives and negatives needed per tier before a threshold is fitted
@@ -217,9 +217,7 @@ def calibrate(
 def _meaning(signals: dict[str, float | None], weights: SignalWeights) -> float | None:
     """The meaning score the scoring stage gives a bench span's signals with `weights` (the bench
     document's genre is "other": no literary roundtrip factor)."""
-    full = {name: signals.get(name) for name in SIGNALS}
-    scored = any(full[name] is not None for name in MODEL_SIGNALS)
-    meaning = _weighted_meaning(full, weights, 1.0) if scored else None
+    meaning = meaning_score({name: signals.get(name) for name in SIGNALS}, weights, 1.0)
     return None if meaning is None else round(meaning, 1)
 
 
