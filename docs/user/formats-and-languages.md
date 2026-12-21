@@ -147,17 +147,18 @@ picture is a different thing: see the next section.
 
 When a vision model reads pictures (the optional `ocr` role), the text in the pictures inside
 Word, PowerPoint and PDF files is read and translated, each picture's text as a passage of its
-own marked "Text in a picture", with a note to check it against the original. A picture that
-appears more than once, such as a logo on every slide, is read once. The PowerPoint download
+own, with a note to check it against the original. A picture that appears more than once is
+read by the model once; one on three or more pages or slides, such as a logo, gives one passage,
+where it first appears. The PowerPoint download
 leaves every picture as it is, and the clean Word download leaves the text in pictures out; the
-side-by-side Word file and the web page show it.
+side-by-side Word file and the web page show it as "Text in a picture".
 
 Named in the translation's notices, so you know to check them by hand:
 
 - a picture the model finds no text in, or fails to read;
 - a picture in old-style Word markup, or one linked from another file rather than stored in it;
-- a drawing the reader can't open, such as EMF, WMF or SVG (only PNG, JPEG, GIF, BMP and TIFF
-  pictures are read);
+- a picture Coglossa can't open, such as an EMF, WMF or SVG drawing (in Word and PowerPoint
+  only PNG, JPEG, GIF, BMP and TIFF pictures are read), or a damaged one;
 - a picture too large to read (more than 40 million pixels), and the pictures past a file's
   limits: at most 100 pictures, and 400 million pixels of pictures in all, are read from one file.
 
@@ -168,7 +169,8 @@ Passed over without a notice:
 - in Word, pictures grouped with shapes or placed on a drawing canvas, and in Word and PowerPoint,
   a picture used as a shape's fill. A later version will read these.
 
-Not read at all: pictures on PowerPoint layouts, masters and notes pages, and pictures in
+Not read at all: pictures on PowerPoint layouts, masters and notes pages, a slide's background
+picture, and pictures in
 OpenDocument and Excel files. A PDF page that is a scan with a text layer keeps its text, and its
 pictures are not read again. If the picture model doesn't answer, the run stops and says so; try
 again once the model's server is back.
