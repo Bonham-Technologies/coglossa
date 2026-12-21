@@ -206,3 +206,11 @@ def test_cleaning_a_blocks_text_cleans_its_literals_too(tmp_path, monkeypatch, m
     path.write_bytes(b"")
     block = registry.ingest_file(path).blocks[0]
     assert block.text == "Run make test." and block.provenance.literals == ["make test"]
+
+
+def test_a_refusal_names_each_language_once():
+    """CGL-252: languages a speech model does not hear are named, each name once."""
+    message = str(AudioNeedsSpeechModelError("talk.mp3", source="fr", targets=["pt-BR", "pt-PT"]))
+    assert "not set up for French into Portuguese;" in message
+    unknown = str(AudioNeedsSpeechModelError("talk.mp3", targets=["en", "de"]))
+    assert "not set up for translations into English or German;" in unknown

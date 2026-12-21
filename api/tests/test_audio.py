@@ -38,6 +38,38 @@ async def test_recordings_and_videos_are_refused_in_plain_words(api):
     assert api.queue.jobs == []
 
 
+async def test_a_recording_left_to_profiling_is_taken_where_a_source_route_hears_it(make_api):
+    """CGL-252: the only speech model sits on a route that names a source. /api/me says
+    recordings are heard, and the upload check agrees: a recording whose source is left to
+    detection is accepted, as a picture is; one in a language that no route hears is refused
+    naming that language."""
+    seat = {"model": "model-a"}
+    routes = [{"source": ["ja"], "roles": {"transcribe": seat, "ocr": seat}}]
+    async with make_api(routes=routes) as routed:
+        assert (await routed.client.get("/api/me")).json()["reads_audio"] is True
+        project = await routed.client.post("/api/projects", json={"name": "p", "target_lang": "en"})
+        url = f"/api/projects/{project.json()['id']}/runs"
+        picture = await routed.client.post(url, files={"file": ("page.png", b"x", "image/png")})
+        assert picture.status_code == 202, picture.text
+        heard = await routed.client.post(url, files={"file": ("talk.mp3", b"ID3", "audio/mpeg")})
+        assert heard.status_code == 202, heard.text
+        given = await routed.client.post(
+            url,
+            files={"file": ("talk.mp3", b"ID3", "audio/mpeg")},
+            data={"source_lang": "ja"},
+        )
+        assert given.status_code == 202, given.text
+        spanish = await routed.client.post(
+            url,
+            files={"file": ("talk.mp3", b"ID3", "audio/mpeg")},
+            data={"source_lang": "es"},
+        )
+        assert spanish.status_code == 422
+        assert "not set up for Spanish into English" in spanish.text
+        assert "not set up here" not in spanish.text
+        assert len(routed.queue.jobs) == 3
+
+
 async def test_a_recording_is_heard_and_downloads_as_subtitles(db, tmp_path, monkeypatch, pg_url):
     monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
     with (

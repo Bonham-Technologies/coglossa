@@ -24,6 +24,7 @@ from coglossa.llm.types import (
     OVERSIZE_ERRORS,
     Backend,
     BackendError,
+    BackendTimeoutError,
     ChatMessage,
     ChatRequest,
     PermanentBackendError,
@@ -269,8 +270,9 @@ class AgentRunner:
         media_type: str,
     ) -> list[TranscriptSegment]:
         """One recording heard by a speech model (CGL-198, the transcribe role): its timed
-        segments. Transient failures are retried as any call's; the call record keeps the
-        file's name and size, never the recording."""
+        segments. Transient failures are retried as any call's, except a timeout: the same
+        recording would only take as long again (CGL-251). The call record keeps the file's name
+        and size, never the recording."""
         model = self.cfg.models[model_key]
         backend = self._backends[model.backend]
         transcribe = getattr(backend, "transcribe", None)
@@ -309,7 +311,13 @@ class AgentRunner:
                 )
             return resp
 
-        resp = await call_with_retry(once, self._policy, sleep=self._sleep, rng=self._rng)
+        resp = await call_with_retry(
+            once,
+            self._policy,
+            sleep=self._sleep,
+            rng=self._rng,
+            no_retry=(BackendTimeoutError,),
+        )
         return resp.segments
 
     async def _call(
