@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -731,3 +732,36 @@ async def test_a_missing_excerpt_outranks_a_combined_guide(make_runner, fake_bac
     )
     assert [e.chunk_id for e in errors][0] == "c1"
     assert run_problems(errors) == [RunProblem(stage="guide", text=GUIDE_PART)]
+
+
+async def test_a_merge_that_fails_the_stage_leaves_no_sibling_running(
+    make_config, make_runner, fake_backend, monkeypatch
+):
+    """A merge whose failure fails the stage stops its sibling half's merge too: no call is left
+    running after the stage has failed."""
+    chat = fake_backend.chat
+    started, cancelled = asyncio.Event(), []
+
+    async def answer(request):
+        payload = json.loads(request.messages[1].content.split("INPUT_JSON:", 1)[1])
+        if payload["task"] != "guide_merge":
+            return await chat(request)
+        if _s(1) in [p["summary"] for p in payload["partials"]]:
+            await started.wait()
+            raise PermanentBackendError("boom")
+        started.set()
+        try:
+            await asyncio.Event().wait()  # the other half's merge never answers on its own
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(fake_backend, "chat", answer)
+    cfg = make_config(chunking={"reserve_tokens": 32000})  # partials merged in halves
+    segs, chunks = _excerpts(8)
+    with pytest.raises(StageError, match="boom"):
+        await run_guide(
+            _ctx(make_runner(cfg)), _profile(PipelineProfile.LONG_FORM), segs, chunks, prior=None
+        )
+    assert cancelled == [True]

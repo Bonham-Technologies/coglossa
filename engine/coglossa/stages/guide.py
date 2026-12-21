@@ -234,11 +234,19 @@ async def _halves(
     budget: int,
     bytes_per_token: float,
 ) -> list[tuple[Guide, list[str]]]:
+    """Each half merged at the same time. A failure that fails the stage (an unusable answer
+    never reaches here: _merge combines its own branch) stops the other half's merge too, so no
+    call is left running after the stage has failed, and is raised as itself."""
     mid = len(partials) // 2
-    return await asyncio.gather(
-        _merge(ctx, profile, partials[:mid], prior, budget, bytes_per_token),
-        _merge(ctx, profile, partials[mid:], prior, budget, bytes_per_token),
-    )
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(_merge(ctx, profile, half, prior, budget, bytes_per_token))
+                for half in (partials[:mid], partials[mid:])
+            ]
+    except BaseExceptionGroup as failed:
+        raise failed.exceptions[0] from None
+    return [t.result() for t in tasks]
 
 
 async def _merge_call(
