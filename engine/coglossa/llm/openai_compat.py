@@ -46,8 +46,10 @@ _OVERFLOW_MARKERS = (
 # (`response_format`, `timestamp_granularities`). A retry can work once it is set up again.
 _SETUP_MARKERS = ("does not support", "response_format", "timestamp_granularities")
 # A 400 that speaks of size refuses what was sent as too large, as a 413 does (CGL-251): vLLM's
-# "Maximum file size exceeded" for a recording over its limit.
-_SIZE_MARKERS = ("size", "too large")
+# "Maximum file size exceeded" for a recording over its limit, OpenAI's "Maximum content size
+# limit ... exceeded". Not a bare "size": a file that isn't a recording can fail to decode with
+# words like "buffer size must be a multiple of element size", and is still another kind of file.
+_SIZE_MARKERS = ("file size", "size limit", "maximum size", "max size", "too large", "too big")
 _CHAT = "chat/completions"
 _TRANSCRIPTIONS = "audio/transcriptions"  # CGL-198: as vLLM serves it for speech models
 

@@ -692,12 +692,36 @@ async def test_a_context_overflow_is_not_a_refused_request():
         httpx.Response(400, json={"error": {"message": "Maximum file size exceeded"}}),  # vLLM
         httpx.Response(400, json={"error": {"message": "File is too large"}}),
         httpx.Response(413, text="<html>413 Request Entity Too Large</html>"),
+        httpx.Response(
+            400, json={"error": {"message": "Maximum content size limit (26214400) exceeded"}}
+        ),
     ],
 )
 async def test_a_recording_too_large_for_the_server_is_a_too_large_request(response):
     # CGL-251: still a refused request (the same file fails the same way), but said as its size
     with pytest.raises(TooLargeRequestError, match=f"gpu-a: HTTP {response.status_code}: "):
         await _backend(lambda r: response).transcribe(_recording())
+
+
+async def test_a_file_that_fails_to_decode_is_not_too_large_for_mentioning_a_size():
+    # CGL-251: "size" alone is not a refusal for size; this is still another kind of file
+    response = httpx.Response(
+        400, json={"error": {"message": "buffer size must be a multiple of element size"}}
+    )
+    with pytest.raises(RefusedRequestError) as caught:
+        await _backend(lambda r: response).transcribe(_recording())
+    assert not isinstance(caught.value, TooLargeRequestError)
+
+
+async def test_an_overflow_that_speaks_of_size_is_still_an_overflow():
+    # CGL-251: the overflow markers come first, so a too-long prompt is never "too large"
+    response = httpx.Response(
+        400,
+        json={"error": {"message": "maximum context length is 4096 tokens; too large input"}},
+    )
+    with pytest.raises(ContextOverflowError) as caught:
+        await _backend(lambda r: response).chat(_req())
+    assert not isinstance(caught.value, TooLargeRequestError)
 
 
 async def test_a_timeout_names_the_backends_time_limit():
