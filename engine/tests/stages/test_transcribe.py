@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime
 
+import httpx
 import pytest
 
 from coglossa.export.subtitles import heard_subtitles, translated_subtitles
@@ -11,7 +12,9 @@ from coglossa.ingest.base import IngestError, UnsupportedFormatError
 from coglossa.ingest.registry import check_extension, ingest_file
 from coglossa.ingest.subtitles import SRT, read_cues
 from coglossa.llm.agent import AgentRunner, CallLog
+from coglossa.llm.openai_compat import OpenAICompatBackend
 from coglossa.llm.types import (
+    BackendTimeoutError,
     PermanentBackendError,
     RefusedRequestError,
     TransientBackendError,
@@ -235,6 +238,83 @@ async def test_a_file_the_speech_model_refuses_is_said_plainly_and_not_retried(
         "(fake: HTTP 400: Invalid audio file)"
     )
     assert not caught.value.retryable  # the same file gets the same answer
+    assert len(ctx.runner.log.records) == 1
+
+
+def _served_by(handler, **kw) -> StageContext:
+    """A run whose speech model is an OpenAI-compatible server answering with `handler`."""
+    cfg = speech_config()
+    backend = OpenAICompatBackend(
+        "fake", "http://speech/v1", transport=httpx.MockTransport(handler), **kw
+    )
+    runner = AgentRunner(
+        cfg, {"fake": backend}, PromptLibrary(cfg.prompts_dir), CallLog(), sleep=_no_sleep
+    )
+    return StageContext(cfg=cfg, runner=runner, target_lang="en")
+
+
+async def test_a_recording_that_takes_too_long_to_hear_is_sent_once_and_said_plainly(tmp_path):
+    # CGL-251: the same recording would only take as long again, so it is not sent again
+    sent = []
+
+    def slow(request):
+        sent.append(request)
+        raise httpx.ReadTimeout("slow", request=request)
+
+    ctx = _served_by(slow, timeout_s=120.0)
+    with pytest.raises(IngestError) as caught:
+        await read_file(_recording(tmp_path, "meeting.m4a"), ctx)
+    assert str(caught.value) == (
+        "meeting.m4a: the recording took longer to hear than the speech model's time limit of "
+        "120 seconds; ask your administrator to raise that limit, or use a shorter recording "
+        "(fake: timeout calling audio/transcriptions)"
+    )
+    assert "try again later" not in str(caught.value)
+    assert not caught.value.retryable  # the same recording takes as long again
+    assert len(sent) == 1
+    assert [c.ok for c in ctx.runner.log.records] == [False]
+
+
+@pytest.mark.parametrize(("limit", "named"), [(1.5, "1.5 seconds"), (1.0, "1 second")])
+async def test_a_time_limit_is_named_as_it_is_set(tmp_path, ctx, fake_backend, limit, named):
+    fake_backend.script(
+        "transcribe", BackendTimeoutError("fake: timeout calling x", timeout_s=limit), "[]"
+    )
+    with pytest.raises(IngestError, match=f"time limit of {named}; ask") as caught:
+        await read_file(_recording(tmp_path), ctx)
+    assert len(fake_backend.transcriptions) == 1
+    assert not caught.value.retryable
+
+
+async def test_a_speech_model_that_is_unavailable_is_still_asked_again(tmp_path):
+    # only a timeout stops the retries: a busy or restarting server is asked again (CGL-251)
+    answers = [httpx.Response(503, text="busy"), httpx.Response(200, json={"segments": []})]
+    ctx = _served_by(lambda request: answers.pop(0))
+    with pytest.raises(IngestError, match="no speech was heard"):
+        await read_file(_recording(tmp_path), ctx)
+    assert [c.ok for c in ctx.runner.log.records] == [False, True]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(400, json={"error": {"message": "Maximum file size exceeded"}}),
+        httpx.Response(413, text="Request Entity Too Large"),
+    ],
+)
+async def test_a_recording_too_large_for_the_server_is_said_plainly(tmp_path, response):
+    ctx = _served_by(lambda request: response)
+    with pytest.raises(IngestError) as caught:
+        await read_file(_recording(tmp_path, "interview.mp3"), ctx)
+    message = str(caught.value)
+    assert message.startswith(
+        "interview.mp3: the recording is too large for the speech model's server to take; ask "
+        "your administrator to raise the server's file size limit, or use a smaller or shorter "
+        f"recording (fake: HTTP {response.status_code}: "
+    )
+    assert message.endswith(")")
+    assert "another kind of file" not in message
+    assert not caught.value.retryable  # the same file is as large again
     assert len(ctx.runner.log.records) == 1
 
 
