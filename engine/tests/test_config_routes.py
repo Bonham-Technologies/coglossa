@@ -286,3 +286,25 @@ def test_a_picture_reader_is_the_oldest_pair_that_has_or_may_reach_one():
     assert plain.picture_reader([(None, "en")]) is None
     with_ocr = _cfg([], models=models, roles={**BASE_CONFIG["roles"], "ocr": {"model": "vision"}})
     assert with_ocr.picture_reader([(None, "en")]) is with_ocr
+
+
+def test_a_speech_reader_is_found_as_a_picture_reader_is():
+    """CGL-252: recordings follow the picture rule (CGL-214): the oldest pair's own transcribe
+    seat, else the first route that pair may take once profiling finds its source."""
+    models = {**MODELS, "ears": {"backend": "fake", "context_window": 4096}}
+    cfg = _cfg(
+        [
+            {"name": "hausa", "target": ["ha"], "roles": {"transcribe": {"model": "ears"}}},
+            {"name": "japanese", "source": ["ja"], "roles": {"transcribe": {"model": "model-c"}}},
+        ],
+        models=models,
+    )
+    assert cfg.audio_reader([("fr", "en")]) is None
+    assert cfg.audio_reader([("fr", "en"), ("fr", "ha")]).roles.transcribe.model == "ears"
+    assert cfg.audio_reader([(None, "en")]).roles.transcribe.model == "model-c"
+    assert cfg.audio_reader([("ja", "en")]).roles.transcribe.model == "model-c"
+    assert cfg.audio_reader([(None, "ha"), (None, "en")]).roles.transcribe.model == "ears"
+    # the two kinds of reader are found apart
+    assert cfg.picture_reader([(None, "en")]) is None
+    plain = _cfg([], models=models, roles={**BASE_CONFIG["roles"], "transcribe": {"model": "ears"}})
+    assert plain.audio_reader([(None, "en")]) is plain
