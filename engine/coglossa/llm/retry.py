@@ -30,14 +30,17 @@ async def call_with_retry[T](
     *,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     rng: random.Random | None = None,
+    no_retry: tuple[type[TransientBackendError], ...] = (),
 ) -> T:
+    """`fn` until it succeeds, retrying transient failures up to the policy's attempts; those of
+    the types in `no_retry` are raised at once, as a permanent failure is."""
     rng = rng or random.Random()
     attempt = 1
     while True:
         try:
             return await fn()
-        except TransientBackendError:
-            if attempt >= policy.max_attempts:
+        except TransientBackendError as e:
+            if attempt >= policy.max_attempts or isinstance(e, no_retry):
                 raise
             await sleep(policy.delay(attempt, rng))
             attempt += 1
