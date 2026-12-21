@@ -18,7 +18,9 @@ from coglossa.ingest.registry import check_supported, finish_document
 from coglossa.ingest.subtitles import SRT, read_cues
 from coglossa.llm.agent import AGENT_FAILURES
 from coglossa.llm.types import (
+    BackendTimeoutError,
     RefusedRequestError,
+    TooLargeRequestError,
     TranscriptSegment,
     TransientBackendError,
     UntimedTranscriptError,
@@ -73,6 +75,11 @@ def cue_blocks(path: Path, segments: list[TranscriptSegment]) -> list[Block]:
     return blocks
 
 
+def _seconds(limit: float) -> str:
+    """A time limit in plain words: "120 seconds", "1.5 seconds", "1 second"."""
+    return f"{limit:g} second{'' if limit == 1 else 's'}"
+
+
 async def transcribe_file(path: Path, ctx: StageContext) -> SourceDocument:
     """A recording's speech as subtitle cues, heard by the transcribe role's model."""
     role = ctx.cfg.roles.transcribe
@@ -91,6 +98,13 @@ async def transcribe_file(path: Path, ctx: StageContext) -> SourceDocument:
             filename=path.name,
             media_type=AUDIO_TYPES[ext],
         )
+    except BackendTimeoutError as e:
+        raise IngestError(
+            f"{path.name}: the recording took longer to hear than the speech model's time limit "
+            f"of {_seconds(e.timeout_s)}; ask your administrator to raise that limit, or use a "
+            f"shorter recording ({e})",
+            retryable=False,  # CGL-251: the same recording takes as long again
+        ) from e
     except TransientBackendError as e:
         raise IngestError(
             f"{path.name}: the speech model didn't answer, so the recording couldn't be "
@@ -103,6 +117,13 @@ async def transcribe_file(path: Path, ctx: StageContext) -> SourceDocument:
             "said, so they can't be made into subtitles; ask your administrator to set up a "
             "speech model that gives the times of what it hears",
             retryable=True,  # the model's setup, not the file: once it gives times, a retry works
+        ) from e
+    except TooLargeRequestError as e:
+        raise IngestError(
+            f"{path.name}: the recording is too large for the speech model's server to take; ask "
+            "your administrator to raise the server's file size limit, or use a smaller or "
+            f"shorter recording ({e})",
+            retryable=False,  # CGL-251: the same file is as large again
         ) from e
     except RefusedRequestError as e:
         raise IngestError(

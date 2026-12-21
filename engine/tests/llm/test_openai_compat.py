@@ -7,12 +7,14 @@ import pytest
 from coglossa.config import StructuredOutput
 from coglossa.llm.openai_compat import OpenAICompatBackend
 from coglossa.llm.types import (
+    BackendTimeoutError,
     ChatMessage,
     ChatRequest,
     ContextOverflowError,
     OutputTruncatedError,
     PermanentBackendError,
     RefusedRequestError,
+    TooLargeRequestError,
     TranscriptionRequest,
     TransientBackendError,
     UntimedTranscriptError,
@@ -682,3 +684,32 @@ async def test_a_context_overflow_is_not_a_refused_request():
     with pytest.raises(ContextOverflowError) as caught:
         await backend.chat(_req())
     assert not isinstance(caught.value, RefusedRequestError)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(400, json={"error": {"message": "Maximum file size exceeded"}}),  # vLLM
+        httpx.Response(400, json={"error": {"message": "File is too large"}}),
+        httpx.Response(413, text="<html>413 Request Entity Too Large</html>"),
+    ],
+)
+async def test_a_recording_too_large_for_the_server_is_a_too_large_request(response):
+    # CGL-251: still a refused request (the same file fails the same way), but said as its size
+    with pytest.raises(TooLargeRequestError, match=f"gpu-a: HTTP {response.status_code}: "):
+        await _backend(lambda r: response).transcribe(_recording())
+
+
+async def test_a_timeout_names_the_backends_time_limit():
+    def slow(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    backend = _backend(slow, timeout_s=42.0)
+    with pytest.raises(
+        BackendTimeoutError, match="gpu-a: timeout calling audio/transcriptions"
+    ) as e:
+        await backend.transcribe(_recording())
+    assert e.value.timeout_s == 42.0
+    with pytest.raises(BackendTimeoutError, match="timeout calling chat/completions") as chat:
+        await _backend(slow, timeout_s=42.0).chat(_req())
+    assert chat.value.timeout_s == 42.0
