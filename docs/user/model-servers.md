@@ -64,7 +64,9 @@ roles:
   them a model from a different family than the translators and the reviewer. A model that
   checks its own work shares its blind spots, so its scores flatter. Without a judge there is
   no style score, and passages keep a lower reliability tier.
-- An optional `ocr` role names a vision model that reads scanned pages and pictures of text.
+- An optional `ocr` role names a vision model that reads scanned pages and pictures of text,
+  and the text in pictures inside Word, PowerPoint and PDF files. Without it, those files are
+  read exactly as before and their pictures are passed over.
 - An optional `transcribe` role names a speech-to-text model, such as Whisper served by vLLM,
   that hears recordings of speech so they can be translated as subtitles. Its server must answer
   the OpenAI Transcriptions API, `POST /v1/audio/transcriptions`. The model still needs a

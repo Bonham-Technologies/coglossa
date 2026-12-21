@@ -16,6 +16,7 @@
 | App text files | `.json`, `.resx` |
 | XLIFF from a translation tool | `.xlf`, `.xliff` |
 | Scanned pages and pictures of text, with a vision model | `.pdf`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff` |
+| Text in pictures inside Word, PowerPoint and PDF files, with a vision model | `.docx`, `.pptx`, `.pdf` |
 | Recordings of speech, with a speech model | `.wav`, `.mp3`, `.m4a` |
 
 Coglossa reads plain text and Markdown (`.txt`, `.md`, `.markdown`), Word (`.docx`), PowerPoint
@@ -26,7 +27,14 @@ layer, SRT and WebVTT subtitles (`.srt`, `.vtt`), and an app's text files in JSO
 PDF stops with `needs_ocr` and the pages that have no text, unless an optional `ocr` role names
 a vision model on one of your own model servers: then scanned pages, and pictures of text
 (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`), are read by that model, and every passage read this
-way says so (see "Reading scanned pages and pictures" in the operator guide). Recordings of
+way says so (see [Reading scanned pages and pictures](../operator-guide.md#reading-scanned-pages-and-pictures)
+in the operator guide). The same model also reads the text in pictures inside Word, PowerPoint
+and PDF files, such as screenshots, stamps and diagrams pasted into a report or onto a slide:
+each picture's text becomes a passage of its own, where the picture is, with the same note to
+check it against the original (see "Text in pictures inside documents" below, and
+[Pictures inside Word, PowerPoint and PDF files](../operator-guide.md#pictures-inside-word-powerpoint-and-pdf-files)
+in the operator guide). Without such a model these files read exactly as before, and their
+pictures are passed over. Recordings of
 speech (`.wav`, `.mp3`, `.m4a`) are translated as subtitles when an optional `transcribe` role
 names a speech-to-text model on one of your own model servers (see "Translating recordings of
 speech" in the operator guide); without one they are refused with a message saying they need a
@@ -40,8 +48,8 @@ reviewer's notes, and as a translation memory (TMX) for other translation tools.
 Excel, OpenDocument, subtitle, app text or XLIFF file also comes back as the same file with the
 translated text in place, and a recording's translation downloads as a subtitle file, SRT or
 WebVTT. The clean Word file leaves out chart text and comments, as it leaves out picture
-descriptions; diagram text stays in. The side-by-side Word file has them, each named chart text,
-diagram text or comment.
+descriptions and the text read from pictures; diagram text stays in. The side-by-side Word file
+and the web page have them, each named chart text, diagram text, comment or text in a picture.
 
 ## What each format keeps
 
@@ -132,7 +140,38 @@ marked decorative (or an HTML or EPUB image with `role="presentation"`, an empty
 pictures on PowerPoint layouts, masters and notes pages, pictures in an OpenDocument file's
 master pages, charts on an Excel chartsheet, Markdown image alt text and HTML `title`
 attributes; and everything the paragraphs above list as keeping its original text still does. A file uploaded to an earlier version of Coglossa
-keeps its earlier reading: upload it again to have its alt text translated.
+keeps its earlier reading: upload it again to have its alt text translated. The text shown in a
+picture is a different thing: see the next section.
+
+### Text in pictures inside documents
+
+When a vision model reads pictures (the optional `ocr` role), the text in the pictures inside
+Word, PowerPoint and PDF files is read and translated, each picture's text as a passage of its
+own marked "Text in a picture", with a note to check it against the original. A picture that
+appears more than once, such as a logo on every slide, is read once. The PowerPoint download
+leaves every picture as it is, and the clean Word download leaves the text in pictures out; the
+side-by-side Word file and the web page show it.
+
+Named in the translation's notices, so you know to check them by hand:
+
+- a picture the model finds no text in, or fails to read;
+- a picture in old-style Word markup, or one linked from another file rather than stored in it;
+- a drawing the reader can't open, such as EMF, WMF or SVG (only PNG, JPEG, GIF, BMP and TIFF
+  pictures are read);
+- a picture too large to read (more than 40 million pixels), and the pictures past a file's
+  limits: at most 100 pictures, and 400 million pixels of pictures in all, are read from one file.
+
+Passed over without a notice:
+
+- pictures marked decorative, the poster picture of a video or sound, and pictures too small to
+  hold text;
+- in Word, pictures grouped with shapes or placed on a drawing canvas, and in Word and PowerPoint,
+  a picture used as a shape's fill. A later version will read these.
+
+Not read at all: pictures on PowerPoint layouts, masters and notes pages, and pictures in
+OpenDocument and Excel files. A PDF page that is a scan with a text layer keeps its text, and its
+pictures are not read again. If the picture model doesn't answer, the run stops and says so; try
+again once the model's server is back.
 
 ### Subtitles
 
