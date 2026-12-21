@@ -397,7 +397,7 @@ roles:
   transcribe: { model: speech-model }   # takes only model
 ```
 
-`context_window` is required for every model but not used for a speech model; any value from 2048 up will do. A route can give some language pairs another speech model (`roles: { transcribe: ... }` in a route), as for the `ocr` role.
+`context_window` is required for every model but not used for a speech model; any value from 2048 up will do. A route can give some language pairs another speech model (`roles: { transcribe: ... }` in a route), as for the `ocr` role. A recording is heard once for all the languages of its set, by the speech model found as the picture reader is (see "Other models for some languages" above): so it is accepted when any language it is sent into has one, or when its source is left to profiling and a route that may apply once the source is found has one, and refused, naming its languages, only when none of them does.
 
 Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to that model's server, asking for timed segments (`response_format: verbose_json`, `timestamp_granularities[]: segment`). The engine never decodes the recording and needs no other program; the only request goes to the backend you configured. Each segment the model hears becomes a subtitle cue with the times it was heard, and from there the run is a subtitle run: the reading-speed check below applies, and the translation downloads as an SRT or WebVTT file (`exports/srt`, `exports/vtt`), one cue per segment, written as UTF-8.
 

@@ -78,7 +78,7 @@ class AudioNeedsSpeechModelError(IngestError):
                 "administrator to add a speech model"
             )
             return
-        into = _or([language_name(t) for t in dict.fromkeys(targets)])
+        into = _or(list(dict.fromkeys(language_name(t) for t in targets)))  # pt-BR, pt-PT: once
         if source is None:
             missing, ask = f"translations into {into}", "one"
         else:
