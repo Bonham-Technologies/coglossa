@@ -25,6 +25,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   transcribed_from_audio: "Transcribed from the recording",
   translated_elsewhere: "Translated outside Coglossa",
   subtitle_too_long: "This subtitle may be too long to read",
+  kept_in_word_file: "Some paragraphs keep their original words in the same Word file",
 };
 
 /** One plain sentence on what each flag means, for the Help window (CGL-183). */
@@ -56,6 +57,8 @@ export const FLAG_MEANINGS: Record<FlagCode, string> = {
   translated_elsewhere:
     "This passage was translated outside Coglossa; it was checked and kept as it was.",
   subtitle_too_long: "The subtitle may be too long to read in the time it is on screen.",
+  kept_in_word_file:
+    "In the “Same file (Word)” download only, some paragraphs couldn't be replaced safely, so they stay in the original language.",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */

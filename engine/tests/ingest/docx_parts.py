@@ -375,3 +375,36 @@ def add_character_style(document: Any, name: str, based_on: str, *, bold: bool |
     style.base_style = document.styles[based_on]
     style.font.bold = bold
     return style
+
+
+def add_inline(paragraph: Any, xml: str) -> None:
+    """Raw WordprocessingML at the end of a paragraph (CGL-240)."""
+    wrapped = parse_xml(f"<w:p {_NAMESPACES}>{xml}</w:p>")
+    for child in list(wrapped):
+        paragraph._p.append(child)
+
+
+def add_body(document: Any, xml: str) -> None:
+    """Raw WordprocessingML at the end of the body (CGL-240)."""
+    wrapped = parse_xml(f"<w:body {_NAMESPACES}>{xml}</w:body>")
+    for child in list(wrapped):
+        document.element.body.sectPr.addprevious(child)
+
+
+def add_real_chart(document: Any, paragraph: Any, title: str) -> None:
+    """A chart with a part of its own (CGL-240)."""
+    xml = (
+        f"<c:chartSpace {_NAMESPACES}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>{title}"
+        "</a:t></a:r></a:p></c:rich></c:tx></c:title></c:chart></c:chartSpace>"
+    )
+    part = Part(
+        PackURI("/word/charts/chart1.xml"), CT.DML_CHART, xml.encode(), document.part.package
+    )
+    rid = document.part.relate_to(part, RT.CHART)
+    add_inline(
+        paragraph,
+        '<w:r><w:drawing><wp:inline><wp:extent cx="1800000" cy="900000"/>'
+        '<wp:docPr id="50" name="Chart 1"/><a:graphic>'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        f'<c:chart r:id="{rid}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>',
+    )

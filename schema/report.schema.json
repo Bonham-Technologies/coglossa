@@ -399,7 +399,8 @@
         "translated_elsewhere",
         "avoided_term",
         "subtitle_too_long",
-        "not_a_translation"
+        "not_a_translation",
+        "kept_in_word_file"
       ],
       "title": "FlagCode",
       "type": "string"
@@ -911,6 +912,11 @@
           ],
           "default": null,
           "title": "Translation"
+        },
+        "word_kept": {
+          "default": false,
+          "title": "Word Kept",
+          "type": "boolean"
         }
       },
       "required": [

@@ -427,7 +427,7 @@ With an `ocr` role the same model also reads the pictures inside Word (`.docx`),
 - Limits per file: at most 100 pictures are read, and at most 400 million pixels of pictures in all; the pictures after either limit are named in the notices. A picture is checked against both from its header, before it is decoded. The 40-million-pixel limit applies to each picture, as above.
 - A picture that appears again (the same stored picture) is read once. One that appears on three or more PDF pages or slides, such as a logo, gives one passage, where it first appears; in a Word file, a header or footer that another section repeats is read once, pictures included.
 - A PDF page whose pictures together cover three quarters of it, with most of its text lying over them, is a scan with a text layer: its text is read and its pictures are not. A text page with a large screenshot and its text beside the screenshot is not such a page, and its picture is read. A text page drawn from more than 200 pictures (strips, tiles or a pattern) is treated the same way.
-- The PowerPoint download leaves every picture as it is; the clean Word download has no pictures, so it leaves their text out, as it does their alt text. Not read, and not named in the notices: a picture that fills a PowerPoint shape, the background picture of a slide or a Word page, pen (ink) drawings and 3D models in a Word file, and pictures on PowerPoint layouts, masters and notes pages and in OpenDocument and Excel files.
+- The PowerPoint download and the "Same file (Word)" download leave every picture as it is; the clean Word download has no pictures, so it leaves their text out, as it does their alt text. Not read, and not named in the notices: a picture that fills a PowerPoint shape, the background picture of a slide or a Word page, pen (ink) drawings and 3D models in a Word file, and pictures on PowerPoint layouts, masters and notes pages and in OpenDocument and Excel files.
 - If the model doesn't answer at all (after the usual retries), the run fails and says so, as for scanned pages; retry it once the server is back.
 
 `coglossa doctor` sends the `ocr` model a small test picture with two words on it and checks that it reads them. When the server refuses pictures, or the model answers without reading them, the check fails and says that the model probably can't read pictures. The ocr model's JSON output is not checked unless another role uses the same model.
@@ -841,6 +841,33 @@ left in the original language.
   the columns as well, use Excel's "Sheet Right-to-Left" setting.
 
 See [Formats and languages](user/formats-and-languages.md) for the rules for each file type.
+
+### Word files returned as the same file
+
+For a Word file (`.docx`) the Download menu offers "Same file (Word)" first
+(`GET /api/runs/{id}/exports/docx-file`, CGL-240): a copy of the uploaded file with the
+translation written back into its paragraphs, tables, text boxes, headers, footers and notes.
+Pictures, charts, sections, page setup, styles and numbering stay as they were. The clean and
+side-by-side Word downloads are unchanged. Like the other same-file downloads, it is refused when
+the stored original is no longer the file that was translated.
+
+- Bold, italic, underline, superscript, subscript and links come back on the translated words
+  where the passage kept them. The rest of a paragraph's look (font, size, colour) is that of
+  its first words. Translations into Arabic, Hebrew and other right-to-left languages are marked
+  right to left, as in the clean Word download; tables keep the order of their columns.
+- When sentences of two paragraphs were translated together, the translation is in the first and
+  the second is left empty.
+- A paragraph keeps its original words when it holds something a translation can't safely be
+  written around: a field such as a page number, a cross-reference or a table of contents, a
+  tracked change, a form control, an equation, a symbol, or a link to a place in the file. So
+  does every paragraph that shares a sentence with one of those. The run page, the web page
+  download and `coglossa report` name the first ten and count the rest; the other downloads have
+  their translation.
+- Word files uploaded before this download existed can be downloaded this way too, with the same
+  paragraphs left as they were, but no notice names them. Upload the file again to get the notice.
+- Not translated: charts, SmartArt, comments, equations, embedded objects and the text inside
+  pictures. A text box also holds a copy for older versions of Word (2007 and earlier), which
+  keeps its original words.
 
 ### OpenDocument files (LibreOffice)
 

@@ -68,6 +68,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.TRANSCRIBED_FROM_AUDIO: "Transcribed from the recording",
     FlagCode.TRANSLATED_ELSEWHERE: "Translated outside Coglossa",
     FlagCode.SUBTITLE_TOO_LONG: "This subtitle may be too long to read",
+    FlagCode.KEPT_IN_WORD_FILE: "Some paragraphs keep their original words in the same Word file",
 }
 
 # The flags the web app words from their evidence (web/src/lib/flags.ts, `flagExplanation`).
