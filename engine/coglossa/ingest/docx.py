@@ -20,7 +20,9 @@ pictures only in old-style (VML) markup are not read.
 
 With an ocr role the pictures themselves are found too (CGL-241, `read_with_pictures`): each
 non-decorative picture, after its alt text, so the text a model reads in it comes where the
-picture is. A picture in old-style markup or linked from another file is named, not read.
+picture is. Those in a drawing group or canvas, and those that fill a shape, are found one by one
+(CGL-259), after the alt text of the whole drawing. A picture in old-style markup or linked from
+another file is named, not read.
 
 The Word download that writes the translation back into the original (CGL-240,
 `coglossa.export.docx_file`) walks the file as it was read (`walk`), and each block's `Source` says
@@ -30,7 +32,7 @@ which paragraphs it came from. A paragraph it can't write back safely is marked 
 import dataclasses
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import IO, Any
@@ -81,6 +83,8 @@ _NS = {
     "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    "wps": "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+    "wpg": "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
     "v": "urn:schemas-microsoft-com:vml",
 }
 # A drawing object's alt text, in the order it is read: (attribute, what its locator calls it)
@@ -90,8 +94,16 @@ _CUSTOM_XML, _ALT_CHUNK = qn("w:customXml"), qn("w:altChunk")
 _TR, _TC = qn("w:tr"), qn("w:tc")
 _PICT = qn("w:pict")
 _ALTERNATE = f"{{{_NS['mc']}}}AlternateContent"
-# A drawing object's picture, under its wp:inline or wp:anchor (CGL-241)
-_BLIP = "./a:graphic/a:graphicData/pic:pic/pic:blipFill/a:blip"
+# What a drawing object holds, under its wp:inline or wp:anchor (CGL-241): a picture, a shape, a
+# group or a canvas; and the properties of its own that each thing in it has (CGL-259)
+_DRAWN = "./a:graphic/a:graphicData/*"
+_OWN_PROPERTIES = "./pic:nvPicPr/pic:cNvPr | ./wps:cNvPr | ./wpg:cNvPr"
+_BLIP = qn("a:blip")
+# Not a drawing object's own pictures: its text boxes' (read with their paragraphs), the copy
+# for older readers, and a hidden fill Office keeps
+_NOT_DRAWN = {qn("w:txbxContent"), f"{{{_NS['mc']}}}Fallback", qn("a:extLst")}
+# What shows a picture in old-style markup (w:pict): the picture, or a shape's fill
+_OLD_PICTURE = "*[self::v:imagedata or self::v:fill[@r:id and @type!='pattern']]"
 _LIVE = "[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
 _HEADING_RE = re.compile(r"heading\s*(\d+)")
 # A HYPERLINK field's instruction and its address: `HYPERLINK "https://…" \o "tip"`
@@ -163,6 +175,18 @@ def _compiled(path: str) -> etree.XPath:
 
 def _xpath(element: Any, path: str) -> Any:
     return _compiled(path)(element)
+
+
+def _blips(element: Any) -> Iterator[Any]:
+    """The pictures a drawing object shows, in document order, a shape's picture fill too
+    (CGL-259); not what is marked decorative in it."""
+    for child in element.iterchildren("*"):  # not comments
+        if child.tag == _BLIP:
+            yield child
+        elif child.tag not in _NOT_DRAWN and not any(
+            is_decorative(own) for own in _xpath(child, _OWN_PROPERTIES)
+        ):
+            yield from _blips(child)
 
 
 def _roman(n: int) -> str:
@@ -313,11 +337,17 @@ class _Context:
     note: str | None = None  # the mark of the note being read
 
 
-def own_finder(p: Any) -> Callable[[str], list[Any]]:
-    """Finds elements of the paragraph's own by XPath: not those of the paragraphs of its text
-    boxes, nor of fallback copies (the old readers' duplicate of a text box)."""
+def _own(p: Any) -> str:
+    """What an XPath step adds to find only the paragraph's own elements: not those of the
+    paragraphs of its text boxes, nor of fallback copies (the old readers' duplicate of a text
+    box)."""
     depth = int(_xpath(p, "count(ancestor-or-self::w:p)"))
-    own = f"[count(ancestor::w:p) = {depth} and not(ancestor::mc:Fallback)]"
+    return f"[count(ancestor::w:p) = {depth} and not(ancestor::mc:Fallback)]"
+
+
+def own_finder(p: Any) -> Callable[[str], list[Any]]:
+    """Finds elements of the paragraph's own (`_own`) by XPath."""
+    own = _own(p)
     return lambda path: _xpath(p, f".//{path}{own}")
 
 
@@ -449,7 +479,7 @@ class _Reader:
         """The paragraph's own text, the notes it cites and its text boxes; what cannot be read
         is counted. Content of the paragraphs of its text boxes and of fallback copies is left
         out."""
-        find = own_finder(p)
+        find, own = own_finder(p), _own(p)
         runs = find("w:r[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
         texts = [r.text for r in runs]
         fields = _field_links(runs)
@@ -473,8 +503,9 @@ class _Reader:
             marks=marks_from_keys(text, keys) if any(keys) else [],
             # not a picture in deleted or moved-away text kept by tracked changes
             pictures=find("wp:docPr[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
-            # CGL-241: old-style pictures, named when pictures are read
-            + (find(f"w:pict[.//v:imagedata]{_LIVE}") if self.find_pictures else []),
+            # CGL-241: old-style pictures, named when pictures are read; not a text box for the
+            # pictures in it, which are its own paragraphs' (CGL-259)
+            + (find(f"w:pict[.//{_OLD_PICTURE}{own}]{_LIVE}") if self.find_pictures else []),
             kept=bool(text.strip()) and self._unwritable(p, find, runs, texts),
         )
 
@@ -610,9 +641,9 @@ class _Reader:
                     alt_ctx = dataclasses.replace(ctx, locator=where)
                     self._add(BlockKind.ALT_TEXT, text, alt_ctx, separate=True, doc_pr=doc_pr)
             if self.find_pictures:
-                blips = _xpath(doc_pr.getparent(), _BLIP)
-                if blips:  # a picture, not a chart, a diagram or a shape
-                    self._picture(blips[0], ctx)
+                for drawn in _xpath(doc_pr.getparent(), _DRAWN):
+                    for blip in _blips(drawn):  # none in a chart or a diagram
+                        self._picture(blip, ctx)
 
     def _picture(self, blip: Any | None, ctx: _Context) -> None:
         """A picture whose text a model may read (CGL-241), after the blocks read so far:

@@ -18,6 +18,9 @@ _NAMESPACES = (
     'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
     'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+    'xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" '
+    'xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" '
+    'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" '
     'xmlns:v="urn:schemas-microsoft-com:vml" '
     'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
     'xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" '
@@ -127,6 +130,54 @@ def add_picture(
             f"<mc:Fallback>{picture_xml(fallback)}</mc:Fallback></mc:AlternateContent>"
         )
     paragraph._p.append(_run(drawing))
+
+
+def member_picture_xml(rid: str, *, attr: str = "embed", decorative: bool = False) -> str:
+    """A picture in a drawing group or canvas (CGL-259), with properties of its own."""
+    return (
+        '<pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="Picture 2">'
+        f"{_DECORATIVE if decorative else ''}</pic:cNvPr><pic:cNvPicPr/></pic:nvPicPr>"
+        f'<pic:blipFill><a:blip r:{attr}="{rid}"/></pic:blipFill><pic:spPr/></pic:pic>'
+    )
+
+
+def member_shape_xml(rid: str = "", *, decorative: bool = False, box: str = "") -> str:
+    """A shape filled with a picture; `box`: the paragraphs of its text box."""
+    fill = f'<a:blipFill><a:blip r:embed="{rid}"/></a:blipFill>' if rid else "<a:noFill/>"
+    text = f"<wps:txbx><w:txbxContent>{box}</w:txbxContent></wps:txbx>" if box else ""
+    return (
+        f'<wps:wsp><wps:cNvPr id="3" name="Shape 3">{_DECORATIVE if decorative else ""}'
+        f"</wps:cNvPr><wps:cNvSpPr/><wps:spPr>{fill}</wps:spPr>{text}<wps:bodyPr/></wps:wsp>"
+    )
+
+
+def member_group_xml(inner: str, *, tag: str = "grpSp", decorative: bool = False) -> str:
+    return (
+        f'<wpg:{tag}><wpg:cNvPr id="4" name="Group 4">{_DECORATIVE if decorative else ""}'
+        f"</wpg:cNvPr><wpg:cNvGrpSpPr/><wpg:grpSpPr/>{inner}</wpg:{tag}>"
+    )
+
+
+def drawing_xml(inner: str, *, descr: str = "", decorative: bool = False, old: str = "") -> str:
+    """A drawing group, canvas or shape the way Word writes it: in mc:AlternateContent, with a
+    VML copy of its pictures for older readers when `old` names one's relationship."""
+    copy = f'<v:group><v:shape><v:imagedata r:id="{old}"/></v:shape></v:group>' if old else ""
+    return (
+        '<mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing><wp:anchor>'
+        f'<wp:docPr id="9" name="Group 9" descr="{descr}">{_DECORATIVE if decorative else ""}'
+        f'</wp:docPr><a:graphic><a:graphicData uri="urn:any">{inner}</a:graphicData></a:graphic>'
+        f"</wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict>{copy}</w:pict></mc:Fallback>"
+        "</mc:AlternateContent>"
+    )
+
+
+def add_run_xml(paragraph: Any, inner: str, *, change: str = "") -> None:
+    """A run holding `inner`; `change`: in deleted (`del`) or moved-away (`moveFrom`) text."""
+    run = f"<w:r>{inner}</w:r>"
+    if change:
+        attrs = 'w:id="5" w:author="A" w:date="2026-01-01T00:00:00Z"'
+        run = f"<w:{change} {attrs}>{run}</w:{change}>"
+    paragraph._p.extend(parse_xml(f"<w:p {_NAMESPACES}>{run}</w:p>"))
 
 
 def add_newer_chart(paragraph: Any, descr: str, *, in_run: bool = True) -> None:

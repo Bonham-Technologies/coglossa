@@ -44,12 +44,18 @@ from tests.ingest.docx_parts import (
     add_notes,
     add_picture,
     add_real_chart,
+    add_run_xml,
     add_text_box,
     add_tracked_insertion,
+    drawing_xml,
+    member_group_xml,
+    member_picture_xml,
+    member_shape_xml,
 )
 from tests.ingest.office_files import OLE_HEADER
 
 W = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+_MC = {**W, "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006"}
 
 
 async def _no_sleep(_):
@@ -141,7 +147,13 @@ def _runs(p) -> list[tuple[str, dict[str, str | None], str | None]]:
     return out
 
 
-def _rich(path=None) -> bytes:
+def _drawings(p) -> list[str]:
+    """The runs of a paragraph that hold a drawing with its copy for older readers."""
+    runs = etree.XPath("./w:r[mc:AlternateContent]", namespaces=_MC)(p)
+    return [etree.canonicalize(etree.tostring(r, encoding="unicode")) for r in runs]
+
+
+def _rich() -> bytes:
     """A Word file with text everywhere it is read, a picture and a chart, lists, and a second
     section with its own page setup and a first-page header."""
     d = docx.Document()
@@ -594,6 +606,13 @@ def _headers(d, colours) -> None:
         d.add_paragraph(f"Partie {n + 1}")
 
 
+def _reads_pictures():
+    return build_config(
+        models={**BASE_CONFIG["models"], "vision": {"backend": "fake", "context_window": 32768}},
+        roles={**BASE_CONFIG["roles"], "ocr": {"model": "vision"}},
+    )
+
+
 async def test_a_file_whose_pictures_were_read_downloads_with_them_as_they_were(
     tmp_path, fake_backend
 ):
@@ -605,11 +624,7 @@ async def test_a_file_whose_pictures_were_read_downloads_with_them_as_they_were(
     path = tmp_path / "source.docx"
     d.save(path)
     original = path.read_bytes()
-    cfg = build_config(
-        models={**BASE_CONFIG["models"], "vision": {"backend": "fake", "context_window": 32768}},
-        roles={**BASE_CONFIG["roles"], "ocr": {"model": "vision"}},
-    )
-    report = await _translate(path, cfg, fake_backend)
+    report = await _translate(path, _reads_pictures(), fake_backend)
     pictures = {b.id for b in report.blocks if b.provenance.from_picture}
     assert PAGE_TEXTS[RED] in [b.text for b in report.blocks if b.id in pictures]
     # a picture's text is a passage of its own: none crosses it
@@ -626,6 +641,53 @@ async def test_a_file_whose_pictures_were_read_downloads_with_them_as_they_were(
     assert [s.header.paragraphs[0].text for s in sections] == ["[en] Société", "[en] Société"]
     texts = [t for t, _ in _read(data, tmp_path)]
     assert texts == ["[en] Société", "[en] Partie 1", "[en] Partie 2", "Page 7"]
+
+
+async def test_pictures_in_groups_canvases_and_shape_fills_stay_as_they_were(
+    tmp_path, fake_backend
+):
+    """CGL-259: such pictures are read too. The drawing is left alone but for its description
+    and the words of its text boxes, whose copy for older readers keeps the original's."""
+
+    def drawings(descr: str, words: str) -> list[str]:
+        box = f"<w:p><w:r><w:t>{words}</w:t></w:r></w:p>"
+        members = member_picture_xml(red) + member_group_xml(member_picture_xml(blue))
+        group = member_group_xml(members + member_shape_xml(green, box=box), tag="wgp")
+        canvas = f"<wpc:wpc><wpc:bg/><wpc:whole/>{member_picture_xml(blue)}</wpc:wpc>"
+        return [
+            drawing_xml(group, descr=descr, old=red),
+            drawing_xml(canvas),
+            drawing_xml(member_shape_xml(green)),
+        ]
+
+    d = docx.Document()
+    p = d.add_paragraph("Avant")
+    red, blue, green = (
+        d.part.get_or_add_image(io.BytesIO(solid(c)))[0] for c in (RED, BLUE, GREEN)
+    )
+    for xml in drawings("Deux affiches", "Encadré"):
+        add_run_xml(p, xml)
+    d.add_paragraph("Après")
+    path = tmp_path / "source.docx"
+    d.save(path)
+    original = path.read_bytes()
+    report = await _translate(path, _reads_pictures(), fake_backend)
+    assert sum(b.provenance.from_picture for b in report.blocks) == 5  # one by one
+    assert not [n for n in report.notices if n.code is FlagCode.KEPT_IN_WORD_FILE]
+
+    data = translated_docx(report, original)
+    assert _changed(original, data) == {"word/document.xml"}
+    assert [t for t, _ in _read(data, tmp_path)] == [
+        "[en] Avant",
+        "[en] Deux affiches",
+        "[en] Encadré",
+        "[en] Après",
+    ]
+    expected = docx.Document().add_paragraph()
+    for xml in drawings("[en] Deux affiches", "[en] Encadré"):
+        add_run_xml(expected, xml)
+    written = docx.Document(io.BytesIO(data)).paragraphs[0]
+    assert _drawings(written._p) == _drawings(expected._p)
 
 
 def test_a_header_that_sections_repeat_is_written_in_each(tmp_path):

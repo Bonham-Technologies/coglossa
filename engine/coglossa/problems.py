@@ -25,6 +25,12 @@ GUIDE_PART = (
     "Part of the translation guide for this file couldn't be built, so some names and terms "
     "may vary."
 )
+# CGL-253: every excerpt's names and terms are there, but they were put side by side rather than
+# merged by the model, so one may be listed twice in different forms
+GUIDE_COMBINED = (
+    "All the names and terms for this file's translation guide were gathered, but some may be "
+    "listed more than once."
+)
 CONFIG_CHANGED = "The settings changed while this file waited; the translation used the new ones."
 SWEEP_UNFINISHED = "Some names and terms couldn't be brought in line with the translation guide."
 GUIDE_CHANGED_AGAIN = (
@@ -73,7 +79,8 @@ def _sentence(stage: str, errors: list[RunError]) -> str:
 
 
 def _guide_sentence(errors: list[RunError]) -> str:
-    """The worst of the guide's errors: none built, then a light one, then a part missing."""
+    """The worst of the guide's errors: none built, then a light one, then a part missing, then
+    the excerpts' guides combined rather than merged (CGL-253), where nothing is missing."""
     messages = [e.message for e in errors]
     if any(m.startswith(NOT_BUILT) for m in messages):
         earlier = all(WITH_EARLIER in m for m in messages if m.startswith(NOT_BUILT))
@@ -84,4 +91,6 @@ def _guide_sentence(errors: list[RunError]) -> str:
         return GUIDE_NOT_BUILT
     if any(LIGHT_INSTEAD in m for m in messages):
         return GUIDE_LIGHT
-    return GUIDE_PART
+    if any(e.chunk_id is not None for e in errors):  # an excerpt whose guide is missing
+        return GUIDE_PART
+    return GUIDE_COMBINED
