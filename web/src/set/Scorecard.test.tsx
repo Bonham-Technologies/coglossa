@@ -20,6 +20,7 @@ const none: Omit<RunScorecard, "run_id" | "filename" | "target_lang"> = {
   passages: 0,
   judged: 0,
   not_checked: 0,
+  carried: 0,
   judged_words: 0,
   errors: categories.map((category) => ({ category, minor: 0, major: 0, critical: 0 })),
   minor: 0,
@@ -107,6 +108,22 @@ async function openDetails(lang: string, runId?: string) {
   expect(await screen.findByRole("heading", { name: "Quality scorecard" })).toBeInTheDocument();
   return view;
 }
+
+it("says how many passages were carried over and not checked again (CGL-244)", async () => {
+  server.use(
+    http.get("*/api/projects/p-1/scorecard", () =>
+      HttpResponse.json({ ...scorecard, languages: [{ ...spanish, carried: 1 }] }),
+    ),
+  );
+  const { user } = renderAt(<ReviewSummary projectId="p-1" lang="es" runId="r-1" />);
+  await user.click(screen.getByText("Technical details"));
+  expect(
+    await screen.findByText(
+      "1 passage carried over from an earlier version of a file and not checked again; " +
+        "it is left out of every figure here.",
+    ),
+  ).toBeVisible();
+});
 
 it("counts the checking model's errors by type and severity, with the penalty", async () => {
   await openDetails("es", "r-1");

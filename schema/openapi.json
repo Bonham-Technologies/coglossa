@@ -137,6 +137,21 @@
         "title": "BlockKind",
         "type": "string"
       },
+      "Body_add_version_api_documents__document_id__versions_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_add_version_api_documents__document_id__versions_post",
+        "type": "object"
+      },
       "Body_check_translation_api_projects__project_id__checks_post": {
         "properties": {
           "file": {
@@ -424,6 +439,51 @@
           "text"
         ],
         "title": "Candidate",
+        "type": "object"
+      },
+      "CarriedFrom": {
+        "description": "Where a passage kept from an earlier version of its file came from (CGL-244). Its scores\nand a person's latest check of its text can come from different versions, so each says its\nown. Everyone who sees the set or a report reads this, so it doesn't say who checked the text\nor when: only the stored review event does (store.outputs).",
+        "properties": {
+          "checked_version": {
+            "description": "The version in which a person last checked its text.",
+            "title": "Checked Version",
+            "type": "integer"
+          },
+          "from_run_id": {
+            "description": "The earlier version's run it was copied from.",
+            "title": "From Run Id",
+            "type": "string"
+          },
+          "from_span_id": {
+            "description": "The passage of that run.",
+            "title": "From Span Id",
+            "type": "string"
+          },
+          "from_version": {
+            "description": "The version of the file it was copied from.",
+            "title": "From Version",
+            "type": "integer"
+          },
+          "origin_version": {
+            "description": "The version its scores were computed in. They were copied, never recomputed.",
+            "title": "Origin Version",
+            "type": "integer"
+          },
+          "scored_before_edit": {
+            "default": false,
+            "description": "The text was changed after it was scored: the scores describe the text before the change.",
+            "title": "Scored Before Edit",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from_version",
+          "origin_version",
+          "checked_version",
+          "from_run_id",
+          "from_span_id"
+        ],
+        "title": "CarriedFrom",
         "type": "object"
       },
       "CategoryErrors": {
@@ -899,12 +959,28 @@
             "title": "Project Id",
             "type": "string"
           },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
+          },
           "runs": {
             "items": {
               "$ref": "#/components/schemas/DocumentRun"
             },
             "title": "Runs",
             "type": "array"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -2153,6 +2229,12 @@
       "LanguageReviewSummary": {
         "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them.",
         "properties": {
+          "carried": {
+            "default": 0,
+            "description": "Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.",
+            "title": "Carried",
+            "type": "integer"
+          },
           "checked": {
             "description": "Passages a person approved: accepted, edited, or chose another translator's version for, and has not reopened a flag on since.",
             "title": "Checked",
@@ -2239,6 +2321,12 @@
       "LanguageScorecard": {
         "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them, together and file by file.",
         "properties": {
+          "carried": {
+            "default": 0,
+            "description": "Passages kept from an earlier version of the file. The checking model checked them there, if at all, not in this translation: they are neither in `judged` nor in `not_checked`, and take no part in the penalty.",
+            "title": "Carried",
+            "type": "integer"
+          },
           "critical": {
             "description": "Critical errors counted, all categories.",
             "title": "Critical",
@@ -2879,6 +2967,25 @@
         "title": "Reliability",
         "type": "string"
       },
+      "RemovedPassage": {
+        "description": "CGL-244: a passage of a file's earlier version whose original is not in the new one.",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "source"
+        ],
+        "title": "RemovedPassage",
+        "type": "object"
+      },
       "Report": {
         "properties": {
           "blocks": {
@@ -3069,6 +3176,16 @@
         "properties": {
           "agreement": {
             "$ref": "#/components/schemas/Agreement"
+          },
+          "carried_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarriedFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "chart_text": {
             "default": false,
@@ -3290,7 +3407,8 @@
           "engine",
           "sweep",
           "refine",
-          "user"
+          "user",
+          "carried"
         ],
         "title": "RevisionSource",
         "type": "string"
@@ -3369,6 +3487,16 @@
           "sweep_enabled": {
             "title": "Sweep Enabled",
             "type": "boolean"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3559,6 +3687,12 @@
       },
       "RunReviewSummary": {
         "properties": {
+          "carried": {
+            "default": 0,
+            "description": "Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.",
+            "title": "Carried",
+            "type": "integer"
+          },
           "checked": {
             "description": "Passages a person approved: accepted, edited, or chose another translator's version for, and has not reopened a flag on since.",
             "title": "Checked",
@@ -3645,6 +3779,12 @@
       },
       "RunScorecard": {
         "properties": {
+          "carried": {
+            "default": 0,
+            "description": "Passages kept from an earlier version of the file. The checking model checked them there, if at all, not in this translation: they are neither in `judged` nor in `not_checked`, and take no part in the penalty.",
+            "title": "Carried",
+            "type": "integer"
+          },
           "critical": {
             "description": "Critical errors counted, all categories.",
             "title": "Critical",
@@ -4084,6 +4224,16 @@
             ],
             "title": "Back Translation"
           },
+          "carried_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarriedFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "chosen_from": {
             "title": "Chosen From",
             "type": "string"
@@ -4211,6 +4361,16 @@
             },
             "title": "Candidates",
             "type": "array"
+          },
+          "carried_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarriedFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "chart_text": {
             "default": false,
@@ -4713,6 +4873,54 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionComparison": {
+        "description": "CGL-244: a file's new version against the earlier one it was compared with. `carried` and\n`translated` count this version's passages; text left as written is in neither.",
+        "properties": {
+          "carried": {
+            "description": "Passages kept from it: the original is unchanged and a person had checked the translation.",
+            "title": "Carried",
+            "type": "integer"
+          },
+          "from_version": {
+            "description": "The earlier version.",
+            "title": "From Version",
+            "type": "integer"
+          },
+          "removed": {
+            "description": "Those passages, in reading order (the first 500).",
+            "items": {
+              "$ref": "#/components/schemas/RemovedPassage"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "removed_total": {
+            "description": "Passages of the earlier version whose original was removed or changed.",
+            "title": "Removed Total",
+            "type": "integer"
+          },
+          "sent_back_for_guide": {
+            "description": "Of the translated ones, those a person had checked whose translation no longer follows the translation guide.",
+            "title": "Sent Back For Guide",
+            "type": "integer"
+          },
+          "translated": {
+            "description": "Passages translated in this version.",
+            "title": "Translated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_version",
+          "carried",
+          "translated",
+          "sent_back_for_guide",
+          "removed_total",
+          "removed"
+        ],
+        "title": "VersionComparison",
+        "type": "object"
+      },
       "XliffImport": {
         "description": "CGL-90: what taking back an edited XLIFF file did.",
         "properties": {
@@ -4800,6 +5008,94 @@
         "summary": "New Run",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/api/documents/{document_id}/versions": {
+      "post": {
+        "description": "Upload a new version of a file of the set (CGL-244). It is translated into every language\nthe file is in, one run each, with the set's translation guide. A passage whose original is\nunchanged and whose translation a person checked in the earlier version is kept, with its\nscores and without a model call, unless the guide no longer allows it; the rest is\ntranslated. `RunDetail.versions` counts them and lists what was removed. Refused: a file that\nalready has a newer version (409), and one that brings its own translations (422).",
+        "operationId": "add_version_api_documents__document_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_add_version_api_documents__document_id__versions_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  },
+                  "title": "Response Add Version Api Documents  Document Id  Versions Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such document."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file already has a newer version."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file is larger than the upload limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Version",
+        "tags": [
+          "projects"
         ]
       }
     },

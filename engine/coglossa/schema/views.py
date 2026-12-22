@@ -15,6 +15,7 @@ from coglossa.schema.run import RunProgress, RunState
 from coglossa.schema.translation import (
     Agreement,
     Candidate,
+    CarriedFrom,
     Flag,
     FlagCode,
     FlagStatus,
@@ -90,6 +91,8 @@ class DocumentSummary(BaseModel):
     created_at: datetime
     ingested: bool
     runs: list[DocumentRun]  # newest first
+    version: int = 1  # CGL-244: counts the versions of one file
+    replaces: str | None = None  # CGL-244: the document this one is the new version of
 
 
 class ReviewStats(BaseModel):
@@ -111,6 +114,35 @@ class RunProblem(BaseModel):
     text: str
 
 
+class RemovedPassage(BaseModel):
+    """CGL-244: a passage of a file's earlier version whose original is not in the new one."""
+
+    number: int  # 1-based reading-order position in the earlier version
+    source: str  # its original
+
+
+class VersionComparison(BaseModel):
+    """CGL-244: a file's new version against the earlier one it was compared with. `carried` and
+    `translated` count this version's passages; text left as written is in neither."""
+
+    from_version: int = Field(description="The earlier version.")
+    carried: int = Field(
+        description="Passages kept from it: the original is unchanged and a person had checked "
+        "the translation."
+    )
+    translated: int = Field(description="Passages translated in this version.")
+    sent_back_for_guide: int = Field(
+        description="Of the translated ones, those a person had checked whose translation no "
+        "longer follows the translation guide."
+    )
+    removed_total: int = Field(
+        description="Passages of the earlier version whose original was removed or changed."
+    )
+    removed: list[RemovedPassage] = Field(
+        description="Those passages, in reading order (the first 500)."
+    )
+
+
 class RunDetail(BaseModel):
     run: RunSummary
     progress: RunProgress
@@ -123,6 +155,8 @@ class RunDetail(BaseModel):
     stats: ReviewStats
     report_available: bool  # complete or complete_with_errors
     sweep_enabled: bool  # the run's config runs the sweep for its profile (profiles.sweep)
+    # CGL-244: None unless the file is a new version compared with an earlier one's translation
+    versions: VersionComparison | None = None
 
 
 class GuideVersionInfo(BaseModel):
@@ -236,6 +270,8 @@ class ReviewSpan(BaseModel):
     # only while `text` is exactly this; None: the passage has no formatting
     formatted_text: str | None = None
     kept: KeepReason | None = None  # left as written, never translated (CGL-111)
+    # CGL-244: kept from an earlier version of the file, where a person checked it
+    carried_from: CarriedFrom | None = None
     # CGL-197: the passage is a picture's description or title (its alt text), from the kind of
     # the block it starts in
     picture_description: bool = False
@@ -338,6 +374,9 @@ class ReviewAction(StrEnum):
     DISMISS_FLAG = "dismiss_flag"
     REOPEN_FLAG = "reopen_flag"
     ADD_TO_GUIDE = "add_to_guide"
+    # CGL-244: a passage a person checked in the file's earlier version was kept in the new one;
+    # written by the run, so its payload names no user, only who checked it there
+    CARRY_OVER = "carry_over"
 
 
 class TierTable(BaseModel):

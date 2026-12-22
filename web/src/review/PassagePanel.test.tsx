@@ -1309,3 +1309,42 @@ describe("a passage translated differently elsewhere (CGL-113)", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("a passage carried over from an earlier version (CGL-244)", () => {
+  const origin: NonNullable<SpanDetail["carried_from"]> = {
+    from_version: 1,
+    origin_version: 1,
+    checked_version: 1,
+    scored_before_edit: false,
+    from_run_id: "r-0",
+    from_span_id: "s-0",
+  };
+  const note = async (patch: Partial<typeof origin>) => {
+    server.use(
+      http.get("*/api/runs/r-1/spans/s-2", () =>
+        HttpResponse.json({ ...resolved, carried_from: { ...origin, ...patch } }),
+      ),
+    );
+    renderPanel();
+    return (await screen.findByText(/Carried over from version/)).textContent;
+  };
+
+  it("says where it comes from and that its scores are from there too", async () => {
+    expect(await note({})).toBe(
+      "Carried over from version 1, where a person checked it. Its scores are from version 1.",
+    );
+  });
+
+  it("says the latest check and the scores each with its own version", async () => {
+    expect(await note({ from_version: 3, checked_version: 2, origin_version: 1 })).toBe(
+      "Carried over from version 3. A person last checked it in version 2. Its scores are from version 1.",
+    );
+  });
+
+  it("says when the scores are for the text before a person changed it", async () => {
+    expect(await note({ scored_before_edit: true })).toBe(
+      "Carried over from version 1, where a person checked it. " +
+        "Its scores are from version 1, before its text was changed.",
+    );
+  });
+});

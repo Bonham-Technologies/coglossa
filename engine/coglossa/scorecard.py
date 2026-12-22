@@ -55,7 +55,7 @@ async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUI
             )
         ):
             codes[span_id].append(code)
-        for span_id, run_id, document_id, start, end, errors in await s.execute(
+        for span_id, run_id, document_id, start, end, errors, carried in await s.execute(
             select(
                 SpanRow.id,
                 SpanRow.run_id,
@@ -63,6 +63,7 @@ async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUI
                 SpanRow.seg_start,
                 SpanRow.seg_end,
                 SpanRow.judge_errors,
+                SpanRow.carried_version,
             )
             .join(Run, Run.id == SpanRow.run_id)
             .where(in_runs)
@@ -76,6 +77,7 @@ async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUI
                     if errors is None
                     else [JudgeError.model_validate(e) for e in errors],
                     dismissed=dismissed_categories(codes.get(span_id, ())),
+                    carried=carried is not None,
                 )
             )
     return by_run
@@ -137,6 +139,7 @@ CSV_HEADER = [
     "penalty_total",
     "penalty_per_1000_words",
     *(f"{c.value} {s.value}" for c in ErrorCategory for s in ErrorSeverity),
+    "carried_over",  # CGL-244: after the older columns, so a sheet built on them still works
 ]
 
 
@@ -156,6 +159,7 @@ def _row(file: str, lang: str, card: QualityScorecard) -> list[str]:
         "" if card.penalty_total is None else str(card.penalty_total),
         "" if card.penalty_per_1000_words is None else f"{card.penalty_per_1000_words:.2f}",
         *(str(getattr(by_category[c], s.value)) for c in ErrorCategory for s in ErrorSeverity),
+        str(card.carried),
     ]
     return [csv_cell(c) for c in cells]
 

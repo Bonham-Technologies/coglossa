@@ -68,7 +68,8 @@ export function FileTabs({ projectId, docs, uploads, picked, lang }: Props) {
                 aria-current={current ? "page" : undefined}
               >
                 {/* the space keeps the status apart from the name screen readers announce */}
-                <span dir="auto">{doc.filename}</span>{" "}
+                <span dir="auto">{doc.filename}</span> {/* CGL-244 */}
+                {doc.version > 1 ? <span className="muted">version {doc.version} </span> : null}
                 {run ? (
                   <StatusText status={fileStatus(run)} />
                 ) : doc.runs.length > 0 ? (

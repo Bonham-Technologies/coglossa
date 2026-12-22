@@ -157,3 +157,11 @@ it("says ready only when a finished file has nothing left to check (CGL-171)", (
   expect(b).toHaveAccessibleName("b.txt 1 to check");
   expect(a).toHaveAccessibleName("a.txt ready");
 });
+
+it("names the version on a file's tab from the second one on (CGL-244)", () => {
+  const next = { ...docB, filename: "a.txt", version: 2, replaces: "d-a" };
+  renderAt(<FileTabs lang="en" projectId="p-1" docs={[docA, next]} uploads={[]} picked={null} />);
+  const [first, second] = screen.getAllByRole("link");
+  expect(first).not.toHaveTextContent("version");
+  expect(second).toHaveTextContent("a.txt version 2");
+});

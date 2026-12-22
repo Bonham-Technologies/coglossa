@@ -9,6 +9,7 @@ const zero: Omit<LanguageReviewSummary, "target_lang" | "run_ids"> = {
   passages: 0,
   checked: 0,
   checked_share: 0,
+  carried: 0,
   edited: 0,
   edited_share: 0,
   edit_distance_total: 0,
@@ -110,6 +111,23 @@ it("says in plain words how much reviewing the language took", async () => {
     "href",
     "/api/runs/r-1/review-summary.csv",
   );
+});
+
+it("counts passages carried over from an earlier version apart from the checked ones (CGL-244)", async () => {
+  const languages = [{ ...setSummary.languages[0]!, carried: 7 }];
+  server.use(
+    http.get("*/api/projects/p-1/review-summary", () =>
+      HttpResponse.json({ ...setSummary, languages }),
+    ),
+  );
+  const { user } = renderAt(<ReviewSummary projectId="p-1" lang="es" runId="r-1" />);
+  await user.click(screen.getByText("Technical details"));
+  expect(
+    await screen.findByText(
+      "7 passages carried over from an earlier version of a file, where a person checked them.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText(/10 of 40 passages checked/)).toBeVisible();
 });
 
 it("says when a language has nothing to review yet", async () => {

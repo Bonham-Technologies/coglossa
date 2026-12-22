@@ -34,7 +34,8 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
     """For every file of `run`'s set, its newest run in `run`'s language when that run is
     finished: the files a person sees in the set and can review. None when `run` is not one of
     them (its file has a newer run, or it is not finished): a superseded run neither joins the
-    comparison nor changes other files' flags (CGL-153). In file-name order."""
+    comparison nor changes other files' flags (CGL-153). Nor does a file with a newer version
+    (CGL-244): its passages are the new version's too. In file-name order."""
     doc = await runs.get_document(s, run.document_id)
     newest = (
         select(
@@ -46,7 +47,11 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
             .label("rank"),
         )
         .join(Document, Document.id == Run.document_id)
-        .where(Document.project_id == doc.project_id, Run.target_lang == run.target_lang)
+        .where(
+            Document.project_id == doc.project_id,
+            Run.target_lang == run.target_lang,
+            Document.id.not_in(runs.replaced_documents()),
+        )
         .subquery()
     )
     rows = await s.execute(

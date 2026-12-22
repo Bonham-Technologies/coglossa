@@ -44,6 +44,12 @@ function Totals({ card }: { card: LanguageScorecard }) {
           model; they are left out of every figure here.
         </li>
       ) : null}
+      {card.carried > 0 ? (
+        <li>
+          {plural(card.carried, "passage")} carried over from an earlier version of a file and not
+          checked again; {card.carried === 1 ? "it is" : "they are"} left out of every figure here.
+        </li>
+      ) : null}
       {card.dismissed > 0 ? (
         <li>
           {plural(card.dismissed, "error")} left out because a reviewer marked{" "}

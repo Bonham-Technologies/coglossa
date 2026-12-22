@@ -64,7 +64,7 @@ from coglossa.schema.views import (
 )
 from coglossa.scoring.aggregate import document_notices, elsewhere_notices, unread_notices
 from coglossa.store import memory as memory_store
-from coglossa.store import outputs, runs
+from coglossa.store import outputs, runs, versions
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import Document, FlagRow, GuideVersion, Project, Run, SpanRow
@@ -415,6 +415,8 @@ async def list_documents(db: Database, project_id: uuid.UUID) -> list[DocumentSu
             format=d.format,
             created_at=d.created_at,
             ingested=d.ingested_at is not None,
+            version=versions.number(d),
+            replaces=str(d.replaces_id) if d.replaces_id is not None else None,
             runs=[
                 DocumentRun(**dict(run_summary(r, d)), to_check=to_check.get(r.id, 0))
                 for r in by_document[d.id]
@@ -477,6 +479,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         rows = await runs.stage_rows(s, run_id)
         problems = run_problems(service.stage_errors(rows))
         unread = service.ingest_notices(rows)
+        compared = await versions.comparison(s, run_id, rows)
         downloads = []
         # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download saved as
         # UTF-8; CGL-240: the paragraphs the same-file Word download leaves in the original
@@ -519,6 +522,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         stats=stats,
         report_available=RunState(run.state) in _REPORTABLE,
         sweep_enabled=service.sweep_enabled(run) and not elsewhere,
+        versions=compared,
     )
 
 
