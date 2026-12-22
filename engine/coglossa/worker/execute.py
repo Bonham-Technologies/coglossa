@@ -337,10 +337,10 @@ def _reader(
     picture reader, whichever is first, it is the one CoglossaConfig.picture_reader picks for
     their pairs (CGL-214: a route the oldest such pair may take once profiled counts). With
     none, the run's own pair's. `heard`: the file is a recording (CGL-198), so it is the
-    transcribe seat of the oldest run whose pair has one."""
+    speech model CoglossaConfig.audio_reader picks, by the same rule (CGL-252), as the upload
+    check does."""
     if heard:
-        configs = (svc.cfg.for_pair(*pair) for pair in pairs)
-        return next((c for c in configs if c.roles.transcribe is not None), own)
+        return svc.cfg.audio_reader(pairs) or own
     return svc.cfg.picture_reader(pairs) or own
 
 

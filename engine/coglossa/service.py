@@ -28,6 +28,7 @@ from coglossa.config import (
     route_names,
 )
 from coglossa.export.subtitles import subtitle_notices
+from coglossa.ingest.audio import AudioNeedsSpeechModelError, is_audio
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
 from coglossa.ingest.pictures import is_picture
@@ -220,9 +221,15 @@ async def submit_bytes(
     being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
     name = _upload_name(filename, data)
     # CGL-214: with the set's languages, any one that reads pictures reads it for them all;
-    # they are known under the project lock, where _store_and_queue checks again
-    pictures = cfg.reads_pictures() if all_languages else _reads_pictures(cfg, [_pair(opts)])
-    check_extension(name, pictures=pictures, audio=_hears(cfg, opts))
+    # they are known under the project lock, where _store_and_queue checks again. Recordings
+    # likewise (CGL-252).
+    if all_languages:
+        pictures, audio = cfg.reads_pictures(), cfg.reads_audio()
+    else:
+        pairs = [_pair(opts)]
+        _refuse_unheard(cfg, name, pairs)
+        pictures, audio = _reads_pictures(cfg, pairs), _hears(cfg, pairs)
+    check_extension(name, pictures=pictures, audio=audio)
     if is_xliff(name):  # CGL-195: a translation tool's file, in its own two languages only
         opts = await asyncio.to_thread(_xliff_options, name, data, opts)
         all_languages = False
@@ -251,9 +258,19 @@ def _reads_pictures(cfg: CoglossaConfig, pairs: list[tuple[str | None, str]]) ->
     return cfg.picture_reader(pairs) is not None
 
 
-def _hears(cfg: CoglossaConfig, opts: RunOptions) -> bool:
-    """CGL-198: a transcribe role hears recordings, chosen by the run's pair as the ocr role."""
-    return cfg.for_pair(opts.source_lang, opts.target_lang).roles.transcribe is not None
+def _hears(cfg: CoglossaConfig, pairs: list[tuple[str | None, str]]) -> bool:
+    """CGL-198: a transcribe role hears recordings. The runs of a file (`pairs`, oldest first)
+    share the speech model the worker picks for them, found as the picture reader is (CGL-252)."""
+    return cfg.audio_reader(pairs) is not None
+
+
+def _refuse_unheard(cfg: CoglossaConfig, name: str, pairs: list[tuple[str | None, str]]) -> None:
+    """CGL-252: a recording no run of `pairs` can hear, where a speech model is set up for other
+    languages, is refused naming its languages; with none set up, check_extension refuses it."""
+    if is_audio(name) and cfg.reads_audio() and not _hears(cfg, pairs):
+        raise AudioNeedsSpeechModelError(
+            name, source=pairs[0][0], targets=[target for _, target in pairs]
+        )
 
 
 def _upload_name(filename: str, data: bytes) -> str:
@@ -372,9 +389,11 @@ async def _store_and_queue(
                 if all_languages
                 else []
             )
+            pairs = [_pair(opts), *((opts.source_lang, lang) for lang in also)]
             if is_picture(name) and all_languages:  # CGL-214: refused unless one of them reads it
-                pairs = [_pair(opts), *((opts.source_lang, lang) for lang in also)]
                 check_extension(name, pictures=_reads_pictures(cfg, pairs))
+            if all_languages:  # CGL-252: a recording likewise, unless one of them hears it
+                _refuse_unheard(cfg, name, pairs)
             doc = await runs.add_document(
                 s,
                 row.id,
@@ -441,7 +460,10 @@ async def submit_run(
     path: Path,
     opts: SubmitOptions,
 ) -> uuid.UUID:
-    check_supported(path, pictures=_reads_pictures(cfg, [_pair(opts)]), audio=_hears(cfg, opts))
+    pairs = [_pair(opts)]
+    if path.is_file():  # a missing file is said to be missing first
+        _refuse_unheard(cfg, path.name, pairs)
+    check_supported(path, pictures=_reads_pictures(cfg, pairs), audio=_hears(cfg, pairs))
     try:
         data = path.read_bytes()
     except OSError as e:

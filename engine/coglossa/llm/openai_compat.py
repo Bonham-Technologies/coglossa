@@ -17,6 +17,7 @@ from coglossa.llm.loops import LoopContext, Repetition, RepetitionGuard
 from coglossa.llm.types import (
     LOOP_MARKER,
     TRUNCATED_MARKER,
+    BackendTimeoutError,
     ChatMessage,
     ChatRequest,
     ChatResponse,
@@ -25,6 +26,7 @@ from coglossa.llm.types import (
     PermanentBackendError,
     RefusedRequestError,
     RepetitionLoopError,
+    TooLargeRequestError,
     TranscriptionRequest,
     TranscriptionResponse,
     TranscriptSegment,
@@ -45,6 +47,11 @@ _OVERFLOW_MARKERS = (
 # model that isn't a speech model, or a server that can't give timed segments
 # (`response_format`, `timestamp_granularities`). A retry can work once it is set up again.
 _SETUP_MARKERS = ("does not support", "response_format", "timestamp_granularities")
+# A 400 that speaks of size refuses what was sent as too large, as a 413 does (CGL-251): vLLM's
+# "Maximum file size exceeded" for a recording over its limit, OpenAI's "Maximum content size
+# limit ... exceeded". Not a bare "size": a file that isn't a recording can fail to decode with
+# words like "buffer size must be a multiple of element size", and is still another kind of file.
+_SIZE_MARKERS = ("file size", "size limit", "maximum size", "max size", "too large", "too big")
 _CHAT = "chat/completions"
 _TRANSCRIPTIONS = "audio/transcriptions"  # CGL-198: as vLLM serves it for speech models
 
@@ -129,7 +136,9 @@ class OpenAICompatBackend:
             async with asyncio.timeout(self._timeout_s):
                 resp = await self._client.request(method, path, **kwargs)
         except (httpx.TimeoutException, TimeoutError) as e:
-            raise TransientBackendError(f"{self.name}: timeout calling {path}") from e
+            raise BackendTimeoutError(
+                f"{self.name}: timeout calling {path}", timeout_s=self._timeout_s
+            ) from e
         except httpx.TransportError as e:
             raise TransientBackendError(f"{self.name}: {type(e).__name__}: {e}") from e
         _raise_for_status(self.name, resp)
@@ -171,7 +180,9 @@ class OpenAICompatBackend:
                         return _parse_chat(self.name, resp, _since(started))
                     content, usage = await self._read_events(resp, request)
         except (httpx.TimeoutException, TimeoutError) as e:
-            raise TransientBackendError(f"{self.name}: timeout calling {_CHAT}") from e
+            raise BackendTimeoutError(
+                f"{self.name}: timeout calling {_CHAT}", timeout_s=self._timeout_s
+            ) from e
         except httpx.TransportError as e:
             raise TransientBackendError(f"{self.name}: {type(e).__name__}: {e}") from e
         return ChatResponse(
@@ -315,6 +326,8 @@ def _raise_for_error(name: str, status: int, body: str) -> None:
     lowered = body.lower()
     if any(marker in lowered for marker in _OVERFLOW_MARKERS):
         raise ContextOverflowError(message)
+    if status == 413 or (status == 400 and any(marker in lowered for marker in _SIZE_MARKERS)):
+        raise TooLargeRequestError(message)  # too large for the server (CGL-251)
     if status == 400 and not any(marker in lowered for marker in _SETUP_MARKERS):
         raise RefusedRequestError(message)  # what was sent is the problem (CGL-226)
     raise PermanentBackendError(message)

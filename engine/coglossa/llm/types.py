@@ -64,6 +64,16 @@ class TransientBackendError(BackendError):
     """Worth retrying: timeouts, connection failures, HTTP 429 and 5xx."""
 
 
+class BackendTimeoutError(TransientBackendError):
+    """The server didn't answer within the backend's time limit (`timeout_s`). Retried as any
+    transient failure, except a recording sent to a speech model, which would only take as long
+    again (CGL-251)."""
+
+    def __init__(self, message: str, *, timeout_s: float) -> None:
+        super().__init__(message)
+        self.timeout_s = timeout_s
+
+
 class PermanentBackendError(BackendError):
     """Retrying the same request will not help."""
 
@@ -72,6 +82,11 @@ class RefusedRequestError(PermanentBackendError):
     """The server refused the request itself (HTTP 400): what was sent is the problem, so the
     same request fails the same way (CGL-226; a speech model given a file that is not a
     recording, say)."""
+
+
+class TooLargeRequestError(RefusedRequestError):
+    """The server refused the request as too large (HTTP 413, or a 400 that speaks of size): a
+    recording over the speech model server's file size limit, say (CGL-251)."""
 
 
 class UntimedTranscriptError(PermanentBackendError):
