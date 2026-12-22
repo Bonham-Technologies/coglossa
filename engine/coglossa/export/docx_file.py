@@ -9,7 +9,8 @@ words' look (font, size, colour); bold, italic, underlined, superscript and subs
 links come back on the translated words where the passage kept them (CGL-108). What a paragraph
 holds besides words stays in it: what stood before its first word stays before the translation, and
 the rest (a picture, a page break, a note's mark, a comment's) comes after it. A table cell's
-passages go back to the paragraphs they started in. A paragraph whose sentences were translated
+passages go back to the paragraphs they started in, and passages on different lines of a paragraph
+stay on lines of their own. A paragraph whose sentences were translated
 together with an earlier one's is left empty. A picture's title and description (CGL-197) are
 translated in place; one without a translation keeps its words, and so does every one in a file
 translated before alt text was read. Runs of a right-to-left translation are marked right to left,
@@ -280,12 +281,22 @@ def _line_owners(source: Source, block: Block) -> list[int]:
     return owners[start : start + block.text.count("\n") + 1]
 
 
-def _shares(source: Source, block: Block, passages: list[_Passage]) -> dict[int, list[Part]]:
+def _shares(
+    source: Source, block: Block, passages: list[_Passage], lang: str
+) -> dict[int, list[Part]]:
     """Which of a block's translation goes in which of its paragraphs with words: a passage
-    goes line by line where it has the lines its original has, else all where it starts."""
+    goes line by line where it has the lines its original has, else all where it starts. After an
+    earlier passage of the same paragraph comes what separates the two: the line breaks between
+    their originals, or the space between two sentences of the target language."""
     owners = _line_owners(source, block)
     shares: dict[int, list[Part]] = defaultdict(list)
+    last = 0  # the line of the block's text the passage before ends on
     for passage in passages:
+        before = shares[owners[passage.line]]
+        if before:
+            breaks = passage.line - last
+            before.append(("\n" * breaks or sentence_gap(before[-1][0], lang), []))
+        last = passage.line + passage.lines - 1
         lines = passage.text.split("\n")
         if len(lines) != passage.lines:
             shares[owners[passage.line]].append((passage.text, passage.marks))
@@ -324,14 +335,14 @@ class _Writer:
             self._edit(source.part, source.doc_pr)
 
     def block(self, source: Source, block: Block, passages: list[_Passage]) -> None:
-        shares = _shares(source, block, passages)
+        shares = _shares(source, block, passages, self.lang)
         worded = [(p, text) for p, text in source.paragraphs if text.strip()]
         for n, (p, original) in enumerate(worded):
             if p in self.written:
                 continue
             self.written.add(p)
             self._edit(source.part, p)
-            text, marks = join_marked(shares[n], lambda before: sentence_gap(before, self.lang))
+            text, marks = join_marked(shares[n], "")
             _Paragraph(self, source.part, p, original).write(text, marks)
 
     def link(self, part: Any, href: str) -> str:
@@ -450,10 +461,10 @@ class _Paragraph:
         return link
 
     def write(self, text: str, marks: list[InlineMark]) -> None:
+        place, follows = self._first_word()
         new: list[Any] = []
         if text:  # with the spaces, tabs and line breaks the original has around its words
-            words = self.original.strip()
-            before, _, after = self.original.partition(words)
+            before, after = self.before, self.original[len(self.original.rstrip()) :]
             keys = [frozenset(), *char_keys(len(text), marks), frozenset()]
             pieces = [before, *text, after]
             start = 0
@@ -465,7 +476,6 @@ class _Paragraph:
                 if piece:
                     new.append(self._run(piece, keys[start]))
                 start = end
-        place, follows = self._place()
         for element in new:
             if follows:
                 place.addnext(element)
@@ -474,28 +484,36 @@ class _Paragraph:
                 place.addprevious(element)
         self._remove_words()
 
-    def _place(self) -> tuple[Any, bool]:
-        """The child of the paragraph its first words are in, and whether something else in that
-        child stands before them (a note's number, a picture), so that they follow it."""
-        first = next(r for r in self.runs if r.text)
-        place = first
-        while place.getparent() is not self.p:
-            place = place.getparent()
+    def _first_word(self) -> tuple[Any, bool]:
+        """The child of the paragraph its first word is in, and whether something else in that
+        child stands before it (a note's number, a picture), so that the translation follows it.
+        Spaces and tabs before such a thing are left where they are; those after it are `before`."""
+        self.left: set[Any] = set()  # the spaces that stay
+        spaces: list[Any] = []
+        thing = None  # the run of the last thing that is no word
         for r in self.runs:
-            if r is not place and place not in r.iterancestors():
-                continue
             for child in r:
                 if child.tag != _RPR and not is_words(child):
-                    return place, True
-                if r is first and child.tag in _TEXT and str(child):
-                    return place, False
-        raise AssertionError("the first run with words has words")  # pragma: no cover
+                    self.left.update(spaces)
+                    spaces, thing = [], r
+                elif child.tag in _TEXT and str(child).strip():
+                    text = str(child)
+                    self.before = "".join(map(str, spaces)) + text[: -len(text.lstrip())]
+                    place = r
+                    while place.getparent() is not self.p:
+                        place = place.getparent()
+                    return place, thing is place or (
+                        thing is not None and place in thing.iterancestors()
+                    )
+                elif child.tag in _TEXT:
+                    spaces.append(child)
+        raise AssertionError("a paragraph written to has words")  # pragma: no cover
 
     def _remove_words(self) -> None:
         """The original's words, and the runs, links and fields left with nothing in them. What
         else a link held (a bookmark) stays where it was."""
         for r in self.runs:
-            for child in [c for c in r if is_words(c)]:
+            for child in [c for c in r if is_words(c) and c not in self.left]:
                 r.remove(child)
             if all(child.tag == _RPR for child in r):
                 r.getparent().remove(r)

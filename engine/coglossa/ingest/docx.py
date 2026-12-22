@@ -132,6 +132,13 @@ _UNWRITABLE = "*[{}]".format(
         )
     )
 )
+# Fonts that draw signs in place of letters, and the characters such a font has of its own: a
+# translation that took the look of these words could not be read
+_SYMBOL_FONTS = {
+    *("symbol", "webdings", "wingdings", "wingdings 2", "wingdings 3"),
+    *("zapf dingbats", "zapfdingbats", "marlett", "mt extra"),
+}
+_SYMBOL = re.compile("[\uf000-\uf0ff]")
 # A content control Word fills in again from the file's data, around the paragraph
 _BOUND = "boolean(ancestor::w:sdt[w:sdtPr/*[local-name() = 'dataBinding']])"
 _RUN_MARKS = (
@@ -514,8 +521,9 @@ class _Reader:
     ) -> bool:
         """Whether a translation can't take the place of the paragraph's words without losing
         something of the file (CGL-240): a field or a link other than one to a web address,
-        what `_UNWRITABLE` lists, words some of which are hidden, words with a copy for older
-        readers, and a content control filled in from the file's data."""
+        what `_UNWRITABLE` lists, signs typed in a symbol font, words some of which are hidden,
+        words with a copy for older readers, and a content control filled in from the file's
+        data."""
         if find(_UNWRITABLE) or _xpath(p, _BOUND) or _other_field(runs):
             return True
         if not all(_web_field(f.get(qn("w:instr")) or "") for f in find("w:fldSimple")):
@@ -524,6 +532,8 @@ class _Reader:
             return True
         worded = [r for r, t in zip(runs, texts, strict=True) if t.strip()]
         if len({bool(Run(r, None).font.hidden) for r in worded}) > 1:
+            return True
+        if any(_SYMBOL.search(r.text) or self._font_name(r) in _SYMBOL_FONTS for r in worded):
             return True
         copied = find("mc:AlternateContent")
         if any(a in copied for r in worded for a in r.iterancestors(_ALTERNATE)):
@@ -551,6 +561,10 @@ class _Reader:
             fonts.insert(0, style.font)
             style = style.base_style
         return fonts
+
+    def _font_name(self, r: Any) -> str:
+        names = [font.name for font in self._fonts(r) if font.name]
+        return names[-1].lower() if names else ""
 
     def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
         """A run's formatting: its own, over its character style's, over those of the styles

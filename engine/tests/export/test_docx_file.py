@@ -417,6 +417,52 @@ def test_what_a_paragraph_holds_besides_words_stays_in_it(tmp_path):
     assert [etree.QName(c).localname for c in linked] == ["r", "bookmarkStart", "bookmarkEnd"]
 
 
+_LOGO = '<w:r><w:drawing><wp:inline><wp:docPr id="1" name="Logo"/></wp:inline></w:drawing></w:r>'
+
+
+@pytest.mark.parametrize(
+    ("held", "name"), [(_LOGO, "drawing"), ('<w:r><w:br w:type="page"/></w:r>', "br")]
+)
+def test_what_stands_between_a_space_and_the_first_word_stays_before_it(tmp_path, held, name):
+    """A letterhead's logo between two tabs, or a page break after a space: neither changes
+    places with the words, and each tab stays on its side."""
+    d = docx.Document()
+    tab = "<w:r><w:tab/></w:r>"
+    bookmark = '<w:bookmarkStart w:id="1" w:name="a"/>{}<w:bookmarkEnd w:id="1"/>'
+    p = d.add_paragraph()
+    add_inline(p, f"{tab}{held}{tab}{bookmark.format('<w:r><w:t>Société</w:t></w:r>')}")
+    original = _bytes(d)
+    data = translated_docx(_report_of(original, tmp_path), original)
+    [p] = docx.Document(io.BytesIO(data)).element.body.iter(qn("w:p"))
+    assert [etree.QName(c).localname for r in p.iter(qn("w:r")) for c in r] == [
+        *("tab", name, "tab", "t")
+    ]
+    assert p.xpath("string(./w:bookmarkStart/following-sibling::w:r)") == "[en] Société"
+
+
+def test_passages_on_lines_of_their_own_stay_on_them(tmp_path):
+    """The line breaks between two passages of a paragraph are the original's, not theirs."""
+    d = docx.Document()
+    d.add_paragraph("Un.\nDeux. Trois.\n\nQuatre.")
+    original = _bytes(d)
+    report = _report_of(original, tmp_path)
+    [whole] = report.segments
+    segments = [
+        whole.model_copy(
+            update={"id": f"s{n}", "start": a, "end": b, "text": report.blocks[0].text[a:b]}
+        )
+        for n, (a, b) in enumerate(((0, 3), (4, 9), (10, 16), (18, 25)), start=1)
+    ]
+    report = report.model_copy(update={"segments": segments})
+    words = ("One.", "Two.", "Three.", "Four.")
+    apart = _merged(report, *((f"s{n}", f"s{n}", w) for n, w in enumerate(words, start=1)))
+    [p] = docx.Document(io.BytesIO(translated_docx(apart, original))).paragraphs
+    assert p.text == "One.\nTwo. Three.\n\nFour."
+    merged = _merged(report, ("s1", "s2", "One, two."), ("s3", "s3", "Three."), ("s4", "s4", "4."))
+    [p] = docx.Document(io.BytesIO(translated_docx(merged, original))).paragraphs
+    assert p.text == "One, two. Three.\n\n4."
+
+
 _FIELD = (
     '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>{}</w:instrText></w:r>'
     '<w:r><w:fldChar w:fldCharType="separate"/></w:r>{}<w:r><w:fldChar w:fldCharType="end"/></w:r>'
@@ -446,6 +492,8 @@ _CHANGE = 'w:id="9" w:author="A" w:date="2026-01-01T00:00:00Z"'
         f'<w:customXml w:element="place">{_SEVEN}</w:customXml>',
         "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>",
         '<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>',
+        "<w:r><w:t>\uf0fe</w:t></w:r>",  # a symbol font's character, and letters it draws as signs
+        '<w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr><w:t>q</w:t></w:r>',
         '<w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r>',
         f"<w:r><w:ruby><w:rt>{_SEVEN}</w:rt><w:rubyBase>{_SEVEN}</w:rubyBase></w:ruby></w:r>",
         "<w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r>",
