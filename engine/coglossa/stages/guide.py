@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from coglossa.llm.agent import AGENT_FAILURES, UNUSABLE_OUTPUT, StructuredOutputError
-from coglossa.llm.types import OutputTruncatedError
+from coglossa.llm.types import OVERSIZE_ERRORS, OutputTruncatedError
 from coglossa.schema import Chunk, DocumentProfile, Guide, PipelineProfile, RunError, Segment
 from coglossa.segment.text_metrics import estimate_tokens
 from coglossa.stages.context import StageContext, StageError
@@ -37,12 +37,8 @@ async def run_guide(
         note(f"{NOT_BUILT} ({reason}); {instead}")
         return prior if prior is not None and earlier else Guide(summary="", style_guide="")
 
-    single_pass = (
-        profile.pipeline_profile is not PipelineProfile.LONG_FORM
-        and estimate_tokens(text, model.bytes_per_token) * 2 <= budget
-    )
     try:
-        if single_pass:
+        if not by_excerpts(ctx, profile, segments):
             depth = "light" if profile.pipeline_profile is PipelineProfile.SHORT else "full"
             try:
                 guide = await _guide_call(ctx, profile, text, depth, prior)
@@ -77,13 +73,11 @@ async def run_guide(
             if not partials:
                 guide = without_guide(failures[0])
             else:
-                try:
-                    guide = await _merge(
-                        ctx, profile, partials, prior, budget, model.bytes_per_token
-                    )
-                except UNUSABLE_OUTPUT as e:
-                    note(f"{NOT_MERGED} ({e}); their entries were combined as they are")
-                    guide = combine_partials(partials)
+                guide, notes = await _merge(
+                    ctx, profile, partials, prior, budget, model.bytes_per_token
+                )
+                for message in notes:
+                    note(message)
     except UNUSABLE_OUTPUT as e:
         guide = without_guide(e)
     except AGENT_FAILURES as e:
@@ -96,6 +90,27 @@ NOT_BUILT = "the translation guide could not be built"
 WITH_EARLIER = "translating with the earlier guide"
 LIGHT_INSTEAD = "a light guide was built instead"
 NOT_MERGED = "the partial guides could not be merged"
+COMBINED = "their entries were combined as they are"
+HALVES_COMBINED = "each half was merged on its own and the halves combined"
+
+
+def by_excerpts(ctx: StageContext, profile: DocumentProfile, segments: list[Segment]) -> bool:
+    """True when run_guide builds a guide for each excerpt and merges them, rather than reading
+    the whole text in one pass: a long-form file, or one too large for the model."""
+    model = ctx.cfg.models[ctx.cfg.roles.profiler_guide.model]
+    budget = model.context_window - ctx.cfg.chunking.reserve_tokens
+    text = "\n".join(s.text for s in segments)
+    return (
+        profile.pipeline_profile is PipelineProfile.LONG_FORM
+        or estimate_tokens(text, model.bytes_per_token) * 2 > budget
+    )
+
+
+def excerpt_counts(errors: list[RunError], excerpts: int) -> dict[str, int]:
+    """How many of the excerpts' guides failed, out of how many (CGL-253); a guide built in one
+    pass has no excerpts."""
+    failed = sum(1 for e in errors if e.stage == "guide" and e.chunk_id is not None)
+    return {"failed": failed, "total": excerpts}
 
 
 def guide_was_built(errors: list[RunError]) -> bool:
@@ -175,19 +190,68 @@ async def _merge(
     prior: Guide | None,
     budget: int,
     bytes_per_token: float,
-) -> Guide:
+) -> tuple[Guide, list[str]]:
+    """The partial guides merged into one, with a note for each merge the model could not make.
+
+    Partials too large to send at once are merged in halves first. A merge whose answer is cut
+    off at the output limit (a long file's terms and names can outgrow it, CGL-253) is asked
+    again of each half, whose merges are then combined; a merge that is otherwise unusable, or
+    of two partials, which cannot be halved further, combines its own partials as they are.
+    Either way a failed merge loses only its own branch: a sibling's good merge is kept. Every
+    node of the halving makes at most one call, so n partials take at most n - 1 merge calls,
+    as merging them in pairs would; the halves stay in order and their notes with them."""
     if len(partials) == 1:
-        return partials[0]
+        return partials[0], []
+    notes: list[str] = []
     size = estimate_tokens(
         json.dumps([p.prompt_dump() for p in partials], ensure_ascii=False), bytes_per_token
     )
     if size * 2 > budget and len(partials) > 2:
-        mid = len(partials) // 2
-        left, right = await asyncio.gather(
-            _merge(ctx, profile, partials[:mid], prior, budget, bytes_per_token),
-            _merge(ctx, profile, partials[mid:], prior, budget, bytes_per_token),
+        (left, left_notes), (right, right_notes) = await _halves(
+            ctx, profile, partials, prior, budget, bytes_per_token
         )
-        partials = [left, right]
+        partials, notes = [left, right], [*left_notes, *right_notes]
+    try:
+        return await _merge_call(ctx, profile, partials, prior), notes
+    except OVERSIZE_ERRORS as e:
+        if len(partials) > 2:
+            (left, left_notes), (right, right_notes) = await _halves(
+                ctx, profile, partials, prior, budget, bytes_per_token
+            )
+            note = f"{NOT_MERGED} ({e}); {HALVES_COMBINED}"
+            return combine_partials([left, right]), [*left_notes, *right_notes, note]
+        reason: Exception = e
+    except StructuredOutputError as e:
+        reason = e
+    return combine_partials(partials), [*notes, f"{NOT_MERGED} ({reason}); {COMBINED}"]
+
+
+async def _halves(
+    ctx: StageContext,
+    profile: DocumentProfile,
+    partials: list[Guide],
+    prior: Guide | None,
+    budget: int,
+    bytes_per_token: float,
+) -> list[tuple[Guide, list[str]]]:
+    """Each half merged at the same time. A failure that fails the stage (an unusable answer
+    never reaches here: _merge combines its own branch) stops the other half's merge too, so no
+    call is left running after the stage has failed, and is raised as itself."""
+    mid = len(partials) // 2
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(_merge(ctx, profile, half, prior, budget, bytes_per_token))
+                for half in (partials[:mid], partials[mid:])
+            ]
+    except BaseExceptionGroup as failed:
+        raise failed.exceptions[0] from None
+    return [t.result() for t in tasks]
+
+
+async def _merge_call(
+    ctx: StageContext, profile: DocumentProfile, partials: list[Guide], prior: Guide | None
+) -> Guide:
     return await ctx.runner.run(
         role="guide",
         model_key=ctx.cfg.roles.profiler_guide.model,

@@ -20,15 +20,22 @@ for p in "${paths[@]}"; do [ -f "$p" ] || die "$p is not a file"; done
 db="$(cd "$(dirname "${paths[0]}")" && pwd)/$(basename "${paths[0]}")"
 archive="$(cd "$(dirname "${paths[1]}")" && pwd)/$(basename "${paths[1]}")"
 cd "$(dirname "$0")"
+# The engine (CGL-242, engine.sh): Docker, or Podman when .env or COGLOSSA_ENGINE says so or Docker
+# is not installed. On Docker this prints nothing new.
+[ -f engine.sh ] || die "engine.sh is missing beside this script; copy it from the bundle"
+# shellcheck source=deploy/engine.sh
+. ./engine.sh
+choose_engine
+if [ "$engine" = podman ]; then check_podman; fi
 
 # 1. Check both inputs before anything is stopped or changed.
 { gzip -t "$archive" && tar -tzf "$archive" >/dev/null; } 2>/dev/null \
   || die "$archive is not a valid files archive (coglossa-files-*.tar.gz); the order is DB_DUMP then FILES_ARCHIVE"
-docker compose up -d --wait postgres >/dev/null || die "could not start the database; see the message above"
-docker compose exec -T postgres pg_restore -l <"$db" >/dev/null 2>&1 \
+"${compose[@]}" up -d --wait postgres >/dev/null || die "could not start the database; see the message above"
+"${compose[@]}" exec -T postgres pg_restore -l <"$db" >/dev/null 2>&1 \
   || die "$db is not a valid database dump (coglossa-db-*.dump); the order is DB_DUMP then FILES_ARCHIVE"
 # -l reads only the table of contents; reading every data block catches a truncated dump.
-docker compose exec -T postgres pg_restore -f /dev/null <"$db" >/dev/null 2>&1 \
+"${compose[@]}" exec -T postgres pg_restore -f /dev/null <"$db" >/dev/null 2>&1 \
   || die "$db is incomplete or damaged (it could not be read to the end); nothing was changed; use another backup"
 
 if ! $yes; then
@@ -42,16 +49,16 @@ stopped=false
 restart() {
   local rc=$?
   if $stopped && [ $rc -ne 0 ]; then
-    docker compose up -d >/dev/null 2>&1 || echo "error: Coglossa could not be restarted; run docker compose up -d" >&2
+    "${compose[@]}" up -d >/dev/null 2>&1 || echo "error: Coglossa could not be restarted; run $compose_text up -d" >&2
   fi
 }
 trap restart EXIT
 stopped=true
-docker compose stop api worker >/dev/null || die "could not stop Coglossa; nothing was changed"
+"${compose[@]}" stop api worker >/dev/null || die "could not stop Coglossa; nothing was changed"
 # One transaction: empty the schema (a newer version's tables too; everything Coglossa and its
 # job queue create lives in public), then the dump's SQL. COMMIT is sent only when pg_restore
 # read the whole dump, so a failure anywhere leaves the database as it was.
-docker compose exec -T postgres sh -c 'set -o pipefail
+"${compose[@]}" exec -T postgres sh -c 'set -o pipefail
   { echo "SET client_min_messages = warning; BEGIN; DROP SCHEMA public CASCADE;"
     echo "CREATE SCHEMA public AUTHORIZATION pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC;"
     pg_restore --no-owner -f - && echo "COMMIT;"
@@ -61,7 +68,7 @@ rc=0
 # The step prints a marker before it touches anything, so a failure before it started (the
 # container could not be created, say) is told apart from one after the old files went. Exit
 # codes 3 and 4 come only from the step itself, so they never depend on the marker arriving.
-step=$(docker compose run --rm --no-deps -T --entrypoint sh worker \
+step=$("${compose[@]}" run --rm --no-deps -T --entrypoint sh worker \
   -c 'echo files-step-started; find /data/files -mindepth 1 -delete || exit 3; tar -C /data/files -xzf - || exit 4' <"$archive") || rc=$?
 removed="the files restore failed after the old files were removed; the database is restored but the stored files are incomplete; run ./restore.sh again with a good archive"
 case $rc in
@@ -73,5 +80,5 @@ case $rc in
      die "$removed" ;;
 esac
 stopped=false
-docker compose up -d --wait >/dev/null || die "Coglossa did not become healthy after the restore; see docker compose ps and docker compose logs"
+"${compose[@]}" up -d --wait >/dev/null || die "Coglossa did not become healthy after the restore; see $compose_text ps and $compose_text logs"
 echo "Restored $db and $archive"

@@ -68,6 +68,10 @@ class SystemPairResult(BaseModel):
     # CGL-149: the checking model's errors and penalty; None for a baseline, a failed pair or a
     # result written before
     scorecard: QualityScorecard | None = None
+    # CGL-230: calls cut off as a repetition loop, and calls that ran to the output limit; 0 and
+    # 0 in results written before
+    loops: int = 0
+    truncated: int = 0
 
     @field_validator("fingerprint", mode="before")
     @classmethod

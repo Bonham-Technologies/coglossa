@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Bonham-Technologies/coglossa/blob/main/bench/bakeoff/schema/suite-manifest.schema.json",
+  "title": "Coglossa bake-off manifest",
+  "description": "What bench/bakeoff/manifest.json must say about the translation bake-off, so that two models scored on one suite version were scored on the same thing. docs/model-bakeoff.md explains the rules.",
+  "type": "object",
+  "required": [
+    "suite",
+    "suite_version",
+    "description",
+    "job",
+    "dataset",
+    "metrics",
+    "quality_floor",
+    "grader",
+    "settings",
+    "unit",
+    "run_command",
+    "add_model_command"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "suite": {
+      "type": "string",
+      "const": "coglossa-translation",
+      "description": "The suite's name, written in every row."
+    },
+    "suite_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Goes up with any change to the data, the settings or the scoring. Scores of two versions are not comparable."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What a run does, for a reader who opens only this file."
+    },
+    "job": {
+      "type": "string",
+      "const": "translation",
+      "description": "The role of the pipeline's rows. The one-pass baseline's rows add '-baseline'."
+    },
+    "dataset": {
+      "type": "object",
+      "description": "The texts every model translates.",
+      "required": [
+        "path",
+        "source",
+        "licence",
+        "redistributable",
+        "personal_data",
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The data's folder, from the repository root.",
+          "pattern": "^bench/bakeoff/v[0-9]+/$"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The public test sets the texts were taken from, with a link to each."
+        },
+        "licence": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The licence of each part, by its SPDX name."
+        },
+        "redistributable": {
+          "type": "boolean",
+          "const": true,
+          "description": "This repository is public, so only texts whose licence allows sharing them can be in it."
+        },
+        "personal_data": {
+          "type": "boolean",
+          "const": false,
+          "description": "No text about a private person, and nothing from a customer."
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sentences over all sentence pairs, plus documents over all document pairs."
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Everything a run reports for a model. The quality floor is on one of them.",
+      "items": {
+        "type": "object",
+        "description": "One measure.",
+        "required": [
+          "name",
+          "higher_is_better",
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name the results use."
+          },
+          "higher_is_better": {
+            "type": "boolean",
+            "description": "Which way is good."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "How it is computed, and what an unfinished group does to it."
+          }
+        }
+      }
+    },
+    "quality_floor": {
+      "type": "object",
+      "description": "The least a model must score to be worth using, decided before any model was run.",
+      "required": [
+        "metric",
+        "value",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "metric": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the metric it applies to."
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The floor, in that metric's units."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the line is drawn there."
+        }
+      }
+    },
+    "grader": {
+      "type": "object",
+      "description": "Who scores the translations.",
+      "required": [
+        "kind",
+        "note"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "metric",
+          "description": "Automatic metrics against human references. No model grades another."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What computes each metric, and any way a score depends on the model it is about."
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "What every model is asked with. Changing one is a new suite version.",
+      "required": [
+        "temperature",
+        "reasoning_effort",
+        "max_output_tokens",
+        "provider_routing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Sampling temperature."
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "description": "Sent to each model that has a reasoning control; a model without one runs with none."
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most one answer may hold. An answer cut off there is counted."
+        },
+        "provider_routing": {
+          "type": "object",
+          "description": "Which hosts may serve a model.",
+          "required": [
+            "open_weight_providers",
+            "allow_fallbacks"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "open_weight_providers": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The hosts an open-weight model may be pinned to. A closed model is served by the lab that makes it."
+            },
+            "allow_fallbacks": {
+              "type": "boolean",
+              "const": false,
+              "description": "A second host could run other weights or another precision, so a failed host fails the group."
+            }
+          }
+        }
+      }
+    },
+    "unit": {
+      "type": "string",
+      "const": "1,000 words translated",
+      "description": "What the cost of a row is per: source words of the complete groups."
+    },
+    "run_command": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Runs every candidate, from the repository root.",
+      "pattern": "^uv run --project engine coglossa bench bakeoff "
+    },
+    "add_model_command": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Runs one more model; {model} stands for its id.",
+      "pattern": " --model \\{model\\}$"
+    }
+  }
+}

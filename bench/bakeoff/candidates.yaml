@@ -1,0 +1,45 @@
+# The models the bake-off can run (docs/model-bakeoff.md). Adding one is not a new suite
+# version. Every fact here comes from a page read on the `checked` date, named in `sources`
+# or `price.source`; a fact a page does not state stays blank, never guessed.
+# providers: open-weight models are pinned to hosts from manifest.json's
+# open_weight_providers, with no fallback; a closed model to its own lab. One host per
+# model, so the host that served it and its price are known.
+candidates:
+  - model: google/gemma-4-26b-a4b-it
+    key: gemma-4-26b-a4b
+    lab: Google
+    open_weight: "yes"
+    self_hostable: "yes"
+    sources:
+      - https://huggingface.co/google/gemma-4-26B-A4B-it
+    checked: 2026-12-20
+    providers: [coreweave]
+    weights:
+      licence: Apache-2.0
+      params_total: 25.2B
+      params_active: 3.8B
+    price:
+      provider: coreweave
+      input_usd_per_mtok: 0.10
+      output_usd_per_mtok: 0.30
+      source: https://openrouter.ai/api/v1/models/google/gemma-4-26b-a4b-it/endpoints
+      checked: 2026-12-20
+  - model: qwen/qwen3.6-35b-a3b
+    key: qwen3.6-35b-a3b
+    lab: Alibaba (Qwen)
+    open_weight: "yes"
+    self_hostable: "yes"
+    sources:
+      - https://huggingface.co/Qwen/Qwen3.6-35B-A3B
+    checked: 2026-12-20
+    providers: [coreweave]
+    weights:
+      licence: Apache-2.0
+      params_total: 35B
+      params_active: 3B
+    price:
+      provider: coreweave
+      input_usd_per_mtok: 0.10
+      output_usd_per_mtok: 0.89
+      source: https://openrouter.ai/api/v1/models/qwen/qwen3.6-35b-a3b/endpoints
+      checked: 2026-12-20

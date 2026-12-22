@@ -13,7 +13,7 @@ from coglossa.config import config_hash
 from coglossa.export.docx import clean_docx
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.ingest.base import UNREAD_PREFIX
-from coglossa.llm.types import OutputTruncatedError
+from coglossa.llm.types import OutputTruncatedError, PermanentBackendError
 from coglossa.problems import GUIDE_CHANGED_AGAIN
 from coglossa.schema import (
     FlagCode,
@@ -80,6 +80,31 @@ async def test_a_guide_that_cannot_be_built_does_not_wait_for_approval(
     assert await _state(services, run_id) is RunState.COMPLETE_WITH_ERRORS
     report = await service.build_report(services.db, run_id)
     assert any(e.message.endswith("; translating without one") for e in report.errors)
+
+
+async def test_the_guide_stage_records_how_many_excerpts_failed(db, tmp_path, fake_backend):
+    """CGL-253: the stage's result says how many excerpts' guides failed, out of how many; a
+    guide built in one pass has none."""
+    services = make_services(
+        db, fake_backend, tmp_path, chunking={"target_words": 100, "max_words": 200}
+    )
+    fake_backend.script("guide", PermanentBackendError("boom"))
+    long_run = await submit(
+        services,
+        tmp_path,
+        text=LONG_TEXT,
+        pipeline_profile=PipelineProfile.LONG_FORM,
+        checkpoint=False,
+    )
+    short_run = await submit(services, tmp_path, name="short.txt")
+    await drain(services)
+    async with services.db.session() as s:
+        long_guide = await runs.get_stage(s, long_run, "guide")
+        chunks = await runs.load_chunks(s, long_run)
+        short_guide = await runs.get_stage(s, short_run, "guide")
+    assert len(chunks) > 1
+    assert long_guide.output["excerpts"] == {"failed": 1, "total": len(chunks)}
+    assert short_guide.output["excerpts"] == {"failed": 0, "total": 0}
 
 
 async def test_checkpoint_waits_for_approval(services, tmp_path, fake_backend):
