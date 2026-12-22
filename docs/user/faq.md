@@ -12,7 +12,8 @@ configure. See [Offline install](offline-install.md).
 Yours. Coglossa works with any model server that speaks the OpenAI-compatible API, such as vLLM,
 Ollama, TGI, the llama.cpp server or LM Studio, and you choose which model does each job: the
 two translators, the reviewer, the guide builder, and the optional judge, back-translator, picture
-reader and speech model. See [Your model servers](model-servers.md).
+reader (for scans, pictures of text and the pictures inside Word, PowerPoint and PDF files) and
+speech model. See [Your model servers](model-servers.md).
 
 ## Does it need a graphics card?
 
