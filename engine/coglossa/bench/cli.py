@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from coglossa.bench.absheet import export_ab
+from coglossa.bench.bakeoff import add_bakeoff_command, bakeoff_command
 from coglossa.bench.calibrate import (
     MAX_FALSE_POSITIVE_RATE,
     WEIGHTS_FILE,
@@ -91,6 +92,8 @@ def add_bench_commands(sub: argparse._SubParsersAction) -> None:
         ),
     )
 
+    add_bakeoff_command(bench_sub)
+
     ab = bench_sub.add_parser("ab", help="export a blind A/B sheet and its key for human judges")
     ab.add_argument("--out", type=Path, required=True, help="the bench results directory")
     ab.add_argument("--a", required=True, metavar="SYSTEM", help="the first system")
@@ -111,6 +114,8 @@ def run_bench_command(args: argparse.Namespace) -> int:
             dest = fetch_flores(args.out, log=_say)
             print(f"FLORES-200 is in {dest} (CC BY-SA 4.0; see {dest}/ATTRIBUTION.txt)")
             return 0
+        if args.bench_command == "bakeoff":
+            return bakeoff_command(args)
         if args.bench_command == "ab":
             sheet, key = export_ab(
                 args.out, args.a, args.b, pairs=args.pair, seed=args.seed, log=_say

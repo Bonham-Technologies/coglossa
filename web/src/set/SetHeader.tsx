@@ -19,14 +19,24 @@ import { XliffImportDialog } from "./XliffImport";
 
 type OwnFormat = {
   kind:
-    "pptx" | "xlsx" | "odt" | "ods" | "odp" | "srt" | "vtt" | "json-file" | "resx" | "xliff-file";
+    | "docx-file"
+    | "pptx"
+    | "xlsx"
+    | "odt"
+    | "ods"
+    | "odp"
+    | "srt"
+    | "vtt"
+    | "json-file"
+    | "resx"
+    | "xliff-file";
   label: string;
 };
 
 /** CGL-198: a recording, translated as subtitles, downloads as either kind of subtitle file. */
 const RECORDING = /\.(wav|mp3|m4a)$/;
 
-/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195, CGL-198: a PowerPoint, Excel, OpenDocument,
+/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195, CGL-198, CGL-240: a Word, PowerPoint, Excel, OpenDocument,
  * subtitle, app text or translation tool (XLIFF) file also downloads in its own format, translated
  * in place; a recording, as subtitles. */
 function ownFormats(filename: string): OwnFormat[] {
@@ -42,6 +52,7 @@ function ownFormats(filename: string): OwnFormat[] {
 
 function ownFormat(filename: string): OwnFormat | null {
   const name = filename.toLowerCase();
+  if (name.endsWith(".docx")) return { kind: "docx-file", label: "Same file (Word)" };
   if (name.endsWith(".pptx")) return { kind: "pptx", label: "PowerPoint file" };
   if (name.endsWith(".xlsx")) return { kind: "xlsx", label: "Excel file" };
   if (name.endsWith(".odt")) return { kind: "odt", label: "OpenDocument text" };

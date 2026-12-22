@@ -75,6 +75,7 @@ def test_flag_codes_match_spec():
         "avoided_term",
         "subtitle_too_long",
         "not_a_translation",
+        "kept_in_word_file",
     }
 
 

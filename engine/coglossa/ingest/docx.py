@@ -20,14 +20,22 @@ pictures only in old-style (VML) markup are not read.
 
 With an ocr role the pictures themselves are found too (CGL-241, `read_with_pictures`): each
 non-decorative picture, after its alt text, so the text a model reads in it comes where the
-picture is. A picture in old-style markup or linked from another file is named, not read."""
+picture is. Those in a drawing group or canvas, and those that fill a shape, are found one by one
+(CGL-259), after the alt text of the whole drawing. A picture in old-style markup or linked from
+another file is named, not read.
+
+The Word download that writes the translation back into the original (CGL-240,
+`coglossa.export.docx_file`) walks the file as it was read (`walk`), and each block's `Source` says
+which paragraphs it came from. A paragraph it can't write back safely is marked here
+(`word_kept`), so the notice about it and the download can't disagree."""
 
 import dataclasses
 import re
 from collections import Counter
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import docx
 from docx.enum.style import WD_STYLE_TYPE
@@ -75,6 +83,8 @@ _NS = {
     "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    "wps": "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+    "wpg": "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
     "v": "urn:schemas-microsoft-com:vml",
 }
 # A drawing object's alt text, in the order it is read: (attribute, what its locator calls it)
@@ -83,13 +93,54 @@ _P, _TBL, _SDT, _SDT_CONTENT = qn("w:p"), qn("w:tbl"), qn("w:sdt"), qn("w:sdtCon
 _CUSTOM_XML, _ALT_CHUNK = qn("w:customXml"), qn("w:altChunk")
 _TR, _TC = qn("w:tr"), qn("w:tc")
 _PICT = qn("w:pict")
-# A drawing object's picture, under its wp:inline or wp:anchor (CGL-241)
-_BLIP = "./a:graphic/a:graphicData/pic:pic/pic:blipFill/a:blip"
+_ALTERNATE = f"{{{_NS['mc']}}}AlternateContent"
+# What a drawing object holds, under its wp:inline or wp:anchor (CGL-241): a picture, a shape, a
+# group or a canvas; and the properties of its own that each thing in it has (CGL-259)
+_DRAWN = "./a:graphic/a:graphicData/*"
+_OWN_PROPERTIES = "./pic:nvPicPr/pic:cNvPr | ./wps:cNvPr | ./wpg:cNvPr"
+_BLIP = qn("a:blip")
+# Not a drawing object's own pictures: its text boxes' (read with their paragraphs), the copy
+# for older readers, and a hidden fill Office keeps
+_NOT_DRAWN = {qn("w:txbxContent"), f"{{{_NS['mc']}}}Fallback", qn("a:extLst")}
+# What shows a picture in old-style markup (w:pict): the picture, or a shape's fill
+_OLD_PICTURE = "*[self::v:imagedata or self::v:fill[@r:id and @type!='pattern']]"
 _LIVE = "[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
 _HEADING_RE = re.compile(r"heading\s*(\d+)")
 # A HYPERLINK field's instruction and its address: `HYPERLINK "https://…" \o "tip"`
 _HYPERLINK_FIELD = re.compile(r'\s*HYPERLINK\s+(?:"([^"]*)"|([^\s"\\]\S*))', re.IGNORECASE)
 _FLD_CHAR, _INSTR_TEXT = qn("w:fldChar"), qn("w:instrText")
+_BR, _RPR = qn("w:br"), qn("w:rPr")
+# What a run holds of a paragraph's words and its links' fields, which a translation replaces;
+# anything else in a run (a picture, a note's mark, a page break) stays in it (CGL-240)
+_WORDS = {
+    _FLD_CHAR,
+    _INSTR_TEXT,
+    *map(
+        qn,
+        ("w:t", "w:tab", "w:cr", "w:noBreakHyphen", "w:softHyphen", "w:lastRenderedPageBreak"),
+    ),
+}
+# What a translation can't be written around (CGL-240): tracked changes, content controls and
+# other markup inside the paragraph, equations, symbols from a symbol font, position tabs and
+# phonetic guides
+_UNWRITABLE = "*[{}]".format(
+    " or ".join(
+        f"self::{tag}"
+        for tag in (
+            *("w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange"),
+            *("w:sdt", "w:smartTag", "w:customXml", "m:oMath", "w:sym", "w:ptab", "w:ruby"),
+        )
+    )
+)
+# Fonts that draw signs in place of letters, and the characters such a font has of its own: a
+# translation that took the look of these words could not be read
+_SYMBOL_FONTS = {
+    *("symbol", "webdings", "wingdings", "wingdings 2", "wingdings 3"),
+    *("zapf dingbats", "zapfdingbats", "marlett", "mt extra"),
+}
+_SYMBOL = re.compile("[\uf000-\uf0ff]")
+# A content control Word fills in again from the file's data, around the paragraph
+_BOUND = "boolean(ancestor::w:sdt[w:sdtPr/*[local-name() = 'dataBinding']])"
 _RUN_MARKS = (
     ("bold", MarkKind.BOLD),
     ("italic", MarkKind.ITALIC),
@@ -133,6 +184,18 @@ def _xpath(element: Any, path: str) -> Any:
     return _compiled(path)(element)
 
 
+def _blips(element: Any) -> Iterator[Any]:
+    """The pictures a drawing object shows, in document order, a shape's picture fill too
+    (CGL-259); not what is marked decorative in it."""
+    for child in element.iterchildren("*"):  # not comments
+        if child.tag == _BLIP:
+            yield child
+        elif child.tag not in _NOT_DRAWN and not any(
+            is_decorative(own) for own in _xpath(child, _OWN_PROPERTIES)
+        ):
+            yield from _blips(child)
+
+
 def _roman(n: int) -> str:
     out = ""
     for value, letters in _ROMAN:
@@ -164,6 +227,57 @@ def _field_target(instruction: str) -> str | None:
     """The address a HYPERLINK field's instruction links to, when a Word file may link to it."""
     match = _HYPERLINK_FIELD.match(instruction)
     return None if match is None else link_target(match.group(1) or match.group(2))
+
+
+def is_words(child: Any) -> bool:
+    """Whether a run's child is part of the paragraph's words (a line break is, a page or column
+    break is not)."""
+    return child.tag in _WORDS or (child.tag == _BR and child.type == "textWrapping")
+
+
+def _web_field(instruction: str) -> bool:
+    """A HYPERLINK field to a web address, with no place inside the page (\\l) to lose."""
+    return _field_target(instruction) is not None and "\\l" not in instruction.lower()
+
+
+def _other_field(runs: list[Any]) -> bool:
+    """Whether the runs hold a complex field that is not one whole link to a web address around
+    words alone."""
+    instruction: str | None = None  # the open field's, so far
+    for r in runs:
+        for child in r:
+            if child.tag == _FLD_CHAR:
+                begins = child.get(qn("w:fldCharType")) == "begin"
+                if begins != (instruction is None):
+                    return True  # a field in a field, or the end of an earlier paragraph's
+                if begins:
+                    instruction = ""
+                elif not _web_field(instruction or ""):
+                    return True
+                elif child.get(qn("w:fldCharType")) == "end":
+                    instruction = None
+            elif instruction is not None:
+                if child.tag == _INSTR_TEXT:
+                    instruction += child.text or ""
+                elif child.tag != _RPR and not is_words(child):
+                    return True
+    return instruction is not None
+
+
+def _in_open_fields(root: Any) -> set[Any]:
+    """The paragraphs that start inside a field an earlier paragraph opened (the entries of a
+    table of contents)."""
+    inside: set[Any] = set()
+    depth = 0
+    for element in root.iter(_P, _FLD_CHAR):
+        if element.tag == _P:
+            if depth:
+                inside.add(element)
+        elif element.get(qn("w:fldCharType")) == "begin":
+            depth += 1
+        elif element.get(qn("w:fldCharType")) == "end":
+            depth = max(depth - 1, 0)
+    return inside
 
 
 def _field_links(runs: list[Any]) -> list[str | None]:
@@ -230,6 +344,32 @@ class _Context:
     note: str | None = None  # the mark of the note being read
 
 
+def _own(p: Any) -> str:
+    """What an XPath step adds to find only the paragraph's own elements: not those of the
+    paragraphs of its text boxes, nor of fallback copies (the old readers' duplicate of a text
+    box)."""
+    depth = int(_xpath(p, "count(ancestor-or-self::w:p)"))
+    return f"[count(ancestor::w:p) = {depth} and not(ancestor::mc:Fallback)]"
+
+
+def own_finder(p: Any) -> Callable[[str], list[Any]]:
+    """Finds elements of the paragraph's own (`_own`) by XPath."""
+    own = _own(p)
+    return lambda path: _xpath(p, f".//{path}{own}")
+
+
+@dataclasses.dataclass
+class Source:
+    """Where a block's text is in the file (CGL-240): its paragraphs, each with its own words as
+    read (a cell's are one block, the empty ones too), or the drawing object whose title or
+    description it is. `copies`: the same place in the headers or footers that repeat this one."""
+
+    part: Any
+    paragraphs: list[tuple[Any, str]] = dataclasses.field(default_factory=list)
+    doc_pr: Any | None = None
+    copies: list["Source"] = dataclasses.field(default_factory=list)
+
+
 @dataclasses.dataclass
 class _Paragraph:
     text: str
@@ -237,6 +377,7 @@ class _Paragraph:
     boxes: list[Any]
     marks: list[InlineMark] = dataclasses.field(default_factory=list)
     pictures: list[Any] = dataclasses.field(default_factory=list)  # their wp:docPr (CGL-197)
+    kept: bool = False  # a translation can't be written back into it (CGL-240)
 
 
 @dataclasses.dataclass
@@ -271,12 +412,15 @@ class _Reader:
         default = document.styles.default(WD_STYLE_TYPE.PARAGRAPH)
         self.default_style = default.name if default is not None else ""
         self.blocks: list[Block] = []
+        self.sources: list[Source] = []  # each block's (CGL-240)
+        self.in_fields: dict[Any, set[Any]] = {}  # `_in_open_fields` by part's root
         self.unread: Counter[str] = Counter()
         self.marks: dict[tuple[str, str], str] = {}  # (note kind, note id) -> mark
         self.tables = 0
         self.text_boxes = 0
         self.pictures = 0  # drawing objects whose alt text is read (CGL-197)
-        self.furniture: set[tuple[Any, ...]] = set()  # header and footer parts already read
+        # header and footer parts already read, and the first block of each
+        self.furniture: dict[tuple[Any, ...], int] = {}
         self.part = document.part  # the part being read, whose relationships links name
         self.char_styles = {
             s.style_id: s for s in document.styles if s.type == WD_STYLE_TYPE.CHARACTER
@@ -292,7 +436,16 @@ class _Reader:
         if comments is not None:
             self.unread["comment"] += len(_xpath(comments, "./w:comment"))
 
-    def _add(self, kind: BlockKind, text: str, ctx: _Context, **extra: Any) -> None:
+    def _add(
+        self,
+        kind: BlockKind,
+        text: str,
+        ctx: _Context,
+        *,
+        paragraphs: list[tuple[Any, str]] | None = None,
+        doc_pr: Any | None = None,
+        **extra: Any,
+    ) -> None:
         index = len(self.blocks)
         provenance = Provenance(
             source_path=self.source_path,
@@ -304,6 +457,7 @@ class _Reader:
             **extra,
         )
         self.blocks.append(Block(id=f"b{index + 1}", kind=kind, text=text, provenance=provenance))
+        self.sources.append(Source(self.part, paragraphs or [], doc_pr))
 
     def _mark(self, kind: str, note_id: str) -> str:
         key = (kind, note_id)
@@ -330,14 +484,9 @@ class _Reader:
 
     def _paragraph(self, p: Any) -> _Paragraph:
         """The paragraph's own text, the notes it cites and its text boxes; what cannot be read
-        is counted. Content of the paragraphs of its text boxes and of fallback copies (the old
-        readers' duplicate of a text box) is left out."""
-        depth = int(_xpath(p, "count(ancestor-or-self::w:p)"))
-        own = f"[count(ancestor::w:p) = {depth} and not(ancestor::mc:Fallback)]"
-
-        def find(path: str) -> list[Any]:
-            return _xpath(p, f".//{path}{own}")
-
+        is counted. Content of the paragraphs of its text boxes and of fallback copies is left
+        out."""
+        find, own = own_finder(p), _own(p)
         runs = find("w:r[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
         texts = [r.text for r in runs]
         fields = _field_links(runs)
@@ -361,14 +510,49 @@ class _Reader:
             marks=marks_from_keys(text, keys) if any(keys) else [],
             # not a picture in deleted or moved-away text kept by tracked changes
             pictures=find("wp:docPr[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
-            # CGL-241: old-style pictures, named when pictures are read
-            + (find(f"w:pict[.//v:imagedata]{_LIVE}") if self.find_pictures else []),
+            # CGL-241: old-style pictures, named when pictures are read; not a text box for the
+            # pictures in it, which are its own paragraphs' (CGL-259)
+            + (find(f"w:pict[.//{_OLD_PICTURE}{own}]{_LIVE}") if self.find_pictures else []),
+            kept=bool(text.strip()) and self._unwritable(p, find, runs, texts),
         )
 
-    def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
-        """A run's formatting: its own, over its character style's, over those of the styles
-        that one is based on; and the web address of the link it is in, a hyperlink or a
-        HYPERLINK field (`field`, from `_field_links`)."""
+    def _unwritable(
+        self, p: Any, find: Callable[[str], list[Any]], runs: list[Any], texts: list[str]
+    ) -> bool:
+        """Whether a translation can't take the place of the paragraph's words without losing
+        something of the file (CGL-240): a field or a link other than one to a web address,
+        what `_UNWRITABLE` lists, signs typed in a symbol font, words some of which are hidden,
+        words with a copy for older readers, and a content control filled in from the file's
+        data."""
+        if find(_UNWRITABLE) or _xpath(p, _BOUND) or _other_field(runs):
+            return True
+        if not all(_web_field(f.get(qn("w:instr")) or "") for f in find("w:fldSimple")):
+            return True
+        if any(_xpath(h, ".//w:t") and not self._web_link(h) for h in find("w:hyperlink")):
+            return True
+        worded = [r for r, t in zip(runs, texts, strict=True) if t.strip()]
+        if len({bool(Run(r, None).font.hidden) for r in worded}) > 1:
+            return True
+        if any(_SYMBOL.search(r.text) or self._font_name(r) in _SYMBOL_FONTS for r in worded):
+            return True
+        copied = find("mc:AlternateContent")
+        if any(a in copied for r in worded for a in r.iterancestors(_ALTERNATE)):
+            return True
+        root = p.getroottree().getroot()
+        if root not in self.in_fields:
+            self.in_fields[root] = _in_open_fields(root)
+        return p in self.in_fields[root]
+
+    def _web_link(self, hyperlink: Any) -> bool:
+        """A hyperlink to a web address, with no place inside the page to lose."""
+        rel = self.part.rels.get(hyperlink.get(qn("r:id")) or "")
+        if hyperlink.get(qn("w:anchor")) or hyperlink.get(qn("w:docLocation")):
+            return False
+        return rel is not None and rel.is_external and link_target(rel.target_ref) is not None
+
+    def _fonts(self, r: Any) -> list[Any]:
+        """A run's own font settings, after its character style's, after those of the styles that
+        one is based on: the last that sets something decides it."""
         fonts = [Run(r, None).font]
         style = self.char_styles.get(r.style)
         seen: set[str] = set()  # styles based on each other end the chain
@@ -376,6 +560,17 @@ class _Reader:
             seen.add(style.style_id)
             fonts.insert(0, style.font)
             style = style.base_style
+        return fonts
+
+    def _font_name(self, r: Any) -> str:
+        names = [font.name for font in self._fonts(r) if font.name]
+        return names[-1].lower() if names else ""
+
+    def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
+        """A run's formatting: its own, over its character style's, over those of the styles
+        that one is based on; and the web address of the link it is in, a hyperlink or a
+        HYPERLINK field (`field`, from `_field_links`)."""
+        fonts = self._fonts(r)
         keys: set[MarkKey] = set()
         for attr, kind in _RUN_MARKS:
             value = None
@@ -399,12 +594,22 @@ class _Reader:
         buffer: list[tuple[str, list[InlineMark]]] = []
         refs: list[str] = []
         pictures: list[Any] = []
+        read: list[tuple[Any, _Paragraph]] = []  # the paragraphs in the buffer
 
         def flush() -> None:
             text, marks = strip_marked(*join_marked(buffer, "\n"))
             if text:
-                self._add(BlockKind.TABLE_CELL, text, ctx, note_refs=list(refs), marks=marks)
+                self._add(
+                    BlockKind.TABLE_CELL,
+                    text,
+                    ctx,
+                    paragraphs=[(p, own.text) for p, own in read],
+                    note_refs=list(refs),
+                    marks=marks,
+                    word_kept=any(own.kept for _, own in read),
+                )
             self._alt(pictures, ctx)
+            read.clear()
             buffer.clear()
             refs.clear()
             pictures.clear()
@@ -416,6 +621,7 @@ class _Reader:
                 continue
             paragraph = self._paragraph(child)
             if cell:
+                read.append((child, paragraph))
                 buffer.append((paragraph.text, paragraph.marks))
                 refs.extend(paragraph.refs)
                 pictures.extend(paragraph.pictures)
@@ -447,11 +653,11 @@ class _Reader:
                 if text is not None:
                     where = _join(ctx.locator, f"picture {self.pictures}, {name}")
                     alt_ctx = dataclasses.replace(ctx, locator=where)
-                    self._add(BlockKind.ALT_TEXT, text, alt_ctx, separate=True)
+                    self._add(BlockKind.ALT_TEXT, text, alt_ctx, separate=True, doc_pr=doc_pr)
             if self.find_pictures:
-                blips = _xpath(doc_pr.getparent(), _BLIP)
-                if blips:  # a picture, not a chart, a diagram or a shape
-                    self._picture(blips[0], ctx)
+                for drawn in _xpath(doc_pr.getparent(), _DRAWN):
+                    for blip in _blips(drawn):  # none in a chart or a diagram
+                        self._picture(blip, ctx)
 
     def _picture(self, blip: Any | None, ctx: _Context) -> None:
         """A picture whose text a model may read (CGL-241), after the blocks read so far:
@@ -480,15 +686,19 @@ class _Reader:
         text, marks = strip_marked(paragraph.text, paragraph.marks)
         if not text:
             return
+        source = {"paragraphs": [(p, paragraph.text)], "word_kept": paragraph.kept}
         if ctx.note is not None:
-            self._add(BlockKind.FOOTNOTE, text, ctx, note_refs=paragraph.refs, marks=marks)
+            self._add(
+                BlockKind.FOOTNOTE, text, ctx, note_refs=paragraph.refs, marks=marks, **source
+            )
             return
         style_id = p.style
         style = self.default_style if style_id is None else self.styles.get(style_id, style_id)
         kind = _paragraph_kind(style or "", text)
         level = _heading_level(style or "") if kind is BlockKind.HEADING else None
-        marks = [] if kind is BlockKind.BREAK else marks
-        self._add(kind, text, ctx, level=level, note_refs=paragraph.refs, marks=marks)
+        if kind is BlockKind.BREAK:  # nothing is written in its place
+            marks, source["word_kept"] = [], False
+        self._add(kind, text, ctx, level=level, note_refs=paragraph.refs, marks=marks, **source)
 
     def _table(self, tbl: Any, ctx: _Context) -> None:
         self.tables += 1
@@ -558,10 +768,16 @@ class _Reader:
         if self.find_pictures:  # CGL-241: and so do its pictures
             key += tuple((p.key, p.after - start) for p in self.embedded[found:])
         if key not in self.furniture:
-            self.furniture.add(key)
+            self.furniture[key] = start
             return
-        # a repeat: forget it, its tables, text boxes and pictures, and what it could not hold
+        # a repeat: forget it, its tables, text boxes and pictures, and what it could not hold;
+        # the download writes the first one's translation in it too (CGL-240), or in neither
+        for i, copy in enumerate(added, self.furniture[key]):
+            self.sources[i].copies.append(self.sources[start + i - self.furniture[key]])
+            if copy.provenance.word_kept:
+                self.blocks[i].provenance.word_kept = True
         del self.blocks[start:]
+        del self.sources[start:]
         del self.embedded[found:]
         self.tables, self.text_boxes, self.unread = tables, boxes, unread
         self.pictures, self.images = pictures, images
@@ -585,19 +801,23 @@ class _Reader:
         self.part = self.document.part
 
 
-def _read(path: Path, *, pictures: bool) -> tuple[SourceDocument, list[EmbeddedPicture]]:
-    check_office_file(path, "Word", ".docx")
+def walk(file: str | IO[bytes], name: str, source_path: str, *, pictures: bool) -> _Reader:
+    """The file read block by block: what ingest stores, and where each block came from."""
     try:
-        document = docx.Document(str(path))
+        document = docx.Document(file)
     except Exception as e:  # python-docx raises several unrelated types for bad files
-        raise IngestError(f"{path.name} is not a readable DOCX file ({e})") from e
-    reader = _Reader(document, str(path), pictures=pictures)
+        raise IngestError(f"{name} is not a readable DOCX file ({e})") from e
+    reader = _Reader(document, source_path, pictures=pictures)
     try:
         reader.read()
     except Exception as e:  # malformed markup in a file that opens: bad numbers, ids, parts
-        raise IngestError(
-            f"{path.name} is not a readable DOCX file: part of it is damaged ({e})"
-        ) from e
+        raise IngestError(f"{name} is not a readable DOCX file: part of it is damaged ({e})") from e
+    return reader
+
+
+def _read(path: Path, *, pictures: bool) -> tuple[SourceDocument, list[EmbeddedPicture]]:
+    check_office_file(path, "Word", ".docx")
+    reader = walk(str(path), path.name, str(path), pictures=pictures)
     doc = SourceDocument(
         source_path=str(path),
         format=DocxIngestor.format,

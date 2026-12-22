@@ -5,6 +5,9 @@
 # `bench flags` on the bundle's FLORES data as the operator guide runs them, a config change
 # applied as the guide says, a backup, an upgrade into a new directory (the data and the edited
 # tiers stay), and a restore over a newer schema after the data is deleted.
+# With AIRGAP_ENGINE=podman (make airgap-test-podman, CGL-242) Docker still builds the bundle and then
+# forgets its images; the bundle is installed and run under Podman with podman compose, which
+# needs Podman's API socket and Docker Compose as its compose provider (rootless in CI).
 # Usage: make airgap-test (Docker; about 15 GB of disk).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -19,17 +22,29 @@ export COMPOSE_FILE="compose.yaml:compose.demo.yaml:$tests/compose.airgap.yaml"
 site1="$work/site1/coglossa-$version"
 site2="$work/site2/coglossa-$version-next" # a real upgrade's directory has another name
 tarball="$work/dist/coglossa-$version-linux-amd64.tar"
+engine=${AIRGAP_ENGINE:-docker}
+case $engine in
+  docker) ;;
+  podman) export COGLOSSA_ENGINE=podman ;; # install.sh, backup.sh and restore.sh use it
+  *) echo "AIRGAP_ENGINE must be docker or podman, not '$engine'" >&2; exit 2 ;;
+esac
+ctr=$engine
+compose=("$engine" compose)
+# `coglossa bench` writes its results as this user; rootless Podman maps the container's root to
+# this user, and any other uid to one this user cannot write as (operator guide, Troubleshooting)
+bench_user="$(id -u):$(id -g)"
+if [ "$engine" = podman ] && [ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ]; then bench_user=0:0; fi
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
-smoke() { docker compose exec -T worker python - http://api:8080 "$@" <"$tests/smoke.py"; }
+smoke() { "${compose[@]}" exec -T worker python - http://api:8080 "$@" <"$tests/smoke.py"; }
 bench() { # the operator guide's "Benchmark your models": results in $work/bench, owned by us
-  docker compose run --rm --no-deps -T -v "$work/bench:/out" --user "$(id -u):$(id -g)" \
+  "${compose[@]}" run --rm --no-deps -T -v "$work/bench:/out" --user "$bench_user" \
     worker coglossa bench "$@"
 }
-started() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q "$1")"; }
-sql() { docker compose exec -T postgres psql -X -q -At -v ON_ERROR_STOP=1 -U coglossa -d coglossa -c "$1"; }
+started() { "$ctr" inspect -f '{{.State.StartedAt}}' "$("${compose[@]}" ps -q "$1")"; }
+sql() { "${compose[@]}" exec -T postgres psql -X -q -At -v ON_ERROR_STOP=1 -U coglossa -d coglossa -c "$1"; }
 pair_tier() { # the tier the running API gives the pair $1 (e.g. en>yo), or None
-  docker compose exec -T worker python -c 'import json, sys, urllib.request
+  "${compose[@]}" exec -T worker python -c 'import json, sys, urllib.request
 pairs = json.load(urllib.request.urlopen("http://api:8080/api/system/tiers"))["pairs"]
 print(pairs.get(sys.argv[1]))' "$1"
 }
@@ -44,17 +59,34 @@ Path(path).write_text(text.replace(old, new, 1))
 PY
 }
 apply_config() { # the operator guide's "Applying changes"
-  docker compose up -d --wait --wait-timeout 300 --force-recreate migrate api worker
+  "${compose[@]}" up -d --wait --wait-timeout 300 --force-recreate migrate api worker
 }
 shipped_name() { # the project name compose.yaml in directory $1 gives, without the override
-  (cd "$1" && env -u COMPOSE_PROJECT_NAME docker compose -f compose.yaml config --format json) \
+  (cd "$1" && env -u COMPOSE_PROJECT_NAME "${compose[@]}" -f compose.yaml config --format json) \
     | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'
 }
-cleanup() {
+diagnose() { # after a failure, before cleanup removes them: what the test's containers did
+  local site id name
+  printf '\n== diagnostics: the containers of %s\n' "$COMPOSE_PROJECT_NAME"
   for site in "$site2" "$site1"; do
-    if [ -f "$site/compose.yaml" ]; then (cd "$site" && docker compose down -v --remove-orphans) >/dev/null 2>&1 || true; fi
+    if [ -f "$site/compose.yaml" ]; then (cd "$site" && "${compose[@]}" ps -a); break; fi
+  done
+  for id in $("$ctr" ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"); do
+    name=$("$ctr" inspect --format '{{.Name}}' "$id")
+    printf '\n--- %s: health\n' "$name"
+    "$ctr" inspect --format '{{json .State.Health}}' "$id"
+    printf -- '--- %s: the last 200 log lines\n' "$name"
+    "$ctr" logs --tail 200 "$id" 2>&1
+  done
+}
+cleanup() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then (diagnose) || true; fi
+  for site in "$site2" "$site1"; do
+    if [ -f "$site/compose.yaml" ]; then (cd "$site" && "${compose[@]}" down -v --remove-orphans) >/dev/null 2>&1 || true; fi
   done
   docker image rm "coglossa/app:$version" "coglossa/scorer:$version" >/dev/null 2>&1 || true
+  if [ "$engine" = podman ]; then podman image rm "coglossa/app:$version" "coglossa/scorer:$version" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -63,10 +95,10 @@ trap cleanup EXIT
 # containers and volumes behind, and install.sh refuses to create .env over its database volume.
 step "remove what an interrupted earlier run of this test left behind"
 label="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
-docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null
-docker volume rm -f "${COMPOSE_PROJECT_NAME}_pgdata" "${COMPOSE_PROJECT_NAME}_files" >/dev/null
-docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null
-docker network ls -q --filter "$label" | xargs -r docker network rm >/dev/null
+"$ctr" ps -aq --filter "$label" | xargs -r "$ctr" rm -f >/dev/null
+"$ctr" volume rm -f "${COMPOSE_PROJECT_NAME}_pgdata" "${COMPOSE_PROJECT_NAME}_files" >/dev/null
+"$ctr" volume ls -q --filter "$label" | xargs -r "$ctr" volume rm -f >/dev/null
+"$ctr" network ls -q --filter "$label" | xargs -r "$ctr" network rm >/dev/null
 
 step "build and check the bundle (no weights, CPU scorer, the stand-in FLORES tree)"
 "$repo/deploy/bundle.sh" --version "$version" --out "$work/dist" --no-weights --scorer cpu \
@@ -83,22 +115,31 @@ grep -q "damaged or incomplete" "$work/damaged.log" || fail "damaged bundle: $(c
 
 step "forget the images: from here on they can only come from the bundle"
 docker image rm "coglossa/app:$version" "coglossa/scorer:$version" >/dev/null
+if [ "$engine" = podman ]; then # podman load must read the bundle's docker save archives (CGL-242)
+  for image in "coglossa/app:$version" "coglossa/scorer:$version"; do
+    if podman image exists "$image"; then fail "podman already has $image, so the bundle's copy would not be tested"; fi
+  done
+fi
 
 step "install (site 1) and edit the one config file"
 mkdir -p "$work/site1" && tar -xf "$tarball" -C "$work/site1"
 cd "$site1"
-./install.sh
+./install.sh | tee "$work/install.log"
+want="Using Docker with Docker Compose"
+if [ "$engine" = podman ]; then want="Using Podman"; fi
+grep -q "^$want" "$work/install.log" || fail "install.sh did not say it uses $engine"
 cp config/coglossa.demo.yaml config/coglossa.yaml # the operator's edit: here, the demo models
-docker compose up -d --wait --wait-timeout 300
+# --pull never: this host has a network, so an image the bundle did not load must not be fetched
+"${compose[@]}" up -d --wait --wait-timeout 300 --pull never
 
 step "no route out"
-if docker compose exec -T api python -c \
+if "${compose[@]}" exec -T api python -c \
   "import socket; socket.create_connection(('1.1.1.1', 443), timeout=5)" >/dev/null 2>&1; then
   fail "a container reached the internet"
 fi
 
 step "doctor"
-docker compose exec -T api coglossa doctor || fail "doctor reported a failure"
+"${compose[@]}" exec -T api coglossa doctor || fail "doctor reported a failure"
 
 step "end to end"
 smoke run airgap
@@ -131,13 +172,16 @@ step "a config change: the operator's own tiers, applied as the guide says"
 [ "$(pair_tier 'en>yo')" = None ] || fail "en>yo already has a tier of its own"
 scorer_started=$(started scorer)
 worker_started=$(started worker)
+postgres_started=$(started postgres)
 edit config/tiers.yaml 'pairs: {}' 'pairs: { "en>yo": B }'
 printf 'scoring: { language_tiers_file: tiers.yaml }\n' >>config/coglossa.yaml
 apply_config
 [ "$(started worker)" != "$worker_started" ] || fail "the worker kept running with the old config"
+# On Podman too: its floor is 5.4 because older ones recreate every service here (engine.sh)
 [ "$(started scorer)" = "$scorer_started" ] || fail "applying a config change restarted the scorer"
+[ "$(started postgres)" = "$postgres_started" ] || fail "applying a config change restarted the database"
 [ "$(pair_tier 'en>yo')" = B ] || fail "the API does not serve the edited config/tiers.yaml"
-docker compose exec -T api coglossa doctor >/dev/null || fail "doctor failed after the config change"
+"${compose[@]}" exec -T api coglossa doctor >/dev/null || fail "doctor failed after the config change"
 # the change alters the config hash: a worker still on the old config would end this run
 # complete_with_errors, which smoke treats as a failure
 smoke check airgap
@@ -149,7 +193,7 @@ files=$(ls "$work"/backups/coglossa-files-*.tar.gz)
 if [ ! -s "$db" ] || [ ! -s "$files" ]; then fail "the backup is empty"; fi
 
 step "upgrade into a new directory (site 2): the data stays"
-docker compose down # the volumes stay
+"${compose[@]}" down # the volumes stay
 mkdir -p "$work/site2" && tar -xf "$tarball" -C "$work/site2"
 mv "$work/site2/coglossa-$version" "$site2"
 cp config/coglossa.yaml config/tiers.yaml "$site2/config/"
@@ -157,22 +201,24 @@ cp .env "$site2/"
 cd "$site2"
 ./install.sh # the edited tiers.yaml must not trip the checksums
 for site in "$site1" "$site2"; do
-  name=$(shipped_name "$site") || fail "docker compose config failed in $site"
+  name=$(shipped_name "$site") || fail "$ctr compose config failed in $site"
   [ "$name" = coglossa ] || fail "$site/compose.yaml names project '$name', not coglossa"
 done
-docker compose up -d --wait --wait-timeout 300
+"${compose[@]}" up -d --wait --wait-timeout 300
 smoke check airgap
 [ "$(pair_tier 'en>yo')" = B ] || fail "the upgrade lost the edited config/tiers.yaml"
 
 step "restore after the data is gone, over a newer schema"
-docker compose down -v
-docker compose up -d --wait --wait-timeout 300
-if smoke check airgap >/dev/null 2>&1; then fail "the data survived docker compose down -v"; fi
+"${compose[@]}" down -v
+"${compose[@]}" up -d --wait --wait-timeout 300
+if smoke check airgap >/dev/null 2>&1; then fail "the data survived $ctr compose down -v"; fi
 # what a later version's migrations leave behind when the operator goes back to an older
 # backup: a new table that references an old one, and a newer schema revision
 sql "CREATE TABLE newer_feature (id serial PRIMARY KEY, project_id uuid REFERENCES project (id));
       UPDATE alembic_version SET version_num = '9999_newer';"
+postgres_started=$(started postgres)
 ./restore.sh --yes "$db" "$files"
+[ "$(started postgres)" = "$postgres_started" ] || fail "restore.sh restarted the running database"
 [ -z "$(sql "SELECT to_regclass('public.newer_feature')")" ] || fail "the restore kept the newer table"
 [ "$(sql "SELECT version_num FROM alembic_version")" != 9999_newer ] || fail "the restore kept the newer revision"
 smoke check airgap

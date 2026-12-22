@@ -8,7 +8,7 @@ Coglossa translates documents with a team of AI agents that run on your own mode
 
 ```
 coglossa-<version>/
-  install.sh  backup.sh  restore.sh
+  install.sh  backup.sh  restore.sh  engine.sh
   compose.yaml  compose.gpu.yaml  compose.demo.yaml
   config/coglossa.example.yaml  config/coglossa.demo.yaml  config/tiers.example.yaml  config/bench.example.yaml
   images/app.tar  images/scorer.tar  images/postgres.tar
@@ -24,6 +24,7 @@ coglossa-<version>/
 | `install.sh` | Checks the bundle, loads the images, creates your config and `.env`. |
 | `backup.sh` | Saves the database and the uploaded files. |
 | `restore.sh` | Puts a backup back, replacing all current data. |
+| `engine.sh` | Finds Docker or Podman for the three scripts above, which need it beside them. You don't run it. |
 | `compose.yaml` | The services: database, scorer, worker, API with the web app. |
 | `compose.gpu.yaml` | Adds the NVIDIA GPU to the scorer and selects MetricX XL. |
 | `compose.demo.yaml` | Replaces the model servers and scorer with synthetic ones, to try the stack. |
@@ -53,6 +54,52 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
 - **Memory:** at least 16 GB with the scorer on CPU (MetricX large, the default). 32 GB to run MetricX XL on CPU.
 - **GPU (optional):** an NVIDIA GPU with at least 24 GB of memory for MetricX XL, the NVIDIA driver 525 or newer (the scorer image is built for CUDA 12.6), and the NVIDIA Container Toolkit.
 - **Network:** the host must reach your model servers. Coglossa never needs the internet.
+- **Or Podman, in place of Docker:** Podman 5.4 or newer, rootless or as root, with Docker Compose 2.24 or newer as its compose provider (the `docker-compose` binary on the `PATH` or the Compose plugin in `/usr/libexec/docker/cli-plugins`; podman-compose is not supported) and Podman's API socket running: `systemctl --user enable --now podman.socket` as the user that runs Coglossa, or `sudo systemctl enable --now podman.socket` as root. Check with `podman compose version`. `install.sh`, `backup.sh` and `restore.sh` use Docker when it is installed and Podman otherwise, and `install.sh` says which it uses. See "Podman", below. Each release is tested on rootless Podman; running it as root is supported by the scripts but not tested on a real host.
+
+### Podman
+
+On Podman, type `podman compose` wherever this guide says `docker compose`, and `podman` for `docker`; `install.sh` prints its next steps with `podman compose`. What else differs:
+
+- **The engine is recorded.** On Podman, `install.sh` adds `COGLOSSA_ENGINE=podman` to `.env`, so `backup.sh`, `restore.sh` and later runs of `install.sh` use Podman even on a host that also has Docker. On such a host, run the first install as `COGLOSSA_ENGINE=podman ./install.sh`. Leave `DOCKER_HOST` unset: on Podman the scripts refuse to run with it, because `podman compose` would send their commands wherever it points.
+- **Rootless:** run every command as the user that installed Coglossa, never with `sudo`. A rootless install's containers, volumes and images belong to that user; root's are separate and empty. Let that user's containers run while nobody is logged in: `sudo loginctl enable-linger <user>`. Podman runs health checks from systemd timers, so the user needs a systemd session: log in with ssh or on the console, not with `su` or `sudo`. The containers run as uid 10001, which rootless Podman maps to one of the user's subordinate uids: `/etc/subuid` and `/etc/subgid` must give the user a range (the usual 65536 covers it).
+- **After a reboot,** Podman has no daemon that starts the containers again. Run `podman compose up -d --wait` in the install directory after each boot, for example from the user's crontab (`@reboot`).
+- **SELinux** (RHEL and its rebuilds, enforcing): containers read a bind-mounted directory only when it has the `container_file_t` label. Label `config`, `models` and `bench` in the install directory once, and again after an upgrade into a new directory:
+
+  ```sh
+  sudo semanage fcontext -a -t container_file_t "$PWD/(config|models|bench)(/.*)?"
+  sudo restorecon -R config models bench
+  ```
+
+  `chcon -R -t container_file_t config models bench` labels them until the next full relabel. The database and the uploaded files live in named volumes, which Podman labels itself. Docker on an SELinux host needs the same labels.
+- **Logs:** Podman keeps one log file of up to 50 MB per service, not five.
+- **Podman 4 and 5.0 to 5.3 are refused.** With Docker Compose 2.32 or newer, those versions recreate every running service on each `podman compose up`, the database included. Ubuntu 24.04 ships Podman 4.9; Ubuntu 26.04 and the current RHEL 9 and 10 ship 5.4 or newer.
+- **aardvark-dns** lets the services find each other by name. Your distribution's Podman 5.4 or newer brings a good one; if you install Podman another way, use aardvark-dns 1.11.0 or newer (`/usr/libexec/podman/aardvark-dns --version` or `/usr/lib/podman/aardvark-dns --version`). Older ones briefly stop answering each time a container starts or stops, so a request in that moment fails with "Temporary failure in name resolution".
+- **Your own compose files** (an overlay in `COMPOSE_FILE`): write a health check as `CMD-SHELL`, as Coglossa's do. Podman before 5.8 splits an exec-form (`CMD`) health check on its spaces, so a check such as `["CMD", "python", "-c", "import urllib.request; ..."]` always fails and the service never becomes healthy.
+- **Benchmarks:** in a rootless install, run `coglossa bench` with `--user 0:0` (section 12).
+
+### GPU with Podman (CDI)
+
+Podman gives a container a GPU through CDI (the Container Device Interface). It does not pass on `compose.gpu.yaml`'s NVIDIA device request, so with Podman `./install.sh --gpu` prints a note pointing here. With the NVIDIA driver and the NVIDIA Container Toolkit installed:
+
+1. Describe the GPUs for CDI, and again after each driver upgrade: `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`.
+2. Check that a container sees them: `podman run --rm --device nvidia.com/gpu=all ubuntu nvidia-smi -L`.
+3. Podman passes a CDI device request from Compose on to the container. Write `compose.cdi.yaml` in the install directory:
+
+   ```yaml
+   services:
+     scorer:
+       deploy:
+         resources:
+           reservations:
+             devices:
+               - driver: cdi
+                 device_ids: [nvidia.com/gpu=all]
+                 capabilities: [gpu]
+   ```
+
+   and add it after the GPU file in `.env`: `COMPOSE_FILE=compose.yaml:compose.gpu.yaml:compose.cdi.yaml`. Start Coglossa, then check that the scorer sees the GPU: `podman compose exec scorer nvidia-smi -L`.
+
+This GPU setup is untested: Coglossa's tests run Podman without a GPU.
 
 ## 3. Install
 
@@ -373,14 +420,14 @@ Then a picture upload (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`; each page of a 
 
 #### Pictures inside Word, PowerPoint and PDF files
 
-With an `ocr` role the same model also reads the pictures inside Word (`.docx`), PowerPoint (`.pptx`) and PDF files (CGL-241): screenshots, scanned stamps and diagrams pasted into reports and slides, and the pictures on PDF pages that have text. Each picture is sent once, with the prompt `ocr_picture` (override it like any prompt, below), and the text it reads becomes a passage of its own ("Text in a picture" in the side-by-side Word file and the web page download) where the picture is: in a Word file after the paragraph or table cell the picture is in (and after its alt text), on a slide after the picture's shape, and on a PDF page among its paragraphs by the picture's top edge. Each such passage carries the same "check it against the original" note. Without an `ocr` role nothing changes: these files are read exactly as before, and the config hash is the same.
+With an `ocr` role the same model also reads the pictures inside Word (`.docx`), PowerPoint (`.pptx`) and PDF files (CGL-241): screenshots, scanned stamps and diagrams pasted into reports and slides, and the pictures on PDF pages that have text. Each picture is sent once, with the prompt `ocr_picture` (override it like any prompt, below), and the text it reads becomes a passage of its own ("Text in a picture" in the side-by-side Word file and the web page download) where the picture is: in a Word file after the paragraph or table cell the picture is in (and after its alt text; the pictures in a drawing group or canvas, and one that fills a shape, are read one by one like the others), on a slide after the picture's shape, and on a PDF page among its paragraphs by the picture's top edge. Each such passage carries the same "check it against the original" note. Without an `ocr` role nothing changes: these files are read exactly as before, and the config hash is the same.
 
-- Passed over without a notice: pictures marked decorative, a video's or a sound's poster picture, and pictures too small to hold text: less than 24 pixels on their shorter side, or less than 10,000 pixels in all.
-- Named in the translation's notices, never skipped silently (up to ten places each, then a count): a picture the model finds no text in, or fails on; a picture of more than 40 million pixels, which is never decoded; a picture that can't be decoded (Word and PowerPoint pictures are decoded only as PNG, JPEG, GIF, BMP or TIFF, so EMF, WMF and SVG drawings are named here); a picture in old-style (VML) markup or linked from another file; and the pictures past a file's limits.
+- Passed over without a notice: pictures marked decorative (in a Word file also those in a group or canvas marked decorative), a video's or a sound's poster picture, and pictures too small to hold text: less than 24 pixels on their shorter side, or less than 10,000 pixels in all.
+- Named in the translation's notices, never skipped silently (up to ten places each, then a count): a picture the model finds no text in, or fails on; a picture of more than 40 million pixels, which is never decoded; a picture that can't be decoded (Word and PowerPoint pictures are decoded only as PNG, JPEG, GIF, BMP or TIFF, so EMF, WMF and SVG drawings are named here); a picture in old-style (VML) markup or linked from another file (a drawing in old-style markup counts as one, however many pictures it holds); and the pictures past a file's limits.
 - Limits per file: at most 100 pictures are read, and at most 400 million pixels of pictures in all; the pictures after either limit are named in the notices. A picture is checked against both from its header, before it is decoded. The 40-million-pixel limit applies to each picture, as above.
 - A picture that appears again (the same stored picture) is read once. One that appears on three or more PDF pages or slides, such as a logo, gives one passage, where it first appears; in a Word file, a header or footer that another section repeats is read once, pictures included.
 - A PDF page whose pictures together cover three quarters of it, with most of its text lying over them, is a scan with a text layer: its text is read and its pictures are not. A text page with a large screenshot and its text beside the screenshot is not such a page, and its picture is read. A text page drawn from more than 200 pictures (strips, tiles or a pattern) is treated the same way.
-- The PowerPoint download leaves every picture as it is; the clean Word download has no pictures, so it leaves their text out, as it does their alt text. Pictures on PowerPoint layouts, masters and notes pages, and in OpenDocument and Excel files, are not read.
+- The PowerPoint download and the "Same file (Word)" download leave every picture as it is; the clean Word download has no pictures, so it leaves their text out, as it does their alt text. Not read, and not named in the notices: a picture that fills a PowerPoint shape, the background picture of a slide or a Word page, pen (ink) drawings and 3D models in a Word file, and pictures on PowerPoint layouts, masters and notes pages and in OpenDocument and Excel files.
 - If the model doesn't answer at all (after the usual retries), the run fails and says so, as for scanned pages; retry it once the server is back.
 
 `coglossa doctor` sends the `ocr` model a small test picture with two words on it and checks that it reads them. When the server refuses pictures, or the model answers without reading them, the check fails and says that the model probably can't read pictures. The ocr model's JSON output is not checked unless another role uses the same model.
@@ -397,15 +444,17 @@ roles:
   transcribe: { model: speech-model }   # takes only model
 ```
 
-`context_window` is required for every model but not used for a speech model; any value from 2048 up will do. A route can give some language pairs another speech model (`roles: { transcribe: ... }` in a route), as for the `ocr` role.
+`context_window` is required for every model but not used for a speech model; any value from 2048 up will do. A route can give some language pairs another speech model (`roles: { transcribe: ... }` in a route), as for the `ocr` role. A recording is heard once for all the languages of its set, by the speech model found as the picture reader is (see "Other models for some languages" above): so it is accepted when any language it is sent into has one, or when its source is left to profiling and a route that may apply once the source is found has one, and refused, naming its languages, only when none of them does.
 
 Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to that model's server, asking for timed segments (`response_format: verbose_json`, `timestamp_granularities[]: segment`). The engine never decodes the recording and needs no other program; the only request goes to the backend you configured. Each segment the model hears becomes a subtitle cue with the times it was heard, and from there the run is a subtitle run: the reading-speed check below applies, and the translation downloads as an SRT or WebVTT file (`exports/srt`, `exports/vtt`), one cue per segment, written as UTF-8.
 
 - Every passage made from a recording carries the note "Transcribed from the recording by a speech model, which can mishear words; check it against the recording." Reviewers see it as a flag they can accept once they have checked it.
-- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries), or fails in some other way, the run fails and says so; retry it once the server is back or set up again.
-- If the server refuses the file itself (HTTP 400; for example another kind of file renamed `.mp3`), the run fails, says to check that it is a real WAV, MP3 or M4A recording, and is not offered as a retry, because the same file fails the same way (CGL-226). A refusal that names something the model can't do (vLLM's "does not support Transcriptions API" for a model that isn't a speech model, or a server that can't give `verbose_json` or `timestamp_granularities`) is about the model's setup instead: the run fails with the server's words and can be retried once the speech model is set up again.
+- A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries: the server can't be reached, is busy or gives a server error), or fails in some other way, the run fails and says so; retry it once the server is back or set up again.
+- If the server takes longer than the backend's `timeout_s` to hear a recording, the recording is not sent again, since it would only take as long again: the run fails at once, says the recording took longer than the speech model's time limit, names the limit ("120 seconds"), and asks the user to have the limit raised or to use a shorter recording. It is not offered as a retry; once the limit is raised, add the recording to a new translation (CGL-251).
+- If the server refuses the recording as too large (HTTP 413, or a 400 that speaks of size, such as vLLM's "Maximum file size exceeded"), the run fails, says the recording is too large for the speech model's server, with the server's words in brackets, and asks the user to have the server's file size limit raised or to use a smaller or shorter recording. It is not offered as a retry: the same file is as large again (CGL-251).
+- If the server refuses the file itself (any other HTTP 400; for example another kind of file renamed `.mp3`), the run fails, says to check that it is a real WAV, MP3 or M4A recording, and is not offered as a retry, because the same file fails the same way (CGL-226). A refusal that names something the model can't do (vLLM's "does not support Transcriptions API" for a model that isn't a speech model, or a server that can't give `verbose_json` or `timestamp_granularities`) is about the model's setup instead: the run fails with the server's words and can be retried once the speech model is set up again.
 - If the server gives the words without any times (plain text, or JSON with neither segments nor the recording's `duration`), the run fails and asks for a speech model that gives times: such words can't be placed as subtitles. A server that gives no segments but the recording's `duration` gets one cue over the whole recording.
-- The upload limit (`api.max_upload_mb`) applies as to any file, and the backend's `timeout_s` bounds the one request, so a long recording may need a longer timeout. The model's server has limits of its own: vLLM refuses recordings over 25 MB unless `VLLM_MAX_AUDIO_CLIP_FILESIZE_MB` is raised.
+- The upload limit (`api.max_upload_mb`) applies as to any file, and the backend's `timeout_s` (120 seconds unless set) bounds the one request, so long recordings may need a longer timeout on the speech model's backend. The model's server has limits of its own: vLLM refuses recordings over 25 MB unless `VLLM_MAX_AUDIO_CLIP_FILESIZE_MB` is raised.
 - Video files (`.mp4`, `.mov`, `.mkv`, `.webm` and the like) are never read: the message asks for the sound saved as an audio file instead.
 
 `coglossa doctor` sends the `transcribe` model a one-second silent WAV, made in memory, and checks that its server answers with a transcript. When the server refuses it (for example because the model is not a speech model), the check fails and says so. A model used only by the `transcribe` role gets no chat test completion, JSON check or context probe.
@@ -793,6 +842,33 @@ left in the original language.
 
 See [Formats and languages](user/formats-and-languages.md) for the rules for each file type.
 
+### Word files returned as the same file
+
+For a Word file (`.docx`) the Download menu offers "Same file (Word)" first
+(`GET /api/runs/{id}/exports/docx-file`, CGL-240): a copy of the uploaded file with the
+translation written back into its paragraphs, tables, text boxes, headers, footers and notes.
+Pictures, charts, sections, page setup, styles and numbering stay as they were. The clean and
+side-by-side Word downloads are unchanged. Like the other same-file downloads, it is refused when
+the stored original is no longer the file that was translated.
+
+- Bold, italic, underline, superscript, subscript and links come back on the translated words
+  where the passage kept them. The rest of a paragraph's look (font, size, colour) is that of
+  its first words. Translations into Arabic, Hebrew and other right-to-left languages are marked
+  right to left, as in the clean Word download; tables keep the order of their columns.
+- When sentences of two paragraphs were translated together, the translation is in the first and
+  the second is left empty.
+- A paragraph keeps its original words when it holds something a translation can't safely be
+  written around: a field such as a page number, a cross-reference or a table of contents, a
+  tracked change, a form control, an equation, a symbol, or a link to a place in the file. So
+  does every paragraph that shares a sentence with one of those. The run page, the web page
+  download and `coglossa report` name the first ten and count the rest; the other downloads have
+  their translation.
+- Word files uploaded before this download existed can be downloaded this way too, with the same
+  paragraphs left as they were, but no notice names them. Upload the file again to get the notice.
+- Not translated: charts, SmartArt, comments, equations, embedded objects and the text inside
+  pictures. A text box also holds a copy for older versions of Word (2007 and earlier), which
+  keeps its original words.
+
 ### OpenDocument files (LibreOffice)
 
 Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,
@@ -1013,7 +1089,7 @@ To bring Coglossa back on another machine, for example after losing the old one:
 
 1. Copy the bundle of the version that made the backup (or a newer one) and the backup files to the new host, check the bundle and unpack it (section 3, step 1).
 2. Run `./install.sh` (with `--gpu` if the new host's scorer runs on a GPU).
-3. Copy your saved `config/coglossa.yaml`, `config/tiers.yaml` (if you edited it) and `.env` into the new directory, over the files `install.sh` created.
+3. Copy your saved `config/coglossa.yaml`, `config/tiers.yaml` (if you edited it) and `.env` into the new directory, over the files `install.sh` created. Then check the engine in `.env`, which `restore.sh` follows: an install on Podman needs the line `COGLOSSA_ENGINE=podman`, and an install on Docker must not have it. On a host with both engines, the wrong one makes the restore replace the other engine's data.
 4. Start it, restore the backup and check:
 
    ```sh
@@ -1060,11 +1136,27 @@ To go back: migrations only go forward. Stop the new version (`docker compose do
 | The scorer stays `starting` or becomes unhealthy | `docker compose logs scorer` | Missing `models/` files: copy the bundle again and run `./install.sh`. Out of memory: MetricX large needs 16 GB, XL on CPU 32 GB; set `COGLOSSA_QE_MODEL=metricx-24-hybrid-large-v2p6` in `.env`. Still loading after 15 minutes (the log shows no error): set `COGLOSSA_SCORER_START_PERIOD=30m` in `.env` (section 3). |
 | Runs finish with no scores ("unscored") | `docker compose ps`, `docker compose logs scorer worker` | The scorer was down or unreachable, or no scorer or judge is configured. Fix the scorer until `docker compose ps` shows it healthy, then open the translation, then choose **Translate again** from its ⋯ menu; a finished run cannot be retried. |
 | The GPU is not visible to the scorer | `docker run --rm --gpus all ubuntu nvidia-smi` | If this fails, install the NVIDIA Container Toolkit, restart Docker, and check the driver is 525 or newer. |
+| Podman: the GPU is not visible to the scorer | `podman run --rm --device nvidia.com/gpu=all ubuntu nvidia-smi -L` | If this fails, generate the CDI description again (`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`). If it works, check that `.env` names `compose.cdi.yaml` (section 2, "GPU with Podman (CDI)"). |
 | Everyone sees "You're signed out. Reload the page to sign in again." and reloading does not help | Open `https://<your address>/api/me` in a browser, through the proxy | The proxy is not passing the user name, or the proxy secret, to Coglossa. The answer names which: `missing X-Remote-User header` means the header line is missing from that `location` (or the sign-in service sent no name); "only answers requests from the Coglossa sign-in proxy" means `X-Coglossa-Proxy-Secret` is missing or differs from `.env` (section 6). |
 | Port 8080 is taken | `ss -ltn 'sport = :8080'` | Set `COGLOSSA_HTTP_PORT=<other>` in `.env`, then apply it (section 5, "Applying changes"). |
 | Permission errors on `config/` | `docker compose logs migrate` | The containers run as uid 10001. Make the files readable: `chmod -R a+rX config`. |
 | `install.sh` reports a damaged bundle | `sha256sum -c SHA256SUMS` | A file is missing or changed. Copy the bundle again (and check its `.sha256` file). |
 | Compose says "run ./install.sh first" | `ls -a` | `.env` is missing. Run `./install.sh` in this directory. If this is an upgrade, copy the old `.env`; do not create a new password. |
+| `install.sh` says it uses Docker, but you installed Coglossa on Podman | `grep COGLOSSA_ENGINE .env` | The host has both. Run `COGLOSSA_ENGINE=podman ./install.sh`; it records Podman in `.env`, and the other scripts follow it. |
+| A script says `this install runs on podman (COGLOSSA_ENGINE=podman in .env)` | `grep COGLOSSA_ENGINE .env` | Its data is in Podman's volumes. Run it without `COGLOSSA_ENGINE=docker`. To move to Docker, back up (section 8), stop the Podman install (`podman compose down`), install the bundle into a new directory with Docker, and restore there (section 9, "On a new host"; if you copy the old `.env`, delete its `COGLOSSA_ENGINE=podman` line first). |
+| A script says `this install's data is in Docker's volumes` | `docker volume ls` | You ran it with `COGLOSSA_ENGINE=podman` in a directory installed with Docker. Run it without `COGLOSSA_ENGINE`. To move to Podman, back up (section 8), stop the Docker install (`docker compose down`), install the bundle into a new directory with `COGLOSSA_ENGINE=podman ./install.sh`, and restore there (section 9, "On a new host"; if you copy the old `.env`, add the line `COGLOSSA_ENGINE=podman` to it before you start or restore, or `restore.sh` replaces Docker's data). |
+| A script says `COGLOSSA_ENGINE=podman is set, but .env records no engine` | `docker volume ls` | Docker is installed but did not answer, so the script cannot tell whether this install's data is in Docker's volumes. If this is a Docker install, run the script without `COGLOSSA_ENGINE`. If it is a Podman install, add the line `COGLOSSA_ENGINE=podman` to `.env` and run it again. |
+| `install.sh`, `backup.sh` or `restore.sh` says Podman is too old | `podman --version` | Coglossa needs Podman 5.4 or newer (section 2). Upgrade Podman, or use Docker. |
+| A script says `this install runs on Podman (COGLOSSA_ENGINE=podman in .env), but podman is not installed here` | `grep COGLOSSA_ENGINE .env` | The `.env` came from a Podman install. On a host with Docker (a move to a new host, section 9), delete the `COGLOSSA_ENGINE=podman` line from `.env` and run the script again. |
+| `install.sh` says Podman's API socket is not running | `podman info --format '{{.Host.RemoteSocket.Path}}'` | Start it as the message says: `systemctl --user enable --now podman.socket` (rootless) or `sudo systemctl enable --now podman.socket` (root), then run `./install.sh` again. |
+| `install.sh` says `podman compose` found no compose provider, or names podman-compose | `podman compose version` | Install Docker Compose 2.24 or newer as `docker-compose` on the `PATH`, or as the Compose plugin in `/usr/libexec/docker/cli-plugins` (section 2). |
+| A script says `DOCKER_HOST is set` | `echo "$DOCKER_HOST"` | On Podman, run `unset DOCKER_HOST`, then the script again. |
+| Podman: `up -d --wait` never finishes, and `podman compose ps` shows services `starting` | `systemctl --user status` | Health checks need a systemd session for the user: `sudo loginctl enable-linger <user>`, then log in with ssh, not `su` or `sudo` (section 2, "Podman"). |
+| Podman: a rootless install shows no data, or `restore.sh` starts an empty database | `podman volume ls`, as the user that installed it | The command ran as another user or with `sudo`, which has its own, empty volumes. Run it as the user that installed Coglossa. |
+| Podman with SELinux: permission denied on `config/`, `models/` or `bench/` | `ls -Zd config models bench` | Label them `container_file_t` (section 2, "Podman"). |
+| Podman: `doctor` or a document fails now and then with "Temporary failure in name resolution" | `/usr/libexec/podman/aardvark-dns --version` (or under `/usr/lib/podman/`) | aardvark-dns before 1.11.0 drops lookups when a container starts or stops (section 2, "Podman"). Retry; for a lasting fix, upgrade aardvark-dns to 1.11.0 or newer. |
+| Podman: Coglossa is down after a reboot | `podman compose ps` | Run `podman compose up -d --wait` in the install directory (section 2, "Podman"). |
+| Rootless Podman: `coglossa bench` cannot write to `/out` | `ls -ld bench-results` | Run it with `--user 0:0` (section 12). |
 | `install.sh` says `.env` is missing, but the database volume `<project>_pgdata` from an earlier install still exists | `docker volume ls` | An earlier installation's data is still on this host, and a new `.env` would not open it. To keep the data, copy `.env` from the earlier Coglossa directory into this one and run `./install.sh` again. To start over, back up first if you may need the data (section 8), then run `COGLOSSA_DB_PASSWORD=unused docker compose down -v` in this directory, which deletes `<project>_pgdata` and `<project>_files` (the database and the uploaded files), and run `./install.sh` again. `<project>` is `coglossa` unless you set `COMPOSE_PROJECT_NAME`. |
 
 ## 12. Benchmark your models
@@ -1110,7 +1202,7 @@ docker compose run --rm -T -v "$PWD/bench-results:/out" --user "$(id -u):$(id -g
 
 In `config/bench.yaml`, choose the language `pairs` (BCP-47 tags such as `en>es` or `en>zh-Hans`), the number of `sentences` per pair (100 is a good start), and the `systems`. Set the baseline's `model` to a model key from `config/coglossa.yaml`. Inside the container, `config/` is `/etc/coglossa`, so a system's `config` is a path there.
 
-The `--user` flag runs bench as you, so the results in `bench-results/` belong to you and not to the container's user. If your umask is strict, make the new file readable first: `chmod a+r config/bench.yaml`.
+The `--user` flag runs bench as you, so the results in `bench-results/` belong to you and not to the container's user. In a rootless Podman install, use `--user 0:0` instead: rootless Podman maps the container's root to you, and any other uid to one that cannot write to `bench-results/`. If your umask is strict, make the new file readable first: `chmod a+r config/bench.yaml`.
 
 On real models a run takes hours: every system translates every sentence of every pair. It uses the same model servers as your users' translations, so run it at a quiet time. Bench first checks every system's configuration (and a baseline's model) and stops with one line naming the system if one is wrong. You can stop it (Ctrl-C) and resume it by running the same command again: each system and pair is saved as soon as it finishes (`bench-results/runs/<system>/<pair>.json`) and is not redone. `--force` after `--out /out` redoes them all. A pair that fails (a model server timing out, for example) is recorded with its error and redone by the next run, while the others continue. If you change the sentences, seed or split, or a pair's data, the pairs they affect are run again ("settings changed" in the log). So are they if you change a model, its backend's URL, the roles, chunking or profiles, or the text of a prompt template. A baseline is run again only if its own model, or anything that changes its chunk size, changes. Thresholds, tiers, timeouts, streaming, concurrency, retry, audit and the scorer do not run anything again. Results written by an earlier version of Coglossa are run again too ("written by an older version"); results of systems or pairs you removed stay in `bench-results/runs/` but are left out of the summary. If the scorer was down, or has no MetricX model loaded, the pairs are saved without MetricX, and the next run with a working scorer scores them from the saved translations without translating again. The same happens when you switch the scorer to another MetricX model.
 

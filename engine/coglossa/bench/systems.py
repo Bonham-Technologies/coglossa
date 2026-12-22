@@ -5,6 +5,7 @@ The bench document carries inline formatting, and each system counts the passage
 formatting markers came back whole (CGL-108)."""
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from coglossa.glossary_import import GlossaryFileError, merge_import, parse_glos
 from coglossa.ingest.pairs import PairsError
 from coglossa.ingest.registry import ingest_file
 from coglossa.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
-from coglossa.llm.types import OVERSIZE_ERRORS, Backend
+from coglossa.llm.types import LOOP_MARKER, OVERSIZE_ERRORS, TRUNCATED_MARKER, Backend
 from coglossa.memory import IndexedUnit, read_tmx
 from coglossa.pipeline import GuideCheckpoint, RunOptions, run_document
 from coglossa.prompts.library import PromptLibrary
@@ -31,6 +32,7 @@ from coglossa.schema import (
     FlagCode,
     Genre,
     Guide,
+    LLMCallRecord,
     PipelineProfile,
     kept_formatting,
 )
@@ -55,6 +57,16 @@ class SystemOutput:
     markers_total: int = 0  # passages whose source has formatting
     # CGL-149: the checking model's errors and penalty; None for a system with no judge step
     scorecard: QualityScorecard | None = None
+    # CGL-230: model calls cut off as a repetition loop, and calls that ran to the output limit
+    loops: int = 0
+    truncated: int = 0
+
+
+def cut_off_calls(records: Iterable[LLMCallRecord]) -> tuple[int, int]:
+    """(repetition loops, output-limit cut-offs) among the calls, read from the messages their
+    records keep (the markers the backend writes into them)."""
+    errors = [r.error or "" for r in records]
+    return sum(LOOP_MARKER in e for e in errors), sum(TRUNCATED_MARKER in e for e in errors)
 
 
 async def run_pipeline_system(
@@ -94,6 +106,7 @@ async def run_pipeline_system(
         for s in report.spans
         if s.formatting is not None or any(f.code is FlagCode.FORMATTING_LOST for f in s.flags)
     ]
+    loops, truncated = cut_off_calls(report.llm_calls)
     return SystemOutput(
         units=fill_missing(units, len(sentences)),
         tokens_in=report.usage.tokens_in,
@@ -103,6 +116,8 @@ async def run_pipeline_system(
         markers_kept=sum(kept_formatting(s) is not None for s in formatted),
         markers_total=len(formatted),
         scorecard=report_scorecard(report),
+        loops=loops,
+        truncated=truncated,
     )
 
 
@@ -197,6 +212,7 @@ async def run_baseline_system(
         joiner(pair.tgt),
     )
     usage = log.usage()
+    loops, truncated = cut_off_calls(log.records)
     return SystemOutput(
         units=fill_missing(units, len(sentences)),
         tokens_in=usage.tokens_in,
@@ -205,4 +221,6 @@ async def run_baseline_system(
         errors=errors,
         markers_kept=kept,
         markers_total=total,
+        loops=loops,
+        truncated=truncated,
     )

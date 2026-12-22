@@ -60,7 +60,13 @@ from coglossa.service import (
 from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_chunk
 from coglossa.stages.context import StageContext, StageError
 from coglossa.stages.elsewhere import check_chunk, given_translations, to_translate
-from coglossa.stages.guide import carry_over, guide_was_built, run_guide
+from coglossa.stages.guide import (
+    by_excerpts,
+    carry_over,
+    excerpt_counts,
+    guide_was_built,
+    run_guide,
+)
 from coglossa.stages.ocr import read_file
 from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
@@ -337,10 +343,10 @@ def _reader(
     picture reader, whichever is first, it is the one CoglossaConfig.picture_reader picks for
     their pairs (CGL-214: a route the oldest such pair may take once profiled counts). With
     none, the run's own pair's. `heard`: the file is a recording (CGL-198), so it is the
-    transcribe seat of the oldest run whose pair has one."""
+    speech model CoglossaConfig.audio_reader picks, by the same rule (CGL-252), as the upload
+    check does."""
     if heard:
-        configs = (svc.cfg.for_pair(*pair) for pair in pairs)
-        return next((c for c in configs if c.roles.transcribe is not None), own)
+        return svc.cfg.audio_reader(pairs) or own
     return svc.cfg.picture_reader(pairs) or own
 
 
@@ -393,13 +399,9 @@ async def _guide(
     prior = Guide.model_validate(prior_row.content) if prior_row is not None else None
     built_from = prior_row.version if prior_row is not None else None
     readable, readable_chunks = translatable(segments, chunks, blocks)
-    guide, errors = await run_guide(
-        svc.context(calls, run.target_lang, profile.source_lang),
-        profile,
-        readable,
-        readable_chunks,
-        prior=prior,
-    )
+    ctx = svc.context(calls, run.target_lang, profile.source_lang)
+    guide, errors = await run_guide(ctx, profile, readable, readable_chunks, prior=prior)
+    excerpts = len(readable_chunks) if by_excerpts(ctx, profile, readable) else 0
     checkpoint = guide_was_built(errors) and (
         run.checkpoint
         if run.checkpoint is not None
@@ -435,7 +437,11 @@ async def _guide(
         if checkpoint:  # in the same transaction: an unapproved draft is never the set guide
             locked.state = RunState.AWAITING_GUIDE_APPROVAL
 
-    return {"errors": [e.model_dump() for e in errors], "checkpoint": checkpoint}, save
+    return {
+        "errors": [e.model_dump() for e in errors],
+        "checkpoint": checkpoint,
+        "excerpts": excerpt_counts(errors, excerpts),  # CGL-253: how many failed, of how many
+    }, save
 
 
 async def _memory_pair(

@@ -64,6 +64,16 @@ class TransientBackendError(BackendError):
     """Worth retrying: timeouts, connection failures, HTTP 429 and 5xx."""
 
 
+class BackendTimeoutError(TransientBackendError):
+    """The server didn't answer within the backend's time limit (`timeout_s`). Retried as any
+    transient failure, except a recording sent to a speech model, which would only take as long
+    again (CGL-251)."""
+
+    def __init__(self, message: str, *, timeout_s: float) -> None:
+        super().__init__(message)
+        self.timeout_s = timeout_s
+
+
 class PermanentBackendError(BackendError):
     """Retrying the same request will not help."""
 
@@ -74,6 +84,11 @@ class RefusedRequestError(PermanentBackendError):
     recording, say)."""
 
 
+class TooLargeRequestError(RefusedRequestError):
+    """The server refused the request as too large (HTTP 413, or a 400 that speaks of size): a
+    recording over the speech model server's file size limit, say (CGL-251)."""
+
+
 class UntimedTranscriptError(PermanentBackendError):
     """A speech model gave the words it heard but not when they were said, so they can't be
     made into subtitle cues (CGL-226)."""
@@ -81,6 +96,12 @@ class UntimedTranscriptError(PermanentBackendError):
 
 class ContextOverflowError(PermanentBackendError):
     """The prompt exceeded the model's context window."""
+
+
+# What the messages of the two cut-offs below say, so a call record (which keeps only the
+# message) can be counted as one (CGL-230: the bake-off counts loops and truncations).
+TRUNCATED_MARKER = "output truncated (finish_reason=length)"
+LOOP_MARKER = "(a repetition loop)"
 
 
 class OutputTruncatedError(PermanentBackendError):

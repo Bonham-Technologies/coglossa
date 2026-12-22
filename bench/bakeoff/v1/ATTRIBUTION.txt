@@ -1,0 +1,65 @@
+Licences of this folder
+
+The data in bench/bakeoff/v1/ comes from two public test sets and keeps their licences. It is
+not covered by the Apache License 2.0 of the rest of this repository.
+
+  sentences/                      CC BY-SA 4.0
+                                  https://creativecommons.org/licenses/by-sa/4.0/
+  documents/*/en.txt              CC BY 2.5
+                                  https://creativecommons.org/licenses/by/2.5/
+  documents/*/ (the other files)  CC0 1.0
+                                  https://creativecommons.org/publicdomain/zero/1.0/
+
+1. sentences/ : an excerpt of FLORES-200
+
+FLORES-200 evaluation benchmark. NLLB Team, Marta R. Costa-jussà et al., "No Language Left
+Behind: Scaling Human-Centered Machine Translation", 2022.
+https://github.com/facebookresearch/flores — CC BY-SA 4.0.
+Downloaded with `coglossa bench fetch-flores` from
+https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz (SHA-256
+b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6) on 2026-12-20.
+Excerpt of 20 of 1,012 devtest lines, text unchanged: devtest lines 30, 65, 97, 121, 138, 215,
+262, 389, 461, 484, 500, 508, 583, 668, 780, 783, 808, 822, 868 and 915 (counted from 1),
+in that order, from these files:
+  en.txt       eng_Latn.devtest
+  es.txt       spa_Latn.devtest
+  zh-Hans.txt  zho_Hans.devtest
+  ar.txt       arb_Arab.devtest
+  ja.txt       jpn_Jpan.devtest
+  sw.txt       swh_Latn.devtest
+  am.txt       amh_Ethi.devtest
+  ha.txt       hau_Latn.devtest
+  km.txt       khm_Khmr.devtest
+
+2. documents/ : two Wikinews articles with TICO-19's human translations
+
+The English articles, by Wikinews (https://en.wikinews.org), CC BY 2.5, the licence of every
+Wikinews text published from 25 September 2005 to 15 December 2024
+(https://en.wikinews.org/wiki/Wikinews:Copyright):
+  tico-19.Wikinews_3  "SARS-CoV-2 surpasses one million infections worldwide", April 2020
+      https://en.wikinews.org/wiki/SARS-CoV-2_surpasses_one_million_infections_worldwide
+  tico-19.Wikinews_6  "World Health Organization declares COVID-19 pandemic", March 2020
+      https://en.wikinews.org/wiki/World_Health_Organization_declares_COVID-19_pandemic
+(TICO-19's own files mark both CC BY-SA 2.5.)
+
+The translations, and the split of each article into sentences: TICO-19, released under CC0 1.0
+(https://tico-19.github.io/LICENSE.md). Antonios Anastasopoulos et al., "TICO-19: the
+Translation Initiative for COvid-19", Proceedings of the 1st Workshop on NLP for COVID-19
+(Part 2) at EMNLP 2020, https://aclanthology.org/2020.nlpcovid19-2.5 .
+Downloaded from https://tico-19.github.io/data/tico19-testset.zip (SHA-256
+0e82fc7ceaa877606c8934f32ead185716c9d2c54b3818f2a7ae655f5e7a08d8) on 2026-12-22.
+Every line TICO-19 has of each article, by its string ids:
+  tico-19.Wikinews_3  Wikinews_3:1107 to Wikinews_3:1121 (15 lines)
+  tico-19.Wikinews_6  Wikinews_6:1156 to Wikinews_6:1168 (13 lines)
+from these files of tico19-testset/test/:
+  en.txt       test.en-am.tsv (the English column)
+  am.txt       test.en-am.tsv
+  ha.txt       test.en-ha.tsv
+  km.txt       test.en-km.tsv
+  sw.txt       test.en-sw.tsv
+  es.txt       test.en-es-LA.tsv (Latin American Spanish)
+  zh-Hans.txt  test.en-zh.tsv
+Changes: one sentence a line, the spaces around each sentence trimmed, and the TSV files' CSV
+quoting undone ("" is "). No word is changed. In three lines of Wikinews_6 (1159 to 1161) the
+English that the Spanish and Swahili translators were given had no quotation marks, so those
+two translations have none there.

@@ -13,7 +13,7 @@ from coglossa.config import config_hash
 from coglossa.export.docx import clean_docx
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.ingest.base import UNREAD_PREFIX
-from coglossa.llm.types import OutputTruncatedError
+from coglossa.llm.types import OutputTruncatedError, PermanentBackendError
 from coglossa.problems import GUIDE_CHANGED_AGAIN
 from coglossa.schema import (
     FlagCode,
@@ -31,7 +31,7 @@ from coglossa.scoring.tiers import LanguageTiers
 from coglossa.store import outputs, runs
 from coglossa.store.models import Document
 from coglossa.worker import execute
-from tests.ingest.docx_parts import add_chart
+from tests.ingest.docx_parts import add_chart, add_inline
 from tests.worker.conftest import drain, make_services, submit, tasks_sent
 
 LONG_TEXT = "\n\n".join(" ".join(["Le chat dort."] * 45) for _ in range(4))
@@ -80,6 +80,31 @@ async def test_a_guide_that_cannot_be_built_does_not_wait_for_approval(
     assert await _state(services, run_id) is RunState.COMPLETE_WITH_ERRORS
     report = await service.build_report(services.db, run_id)
     assert any(e.message.endswith("; translating without one") for e in report.errors)
+
+
+async def test_the_guide_stage_records_how_many_excerpts_failed(db, tmp_path, fake_backend):
+    """CGL-253: the stage's result says how many excerpts' guides failed, out of how many; a
+    guide built in one pass has none."""
+    services = make_services(
+        db, fake_backend, tmp_path, chunking={"target_words": 100, "max_words": 200}
+    )
+    fake_backend.script("guide", PermanentBackendError("boom"))
+    long_run = await submit(
+        services,
+        tmp_path,
+        text=LONG_TEXT,
+        pipeline_profile=PipelineProfile.LONG_FORM,
+        checkpoint=False,
+    )
+    short_run = await submit(services, tmp_path, name="short.txt")
+    await drain(services)
+    async with services.db.session() as s:
+        long_guide = await runs.get_stage(s, long_run, "guide")
+        chunks = await runs.load_chunks(s, long_run)
+        short_guide = await runs.get_stage(s, short_run, "guide")
+    assert len(chunks) > 1
+    assert long_guide.output["excerpts"] == {"failed": 1, "total": len(chunks)}
+    assert short_guide.output["excerpts"] == {"failed": 0, "total": 0}
 
 
 async def test_checkpoint_waits_for_approval(services, tmp_path, fake_backend):
@@ -1709,6 +1734,47 @@ async def test_a_windows_1252_subtitle_downloaded_as_utf8_is_named_on_the_run(se
     assert "first in cue 1 at 00:00:01,000" in notice.explanation
     detail = await catalog.run_detail(services.db, run_id)
     assert [n for n in detail.notices if n.code is FlagCode.SUBTITLES_AS_UTF8] == [notice]
+
+
+async def test_a_word_paragraph_kept_in_the_same_file_is_named_on_the_run(services, tmp_path):
+    """CGL-240: a paragraph with a page number keeps its original words in the same-file Word
+    download; the run and its report name it, and a Word file with none has no such notice."""
+    options = service.SubmitOptions(project="novel", target_lang="en", source_lang="fr")
+    run_ids = []
+    for name, field in (("page.docx", True), ("simple.docx", False)):
+        d = docx.Document()
+        d.add_paragraph("Le chat dort.")
+        page = d.add_paragraph("Voir la page ")
+        if field:
+            add_inline(page, '<w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple>')
+        path = tmp_path / name
+        d.save(path)
+        run_ids.append(
+            await service.submit_run(
+                services.db,
+                services.storage,
+                services.queue,
+                services.cfg,
+                services.prompts,
+                path,
+                options,
+            )
+        )
+        await drain(services)
+        assert await _state(services, run_ids[-1]) is RunState.COMPLETE
+    named = []
+    for run_id in run_ids:
+        report = await service.build_report(services.db, run_id)
+        detail = await catalog.run_detail(services.db, run_id)
+        of_report, of_run = (
+            [n for n in notices if n.code is FlagCode.KEPT_IN_WORD_FILE]
+            for notices in (report.notices, detail.notices)
+        )
+        assert of_report == of_run
+        named.append([n.explanation for n in of_run])
+    [[explanation], none] = named
+    assert "Same file (Word)" in explanation and '"Voir la page 7"' in explanation
+    assert none == []
 
 
 async def test_a_recheck_clears_a_terminology_flag_an_accepted_form_now_upholds(services, tmp_path):

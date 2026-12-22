@@ -12,6 +12,7 @@ cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$DOCKER_LOG"
 case "$*" in
+  "volume ls"*) for v in ${STUB_VOLUMES:-}; do echo "$v"; done ;;
   *"pg_restore -l"*) [ -z "${STUB_BAD_DUMP:-}" ] || exit 1 ;;
   *"pg_restore -f /dev/null"*) [ -z "${STUB_TRUNCATED_DUMP:-}" ] || exit 1 ;;
   *"pg_restore --no-owner"*) [ -z "${STUB_DB_RESTORE_FAIL:-}" ] || exit 1 ;;  # the database step
@@ -104,5 +105,70 @@ echo "ok - a files failure is reported as one even if the marker was lost"
 if STUB_FILES_RC=137 restore "$work/db.dump" "$work/files.tar.gz"; then fail "a killed files step was ignored"; fi
 grep -q "^error: the files restore failed after the old files were removed" "$work/out" || fail "files killed: $(cat "$work/out")"
 echo "ok - a files step that started and then died says the old files were removed"
+
+# CGL-242: Podman. restore.sh and engine.sh copied into an install directory of their own (for its
+# .env), a stub podman that answers as the stub docker does, and a PATH without docker or podman.
+# shellcheck source=deploy/tests/jail.sh
+. "$deploy/tests/jail.sh"
+jail=$(make_jail "$work/jail" bash env dirname basename gzip tar sed tail tr sort head cat)
+mkdir -p "$work/pbin" "$work/site"
+{
+  echo '#!/usr/bin/env bash'
+  echo 'case "$*" in'
+  echo '  --version) echo "podman version 5.4.2"; exit 0 ;;'
+  echo '  "compose version --short") echo 2.29.1; exit 0 ;;'
+  echo '  "info --format"*) echo "true true"; exit 0 ;;'
+  echo 'esac'
+  sed -e 1d -e 's/DOCKER_LOG/PODMAN_LOG/' "$work/bin/docker"
+} >"$work/pbin/podman"
+chmod +x "$work/pbin/podman"
+cp "$work/pbin/podman" "$work/bin/podman"
+cp "$deploy/restore.sh" "$deploy/engine.sh" "$work/site/"
+restore_site() {  # restore.sh --yes in the site; output in $work/out, calls in $work/log and $work/plog
+  : >"$work/log"
+  : >"$work/plog"
+  DOCKER_LOG="$work/log" PODMAN_LOG="$work/plog" "$work/site/restore.sh" --yes "$@" >"$work/out" 2>&1
+}
+podman_only() { PATH="$work/pbin:$jail" restore_site "$@"; }
+
+podman_only "$work/db.dump" "$work/files.tar.gz" || fail "podman: $(cat "$work/out")"
+grep -qx "Using Podman 5.4.2 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "podman: not named: $(cat "$work/out")"
+grep -q "^compose stop api worker$" "$work/plog" || fail "podman: no stop: $(cat "$work/plog")"
+grep -q 'pg_restore --no-owner -f - && echo "COMMIT;"' "$work/plog" || fail "podman: no database restore: $(cat "$work/plog")"
+[ "$(tail -n1 "$work/plog")" = "compose up -d --wait" ] || fail "podman: not restarted: $(cat "$work/plog")"
+grep -q "^Restored " "$work/out" || fail "podman: $(cat "$work/out")"
+echo "ok - with Podman alone, restore.sh uses podman compose and says so"
+
+if podman_only "$work/db.dump" "$work/bad.tar.gz"; then fail "podman: a bad archive was accepted"; fi
+grep -q "^error: .*bad.tar.gz is not a valid files archive" "$work/out" || fail "podman bad archive: $(cat "$work/out")"
+if grep -q "stop" "$work/plog"; then fail "podman bad archive: services were stopped"; fi
+if STUB_DB_RESTORE_FAIL=1 podman_only "$work/db.dump" "$work/files.tar.gz"; then fail "podman: a database failure was ignored"; fi
+grep -q "^error: the database restore failed and was rolled back" "$work/out" || fail "podman db fail: $(cat "$work/out")"
+[ "$(tail -n1 "$work/plog")" = "compose up -d" ] || fail "podman db fail: not restarted: $(cat "$work/plog")"
+echo "ok - on Podman a bad input is refused before the stop, and a failure restarts Coglossa"
+
+# COGLOSSA_ENGINE=podman in a Docker install's directory: refused before anything runs
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" >"$work/site/.env"
+if COGLOSSA_ENGINE=podman STUB_VOLUMES=coglossa_pgdata restore_site "$work/db.dump" "$work/files.tar.gz"; then
+  fail "COGLOSSA_ENGINE=podman over a Docker install was accepted"
+fi
+grep -q "^error: this install's data is in Docker's volumes" "$work/out" || fail "podman over docker: $(cat "$work/out")"
+if grep -q "^compose" "$work/log" "$work/plog"; then fail "podman over docker: something ran"; fi
+echo "ok - COGLOSSA_ENGINE=podman never restores beside a Docker install's data"
+
+# both engines, and .env records Podman: the restore never reaches Docker's (empty) volumes
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" "COGLOSSA_ENGINE=podman" >"$work/site/.env"
+restore_site "$work/db.dump" "$work/files.tar.gz" || fail "recorded podman: $(cat "$work/out")"
+grep -q "^compose stop api worker$" "$work/plog" || fail "recorded podman: not restored with podman: $(cat "$work/plog")"
+if grep -q "^compose" "$work/log"; then fail "recorded podman: docker compose ran: $(cat "$work/log")"; fi
+if COGLOSSA_ENGINE=docker restore_site "$work/db.dump" "$work/files.tar.gz"; then fail "COGLOSSA_ENGINE=docker over a Podman install was accepted"; fi
+grep -q "^error: this install runs on podman (COGLOSSA_ENGINE=podman in .env)" "$work/out" || fail "engine conflict: $(cat "$work/out")"
+if grep -q "^compose" "$work/log" "$work/plog"; then fail "engine conflict: something ran"; fi
+echo "ok - on a host with both engines, the engine .env records is the one restored"
+
+if DOCKER_HOST=unix:///run/docker.sock podman_only "$work/db.dump" "$work/files.tar.gz"; then fail "podman: DOCKER_HOST was accepted"; fi
+grep -q "^error: DOCKER_HOST is set; on Podman" "$work/out" || fail "podman DOCKER_HOST: $(cat "$work/out")"
+if grep -q "^compose" "$work/plog"; then fail "podman DOCKER_HOST: something ran: $(cat "$work/plog")"; fi
+echo "ok - on Podman, DOCKER_HOST is refused before anything runs"
 
 echo "restore.sh: all tests passed"
