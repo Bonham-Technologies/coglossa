@@ -1,10 +1,10 @@
 """The canonical report and its exports (spec §7.5): HTML, a clean DOCX, a bilingual DOCX
 with flags as comments, the report as a JSON download, (CGL-89) a TMX translation memory and
 (CGL-110) a PowerPoint or Excel file and (CGL-146) an OpenDocument text, spreadsheet or
-presentation file translated in place, for a run of one, and (CGL-131) an SRT
-or WebVTT subtitle file with its cues translated and their times unchanged, and (CGL-90) an XLIFF 2
-file for a translator's CAT tool, whose edits come back as user revisions, and (CGL-163) a JSON
-or RESX string file with each string translated in place. All of them show the
+presentation file and (CGL-240) a Word file translated in place, for a run of one, and
+(CGL-131) an SRT or WebVTT subtitle file with its cues translated and their times unchanged, and
+(CGL-90) an XLIFF 2 file for a translator's CAT tool, whose edits come back as user revisions, and
+(CGL-163) a JSON or RESX string file with each string translated in place. All of them show the
 current revisions, except a TMX limited to the passages a person checked, which holds the text
 the person approved."""
 
@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from coglossa import review, service
 from coglossa.export.docx import bilingual_docx, clean_docx
+from coglossa.export.docx_file import translated_docx
 from coglossa.export.html import render_html
 from coglossa.export.odf import translated_odf
 from coglossa.export.pptx import translated_pptx
@@ -72,6 +73,8 @@ class ExportKind(StrEnum):
     # CGL-195: a translation tool's own XLIFF file with its targets filled in; "xliff" is
     # Coglossa's own XLIFF 2 for a translation tool (CGL-90)
     XLIFF_FILE = "xliff-file"
+    # CGL-240: a Word file translated in place; "docx" is the clean document made new
+    DOCX_FILE = "docx-file"
 
 
 _ODF_TYPES = {ExportKind.ODT: ODT, ExportKind.ODS: ODS, ExportKind.ODP: ODP}
@@ -111,8 +114,8 @@ async def get_report(run_id: uuid.UUID, ctx: Ctx) -> Report:
         },
         422: {
             "model": ErrorBody,
-            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx or xliff-file "
-            "of a run of another format, or a file that can't be written back.",
+            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file or "
+            "docx-file of a run of another format, or a file that can't be written back.",
         },
     },
 )
@@ -135,7 +138,10 @@ async def export(
     `POST /runs/{run_id}/imports/xliff`; xliff-file
     (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
     the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
-    (or `.xliff`, as uploaded)."""
+    (or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with
+    its text translated, named `<name>.<language>.translated.docx`, in which a paragraph that
+    can't be written back safely keeps its original words (the run's `kept_in_word_file` notice
+    names them), while docx is a clean document made new."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
@@ -180,6 +186,11 @@ async def export(
         body = await asyncio.to_thread(write, report, original)
         filename = f"{base}.{fmt}"
         media_type = "application/json" if kind is ExportKind.JSON_FILE else RESX
+    elif kind is ExportKind.DOCX_FILE:
+        same = report.document.format == "docx"
+        original = await service.original_file(ctx.db, ctx.storage, run_id) if same else b""
+        body = await asyncio.to_thread(translated_docx, report, original)
+        filename, media_type = f"{base}.translated.docx", DOCX
     elif kind is ExportKind.XLIFF_FILE:
         fmt = report.document.format
         same = is_xliff_format(fmt)

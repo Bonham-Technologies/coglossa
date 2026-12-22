@@ -18,6 +18,9 @@ _NAMESPACES = (
     'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
     'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+    'xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" '
+    'xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" '
+    'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" '
     'xmlns:v="urn:schemas-microsoft-com:vml" '
     'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
     'xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" '
@@ -127,6 +130,54 @@ def add_picture(
             f"<mc:Fallback>{picture_xml(fallback)}</mc:Fallback></mc:AlternateContent>"
         )
     paragraph._p.append(_run(drawing))
+
+
+def member_picture_xml(rid: str, *, attr: str = "embed", decorative: bool = False) -> str:
+    """A picture in a drawing group or canvas (CGL-259), with properties of its own."""
+    return (
+        '<pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="Picture 2">'
+        f"{_DECORATIVE if decorative else ''}</pic:cNvPr><pic:cNvPicPr/></pic:nvPicPr>"
+        f'<pic:blipFill><a:blip r:{attr}="{rid}"/></pic:blipFill><pic:spPr/></pic:pic>'
+    )
+
+
+def member_shape_xml(rid: str = "", *, decorative: bool = False, box: str = "") -> str:
+    """A shape filled with a picture; `box`: the paragraphs of its text box."""
+    fill = f'<a:blipFill><a:blip r:embed="{rid}"/></a:blipFill>' if rid else "<a:noFill/>"
+    text = f"<wps:txbx><w:txbxContent>{box}</w:txbxContent></wps:txbx>" if box else ""
+    return (
+        f'<wps:wsp><wps:cNvPr id="3" name="Shape 3">{_DECORATIVE if decorative else ""}'
+        f"</wps:cNvPr><wps:cNvSpPr/><wps:spPr>{fill}</wps:spPr>{text}<wps:bodyPr/></wps:wsp>"
+    )
+
+
+def member_group_xml(inner: str, *, tag: str = "grpSp", decorative: bool = False) -> str:
+    return (
+        f'<wpg:{tag}><wpg:cNvPr id="4" name="Group 4">{_DECORATIVE if decorative else ""}'
+        f"</wpg:cNvPr><wpg:cNvGrpSpPr/><wpg:grpSpPr/>{inner}</wpg:{tag}>"
+    )
+
+
+def drawing_xml(inner: str, *, descr: str = "", decorative: bool = False, old: str = "") -> str:
+    """A drawing group, canvas or shape the way Word writes it: in mc:AlternateContent, with a
+    VML copy of its pictures for older readers when `old` names one's relationship."""
+    copy = f'<v:group><v:shape><v:imagedata r:id="{old}"/></v:shape></v:group>' if old else ""
+    return (
+        '<mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing><wp:anchor>'
+        f'<wp:docPr id="9" name="Group 9" descr="{descr}">{_DECORATIVE if decorative else ""}'
+        f'</wp:docPr><a:graphic><a:graphicData uri="urn:any">{inner}</a:graphicData></a:graphic>'
+        f"</wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict>{copy}</w:pict></mc:Fallback>"
+        "</mc:AlternateContent>"
+    )
+
+
+def add_run_xml(paragraph: Any, inner: str, *, change: str = "") -> None:
+    """A run holding `inner`; `change`: in deleted (`del`) or moved-away (`moveFrom`) text."""
+    run = f"<w:r>{inner}</w:r>"
+    if change:
+        attrs = 'w:id="5" w:author="A" w:date="2026-01-01T00:00:00Z"'
+        run = f"<w:{change} {attrs}>{run}</w:{change}>"
+    paragraph._p.extend(parse_xml(f"<w:p {_NAMESPACES}>{run}</w:p>"))
 
 
 def add_newer_chart(paragraph: Any, descr: str, *, in_run: bool = True) -> None:
@@ -324,3 +375,36 @@ def add_character_style(document: Any, name: str, based_on: str, *, bold: bool |
     style.base_style = document.styles[based_on]
     style.font.bold = bold
     return style
+
+
+def add_inline(paragraph: Any, xml: str) -> None:
+    """Raw WordprocessingML at the end of a paragraph (CGL-240)."""
+    wrapped = parse_xml(f"<w:p {_NAMESPACES}>{xml}</w:p>")
+    for child in list(wrapped):
+        paragraph._p.append(child)
+
+
+def add_body(document: Any, xml: str) -> None:
+    """Raw WordprocessingML at the end of the body (CGL-240)."""
+    wrapped = parse_xml(f"<w:body {_NAMESPACES}>{xml}</w:body>")
+    for child in list(wrapped):
+        document.element.body.sectPr.addprevious(child)
+
+
+def add_real_chart(document: Any, paragraph: Any, title: str) -> None:
+    """A chart with a part of its own (CGL-240)."""
+    xml = (
+        f"<c:chartSpace {_NAMESPACES}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>{title}"
+        "</a:t></a:r></a:p></c:rich></c:tx></c:title></c:chart></c:chartSpace>"
+    )
+    part = Part(
+        PackURI("/word/charts/chart1.xml"), CT.DML_CHART, xml.encode(), document.part.package
+    )
+    rid = document.part.relate_to(part, RT.CHART)
+    add_inline(
+        paragraph,
+        '<w:r><w:drawing><wp:inline><wp:extent cx="1800000" cy="900000"/>'
+        '<wp:docPr id="50" name="Chart 1"/><a:graphic>'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        f'<c:chart r:id="{rid}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>',
+    )
