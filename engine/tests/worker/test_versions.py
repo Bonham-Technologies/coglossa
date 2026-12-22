@@ -2,12 +2,15 @@
 earlier one, with no model call, and translates the rest."""
 
 import asyncio
+import io
 import json
 
+import docx
 import pytest
 from sqlalchemy import delete, select
 
 from coglossa import catalog, review, review_summary, scorecard, service
+from coglossa.export.docx_file import translated_docx
 from coglossa.schema import (
     CarriedFrom,
     FlagCode,
@@ -22,6 +25,7 @@ from coglossa.store.models import Document, ReviewEvent, SpanRow, SpanScoreRow
 from coglossa.testing.fake_scorer import FakeScorer
 from coglossa.testing.synthetic import MISTRANSLATED
 from coglossa.worker import execute
+from tests.ingest.docx_parts import add_inline
 from tests.worker.conftest import drain, make_services, submit, tasks_sent, uid
 
 FIRST = "Le chat dort.\n\nIl pleut.\n\nLe jour se lève."
@@ -676,6 +680,66 @@ async def test_kept_originals_get_no_past_translations(services, db, tmp_path):
         chunks = await runs.load_chunks(s, second)
     (left,) = plan.to_translate(chunks)
     assert len(left.segment_ids) == 2 and chunks[0].segment_ids[0] not in left.segment_ids
+
+
+def _word(middle: str) -> bytes:
+    """A Word file: a sentence with a bold word, `middle`, and a sentence with a page number."""
+    d = docx.Document()
+    first = d.add_paragraph("Le ")
+    first.add_run("chat").bold = True
+    first.add_run(" dort.")
+    d.add_paragraph(middle)
+    page = d.add_paragraph("Voir la page ")
+    add_inline(page, '<w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple>')
+    out = io.BytesIO()
+    d.save(out)
+    return out.getvalue()
+
+
+async def test_a_word_files_new_version_downloads_as_the_same_file(services, db, tmp_path):
+    """With CGL-240: kept passages are written into the new file, formatting and all, and a
+    paragraph left in the original language is named also when its passage was kept."""
+    path = tmp_path / "story.docx"
+    path.write_bytes(_word("Il pleut."))
+    options = service.SubmitOptions(project="novel", target_lang="en", source_lang="fr")
+    first = await service.submit_run(
+        db, services.storage, services.queue, services.cfg, services.prompts, path, options
+    )
+    await drain(services)
+    await accept(db, first, 1)
+    await edit(db, first, 3, "See page 7.")
+    async with db.session() as s:
+        document_id = (await runs.get_run(s, first)).document_id
+    data = _word("Il neige.")
+    (second,) = await service.submit_version(
+        db,
+        services.storage,
+        services.queue,
+        services.cfg,
+        services.prompts,
+        document_id,
+        "story-2.docx",
+        data,
+    )
+    await drain(services)
+    assert [o is not None for o in await origins(db, second)] == [True, False, True]
+
+    report = await service.build_report(db, second)
+    detail = await catalog.run_detail(db, second)
+    assert (detail.versions.carried, detail.versions.translated) == (2, 1)
+    for notices in (report.notices, detail.notices):
+        (named,) = [n for n in notices if n.code is FlagCode.KEPT_IN_WORD_FILE]
+        assert '"Voir la page 7"' in named.explanation
+    original = await service.original_file(db, services.storage, second)
+    assert original == data
+    written = docx.Document(io.BytesIO(translated_docx(report, original)))
+    texts = [p.text for p in written.paragraphs]
+    assert texts[:2] == [report.spans[0].text, report.spans[1].text]
+    assert "neige" in texts[1]
+    assert texts[2].startswith("Voir la page ")  # not the kept "See page 7."
+    kept = report.spans[0].formatting
+    bold = [r.text for r in written.paragraphs[0].runs if r.bold]
+    assert bold == [kept.text[m.start : m.end] for m in kept.marks] != []
 
 
 async def test_a_version_uploaded_twice_at_once_is_added_once(services, db, tmp_path):
