@@ -8,16 +8,17 @@ A passage is kept only when all of this holds; otherwise it is translated as any
   final punctuation mark is a change (unlike `stages.repeats.normalise`);
 - its originals stand together, in the same order, in one chunk of the new version. Originals are
   paired as a diff pairs lines, so the order around a repeated original decides which is which,
-  and one with nothing unchanged beside it is not kept: it could be any of them;
+  and one no unchanged stretch ties to an original that is there once, or to the file's start or
+  end, is not kept: it could be any of them;
 - it follows the new run's guide: every locked term and name, whenever it was locked, and no
   rendering the guide says to avoid."""
 
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from difflib import SequenceMatcher
 from itertools import pairwise
 from typing import Any
 
@@ -59,11 +60,14 @@ def normalise(text: str) -> str:
 
 
 def pair_segments(old: Sequence[str], new: Sequence[str]) -> list[int | None]:
-    """For each old text, the place of the new one it pairs with; None: it has none."""
+    """For each old text, the place of the new one it pairs with; None: it has none.
+
+    What the two begin and end with alike pairs, and so does a text that is there once in each,
+    where the most of those keep their order; a repeated text pairs only in an unbroken stretch
+    of the same texts from one of these, so it is never a guess which of them it is. (A patience
+    diff: difflib's takes hours on a long table whose cells repeat.)"""
     a, b = [normalise(t) for t in old], [normalise(t) for t in new]
     places: list[int | None] = [None] * len(a)
-    # What the two begin and end with alike is paired first: most of a revised file, and
-    # SequenceMatcher is slow on long stretches of repeated texts.
     head = 0
     while head < min(len(a), len(b)) and a[head] == b[head]:
         places[head] = head
@@ -72,13 +76,43 @@ def pair_segments(old: Sequence[str], new: Sequence[str]) -> list[int | None]:
     while tail < min(len(a), len(b)) - head and a[-1 - tail] == b[-1 - tail]:
         places[len(a) - 1 - tail] = len(b) - 1 - tail
         tail += 1
-    matcher = SequenceMatcher(
-        None, a[head : len(a) - tail], b[head : len(b) - tail], autojunk=False
-    )
-    for block in matcher.get_matching_blocks():
-        for k in range(block.size):
-            places[head + block.a + k] = head + block.b + k
+    end_a, end_b = len(a) - tail, len(b) - tail
+    in_a, in_b = Counter(a), Counter(b)
+    place_in_b = {t: k for k, t in enumerate(b) if in_b[t] == 1}
+    once = [
+        (k, place_in_b[a[k]]) for k in range(head, end_a) if in_a[a[k]] == 1 and a[k] in place_in_b
+    ]
+    next_a, next_b = head, head  # everything before these is settled
+    anchors = _in_order(once)
+    for (i, j), (stop_a, stop_b) in pairwise([*anchors, (end_a, end_b)]):
+        back = 0
+        while i - back >= next_a and j - back >= next_b and a[i - back] == b[j - back]:
+            places[i - back] = j - back
+            back += 1
+        on = 1
+        while i + on < stop_a and j + on < stop_b and a[i + on] == b[j + on]:
+            places[i + on] = j + on
+            on += 1
+        next_a, next_b = i + on, j + on
     return places
+
+
+def _in_order(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The most of `pairs`, sorted by their first place, whose second places rise too."""
+    ends: list[int] = []  # the lowest second place a run of each length ends with
+    last: list[int] = []  # and the pair it ends with
+    before: list[int | None] = []
+    for n, (_, place) in enumerate(pairs):
+        length = bisect_left(ends, place)
+        before.append(last[length - 1] if length else None)
+        ends[length : length + 1] = [place]
+        last[length : length + 1] = [n]
+    found: list[tuple[int, int]] = []
+    at = last[-1] if last else None
+    while at is not None:
+        found.append(pairs[at])
+        at = before[at]
+    return found[::-1]
 
 
 @dataclass(frozen=True)
@@ -92,19 +126,12 @@ def pair_passages(
     old: Sequence[str], new: Sequence[str], passages: Sequence[tuple[int, int]]
 ) -> Paired:
     """`passages`: the first and last place in `old` of each earlier passage. One whose originals
-    are all in the new version but moved, no longer together, or repeated with nothing beside them
-    to say which they are, is neither paired nor removed."""
+    are all in the new version but moved, no longer together, or repeated with nothing to say
+    which they are (pair_segments), is neither paired nor removed."""
     found = pair_segments(old, new)
     old, new = [normalise(t) for t in old], [normalise(t) for t in new]
-    counts = Counter(old) | Counter(new)  # the larger of the two counts
     taken = {place for place in found if place is not None}
     elsewhere = Counter(t for k, t in enumerate(new) if k not in taken)
-
-    def beside(first: int, last: int, start: int, end: int) -> bool:
-        """Whether an unchanged original, or the file's start or end, is next to both."""
-        before = found[first - 1] if first > 0 else -1
-        after = found[last + 1] if last + 1 < len(old) else len(new)
-        return before == start - 1 or after == end + 1
 
     places: dict[int, tuple[int, ...]] = {}
     removed: list[int] = []
@@ -112,9 +139,7 @@ def pair_passages(
         own = found[first : last + 1]
         together = tuple(p for p in own if p is not None)
         if len(together) == len(own) and all(q == p + 1 for p, q in pairwise(together)):
-            repeated = all(counts[t] > 1 for t in old[first : last + 1])
-            if not repeated or beside(first, last, together[0], together[-1]):
-                places[n] = together
+            places[n] = together
         gone = False
         for k, place in enumerate(own, start=first):
             if place is None:

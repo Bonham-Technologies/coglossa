@@ -1,6 +1,7 @@
 """CGL-244: which passages of a file's earlier version its new one keeps. Pure functions: no
 database, no model."""
 
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -93,6 +94,30 @@ def test_a_repeated_original_with_nothing_unchanged_beside_it_is_not_paired():
     assert _pair(["A.", "Yes.", "B."], ["C.", "Yes.", "D."]).places == {1: (1,)}
     # an unchanged file is paired whole, however much it repeats
     assert len(_pair(["Yes."] * 4, ["Yes."] * 4).places) == 4
+
+
+def test_repeated_originals_together_do_not_say_which_they_are():
+    """ "Yes." and "No." stand beside each other in both answers of the old file, so neither says
+    whose answer the new one's is: only an original that is there once, or an end, does."""
+    old = ["Ready?", "Yes.", "No.", "Sure?", "Yes.", "No.", "Go."]
+    assert _pair(old, ["Hungry?", "Yes.", "No.", "Stop."]).places == {}
+    assert _pair(old, ["Hungry?", "Sure?", "Yes.", "No.", "Stop."]).places == {
+        3: (1,),
+        4: (2,),
+        5: (3,),
+    }
+
+
+def test_a_long_table_of_repeated_cells_is_compared_in_no_time():
+    """Every other cell of a table is the same and all the rest changed: a comparison that tries
+    every pair of the same cells would keep the worker busy for hours."""
+    rows = 20_000
+    old = [cell for n in range(rows) for cell in (f"Old {n}.", "Yes.")]
+    new = [cell for n in range(rows) for cell in (f"New {n}.", "Yes.")]
+    started = time.monotonic()
+    paired = _pair([*old, "One."], [*new, "Two."])
+    assert time.monotonic() - started < 30
+    assert paired.places == {} and len(paired.removed) == rows + 1
 
 
 def test_a_repeated_original_that_is_there_once_less_is_removed_once():
