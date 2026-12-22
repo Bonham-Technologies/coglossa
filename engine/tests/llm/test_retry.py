@@ -63,3 +63,22 @@ async def test_permanent_errors_are_not_retried():
     with pytest.raises(PermanentBackendError):
         await call_with_retry(fn, RetryPolicy(max_attempts=5))
     assert calls == [1]
+
+
+async def test_transient_errors_named_in_no_retry_are_not_retried():
+    # CGL-251: a recording that timed out would only time out again
+    calls = []
+
+    class Slow(TransientBackendError):
+        pass
+
+    async def fn():
+        calls.append(1)
+        raise Slow("timeout")
+
+    async def sleep(d):
+        raise AssertionError("not retried, so never waits")
+
+    with pytest.raises(Slow):
+        await call_with_retry(fn, RetryPolicy(max_attempts=4), sleep=sleep, no_retry=(Slow,))
+    assert len(calls) == 1

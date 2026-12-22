@@ -885,12 +885,22 @@ class CoglossaConfig(_Strict):
         oldest pair's own seats when they read pictures, else the first route that pair may
         take once profiling finds its source. A language added to the set later never changes
         it."""
+        return self._file_reader(pairs, "ocr")
+
+    def audio_reader(self, pairs: list[tuple[str | None, str]]) -> "CoglossaConfig | None":
+        """The config whose transcribe seat hears a recording whose runs have `pairs`, found
+        as picture_reader finds the ocr seat (CGL-252); None: no run of it can hear it."""
+        return self._file_reader(pairs, "transcribe")
+
+    def _file_reader(
+        self, pairs: list[tuple[str | None, str]], seat: Literal["ocr", "transcribe"]
+    ) -> "CoglossaConfig | None":
         for source, target in pairs:
             cfg = self.for_pair(source, target)
-            if cfg.roles.ocr is not None:
+            if getattr(cfg.roles, seat) is not None:
                 return cfg
             for i in self._reachable_routes(source, target):
-                if self.routes[i].roles.ocr is not None:
+                if getattr(self.routes[i].roles, seat) is not None:
                     return self.with_route(i)
         return None
 
