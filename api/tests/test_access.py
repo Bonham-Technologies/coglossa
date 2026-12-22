@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 from coglossa import catalog
+from coglossa.store.models import ReviewEvent
 from coglossa.testing.seed import seed_run
 
 from coglossa_api.auth import _SCOPED as _GUARDED
@@ -187,6 +188,54 @@ async def test_team_members_and_admins_see_the_set(people, make_api, db):
     assert member.status_code == by_group.status_code == admin.status_code == 200
     assert listed.json() == []
     assert [p["name"] for p in members_list.json()] == ["pacific-set"]
+
+
+async def test_another_team_cannot_add_a_version_to_a_set_s_file(people, make_api, db):
+    """CGL-244: a real upload to another team's file reads as an unknown file and stores
+    nothing; a member of the set's team can add it."""
+    seeded = await _desk_set(db)
+    url = f"/api/documents/{seeded.document_id}/versions"
+    upload = {"file": ("story.txt", b"Il neige.", "text/plain")}
+    async with make_api(auth=AUTH) as api:
+        hidden = await api.client.post(url, files=upload, headers=as_("maria", "spanish-desk"))
+        assert hidden.status_code == 404, hidden.text
+        assert hidden.json()["detail"] == f"document {seeded.document_id} not found"
+        assert api.queue.jobs == [] and not any(p.is_file() for p in api.storage_root.rglob("*"))
+        member = await api.client.post(url, files=upload, headers=as_("tevita"))
+    assert member.status_code == 202, member.text
+
+
+async def test_a_kept_passage_names_its_checker_to_nobody_in_the_set(people, make_api, db):
+    """CGL-244: that a person checked a passage kept from an earlier version, and in which
+    version, is for everyone who sees the set; who and when stays in the stored event."""
+    seeded = await _desk_set(db)
+    async with db.session() as s, s.begin():
+        s.add(
+            ReviewEvent(
+                run_id=seeded.run_id,
+                span_id=seeded.span_ids[0],
+                action="carry_over",
+                payload={
+                    "after": "It is raining.",
+                    "from_version": 1,
+                    "origin_version": 1,
+                    "checked_version": 1,
+                    "checked_by": "zoe",
+                    "checked_at": "2026-10-01T10:00:00Z",
+                    "scored_before_edit": False,
+                    "from_run_id": str(uuid.uuid4()),
+                    "from_span_id": str(uuid.uuid4()),
+                },
+            )
+        )
+    run = f"/api/runs/{seeded.run_id}"
+    async with make_api(auth=AUTH) as api:
+        for path in ("/spans", f"/spans/{seeded.span_ids[0]}", "/report"):
+            response = await api.client.get(run + path, headers=as_("tevita"))
+            assert response.status_code == 200, response.text
+            assert '"checked_version":1' in response.text.replace(" ", "")
+            for secret in ("zoe", "checked_by", "checked_at", "2026-10-01"):
+                assert secret not in response.text, (path, secret)
 
 
 async def test_a_search_across_a_set_stays_in_the_set(people, make_api, db):

@@ -8,6 +8,7 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { flagTitle } from "../lib/flags";
 import { languageName } from "../lib/languages";
 import { bannerFor, keptRerun, unreadableFile } from "../lib/status";
+import { VersionSummary } from "./VersionSummary";
 
 /** Spec §5.2: one plain sentence about the result, and the one action that fits it. */
 export function SummaryBanner({
@@ -69,6 +70,12 @@ export function SummaryBanner({
           Most of this file is in {languageName(detail.profile.source_lang)}, but part of it seems
           to be in another language.
         </p>
+      ) : null}
+      {detail.versions && detail.report_available ? (
+        <VersionSummary
+          versions={detail.versions}
+          source={detail.profile?.source_lang ?? run.source_lang}
+        />
       ) : null}
       <div className="row">
         {banner.action === "next" && onNext ? (

@@ -250,7 +250,8 @@ never printed.
 
 ```bash
 coglossa submit book.docx --target-lang en --project novel   # prints the run id; --checkpoint / --no-checkpoint, --use-project-guide
-coglossa status RUN_ID                  # state and per-stage chunk counts
+coglossa new-version RUN_ID book-v2.docx   # adds the next version of that run's file: passages a person checked whose original is unchanged are kept, the rest is translated
+coglossa status RUN_ID                  # state and per-stage chunk counts; for a new version, what was kept, translated and removed
 coglossa guide RUN_ID --out guide.json  # checkpointed runs: review the guide ...
 coglossa approve-guide RUN_ID --guide guide.json   # ... then approve it (omit --guide to keep it as generated)
 coglossa import-glossary terms.csv --project novel --lock-all   # add a CSV, TSV or TBX glossary to the project guide (--dry-run to preview)

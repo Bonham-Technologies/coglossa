@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { exportUrl, reportUrl } from "../api/client";
 import { useProjectGuide } from "../api/guide";
 import { useRun } from "../api/runs";
-import { useSetBusy, useTranslateAgain } from "../api/sets";
+import { useSetBusy, useSetDocuments, useTranslateAgain } from "../api/sets";
 import { useMe } from "../api/system";
 import type { Me, ProjectInfo } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
@@ -14,6 +14,7 @@ import { languageName } from "../lib/languages";
 import { teamKey } from "../lib/teams";
 import { runsIn } from "./languages";
 import { MemoryImportDialog } from "./MemoryImport";
+import { NewVersionDialog } from "./NewVersionDialog";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
@@ -196,6 +197,16 @@ function MoreMenu({
   const navigate = useNavigate();
   const earlierId = useId();
   const [remembering, setRemembering] = useState(false);
+  // CGL-244: a file that brings its own translations has no versions, and any other one new
+  // version at most, added once its translation is there to compare with
+  const [versioning, setVersioning] = useState(false);
+  const versionId = useId();
+  const replaced = useSetDocuments(project.id).data?.some((d) => d.replaces === picked?.doc.id);
+  const versionable =
+    picked !== null &&
+    picked.doc.runs.length > 0 &&
+    !picked.doc.runs.some((r) => r.translated_elsewhere) &&
+    !/\.(xlf|xliff)$/i.test(picked.doc.filename);
   const earlier = picked ? runsIn(picked.doc, lang).slice(1) : [];
   return (
     <>
@@ -229,6 +240,26 @@ function MoreMenu({
             {picked && busy ? (
               <p id="again-reason" role="none" className="menu-note">
                 {reason}
+              </p>
+            ) : null}
+            {versionable ? (
+              <button
+                role="menuitem"
+                type="button"
+                aria-disabled={replaced || busy || undefined}
+                aria-describedby={replaced ? versionId : busy ? "again-reason" : undefined}
+                onClick={() => {
+                  if (replaced || busy) return; // stays focusable so its reason is read
+                  close();
+                  setVersioning(true);
+                }}
+              >
+                Add a new version…
+              </button>
+            ) : null}
+            {versionable && replaced ? (
+              <p id={versionId} role="none" className="menu-note">
+                This file already has a newer version
               </p>
             ) : null}
             <button
@@ -303,6 +334,15 @@ function MoreMenu({
         open={remembering}
         onClose={() => setRemembering(false)}
       />
+      {picked ? (
+        <NewVersionDialog
+          projectId={project.id}
+          doc={picked.doc}
+          lang={lang}
+          open={versioning}
+          onClose={() => setVersioning(false)}
+        />
+      ) : null}
     </>
   );
 }

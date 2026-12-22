@@ -19,6 +19,7 @@ from coglossa.llm.types import OVERSIZE_ERRORS
 from coglossa.schema import (
     Agreement,
     Candidate,
+    CarriedPassage,
     Chunk,
     DocumentProfile,
     GlossaryEntry,
@@ -31,7 +32,7 @@ from coglossa.schema import (
     Span,
     SpanFormatting,
 )
-from coglossa.schema.translation import ELSEWHERE
+from coglossa.schema.translation import CARRIED, ELSEWHERE
 from coglossa.scoring.client import Scorer
 from coglossa.segment.markup import Unmarked, formatting_flag, strip_markers, unmark
 from coglossa.stages.context import StageContext
@@ -64,6 +65,9 @@ class ChunkOutcome(BaseModel):
     # CGL-159: the refine step's kept corrections, by chunk-local span id. Left out of dumps
     # when there are none, so a chunk's stored result is what it was without refine.
     revisions: list[Revision] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # CGL-244: for each passage kept from an earlier version, by its first segment, the review
+    # event of the check it was kept for. Only for saving the chunk: never in a dump.
+    check_events: dict[str, int] = Field(default_factory=dict, exclude=True)
 
 
 async def process_chunk(
@@ -115,10 +119,9 @@ async def _process(
     diverse: bool,
     on_stage: StageHook | None = None,
 ) -> ChunkOutcome:
-    if any(s.id in ci.keep.kept for s in ci.segments):
-        rest = [s for s in ci.segments if s.id not in ci.keep.kept]
+    if settled := settled_segments(ci):
         outcome = ChunkOutcome(chunk_id=ci.chunk.id)
-        if rest:
+        if len(settled) < len(ci.segments):
             outcome = await _process(
                 ctx,
                 scorer,
@@ -283,19 +286,45 @@ def build_outcome(
 KEPT_FROM = "original"  # a passage left as written comes from the original (CGL-111)
 
 
+def settled_segments(ci: ChunkInput) -> set[str]:
+    """The chunk's segments whose passage is known without a model: left as written (CGL-111),
+    or kept from an earlier version of the file (CGL-244)."""
+    at = {s.id: k for k, s in enumerate(ci.segments)}
+    settled = {s.id for s in ci.segments if s.id in ci.keep.kept}
+    for p in ci.carried:
+        if p.start in at:
+            settled.update(s.id for s in ci.segments[at[p.start] : at[p.end] + 1])
+    return settled
+
+
 def translated_part(ci: ChunkInput) -> ChunkInput:
-    """`ci` without the segments left as written (CGL-111): the models see the rest in one go,
-    and no passage may join the text on both sides of a kept part."""
-    kept = ci.keep.kept
-    rest = [s for s in ci.segments if s.id not in kept]
-    after_kept = frozenset(
-        s.id for prev, s in itertools.pairwise(ci.segments) if prev.id in kept and s.id not in kept
+    """`ci` without the segments left as written (CGL-111) or kept from an earlier version
+    (CGL-244): the models see the rest in one go, and no passage may join the text on both sides
+    of such a part. The originals kept from an earlier version before and after the rest are its
+    context, as a neighbouring chunk's are."""
+    settled = settled_segments(ci)
+    rest = [s for s in ci.segments if s.id not in settled]
+    after_settled = frozenset(
+        s.id
+        for prev, s in itertools.pairwise(ci.segments)
+        if prev.id in settled and s.id not in settled
     )
+    before, after = ci.context_before, ci.context_after
+    if ci.carried and rest:
+        readable = [s for s in ci.segments if s.id not in ci.keep.kept]
+        first, last = readable.index(rest[0]), readable.index(rest[-1])
+        own_before = [before] if before else []
+        own_after = [after] if after else []
+        before = "\n".join([*own_before, *(s.text for s in readable[:first])])[-CONTEXT_CHARS:]
+        after = "\n".join([*(s.text for s in readable[last + 1 :]), *own_after])[:CONTEXT_CHARS]
     return dataclasses.replace(
         ci,
         chunk=Chunk(id=ci.chunk.id, segment_ids=[s.id for s in rest]),
         segments=rest,
-        gaps=ci.gaps | after_kept,
+        context_before=before,
+        context_after=after,
+        gaps=ci.gaps | after_settled,
+        carried=(),
     )
 
 
@@ -322,12 +351,35 @@ def kept_span(ci: ChunkInput, segment: Segment) -> Span:
     )
 
 
+def carried_span(ci: ChunkInput, p: CarriedPassage) -> Span:
+    """A passage kept from an earlier version of the file (CGL-244): the text a person checked
+    there, with the scores, findings and flags it had, and no model call."""
+    return Span(
+        id=f"{ci.chunk.id}.0",
+        chunk_id=ci.chunk.id,
+        start=p.start,
+        end=p.end,
+        text=p.text,
+        agreement=p.agreement,
+        chosen_from=CARRIED,
+        rationale=p.rationale,
+        issues=p.issues,
+        score=p.score,
+        flags=p.flags,
+        judge_errors=p.judge_errors,
+        back_translation=p.back_translation,
+        formatting=p.formatting,
+        carried_from=p.origin,
+    )
+
+
 def with_kept(ci: ChunkInput, outcome: ChunkOutcome) -> ChunkOutcome:
-    """`outcome` of the translated part of `ci`, with the passages left as written in reading
-    order among its passages."""
+    """`outcome` of the translated part of `ci`, with the passages left as written and those kept
+    from an earlier version in reading order among its passages."""
     positions = {s.id: k for k, s in enumerate(ci.segments)}
     pairs = list(zip(outcome.spans, outcome.proposed_terms, strict=True))
     pairs += [(kept_span(ci, s), []) for s in ci.segments if s.id in ci.keep.kept]
+    pairs += [(carried_span(ci, p), []) for p in ci.carried]
     pairs.sort(key=lambda pair: positions[pair[0].start])
     return outcome.model_copy(
         update={
@@ -337,6 +389,7 @@ def with_kept(ci: ChunkInput, outcome: ChunkOutcome) -> ChunkOutcome:
                 for k, (span, _) in enumerate(pairs)
             ],
             "proposed_terms": [terms for _, terms in pairs],
+            "check_events": {p.start: p.check_event for p in ci.carried},
         }
     )
 
@@ -393,13 +446,14 @@ def engine_error_outcome(
     given: Mapping[str, str] | None = None,
 ) -> ChunkOutcome:
     """Every segment becomes an empty engine_error passage, so a failed chunk is visible in
-    the report instead of silently missing (spec §7.3); one left as written stays as it is, and
-    one with a translation made elsewhere (`given`, CGL-203) shows it, unscored."""
+    the report instead of silently missing (spec §7.3); one left as written stays as it is, as do
+    the passages kept from an earlier version of the file (CGL-244), and one with a translation
+    made elsewhere (`given`, CGL-203) shows it, unscored."""
     given = given or {}
+    settled = settled_segments(ci)
     spans: list[Span] = []
     for k, segment in enumerate(ci.segments):
-        if segment.id in ci.keep.kept:
-            spans.append(kept_span(ci, segment).model_copy(update={"id": f"{ci.chunk.id}.{k + 1}"}))
+        if segment.id in settled:
             continue
         made_elsewhere = segment.id in given
         rs = ReconciledSpan(
@@ -422,10 +476,11 @@ def engine_error_outcome(
                 flags=initial_flags(rs, engine_error=error, competing=[]),
             )
         )
-    return ChunkOutcome(
+    failed = ChunkOutcome(
         chunk_id=ci.chunk.id,
         spans=spans,
         proposed_terms=[[] for _ in spans],
         errors=[RunError(stage=stage, chunk_id=ci.chunk.id, message=error)],
         engine_error=True,
     )
+    return with_kept(ci, failed)

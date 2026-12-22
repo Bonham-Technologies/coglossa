@@ -18,11 +18,11 @@ from coglossa.logs import configure_json_logging, remove_json_logging
 from coglossa.prompts.check import validate_prompts
 from coglossa.prompts.library import PromptLibrary
 from coglossa.schema import CheckStatus, PipelineProfile, RunState
-from coglossa.schema.views import GlossaryImportPreview, MemoryImportResult
+from coglossa.schema.views import GlossaryImportPreview, MemoryImportResult, VersionComparison
 from coglossa.storage import StorageError, build_storage
 from coglossa.store.db import Database, database_url, error_reason, redact
 from coglossa.store.migrate import connect_error, ensure_migrated, migration_state, upgrade
-from coglossa.store.runs import NotFoundError, find_project
+from coglossa.store.runs import FINISHED_STATES, NotFoundError, find_project, get_run
 from coglossa.worker.app import ProcrastinateQueue, open_app, run_worker
 from coglossa.worker.execute import DB_ERRORS
 
@@ -70,6 +70,17 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="use the project guide as-is (no guide generation)",
     )
+
+    version = sub.add_parser(
+        "new-version",
+        help="add a new version of a run's file and translate only what changed",
+        description="Adds the file to the set as the next version of the run's file, in every "
+        "language that file is translated into. Passages a person checked whose original is "
+        "unchanged are kept as they are; the rest is translated.",
+    )
+    _config_arg(version)
+    version.add_argument("run_id", help="a run of the file's current version")
+    version.add_argument("input", type=Path, help="the new version of the file")
 
     for name, help_text in (
         ("status", "show a run's progress"),
@@ -259,6 +270,41 @@ def _submit(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _new_version(args: argparse.Namespace) -> int:
+    """CGL-244"""
+    cfg = _load(args)
+    prompts = PromptLibrary(cfg.prompts_dir)
+    validate_prompts(cfg, prompts)
+    run_id = _run_id(args.run_id)
+    storage = build_storage(cfg.storage)
+    try:
+        data = args.input.read_bytes()
+    except OSError as e:
+        raise IngestError(f"cannot read {args.input}: {e.strerror}") from None
+
+    async def go(db: Database, q: service.JobQueue) -> list[uuid.UUID]:
+        async with db.session() as s:
+            document_id = (await get_run(s, run_id)).document_id
+        return await service.submit_version(
+            db, storage, q, cfg, prompts, document_id, args.input.name, data
+        )
+
+    for new_id in _with_queue(cfg, go):
+        print(f"run {new_id} queued\n  progress: coglossa status {new_id}")
+    print("  a worker must be running: coglossa worker")
+    return EXIT_OK
+
+
+def _version_line(v: VersionComparison) -> str:
+    line = (
+        f"  compared with version {v.from_version}: {v.carried} kept, {v.translated} translated, "
+        f"{v.removed_total} removed or changed"
+    )
+    if v.sent_back_for_guide:
+        line += f"; {v.sent_back_for_guide} sent back because of the guide"
+    return line
+
+
 _NEXT = {
     RunState.AWAITING_GUIDE_APPROVAL: (
         "review the guide: coglossa guide {id} --out guide.json, then "
@@ -273,11 +319,19 @@ _NEXT = {
 def _status(args: argparse.Namespace) -> int:
     cfg = _load(args)
     run_id = _run_id(args.run_id)
-    p = _with_db(cfg, lambda db: service.run_progress(db, run_id))
+
+    async def go(db: Database) -> tuple[service.RunProgress, VersionComparison | None]:
+        return await service.run_progress(db, run_id), (
+            await catalog.run_detail(db, run_id)
+        ).versions
+
+    p, versions = _with_db(cfg, go)
     lines = [f"run {run_id}: {p.state.value}"]
     if p.chunks_total:
         done = ", ".join(f"{stage} {n}/{p.chunks_total}" for stage, n in p.chunks_done.items())
         lines.append(f"  chunks: {done} ({p.chunks_with_errors} with errors)")
+    if versions is not None and p.state.value in FINISHED_STATES:  # CGL-244
+        lines.append(_version_line(versions))
     if p.error:
         lines.append(f"  error: {p.error}")
     if p.state is RunState.COMPLETE_WITH_ERRORS and not p.retryable:
@@ -501,6 +555,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "db": _db,
     "worker": _worker,
     "submit": _submit,
+    "new-version": _new_version,
     "status": _status,
     "guide": _guide,
     "approve-guide": _approve,

@@ -96,6 +96,51 @@
       "title": "Candidate",
       "type": "object"
     },
+    "CarriedFrom": {
+      "description": "Where a passage kept from an earlier version of its file came from (CGL-244). Its scores\nand a person's latest check of its text can come from different versions, so each says its\nown. Everyone who sees the set or a report reads this, so it doesn't say who checked the text\nor when: only the stored review event does (store.outputs).",
+      "properties": {
+        "checked_version": {
+          "description": "The version in which a person last checked its text.",
+          "title": "Checked Version",
+          "type": "integer"
+        },
+        "from_run_id": {
+          "description": "The earlier version's run it was copied from.",
+          "title": "From Run Id",
+          "type": "string"
+        },
+        "from_span_id": {
+          "description": "The passage of that run.",
+          "title": "From Span Id",
+          "type": "string"
+        },
+        "from_version": {
+          "description": "The version of the file it was copied from.",
+          "title": "From Version",
+          "type": "integer"
+        },
+        "origin_version": {
+          "description": "The version its scores were computed in. They were copied, never recomputed.",
+          "title": "Origin Version",
+          "type": "integer"
+        },
+        "scored_before_edit": {
+          "default": false,
+          "description": "The text was changed after it was scored: the scores describe the text before the change.",
+          "title": "Scored Before Edit",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "from_version",
+        "origin_version",
+        "checked_version",
+        "from_run_id",
+        "from_span_id"
+      ],
+      "title": "CarriedFrom",
+      "type": "object"
+    },
     "Chunk": {
       "properties": {
         "id": {
@@ -992,7 +1037,8 @@
         "engine",
         "sweep",
         "refine",
-        "user"
+        "user",
+        "carried"
       ],
       "title": "RevisionSource",
       "type": "string"
@@ -1139,6 +1185,17 @@
           ],
           "default": null,
           "title": "Back Translation"
+        },
+        "carried_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CarriedFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "chosen_from": {
           "title": "Chosen From",

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { plural } from "../lib/flags";
 import { isTerminal } from "../lib/format";
 import { numbered } from "../lib/names";
-import { ApiError, client, unwrap } from "./client";
+import { ApiError, client, formData, unwrap } from "./client";
 import { guideChanged } from "./guide";
 import { projectKeys } from "./projects";
 import { markSweeping, POLL_MS, runKeys } from "./runs";
@@ -99,6 +99,28 @@ export function useTranslateAgain(projectId: string) {
       ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
+      return queryClient.invalidateQueries({ queryKey: projectKeys.documents(projectId) });
+    },
+  });
+}
+
+/** CGL-244: upload a file as the next version of one of the set's files; its runs, one for each
+ * language that file is in. */
+export function useAddVersion(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ documentId, file }: { documentId: string; file: File }) =>
+      unwrap(
+        client.POST("/api/documents/{document_id}/versions", {
+          params: { path: { document_id: documentId } },
+          // The generated type calls the file a string (binary form field); FormData carries it.
+          body: { file: file as unknown as string },
+          bodySerializer: formData,
+        }),
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
+      void queryClient.invalidateQueries({ queryKey: projectKeys.one(projectId), exact: true });
       return queryClient.invalidateQueries({ queryKey: projectKeys.documents(projectId) });
     },
   });

@@ -8,6 +8,8 @@ There is no pass mark, and nothing here changes a threshold, a score or a flag.
 - not checked: a passage the judge never saw (its errors are None: no judge, it failed, or the
   passage was left as written). It takes no part in the penalty; with no passage checked there is
   no penalty at all, never 0.
+- carried: a passage kept from an earlier version of the file (CGL-244). Its errors were copied
+  from there, so they are not counted again: neither checked nor not checked.
 - dismissed: the judge's errors reach a reviewer through the flags that cite them
   (`scoring.aggregate`): low meaning cites the accuracy errors, style drift the others, possible
   omission the omissions. An error whose category a dismissed ("not a problem") flag of its
@@ -51,6 +53,7 @@ class Passage:
     words: int  # source words
     errors: Sequence[JudgeError] | None  # None: the judge never saw it
     dismissed: frozenset[ErrorCategory] = frozenset()  # categories marked "not a problem"
+    carried: bool = False  # kept from an earlier version of the file (CGL-244)
 
 
 def dismissed_categories(codes: Iterable[str]) -> frozenset[ErrorCategory]:
@@ -60,9 +63,12 @@ def dismissed_categories(codes: Iterable[str]) -> frozenset[ErrorCategory]:
 
 def tally(passages: Iterable[Passage]) -> QualityScorecard:
     counts: Counter[tuple[ErrorCategory, ErrorSeverity]] = Counter()
-    total = judged = words = dismissed = 0
+    total = judged = words = dismissed = carried = 0
     for p in passages:
         total += 1
+        if p.carried:
+            carried += 1
+            continue
         if p.errors is None:
             continue
         judged += 1
@@ -79,7 +85,8 @@ def tally(passages: Iterable[Passage]) -> QualityScorecard:
     return QualityScorecard(
         passages=total,
         judged=judged,
-        not_checked=total - judged,
+        not_checked=total - judged - carried,
+        carried=carried,
         judged_words=words,
         errors=[
             CategoryErrors(
@@ -112,6 +119,7 @@ def report_scorecard(report: Report) -> QualityScorecard:
             dismissed=dismissed_categories(
                 f.code for f in span.flags if f.status is FlagStatus.DISMISSED
             ),
+            carried=span.carried_from is not None,
         )
         for span in report.spans
     )

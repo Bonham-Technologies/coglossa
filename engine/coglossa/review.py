@@ -51,7 +51,7 @@ from coglossa.scoring.aggregate import terminology_explanation
 from coglossa.scoring.rules import guide_check, term_in
 from coglossa.stages.repeats import compared, normalise, same_ending_as
 from coglossa.store import memory as memory_store
-from coglossa.store import repeats, runs, subtitles
+from coglossa.store import outputs, repeats, runs, subtitles
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, Run, SpanRow
@@ -86,6 +86,7 @@ async def _review_spans(
     flags = await review_store.flags_of(s, ids)
     texts = await review_store.latest_texts(s, ids)
     edited = await review_store.edited_spans(s, ids)
+    origins = await outputs.carried_origins(s, records[0].span.run_id, ids) if records else {}
     wanted = {seg for r in records for seg in segment_range(r.span.seg_start, r.span.seg_end)}
     sources = await review_store.segment_texts(s, document_id, wanted)
     starts = {r.span.seg_start for r in records}
@@ -116,6 +117,7 @@ async def _review_spans(
                 if span.formatting is not None
                 else None,
                 kept=KeepReason(span.kept) if span.kept is not None else None,
+                carried_from=origins.get(span.id),
                 picture_description=kinds.get(span.seg_start) is BlockKind.ALT_TEXT,
                 chart_text=kinds.get(span.seg_start) is BlockKind.CHART_TEXT,
                 diagram_text=kinds.get(span.seg_start) is BlockKind.DIAGRAM_TEXT,

@@ -14,6 +14,7 @@ from coglossa.memory import MemoryExample
 from coglossa.schema import (
     Block,
     Candidate,
+    CarriedPassage,
     Chunk,
     DocumentProfile,
     Guide,
@@ -118,6 +119,8 @@ class ChunkInput:
     heard: frozenset[str] = frozenset()
     # past approved translations of the set given to the translators and the reviewer (CGL-92)
     memory: tuple[MemoryExample, ...] = ()
+    # passages kept from an earlier version of the file (CGL-244): no model sees them
+    carried: tuple[CarriedPassage, ...] = ()
 
 
 def with_memory(payload: dict[str, object], ci: ChunkInput) -> dict[str, object]:

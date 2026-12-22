@@ -86,6 +86,8 @@ export const documentSummary: DocumentSummary = {
   format: "txt",
   ingested: true,
   created_at: "2026-10-01T09:00:00Z",
+  version: 1,
+  replaces: null,
   runs: [documentRun],
 };
 

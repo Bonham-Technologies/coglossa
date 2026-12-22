@@ -37,6 +37,7 @@ from coglossa.schema import (
     Span,
     SpanScore,
 )
+from coglossa.schema.translation import CARRIED
 from coglossa.scoring.client import Scorer
 from coglossa.stages.context import StageContext
 from coglossa.stages.guide import guide_slice
@@ -78,8 +79,11 @@ class RefineResult:
 def needs_refine(span: Span) -> bool:
     """A passage the judge found something to correct in: a major or critical error, or any
     error in a passage flagged for its meaning score. Not one that was never judged (a
-    correction could not be checked), left as written, failed, or formatted."""
+    correction could not be checked), left as written, failed, or formatted, nor one kept from
+    an earlier version of the file, whose text a person checked (CGL-244)."""
     if not span.text.strip() or span.kept is not None or not span.judge_errors:
+        return False
+    if span.chosen_from == CARRIED:
         return False
     if span.formatting is not None or any(f.code in _NOT_SENT for f in span.flags):
         return False
