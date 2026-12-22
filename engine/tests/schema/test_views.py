@@ -103,4 +103,5 @@ def test_review_actions_are_the_feedback_log_vocabulary():
         "dismiss_flag",
         "reopen_flag",
         "add_to_guide",
+        "carry_over",  # CGL-244
     }

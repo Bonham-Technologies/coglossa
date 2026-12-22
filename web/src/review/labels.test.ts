@@ -52,6 +52,7 @@ const cases: [string, (k: string) => string, [string, string][]][] = [
       ["sweep", "Translation guide applied"],
       ["refine", "Corrected after a check"],
       ["user", "Changed by a reviewer"],
+      ["carried", "Carried over"],
     ],
   ],
   [

@@ -183,6 +183,28 @@ class SpanFormatting(BaseModel):
 # A passage's chosen_from when its translation was made outside Coglossa and only checked: a
 # file of pairs (CGL-145) or a translation a translation tool's XLIFF file holds (CGL-203)
 ELSEWHERE = "elsewhere"
+# A passage's chosen_from when it was kept from an earlier version of its file (CGL-244)
+CARRIED = "carried"
+
+
+class CarriedFrom(BaseModel):
+    """Where a passage kept from an earlier version of its file came from (CGL-244). Its scores
+    and a person's latest check of its text can come from different versions, so each says its
+    own. Everyone who sees the set or a report reads this, so it doesn't say who checked the text
+    or when: only the stored review event does (store.outputs)."""
+
+    from_version: int = Field(description="The version of the file it was copied from.")
+    origin_version: int = Field(
+        description="The version its scores were computed in. They were copied, never recomputed."
+    )
+    checked_version: int = Field(description="The version in which a person last checked its text.")
+    scored_before_edit: bool = Field(
+        default=False,
+        description="The text was changed after it was scored: the scores describe the text "
+        "before the change.",
+    )
+    from_run_id: str = Field(description="The earlier version's run it was copied from.")
+    from_span_id: str = Field(description="The passage of that run.")
 
 
 class Span(BaseModel):
@@ -201,6 +223,29 @@ class Span(BaseModel):
     back_translation: str | None = None  # None: not back-translated
     formatting: SpanFormatting | None = None  # None: no inline formatting kept
     kept: KeepReason | None = None  # left as written, never translated (CGL-111)
+    # CGL-244: kept from an earlier version of the file, where a person checked it. Left out of
+    # dumps for every other passage, so a report is what it was without versions.
+    carried_from: CarriedFrom | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class CarriedPassage(BaseModel):
+    """A passage of a file's new version that is kept from the earlier one (CGL-244): the text a
+    person checked with what the earlier run stored about it. Everything is copied when the run
+    decides what it keeps, so a later change to the earlier version changes nothing here."""
+
+    start: str
+    end: str
+    text: str
+    agreement: Agreement
+    rationale: str = ""
+    issues: list[str] = Field(default_factory=list)
+    score: SpanScore
+    flags: list[Flag] = Field(default_factory=list)
+    judge_errors: list[JudgeError] | None = None
+    back_translation: str | None = None
+    formatting: SpanFormatting | None = None
+    origin: CarriedFrom
+    check_event: int  # the review event of the person's latest check: who and when are only there
 
 
 def kept_formatting(span: Span) -> SpanFormatting | None:
@@ -214,6 +259,7 @@ class RevisionSource(StrEnum):
     SWEEP = "sweep"  # consistency fixes after all chunks (spec §4.1)
     REFINE = "refine"  # a correction that checked out better than the reviewed text (CGL-159)
     USER = "user"  # edits in the review view (M4)
+    CARRIED = "carried"  # kept from an earlier version of the file (CGL-244)
 
 
 class Revision(BaseModel):

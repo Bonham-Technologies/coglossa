@@ -69,7 +69,12 @@ class Database:
     def __init__(self, url: str) -> None:
         self.url = url
         self.engine: AsyncEngine = create_async_engine(
-            to_sqlalchemy_url(url), pool_pre_ping=True, connect_args=dict(CONNECT_ARGS)
+            to_sqlalchemy_url(url),
+            pool_pre_ping=True,
+            connect_args=dict(CONNECT_ARGS),
+            # a failed statement's error is logged and shown to the people of the set: it never
+            # quotes the values, such as who checked a passage (CGL-244)
+            hide_parameters=True,
         )
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 

@@ -439,3 +439,58 @@ it("names the notice of a translation made elsewhere and offers to check it agai
   expect(await screen.findByRole("button", { name: "Check again" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Translate again" })).toBeNull();
 });
+
+describe("a file's new version (CGL-244)", () => {
+  const versions = {
+    from_version: 1,
+    carried: 12,
+    translated: 3,
+    sent_back_for_guide: 0,
+    removed_total: 2,
+    removed: [
+      { number: 4, source: "Il pleut." },
+      { number: 9, source: "Il vente." },
+    ],
+  };
+
+  it("says what was kept, translated and removed, and lists what was removed", async () => {
+    const { user } = renderAt(
+      <SummaryBanner detail={detail("complete", { versions, report_available: true })} />,
+    );
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(summary).toHaveTextContent(
+      "Compared with version 1: 12 kept, 3 translated, 2 removed or changed.",
+    );
+    expect(summary).not.toHaveTextContent("translation guide");
+    await user.click(within(summary).getByText("Removed or changed since version 1"));
+    const list = within(summary).getByRole("list", { name: "Removed or changed since version 1" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Passage 4: Il pleut.", "Passage 9: Il vente."]);
+    expect(within(list).getByText("Il pleut.")).toHaveAttribute("lang", "fr");
+    expect(summary).not.toHaveTextContent("more.");
+  });
+
+  it("says when the guide sent checked passages back, and how many removed ones aren't listed", () => {
+    renderAt(
+      <SummaryBanner
+        detail={detail("complete", {
+          versions: { ...versions, sent_back_for_guide: 1, removed_total: 900 },
+          report_available: true,
+        })}
+      />,
+    );
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(summary).toHaveTextContent(
+      "1 passage a person had checked was translated again, because it no longer follows the translation guide.",
+    );
+    expect(summary).toHaveTextContent("And 898 more.");
+  });
+
+  it("says nothing about versions for a file that has one", () => {
+    renderAt(<SummaryBanner detail={detail("complete", { report_available: true })} />);
+    expect(screen.getByRole("region", { name: "Summary" })).not.toHaveTextContent("Compared");
+  });
+});

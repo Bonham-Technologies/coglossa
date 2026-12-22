@@ -159,7 +159,7 @@ def test_upgrade_creates_our_tables_and_the_job_queue(pg_url):
 
 def test_migration_state_is_current(pg_url):
     state = migration_state(pg_url)
-    assert state.current == state.head == "0015"
+    assert state.current == state.head == "0016"
     assert state.up_to_date
 
 
@@ -902,6 +902,73 @@ def test_0015_downgrades_and_upgrades_again(pg_admin, data_api_roles):
             assert _row_security(conn, "memory_unit")
         assert migration_state(url).up_to_date
     finally:
+        drop_test_database(pg_admin, url)
+
+
+def test_0016_only_adds_and_leaves_stored_files_as_they_are(pg_admin):
+    """CGL-244: two nullable columns with a self foreign key and an index on `document`, and one
+    nullable column on `span`. A file has one next version at most, and outlives the one it
+    replaces."""
+    url = create_test_database(pg_admin)
+    engine = create_engine(to_sqlalchemy_url(url), poolclass=NullPool)
+
+    def columns():
+        with engine.connect() as conn:
+            found = inspect(conn)
+            return {
+                (table, c["name"], str(c["type"]), c["nullable"])
+                for table in found.get_table_names()
+                for c in found.get_columns(table)
+            }
+
+    def document(conn, project_id, **extra):
+        doc_id = uuid.uuid4()
+        _insert(
+            conn,
+            "document",
+            id=doc_id,
+            project_id=project_id,
+            filename="a.txt",
+            format="txt",
+            sha256="0",
+            storage_key=str(doc_id),
+            created_at=_NOW,
+            **extra,
+        )
+        return doc_id
+
+    try:
+        upgrade(url, "0015")
+        before = columns()
+        with engine.begin() as conn:
+            project_id = _project(conn, "old", "en")
+            old = document(conn, project_id)
+        upgrade(url, "0016")
+        assert columns() - before == {
+            ("document", "replaces_id", "UUID", True),
+            ("document", "version", "INTEGER", True),
+            ("span", "carried_version", "INTEGER", True),
+        }
+        assert before <= columns()
+        with engine.begin() as conn:
+            row = conn.execute(sa_text("SELECT replaces_id, version FROM document")).one()
+            assert tuple(row) == (None, None)
+            document(conn, project_id)  # any number of files replace nothing
+            newer = document(conn, project_id, replaces_id=old, version=2)
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            document(conn, project_id, replaces_id=old, version=2)
+        with engine.begin() as conn:
+            conn.execute(sa_text("DELETE FROM document WHERE id = :id"), {"id": old})
+            left = conn.execute(
+                sa_text("SELECT replaces_id, version FROM document WHERE id = :id"), {"id": newer}
+            ).one()
+            assert tuple(left) == (None, 2)
+        downgrade(url, "0015")
+        assert columns() == before
+        upgrade(url)
+        assert migration_state(url).up_to_date
+    finally:
+        engine.dispose()
         drop_test_database(pg_admin, url)
 
 

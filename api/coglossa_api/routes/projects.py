@@ -241,3 +241,34 @@ async def add_language(project_id: uuid.UUID, body: AddLanguage, ctx: Ctx) -> li
     )
     run_ids = await service.add_language(ctx.db, ctx.queue, ctx.cfg, ctx.prompts, project_id, opts)
     return await catalog.run_summaries(ctx.db, run_ids)
+
+
+@router.post(
+    "/documents/{document_id}/versions",
+    status_code=202,
+    responses={
+        404: {"model": ErrorBody, "description": "No such document."},
+        409: {"model": ErrorBody, "description": "The file already has a newer version."},
+        413: {"model": ErrorBody, "description": "The file is larger than the upload limit."},
+    },
+)
+async def add_version(document_id: uuid.UUID, file: UploadFile, ctx: Ctx) -> list[RunSummary]:
+    """Upload a new version of a file of the set (CGL-244). It is translated into every language
+    the file is in, one run each, with the set's translation guide. A passage whose original is
+    unchanged and whose translation a person checked in the earlier version is kept, with its
+    scores and without a model call, unless the guide no longer allows it; the rest is
+    translated. `RunDetail.versions` counts them and lists what was removed. Refused: a file that
+    already has a newer version (409), and one that brings its own translations (422)."""
+    await catalog.document_project(ctx.db, document_id)
+    data = await read_upload(file, ctx.cfg.api.max_upload_mb)
+    run_ids = await service.submit_version(
+        ctx.db,
+        ctx.storage,
+        ctx.queue,
+        ctx.cfg,
+        ctx.prompts,
+        document_id,
+        file.filename or "",
+        data,
+    )
+    return await catalog.run_summaries(ctx.db, run_ids)

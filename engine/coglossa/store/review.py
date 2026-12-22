@@ -583,14 +583,36 @@ async def add_event(
 # CGL-89: the actions by which a person approves a passage's text. Accepting or dismissing one
 # flag is a decision about that flag, not about the text, so it does not count; reopening one
 # after the latest approval puts the passage back among those to check, so it withdraws it.
-APPROVALS = (ReviewAction.ACCEPT, ReviewAction.EDIT, ReviewAction.USE_CANDIDATE)
+# A passage kept from an earlier version of its file was approved there (CGL-244).
+APPROVALS = (
+    ReviewAction.ACCEPT,
+    ReviewAction.EDIT,
+    ReviewAction.USE_CANDIDATE,
+    ReviewAction.CARRY_OVER,
+)
 _WITHDRAWS = ReviewAction.REOPEN_FLAG
 
 
+@dataclass(frozen=True)
+class Approval:
+    """A person's latest approval of a passage's text."""
+
+    text: str
+    action: ReviewAction
+    payload: dict[str, Any]
+    event_id: int
+
+
 async def approved_texts(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    """The text a person approved, by span row id (approvals)."""
+    return {span_id: a.text for span_id, a in (await approvals(s, run_id)).items()}
+
+
+async def approvals(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, Approval]:
     """The text a person approved, by span row id, for every span a person accepted, edited or
     chose a candidate for, and has not reopened a flag on since. The latest such action counts:
-    an edit or a choice approves the text it wrote (its event's `after`); an accept approves the
+    an edit or a choice approves the text it wrote (its event's `after`), as does keeping a
+    passage checked in an earlier version of the file (CGL-244); an accept approves the
     text the passage had then (its event's `text`, or, for an accept recorded before accepts
     kept it, the latest revision written no later than the accept). A sweep re-run afterwards
     may have changed the passage since; that change was never approved, so it is not returned."""
@@ -630,7 +652,12 @@ async def approved_texts(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, 
             seen = [r.after for r in history[span_id] if r.created_at <= event.at]
             if seen:
                 texts[span_id] = seen[-1]
-    return texts
+    return {
+        span_id: Approval(
+            text, ReviewAction(latest[span_id].action), latest[span_id].payload, latest[span_id].id
+        )
+        for span_id, text in texts.items()
+    }
 
 
 async def reading_order(s: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]:

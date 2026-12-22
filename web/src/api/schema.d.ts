@@ -24,6 +24,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{document_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Version
+         * @description Upload a new version of a file of the set (CGL-244). It is translated into every language
+         *     the file is in, one run each, with the set's translation guide. A passage whose original is
+         *     unchanged and whose translation a person checked in the earlier version is kept, with its
+         *     scores and without a model call, unless the guide no longer allows it; the rest is
+         *     translated. `RunDetail.versions` counts them and lists what was removed. Refused: a file that
+         *     already has a newer version (409), and one that brings its own translations (422).
+         */
+        post: operations["add_version_api_documents__document_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1086,6 +1111,14 @@ export interface components {
          * @enum {string}
          */
         BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote" | "alt_text" | "chart_text" | "diagram_text" | "comment" | "picture_text";
+        /** Body_add_version_api_documents__document_id__versions_post */
+        Body_add_version_api_documents__document_id__versions_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_check_translation_api_projects__project_id__checks_post */
         Body_check_translation_api_projects__project_id__checks_post: {
             /**
@@ -1194,6 +1227,46 @@ export interface components {
             text: string;
             /** Translator */
             translator: string;
+        };
+        /**
+         * CarriedFrom
+         * @description Where a passage kept from an earlier version of its file came from (CGL-244). Its scores
+         *     and a person's latest check of its text can come from different versions, so each says its
+         *     own. Everyone who sees the set or a report reads this, so it doesn't say who checked the text
+         *     or when: only the stored review event does (store.outputs).
+         */
+        CarriedFrom: {
+            /**
+             * Checked Version
+             * @description The version in which a person last checked its text.
+             */
+            checked_version: number;
+            /**
+             * From Run Id
+             * @description The earlier version's run it was copied from.
+             */
+            from_run_id: string;
+            /**
+             * From Span Id
+             * @description The passage of that run.
+             */
+            from_span_id: string;
+            /**
+             * From Version
+             * @description The version of the file it was copied from.
+             */
+            from_version: number;
+            /**
+             * Origin Version
+             * @description The version its scores were computed in. They were copied, never recomputed.
+             */
+            origin_version: number;
+            /**
+             * Scored Before Edit
+             * @description The text was changed after it was scored: the scores describe the text before the change.
+             * @default false
+             */
+            scored_before_edit: boolean;
         };
         /**
          * CategoryErrors
@@ -1374,8 +1447,15 @@ export interface components {
             ingested: boolean;
             /** Project Id */
             project_id: string;
+            /** Replaces */
+            replaces?: string | null;
             /** Runs */
             runs: components["schemas"]["DocumentRun"][];
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
         };
         /** EditSpan */
         EditSpan: {
@@ -1955,6 +2035,12 @@ export interface components {
          */
         LanguageReviewSummary: {
             /**
+             * Carried
+             * @description Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.
+             * @default 0
+             */
+            carried: number;
+            /**
              * Checked
              * @description Passages a person approved: accepted, edited, or chose another translator's version for, and has not reopened a flag on since.
              */
@@ -2018,6 +2104,12 @@ export interface components {
          *     shows them, together and file by file.
          */
         LanguageScorecard: {
+            /**
+             * Carried
+             * @description Passages kept from an earlier version of the file. The checking model checked them there, if at all, not in this translation: they are neither in `judged` nor in `not_checked`, and take no part in the penalty.
+             * @default 0
+             */
+            carried: number;
             /**
              * Critical
              * @description Critical errors counted, all categories.
@@ -2284,6 +2376,16 @@ export interface components {
          * @enum {string}
          */
         Reliability: "A" | "B" | "C" | "unscored";
+        /**
+         * RemovedPassage
+         * @description CGL-244: a passage of a file's earlier version whose original is not in the new one.
+         */
+        RemovedPassage: {
+            /** Number */
+            number: number;
+            /** Source */
+            source: string;
+        };
         /** Report */
         Report: {
             /** Blocks */
@@ -2353,6 +2455,7 @@ export interface components {
         /** ReviewSpan */
         ReviewSpan: {
             agreement: components["schemas"]["Agreement"];
+            carried_from?: components["schemas"]["CarriedFrom"] | null;
             /**
              * Chart Text
              * @default false
@@ -2448,7 +2551,7 @@ export interface components {
          * RevisionSource
          * @enum {string}
          */
-        RevisionSource: "engine" | "sweep" | "refine" | "user";
+        RevisionSource: "engine" | "sweep" | "refine" | "user" | "carried";
         /** RunDetail */
         RunDetail: {
             /** Guide Version */
@@ -2468,6 +2571,7 @@ export interface components {
             summary: string | null;
             /** Sweep Enabled */
             sweep_enabled: boolean;
+            versions?: components["schemas"]["VersionComparison"] | null;
         };
         /** RunError */
         RunError: {
@@ -2538,6 +2642,12 @@ export interface components {
         /** RunReviewSummary */
         RunReviewSummary: {
             /**
+             * Carried
+             * @description Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.
+             * @default 0
+             */
+            carried: number;
+            /**
              * Checked
              * @description Passages a person approved: accepted, edited, or chose another translator's version for, and has not reopened a flag on since.
              */
@@ -2596,6 +2706,12 @@ export interface components {
         };
         /** RunScorecard */
         RunScorecard: {
+            /**
+             * Carried
+             * @description Passages kept from an earlier version of the file. The checking model checked them there, if at all, not in this translation: they are neither in `judged` nor in `not_checked`, and take no part in the penalty.
+             * @default 0
+             */
+            carried: number;
             /**
              * Critical
              * @description Critical errors counted, all categories.
@@ -2779,6 +2895,7 @@ export interface components {
             agreement: components["schemas"]["Agreement"];
             /** Back Translation */
             back_translation?: string | null;
+            carried_from?: components["schemas"]["CarriedFrom"] | null;
             /** Chosen From */
             chosen_from: string;
             /** Chunk Id */
@@ -2815,6 +2932,7 @@ export interface components {
             back_translation: string | null;
             /** Candidates */
             candidates: components["schemas"]["Candidate"][];
+            carried_from?: components["schemas"]["CarriedFrom"] | null;
             /**
              * Chart Text
              * @default false
@@ -3019,6 +3137,43 @@ export interface components {
             type: string;
         };
         /**
+         * VersionComparison
+         * @description CGL-244: a file's new version against the earlier one it was compared with. `carried` and
+         *     `translated` count this version's passages; text left as written is in neither.
+         */
+        VersionComparison: {
+            /**
+             * Carried
+             * @description Passages kept from it: the original is unchanged and a person had checked the translation.
+             */
+            carried: number;
+            /**
+             * From Version
+             * @description The earlier version.
+             */
+            from_version: number;
+            /**
+             * Removed
+             * @description Those passages, in reading order (the first 500).
+             */
+            removed: components["schemas"]["RemovedPassage"][];
+            /**
+             * Removed Total
+             * @description Passages of the earlier version whose original was removed or changed.
+             */
+            removed_total: number;
+            /**
+             * Sent Back For Guide
+             * @description Of the translated ones, those a person had checked whose translation no longer follows the translation guide.
+             */
+            sent_back_for_guide: number;
+            /**
+             * Translated
+             * @description Passages translated in this version.
+             */
+            translated: number;
+        };
+        /**
          * XliffImport
          * @description CGL-90: what taking back an edited XLIFF file did.
          */
@@ -3061,6 +3216,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_version_api_documents__document_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_version_api_documents__document_id__versions_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"][];
+                };
+            };
+            /** @description No such document. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file already has a newer version. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file is larger than the upload limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Validation Error */

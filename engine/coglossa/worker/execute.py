@@ -73,10 +73,11 @@ from coglossa.stages.sweep import SpanChange, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs, with_blocks
 from coglossa.storage import Storage, StorageError
 from coglossa.store import memory as memory_store
-from coglossa.store import outputs, repeats, runs, subtitles
+from coglossa.store import outputs, repeats, runs, subtitles, versions
 from coglossa.store.db import Database
 from coglossa.store.models import Run, StageResult, utcnow
 from coglossa.text import entry_key
+from coglossa.versions import CarryPlan, plan_carry
 
 log = logging.getLogger("coglossa.worker")
 
@@ -469,6 +470,8 @@ async def _memory(
             units = await memory_store.load_units(s, doc.project_id, pair)
             blocks, segments = await runs.load_source(s, doc.id)
             chunks = await runs.load_chunks(s, run_id)
+            carry = await runs.get_stage(s, run_id, versions.STAGE)
+            plan = CarryPlan.load(carry.output if carry is not None else None)
 
     async def nothing(s: AsyncSession) -> None:
         return None
@@ -476,6 +479,8 @@ async def _memory(
     if pair is None:
         return {"pair": None, **MemorySelection().dump()}, nothing
     readable, readable_chunks = translatable(segments, chunks, blocks)
+    if plan is not None:  # nor do the passages kept from an earlier version (CGL-244)
+        readable_chunks = plan.to_translate(readable_chunks)
     selection = await choose_examples(
         svc.scorer,
         svc.cfg.memory,
@@ -486,6 +491,30 @@ async def _memory(
     )
     del units  # the vectors go with them, before the chunks are queued
     return {"pair": list(pair), **selection.dump()}, nothing
+
+
+async def _carry(
+    svc: WorkerServices, run_id: uuid.UUID, calls: CallLog
+) -> tuple[dict[str, Any], Saver]:
+    """CGL-244: which passages a file's new version keeps from the earlier one, decided once for
+    the run against the guide its sweep would enforce now. A run with nothing earlier to keep
+    from is an ordinary one."""
+    async with svc.db.session() as s:
+        run = await runs.get_run(s, run_id)
+        earlier = await versions.earlier_version(s, run)
+        if earlier is not None:
+            blocks, segments = await runs.load_source(s, run.document_id)
+            chunks = await runs.load_chunks(s, run_id)
+            guide = await _sweep_guide(s, run)
+
+    async def nothing(s: AsyncSession) -> None:
+        return None
+
+    if earlier is None:
+        return {"plan": None}, nothing
+    # comparing two long files takes a while: off the event loop
+    plan = await asyncio.to_thread(plan_carry, earlier, segments, blocks, chunks, guide)
+    return {"plan": plan.model_dump(mode="json")}, nothing
 
 
 @_job
@@ -545,6 +574,7 @@ async def translate_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
             return
         state = RunState(run.state)
         if state is RunState.TRANSLATING:
+            doc = await runs.get_document(s, run.document_id)
             chunks = await runs.load_chunks(s, run_id)
             finished = {
                 r.chunk_id
@@ -558,6 +588,8 @@ async def translate_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
     pending = [c.id for c in chunks if c.id not in finished]
     if pending:
         try:  # CGL-92: once per run, before its chunks; a re-delivery reads the stored output
+            if doc.replaces_id is not None:  # CGL-244
+                await _stage(svc, run_id, versions.STAGE, RunState.TRANSLATING, _carry)
             await _stage(svc, run_id, "memory", RunState.TRANSLATING, _memory)
         except _Stop:
             return
@@ -592,6 +624,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             selection = MemorySelection.load(stored.output if stored is not None else None)
             picked = [p.id for p in selection.chunks.get(chunk_id, [])]
             memory_units = await memory_store.units_by_id(s, picked)
+            carried = await versions.carried_in_chunk(s, run_id, chunk_id)  # CGL-244
             await runs.begin_stage(s, run_id, "translate", chunk_id)
     if state is RunState.SWEEPING:
         await _queue_finish(svc, run_id)
@@ -630,6 +663,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
         ordinal = [c.id for c in chunks].index(chunk_id)
         kept = kept_segment_ids(segments, blocks)  # never a neighbour's context (CGL-111)
         ci = build_chunk_inputs(chunks, segments, kept=kept)[ordinal]
+        ci = dataclasses.replace(ci, carried=carried)
         # this chunk's markers and kept text only: building every chunk's for each job is
         # quadratic
         if blocks:
