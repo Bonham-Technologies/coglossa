@@ -21,7 +21,7 @@ version=$(cat "$b/VERSION")
 [ "$(basename "$tar_file")" = "coglossa-$version-linux-amd64.tar" ] || fail "the file name and VERSION disagree"
 (cd "$b" && sha256 -c SHA256SUMS >/dev/null) || fail "SHA256SUMS does not verify"
 for f in install.sh backup.sh restore.sh; do [ -x "$b/$f" ] || fail "$f is missing or not executable"; done
-for f in compose.yaml compose.gpu.yaml compose.demo.yaml config/coglossa.example.yaml \
+for f in engine.sh compose.yaml compose.gpu.yaml compose.demo.yaml config/coglossa.example.yaml \
   config/coglossa.demo.yaml config/tiers.example.yaml config/bench.example.yaml \
   operator-guide.md manifest.json images/app.tar images/scorer.tar images/postgres.tar \
   sbom/app.cdx.json sbom/scorer.cdx.json sbom/postgres.cdx.json sbom/web.cdx.json; do

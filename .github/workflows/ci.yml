@@ -249,11 +249,62 @@ jobs:
           df -h /
       - run: make airgap-test
 
+  airgap-podman:
+    # CGL-242: the same air-gap test with the bundle installed and run under rootless Podman, with
+    # the runner's Docker Compose as podman compose's provider. Docker only builds the bundle, and
+    # the test removes Docker's copies of its images, so they come from the bundle's archives.
+    # ubuntu-26.04 ships Podman 5.7; ubuntu-24.04's 4.9 is below the floor (deploy/engine.sh).
+    runs-on: ubuntu-26.04
+    env:
+      # the release's own sha256sum asset lists this digest for aardvark-dns.gz
+      AARDVARK_DNS_VERSION: 1.17.1
+      AARDVARK_DNS_SHA256: 4bfbc01eabd2f64a8228cf00b178885d927f68f7e24fdecc905dde39af8de7f6
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: free disk space for the images and the bundle
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: a pinned aardvark-dns, Podman's DNS server
+        # before 1.11.0 it stops answering while a container starts or stops, which failed this
+        # job now and then; pinned, so a runner image update cannot bring that back
+        run: |
+          url="https://github.com/containers/aardvark-dns/releases/download/v$AARDVARK_DNS_VERSION/aardvark-dns.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/aardvark-dns.gz" "$url"
+          echo "$AARDVARK_DNS_SHA256  $RUNNER_TEMP/aardvark-dns.gz" | sha256sum -c -
+          gunzip "$RUNNER_TEMP/aardvark-dns.gz"
+          sudo install -m 755 "$RUNNER_TEMP/aardvark-dns" /usr/lib/podman/aardvark-dns
+      - name: rootless Podman's API socket, in the runner user's systemd instance
+        # no root podman here: a root podman given this user's XDG_RUNTIME_DIR leaves a root-owned
+        # crun directory there that rootless crun cannot open
+        run: |
+          sudo loginctl enable-linger "$USER"
+          runtime="/run/user/$(id -u)"
+          for _ in $(seq 1 30); do [ -S "$runtime/bus" ] && break; sleep 1; done
+          export XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+          systemctl --user enable --now podman.socket
+          podman info --format 'rootless={{.Host.Security.Rootless}} socket={{.Host.RemoteSocket.Exists}}'
+      - name: Podman and its compose provider
+        # after the step above: a rootless podman run before XDG_RUNTIME_DIR is set would put its
+        # runtime state under /tmp, and later runs would keep using it
+        run: |
+          podman version
+          podman compose version
+          dns=$(podman info --format '{{.Host.NetworkBackendInfo.DNS.Path}} {{.Host.NetworkBackendInfo.DNS.Version}}')
+          echo "$dns"
+          [ "$dns" = "/usr/lib/podman/aardvark-dns aardvark-dns $AARDVARK_DNS_VERSION" ]
+      - run: make airgap-test-podman
+
   # Aggregate job: the single required check. List EVERY other job in `needs`.
   ci-status:
     runs-on: ${{ (vars.RUNS_ON && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 10
-    needs: [engine, scorer, api, web, site, hosted-web, hosted-modal, e2e, deploy, airgap]
+    needs: [engine, scorer, api, web, site, hosted-web, hosted-modal, e2e, deploy, airgap, airgap-podman]
     if: always()
     concurrency:
       group: ci-status-${{ github.event.pull_request.number || github.ref }}

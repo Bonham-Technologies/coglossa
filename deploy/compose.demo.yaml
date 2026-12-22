@@ -13,7 +13,9 @@ services:
     restart: unless-stopped
     command: [coglossa, fake-openai, --host, 0.0.0.0, --port, "8000", --model, fake-model]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/models', timeout=5)"]
+      # CMD-SHELL, not exec form: Podman before 5.8 splits an exec-form test on its spaces
+      # (CGL-242); exec leaves python as the probe's one process, as the exec form did
+      test: ["CMD-SHELL", "exec python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/models', timeout=5)\""]
       interval: 5s
       timeout: 5s
       retries: 12
