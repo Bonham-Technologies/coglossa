@@ -74,7 +74,9 @@ services:
     volumes:
       - ./models:/models:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      # CMD-SHELL, not exec form: Podman before 5.8 splits an exec-form test on its spaces
+      # (CGL-242); exec leaves python as the probe's one process, as the exec form did
+      test: ["CMD-SHELL", "exec python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)\""]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -114,7 +116,9 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"]
+      # CMD-SHELL, not exec form: Podman before 5.8 splits an exec-form test on its spaces
+      # (CGL-242); exec leaves python as the probe's one process, as the exec form did
+      test: ["CMD-SHELL", "exec python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)\""]
       interval: 10s
       timeout: 5s
       retries: 6

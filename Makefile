@@ -1,4 +1,4 @@
-.PHONY: airgap-test torch-wheel-check bundle flores demo demo-down deploy-check weights images image-app image-scorer image-scorer-cuda test test-engine test-scorer test-api test-web e2e dev-stack lint fmt schema db-up db-down
+.PHONY: airgap-test airgap-test-podman torch-wheel-check bundle flores demo demo-down deploy-check weights images image-app image-scorer image-scorer-cuda test test-engine test-scorer test-api test-web e2e dev-stack lint fmt schema db-up db-down
 
 COGLOSSA_VERSION ?= dev
 PLATFORM ?= linux/amd64
@@ -143,6 +143,7 @@ deploy-check:
 	$(SHELLCHECK) deploy/*.sh deploy/ci/*.sh deploy/tests/*.sh deploy/hosted/vercel/*.sh
 	deploy/tests/test-install.sh
 	deploy/tests/test-restore.sh
+	deploy/tests/test-backup.sh
 	deploy/tests/test-bundle.sh
 	deploy/tests/test-install-playwright-chromium.sh
 	python3 deploy/tests/check_compose.py
@@ -159,3 +160,8 @@ torch-wheel-check:
 
 airgap-test:
 	deploy/tests/airgap-test.sh
+
+# The same test with the bundle installed under Podman (CGL-242): rootless, Podman's API socket
+# running, Docker Compose as its compose provider; Docker still builds the bundle.
+airgap-test-podman:
+	AIRGAP_ENGINE=podman deploy/tests/airgap-test.sh
