@@ -19,7 +19,8 @@ Adds to the policy's **Ticket classes** and the builder's **Formerly owner-merge
 files**), which let a change to files we ship for a customer to run merge once the reviewer and QC
 pass, but only on a path this file names.
 
-**Shipped to customers** (`deploy/bundle.sh` packs them, or builds the shipped images from them):
+**Shipped to customers** (`deploy/bundle.sh`, and what it packs or builds the shipped images
+from):
 
 - `deploy/compose.yaml`, `deploy/compose.gpu.yaml`, `deploy/compose.demo.yaml`;
 - `deploy/install.sh`, `deploy/backup.sh`, `deploy/restore.sh`, and `deploy/engine.sh`, which the
@@ -41,6 +42,7 @@ A path named in neither list counts as hosting.
 either Dockerfile that also needs the hosted copy changed is a hosting change too, and waits for the
 owner.
 
-The policy's other lines still apply to a shipped path: a runtime line (a Python or Node version),
-a secret, licence wording, anything a user relies on being removed, or a merge that itself
+The policy's other lines still apply to a shipped path: licence wording, a secret (code that
+generates a customer's own secrets at install time is product code, not one), anything a user relies
+on being removed, a runtime line in a Dependabot PR (dependabot step 6), or a merge that itself
 publishes the bundle or an image.
