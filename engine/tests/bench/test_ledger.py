@@ -33,10 +33,24 @@ def test_a_good_row_passes():
     assert check_rows([good_row(), good_row()]) == []
 
 
+@pytest.mark.parametrize("notes", ["failed: no group finished", "capped: HTTP 402, 3 of 22"])
+def test_a_failed_or_capped_run_has_a_blank_score(notes):
+    assert row_problems(good_row(score="", cost_per_unit="", unit="", notes=notes)) == []
+
+
 @pytest.mark.parametrize(
     ("changes", "problem"),
     [
-        ({"score": ""}, "score and score_max must be numbers"),
+        ({"score": ""}, "a blank score needs notes starting"),
+        ({"score": "", "notes": "not measured"}, "a blank score needs notes starting"),
+        ({"score": "", "notes": "Capped: the cap"}, "a blank score needs notes starting"),
+        ({"score": "", "notes": "failed: "}, "a blank score needs notes starting"),
+        ({"score": "", "notes": "capped: x", "score_max": ""}, "score_max must be a number"),
+        (
+            {"score": "", "notes": "capped: x", "cost_usd": "", "cost_per_unit": "", "unit": ""},
+            "still needs its cost_usd",
+        ),
+        ({"score": "high"}, "score and score_max must be numbers"),
         ({"score": "101"}, "outside 0..100"),
         ({"score": "-1"}, "outside"),
         ({"runs": "0"}, "runs must be a positive whole number"),

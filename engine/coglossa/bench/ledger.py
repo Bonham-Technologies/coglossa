@@ -5,11 +5,14 @@ model, per test, per role, with the columns below. `check_rows` holds a row to t
 rules as that ledger's own tests (the header, the required fields, the allowed values, numbers
 that parse, a score no higher than its maximum, a unit with every cost per unit, and the
 weights columns blank for a closed model), so a row written here can be added there as it is.
+A score may be blank only on a run that failed or hit its spending cap: its notes start
+`failed: <reason>` or `capped: <reason>`, and score_max and cost_usd are still filled.
 """
 
 import csv
 import datetime
 import io
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -43,6 +46,7 @@ COLUMNS: tuple[str, ...] = (
     "quantisation",
 )
 REQUIRED = ("date", "test", "role", "model", "provider", "source")
+NO_SCORE = re.compile(r"(failed|capped):\s*\S")  # how the notes of a row with no score start
 WEIGHTS_ONLY = ("licence", "params_total", "params_active", "serve_memory_gb", "quantisation")
 
 
@@ -78,7 +82,16 @@ def row_problems(row: Mapping[str, str]) -> list[str]:
     if runs is None or runs <= 0:
         problems.append("runs must be a positive whole number")
     score, score_max = _number(row["score"]), _number(row["score_max"])
-    if score is None or score_max is None:
+    if not row["score"].strip():
+        if not NO_SCORE.match(row["notes"].lstrip()):
+            problems.append(
+                "a blank score needs notes starting `failed: <reason>` or `capped: <reason>`"
+            )
+        if not row["cost_usd"].strip():
+            problems.append("a failed or capped run still needs its cost_usd")
+        if score_max is None:
+            problems.append("score_max must be a number")
+    elif score is None or score_max is None:
         problems.append("score and score_max must be numbers")
     elif not 0 <= score <= score_max:
         problems.append(f"score {score:g} outside 0..{score_max:g}")

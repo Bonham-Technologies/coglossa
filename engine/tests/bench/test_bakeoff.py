@@ -20,14 +20,17 @@ from coglossa.bench.bakeoff import (
     _Cap,
     bakeoff_command,
     estimate_lines,
+    group_status,
     harness_commit,
     load_suite,
     model_config,
     pick_candidates,
+    results_md,
     run_candidate,
     write_ledger,
 )
 from coglossa.bench.ledger import COLUMNS, check_rows, read_csv
+from coglossa.bench.metrics import SystemPairResult, UnitResult
 from coglossa.cli import main
 from coglossa.config import ConfigError
 from coglossa.llm.types import ChatMessage, ChatRequest, PermanentBackendError
@@ -313,41 +316,154 @@ async def test_a_run_writes_rows_pairs_and_flags(suite, tmp_path):
     assert json.loads((folder / "spend.json").read_text("utf-8")) == spend
 
 
-async def test_a_failed_group_is_blank_in_pairs_and_zero_in_the_score(suite, tmp_path):
+async def test_an_incomplete_group_is_flagged_and_scores_zero(suite, tmp_path):
     out = tmp_path / "out"
     rows = await run(suite, out, backend=KhmerFails(name="openrouter"))
     groups = pairs_csv(out / "open")
     khmer = [g for g in groups if g["pair"] == "en>km"]
-    assert {g["status"] for g in khmer} == {"failed"}
-    assert {g["chrf"] for g in khmer} == {""}
+    assert {g["status"] for g in khmer} == {"incomplete"}
+    assert {(g["score"], g["chrf"]) for g in khmer} == {("0.00", "")}  # counted 0, not measured
     assert all("no khmer" in g["error"] for g in khmer)
     for row, system in zip(rows, ("pipeline", "baseline"), strict=True):
         done = [float(g["chrf"]) for g in groups if g["system"] == system and g["chrf"]]
         assert len(done) == 2
         assert float(row["score"]) == pytest.approx(sum(done) / 3, abs=0.01)
-        assert "2 of 3 complete, 1 failed, 0 capped" in row["notes"]
-        assert "counts as chrF 0 in score" in row["notes"]
-        assert not row["notes"].startswith("Capped")
+        assert "Coverage: 2 of 3 groups complete (67%)" in row["notes"]
+        assert "1 incomplete, 0 capped or not run" in row["notes"]
+        assert "INCOMPLETE, each counted as chrF 0 in score: en>km." in row["notes"]
+        assert not row["notes"].startswith(("capped:", "failed:"))
     assert "MetricX not measured" in rows[0]["notes"]
+    write_ledger(suite, out)
+    assert "| 2 of 3, **incomplete**: en>km |" in (out / "results.md").read_text("utf-8")
 
 
-async def test_the_spending_cap_stops_the_run_and_marks_the_rows(suite, tmp_path):
+@pytest.mark.parametrize(
+    ("status", "output", "errors", "expected"),
+    [
+        ("complete", "hola", [], "complete"),
+        ("complete", " ", [], "incomplete"),  # a sentence with no translation, and no error
+        ("failed", "", [], "incomplete"),
+        ("complete", "hola", ["openrouter: HTTP 402: limit"], "capped"),
+        ("complete", "hola", ["judge: HTTP 500"], "complete"),
+    ],
+)
+def test_the_status_of_a_group(status, output, errors, expected):
+    unit = UnitResult(first=0, last=0, source="hi", reference="hola", output=output, chrf=0.0)
+    result = SystemPairResult(
+        system="pipeline", pair="en>es", status=status, units=[unit], errors=errors
+    )
+    assert group_status(result) == expected
+
+
+async def test_a_run_in_which_no_group_finished_has_no_score(suite, tmp_path):
+    class AllFail(FakeBackend):
+        async def chat(self, request):
+            raise PermanentBackendError("openrouter: HTTP 500: down")
+
+    out = tmp_path / "out"
+    rows = await run(suite, out, backend=AllFail(name="openrouter"))
+    for row in rows:
+        assert row["notes"].startswith("failed: none of the 3 groups finished")
+        assert (row["score"], row["cost_per_unit"], row["unit"]) == ("", "", "")
+        assert row["score_max"] == "100" and float(row["cost_usd"]) == 0
+        assert "counted as chrF 0" not in row["notes"]
+    assert check_rows(rows) == []
+    write_ledger(suite, out)
+    text = (out / "results.md").read_text("utf-8")
+    assert text.count("No run to rank.") == 2
+    assert "| lab/open-model | pipeline | failed | 0 of 3, **incomplete**: " in text
+
+
+async def test_the_spending_cap_stops_the_run_and_leaves_it_out_of_the_ranking(suite, tmp_path):
     out = tmp_path / "out"
     backend = CapAfter(5)
     rows = await run(suite, out, backend=backend)
     calls = backend.calls
-    statuses = [g["status"] for g in pairs_csv(out / "open")]
+    groups = pairs_csv(out / "open")
+    statuses = [g["status"] for g in groups]
     assert statuses[0] == "capped"
     assert set(statuses[1:]) == {"not attempted"}
+    assert {(g["score"], g["chrf"]) for g in groups} == {("", "")}  # not a zero
     assert calls == 6  # five answers, then the 402; nothing was sent after it
     for row in rows:
-        assert row["notes"].startswith("Capped: not comparable")
-        assert float(row["score"]) == 0.0
-        assert row["cost_per_unit"] == "" and row["unit"] == ""  # no complete group
+        assert row["notes"].startswith("capped: the spending cap (HTTP 402)")
+        assert row["score"] == "" and row["cost_usd"] != ""
+        assert row["cost_per_unit"] == "" and row["unit"] == ""
         assert check_rows([row]) == []
     flags = json.loads((out / "open" / "flags.json").read_text("utf-8"))
     assert flags["pairs"] == {"en>es": "not attempted"} and flags["overall"] is None
     assert "Flag test not measured" in rows[0]["notes"]
+
+
+async def test_a_run_capped_after_some_groups_finished_is_still_not_ranked(suite, tmp_path):
+    """Its finished groups keep their numbers in pairs.csv; their mean is not a score."""
+    counted = CapAfter(10**9)
+    await run(suite, tmp_path / "whole", backend=counted)
+    out = tmp_path / "out"
+    for calls in range(6, counted.calls):  # the first cap that lets both systems finish a group
+        shutil.rmtree(out, ignore_errors=True)
+        rows = await run(suite, out, backend=CapAfter(calls))
+        done = [g for g in pairs_csv(out / "open") if g["status"] == "complete"]
+        if {g["system"] for g in done} == {"pipeline", "baseline"}:
+            break
+    assert all(float(g["score"]) > 0 for g in done) and len(done) < 6
+    for row in rows:
+        assert row["score"] == "" and row["notes"].startswith("capped: ")
+        assert row["cost_per_unit"] == "" and "Coverage: 1 of 3 groups" in row["notes"]
+    write_ledger(suite, out)
+    text = (out / "results.md").read_text("utf-8")
+    ranked, _, unranked = text.partition("## Not ranked")
+    assert "lab/open-model" not in ranked
+    assert "| lab/open-model | pipeline | capped | 1 of 3 | 2 |" in unranked
+    assert "| lab/open-model | baseline | capped | 1 of 3 | 2 |" in unranked
+
+
+def _summary_of(model: str, system: str, score: float | None, **changes) -> dict:
+    return {
+        "model": model,
+        "system": system,
+        "state": "scored" if score is not None else "capped",
+        "score": score,
+        "metricx": None,
+        "groups": 22,
+        "complete": 22,
+        "incomplete": [],
+        "not_run": 0,
+        "loops": 0,
+        "truncated": 0,
+        "flag_precision": 0.5 if system == "pipeline" else None,
+        "cost_usd": 0.1,
+        "cost_per_unit": 0.01,
+        **changes,
+    }
+
+
+def test_each_system_is_ranked_alone_and_capped_runs_are_not(suite):
+    text = results_md(
+        suite,
+        [
+            _summary_of("a/low", "pipeline", 40.0),
+            _summary_of("a/low", "baseline", 60.0),
+            _summary_of("b/high", "pipeline", 50.0),
+            _summary_of("b/high", "baseline", 45.0),
+            _summary_of("c/tied", "pipeline", 50.0),
+            _summary_of("d/capped", "pipeline", None, complete=20, not_run=2),
+        ],
+    )
+    pipeline, _, rest = text.partition("## One-pass baseline (role `translation-baseline`)")
+    baseline, _, unranked = rest.partition("## Not ranked")
+
+    def ranks(part: str) -> list[tuple[str, str]]:
+        cells = [line.split(" | ") for line in part.splitlines() if line.startswith("| ")]
+        return [(c[0].strip("| "), c[1]) for c in cells if c[0].strip("| ").isdigit()]
+
+    assert "## Pipeline (role `translation`)" in pipeline
+    assert ranks(pipeline) == [("1", "b/high"), ("1", "c/tied"), ("3", "a/low")]
+    assert ranks(baseline) == [("1", "a/low"), ("2", "b/high")]
+    assert "| d/capped | pipeline | capped | 20 of 22 | 2 | 0.1000 |" in unranked
+    for table in (pipeline, baseline, unranked):  # every row has its header's cells
+        widths = {line.count("|") for line in table.splitlines() if line.startswith("|")}
+        assert len(widths) == 1
 
 
 async def test_a_flag_pair_that_fails_is_reported_and_the_rows_still_written(
@@ -405,6 +521,8 @@ async def test_a_folder_holds_one_suite_and_one_set_of_settings(suite, tmp_path)
 
 def test_one_model_at_a_time_joins_the_rows_of_the_same_suite_version(suite, tmp_path, monkeypatch):
     monkeypatch.setenv("BAKEOFF_TEST_KEY", "not-a-real-key")
+    priced = {**CLOSED, "price": {**OPEN["price"], "provider": "other"}}
+    suite = load_suite(make_suite(tmp_path / "priced", candidates=(OPEN, priced)))
     out = tmp_path / "out"
     for model in ("open", "other/closed-model"):
         args = _args(suite.path, out, model=[model])
@@ -417,7 +535,8 @@ def test_one_model_at_a_time_joins_the_rows_of_the_same_suite_version(suite, tmp
         ("lab/open-model", "translation"),
         ("lab/open-model", "translation-baseline"),
     ]
-    assert "| lab/open-model | pipeline |" in (out / "results.md").read_text("utf-8")
+    text = (out / "results.md").read_text("utf-8")
+    assert text.count("| lab/open-model | ") == 2 and "## Not ranked" not in text
     assert json.loads((out / "manifest.json").read_text("utf-8"))["suite_version"] == 1
 
 
@@ -514,7 +633,7 @@ def test_the_estimate_prices_every_model_and_calls_nothing(capsys):
 
 
 def test_the_command_refuses_without_an_out_folder_or_the_key(tmp_path, capsys, monkeypatch):
-    suite_path = make_suite(tmp_path / "suite")
+    suite_path = make_suite(tmp_path / "suite", candidates=(OPEN,))
     monkeypatch.delenv("BAKEOFF_TEST_KEY", raising=False)
     assert main(["bench", "bakeoff", str(suite_path)]) == 1
     assert "--out is needed" in capsys.readouterr().err
@@ -522,6 +641,16 @@ def test_the_command_refuses_without_an_out_folder_or_the_key(tmp_path, capsys, 
     assert "BAKEOFF_TEST_KEY is not set" in capsys.readouterr().err
     assert main(["bench", "bakeoff", str(suite_path), "--estimate", "--model", "nope"]) == 1
     assert "model 'nope' is not in" in capsys.readouterr().err
+
+
+def test_a_model_with_no_price_is_refused_before_any_call(suite, tmp_path):
+    def never(cfg):
+        raise AssertionError("no backend is built")
+
+    args = _args(suite.path, tmp_path / "out", model=["closed"])
+    with pytest.raises(ConfigError, match="other/closed-model has no listed price"):
+        bakeoff_command(args, make_backends=never, today=TODAY, log=lambda m: None)
+    assert not (tmp_path / "out").exists()
 
 
 def test_candidates_are_picked_by_model_or_key(suite):

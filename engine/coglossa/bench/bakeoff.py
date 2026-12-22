@@ -3,14 +3,16 @@
 A suite (bench/bakeoff/suite.yaml with its manifest.json) fixes the data, the settings and the
 scoring, so a model added later is compared like for like. For each model it writes a Coglossa
 config in which that model fills every role, then translates every group (20 FLORES-200
-sentences in each of the sentence pairs, and each NTREX-128 document into each document
-language) with the pipeline and with a one-pass baseline, through `run_bench`; it runs the flag
+sentences in each of the sentence pairs, and each news document into each document language)
+with the pipeline and with a one-pass baseline, through `run_bench`; it runs the flag
 test (`run_flag_test`, rule-made errors only, so every model judges the same errors); and it
 writes the model's rows in the shared model-results ledger's format (`coglossa.bench.ledger`).
 
 Spend is measured where it happens: every backend is wrapped so the tokens of each call that
 answered are counted, whatever becomes of its group, and an HTTP 402 (the bake-off key's cap)
-stops every later call of the run. The rules a reader needs are in docs/model-bakeoff.md.
+stops every later call of the run. A group that did not finish scores 0 and is flagged; a run
+the cap stopped has no score and is never ranked. The rules a reader needs are in
+docs/model-bakeoff.md.
 """
 
 import argparse
@@ -53,8 +55,8 @@ REPO = "Bonham-Technologies/coglossa"
 SOURCE = f"{REPO}:docs/model-bakeoff.md"
 BACKEND = "openrouter"  # the backend's name in every generated config
 SYSTEMS = ("pipeline", "baseline")
-# The ledger says rows of one test and role ran on one harness and prompt, so the one-pass
-# baseline gets a role of its own (docs/model-bakeoff.md).
+# The one-pass baseline is another harness, so its rows have a role of their own and are never
+# ranked against the pipeline's (docs/model-bakeoff.md).
 ROLE = {"pipeline": "translation", "baseline": "translation-baseline"}
 ROLES = (
     "literal_translator",
@@ -81,6 +83,7 @@ PAIR_COLUMNS = (
     "document",
     "pair",
     "status",
+    "score",
     "chrf",
     "metricx",
     "units",
@@ -94,7 +97,9 @@ PAIR_COLUMNS = (
     "truncated",
     "error",
 )
-Status = Literal["complete", "failed", "capped", "not attempted"]
+# A group is "incomplete" when it failed or any of its sentences came back untranslated.
+Status = Literal["complete", "incomplete", "capped", "not attempted"]
+NOT_RUN = ("capped", "not attempted")  # the spending cap stopped it: no fault of the model
 
 
 class _Strict(BaseModel):
@@ -539,6 +544,14 @@ class Outcome:
         return summarise(self.result).chrf_corpus
 
     @property
+    def score(self) -> float | None:
+        """What the group adds to the mean: its chrF, 0 when incomplete, None when the spending
+        cap kept it from running."""
+        if self.status in NOT_RUN:
+            return None
+        return self.chrf or 0.0
+
+    @property
     def metricx(self) -> float | None:
         if self.status != "complete" or self.result is None or self.result.metricx_pending:
             return None
@@ -552,8 +565,19 @@ class FlagResult:
     reason: str = ""
 
 
-def _capped(result: SystemPairResult) -> bool:
-    return any(CAP_MARKER in e for e in [result.error or "", *result.errors])
+def group_status(result: SystemPairResult) -> Status:
+    if any(CAP_MARKER in e for e in [result.error or "", *result.errors]):
+        return "capped"
+    untranslated = any(u.source.strip() and not u.output.strip() for u in result.units)
+    return "incomplete" if result.status != "complete" or untranslated else "complete"
+
+
+def run_state(outcomes: list[Outcome]) -> Literal["scored", "failed", "capped"]:
+    """Whether one system's run has a score: not when the cap stopped it, nor when no group
+    finished."""
+    if any(o.status in NOT_RUN for o in outcomes):
+        return "capped"
+    return "scored" if any(o.status == "complete" for o in outcomes) else "failed"
 
 
 @dataclass
@@ -603,7 +627,7 @@ class _Run:
             self._save_spend()
         path = where / "runs" / system / f"{group.pair.slug}.json"
         result = SystemPairResult.model_validate_json(path.read_text(encoding="utf-8"))
-        status: Status = "capped" if _capped(result) else result.status
+        status = group_status(result)
         self.log(f"bakeoff: {self.cand.model} {system} {group.label}: {status}")
         return Outcome(system, group, status, result)
 
@@ -673,7 +697,7 @@ def _claim(folder: Path, stamp: dict[str, Any]) -> None:
 def _attribution(suite: Suite) -> str:
     data = suite.config.sums.parent / "ATTRIBUTION.txt"
     return data.read_text(encoding="utf-8") + (
-        "\nChanges in this results folder (CC BY-SA 4.0 asks that they be shown):\n"
+        "\nChanges in this results folder (the licences above ask that they be shown):\n"
         "- */runs/*.json hold the sources and references above, unchanged, beside the "
         "models' translations of them.\n"
         "- flags/*/flags/*.jsonl and flags/*/flags/*.meta.json hold FLORES-200 reference "
@@ -700,6 +724,7 @@ def _pairs_csv(outcomes: list[Outcome]) -> str:
                 "document": o.group.document or "",
                 "pair": o.group.pair.label,
                 "status": o.status,
+                "score": _fmt(o.score),
                 "chrf": _fmt(o.chrf),
                 "metricx": _fmt(o.metricx),
                 "units": "" if r is None else len(r.units),
@@ -763,25 +788,32 @@ def ledger_row(
     suite, cand = ctx.suite, ctx.cand
     n = len(outcomes)
     complete = [o for o in outcomes if o.status == "complete"]
-    failed = [o for o in outcomes if o.status == "failed"]
-    not_run = [o for o in outcomes if o.status in {"capped", "not attempted"}]
-    score = sum(o.chrf or 0.0 for o in complete) / n
+    incomplete = [o for o in outcomes if o.status == "incomplete"]
+    not_run = [o for o in outcomes if o.status in NOT_RUN]
+    state = run_state(outcomes)
+    score = sum(o.score or 0.0 for o in outcomes) / n if state == "scored" else None
     words = sum(o.group.words for o in complete)
+    all_words = sum(o.group.words for o in outcomes)
     cost = cand.price.cost(spend.tokens_in, spend.tokens_out) if cand.price.listed() else None
-    per_unit = cost / (words / 1000) if cost is not None and words else None
+    per_unit = cost / (words / 1000) if cost is not None and state == "scored" else None
     notes: list[str] = []
-    if not_run:
+    if state == "capped":  # the ledger reads these two prefixes on a row with a blank score
         notes.append(
-            f"Capped: not comparable: the spending cap (HTTP 402) stopped the run, "
-            f"{len(not_run)} of {n} groups not finished."
+            f"capped: the spending cap (HTTP 402) stopped the run with {len(not_run)} of {n} "
+            "groups not finished, so it has no score and is not ranked."
         )
+    elif state == "failed":
+        notes.append(f"failed: none of the {n} groups finished (pairs.csv has each error).")
     if ctx.dry_run:
         notes.append("Dry run with a stub model: not a result.")
-    groups = f"Groups: {len(complete)} of {n} complete, {len(failed)} failed"
-    groups += f", {len(not_run)} capped or not run."
-    if len(complete) < n:
-        groups += " Each group not complete counts as chrF 0 in score (pairs.csv leaves it blank)."
-    notes.append(groups)
+    notes.append(
+        f"Coverage: {len(complete)} of {n} groups complete ({100 * len(complete) / n:.0f}%), "
+        f"{words} of {all_words} source words; {len(incomplete)} incomplete, {len(not_run)} "
+        "capped or not run."
+    )
+    if incomplete:
+        zero = ", each counted as chrF 0 in score" if state == "scored" else ""
+        notes.append(f"INCOMPLETE{zero}: {', '.join(o.group.label for o in incomplete)}.")
     metricx = [m for m in (o.metricx for o in complete) if m is not None]
     if metricx:
         notes.append(
@@ -796,17 +828,21 @@ def ledger_row(
     notes.append(f"Repetition loops: {loops}; calls that ran to the output limit: {truncated}.")
     notes.append(
         f"Tokens: {spend.tokens_in} in, {spend.tokens_out} out, over {spend.calls} calls; "
-        "every call of this system in this folder that answered, failed groups and re-runs "
+        "every call of this system in this folder that answered, incomplete groups and re-runs "
         "included. A call cut off at the output limit or as a loop reports no usage, so its "
         "tokens are not counted."
     )
     if cost is None:
         notes.append("Cost not measured: candidates.yaml has no listed price for this model.")
     else:
+        per = (
+            f"; cost_per_unit divides it by the {words} source words of the complete groups"
+            if per_unit is not None
+            else ""
+        )
         notes.append(
             f"Cost: those tokens at {cand.price.provider}'s listed price on "
-            f"{cand.price.checked} ({cand.price.source}); cost_per_unit divides it by the "
-            f"{words} source words of the complete groups."
+            f"{cand.price.checked} ({cand.price.source}){per}."
         )
     if system == "pipeline":
         assert flags is not None
@@ -829,8 +865,8 @@ def ledger_row(
     score_unit = (
         f"chrF (0-100), mean of {n} groups: {len(parts.sentences.pairs)} pairs of "
         f"{parts.sentences.sentences} FLORES-200 sentences and {len(parts.documents.ids)} "
-        f"NTREX-128 documents into {len(parts.documents.pairs)} languages; a group not "
-        "complete counts 0"
+        f"news documents into {len(parts.documents.pairs)} languages; an incomplete group "
+        "counts 0"
     )
     row = {
         "date": ctx.today.isoformat(),
@@ -842,7 +878,7 @@ def ledger_row(
         "self_hostable": cand.self_hostable,
         "reasoning_effort": effort,
         "runs": "1",
-        "score": f"{score:.2f}",
+        "score": _fmt(score),
         "score_max": "100",
         "score_unit": score_unit,
         "hard_rule_violations": "",
@@ -865,7 +901,7 @@ def ledger_row(
 
 def _summary(
     system: str, row: dict[str, str], outcomes: list[Outcome], flags: FlagResult | None
-) -> dict:
+) -> dict[str, Any]:
     metricx = [m for m in (o.metricx for o in outcomes) if m is not None]
     results = [o.result for o in outcomes if o.result is not None]
     precision = None
@@ -873,14 +909,17 @@ def _summary(
         precision = flags.overall.precision
     return {
         "system": system,
-        "score": float(row["score"]),
+        "state": run_state(outcomes),
+        "score": float(row["score"]) if row["score"] else None,
         "metricx": sum(metricx) / len(metricx) if metricx else None,
+        "groups": len(outcomes),
         "complete": sum(o.status == "complete" for o in outcomes),
-        "failed": sum(o.status == "failed" for o in outcomes),
-        "not_run": sum(o.status in {"capped", "not attempted"} for o in outcomes),
+        "incomplete": [o.group.label for o in outcomes if o.status == "incomplete"],
+        "not_run": sum(o.status in NOT_RUN for o in outcomes),
         "loops": sum(r.loops for r in results),
         "truncated": sum(r.truncated for r in results),
         "flag_precision": precision,
+        "cost_usd": float(row["cost_usd"]) if row["cost_usd"] else None,
         "cost_per_unit": float(row["cost_per_unit"]) if row["cost_per_unit"] else None,
     }
 
@@ -944,13 +983,73 @@ def _cell(value: float | None, digits: int = 2) -> str:
     return "not measured" if value is None else f"{value:.{digits}f}"
 
 
+def _coverage(s: dict[str, Any]) -> str:
+    text = f"{s['complete']} of {s['groups']}"
+    return f"{text}, **incomplete**: {', '.join(s['incomplete'])}" if s["incomplete"] else text
+
+
+def _ranking(system: str, runs: list[dict[str, Any]]) -> list[str]:
+    """One system's table, best score first; equal scores share a rank."""
+    pipeline = system == "pipeline"
+    title = "Pipeline" if pipeline else "One-pass baseline"
+    ranked = [r for r in runs if r["system"] == system and r["state"] == "scored"]
+    ranked.sort(key=lambda r: (-r["score"], r["model"]))
+    lines = [f"## {title} (role `{ROLE[system]}`)", ""]
+    if not ranked:
+        return [*lines, "No run to rank.", ""]
+    flag = (" flag precision |", "---|") if pipeline else ("", "")
+    lines += [
+        "| rank | model | chrF (score) | MetricX | groups complete | loops / output limit "
+        f"|{flag[0]} $ per 1,000 words |",
+        f"|---|---|---|---|---|---|{flag[1]}---|",
+    ]
+    for r in ranked:
+        rank = 1 + sum(other["score"] > r["score"] for other in ranked)
+        precision = f" {_cell(r['flag_precision'])} |" if pipeline else ""
+        lines.append(
+            f"| {rank} | {r['model']} | {r['score']:.2f} | {_cell(r['metricx'])} "
+            f"| {_coverage(r)} | {r['loops']} / {r['truncated']} |{precision} "
+            f"{_cell(r['cost_per_unit'], 4)} |"
+        )
+    return [*lines, ""]
+
+
+def results_md(suite: Suite, runs: list[dict[str, Any]]) -> str:
+    """The results page: each system ranked in a table of its own, and the runs with no score
+    (capped, or no group finished) apart, unranked."""
+    lines = [
+        f"# {suite.name} version {suite.version}",
+        "",
+        "chrF is the mean over every group; an incomplete group counts 0. The pipeline and the "
+        "one-pass baseline are ranked apart, never against each other.",
+        "",
+    ]
+    for system in SYSTEMS:
+        lines += _ranking(system, runs)
+    unscored = [r for r in runs if r["state"] != "scored"]
+    if unscored:
+        lines += [
+            "## Not ranked",
+            "",
+            "| model | system | why | groups complete | capped or not run | $ spent |",
+            "|---|---|---|---|---|---|",
+        ]
+        lines += [
+            f"| {r['model']} | {r['system']} | {r['state']} | {_coverage(r)} | {r['not_run']} "
+            f"| {_cell(r['cost_usd'], 4)} |"
+            for r in unscored
+        ]
+        lines.append("")
+    return "\n".join(lines)
+
+
 def write_ledger(
     suite: Suite, out: Path, log: Callable[[str], None] = print, *, dry_run: bool = False
 ) -> list[dict]:
     """`out/model-results.csv` and `out/results.md` from every model folder of this suite and
     version, and a copy of the manifest beside them. A dry run's rows and real ones never mix."""
     rows: list[dict[str, str]] = []
-    table: list[str] = []
+    runs: list[dict[str, Any]] = []
     for path in sorted(out.glob("*/result.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         if (data["candidate"]["model"] == STUB.model) != dry_run:
@@ -969,26 +1068,13 @@ def write_ledger(
                 "data or settings; a changed suite is a new version (docs/model-bakeoff.md)"
             )
         rows += data["rows"]
-        for s in data["summary"]:
-            precision = _cell(s["flag_precision"]) if s["system"] == "pipeline" else "–"
-            table.append(
-                f"| {data['model']} | {s['system']} | {s['score']:.2f} | {_cell(s['metricx'])} "
-                f"| {s['complete']} / {s['failed']} / {s['not_run']} | {s['loops']} / "
-                f"{s['truncated']} | {precision} | {_cell(s['cost_per_unit'], 4)} |"
-            )
+        runs += [{"model": data["model"], **s} for s in data["summary"]]
     problems = check_rows(rows)
     if problems:
         raise ConfigError(f"the ledger rows are not valid: {problems[0]}")
     write_atomic(out / "model-results.csv", to_csv(rows))
     write_atomic(out / "manifest.json", suite.config.manifest.read_text(encoding="utf-8"))
-    head = [
-        f"# {suite.name} version {suite.version}",
-        "",
-        "| model | system | chrF (score) | MetricX | groups complete / failed / not run "
-        "| loops / output limit | flag precision | $ per 1,000 words |",
-        "|---|---|---|---|---|---|---|---|",
-    ]
-    write_atomic(out / "results.md", "\n".join([*head, *table, ""]))
+    write_atomic(out / "results.md", results_md(suite, runs))
     return rows
 
 
@@ -1129,6 +1215,13 @@ def bakeoff_command(
         candidates, make_backends = [STUB], _stub_backends
     else:
         candidates = pick_candidates(suite, args.model)
+        unpriced = [c.model for c in candidates if not c.price.listed()]
+        if unpriced:
+            raise ConfigError(
+                f"{unpriced[0]} has no listed price in {suite.config.candidates}: add it from the "
+                "route's page, with its source and date, before a run; its rows must say what "
+                "was spent"
+            )
         key_env = suite.config.backend.api_key_env
         if not os.environ.get(key_env):
             raise ConfigError(

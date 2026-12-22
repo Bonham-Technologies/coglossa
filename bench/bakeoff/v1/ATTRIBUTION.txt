@@ -1,9 +1,14 @@
-Licence of this folder
+Licences of this folder
 
-Everything in bench/bakeoff/v1/ is shared under the Creative Commons Attribution-ShareAlike
-4.0 International licence (CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/ .
-It stays under that licence: it is not covered by the Apache License 2.0 of the rest of this
-repository. The text is unchanged from its sources; only the lines listed below were taken.
+The data in bench/bakeoff/v1/ comes from two public test sets and keeps their licences. It is
+not covered by the Apache License 2.0 of the rest of this repository.
+
+  sentences/                      CC BY-SA 4.0
+                                  https://creativecommons.org/licenses/by-sa/4.0/
+  documents/*/en.txt              CC BY 2.5
+                                  https://creativecommons.org/licenses/by/2.5/
+  documents/*/ (the other files)  CC0 1.0
+                                  https://creativecommons.org/publicdomain/zero/1.0/
 
 1. sentences/ : an excerpt of FLORES-200
 
@@ -26,28 +31,35 @@ in that order, from these files:
   ha.txt       hau_Latn.devtest
   km.txt       khm_Khmr.devtest
 
-2. documents/ : two documents of NTREX-128
+2. documents/ : two Wikinews articles with TICO-19's human translations
 
-NTREX-128: News Test References for MT Evaluation of 128 Languages. Christian Federmann, Tom
-Kocmi and Ying Xin, Proceedings of the First Workshop on Scaling Up Multilingual Evaluation
-(SUMEval), 2022, https://aclanthology.org/2022.sumeval-1.4 .
-https://github.com/MicrosoftTranslator/NTREX — released under CC BY-SA 4.0
-(https://github.com/MicrosoftTranslator/NTREX/blob/main/LICENSE.md), at commit
-468c6b69c7f6a75d31d4743d9daba2af566cc18d.
-The English side is NTREX's newstest2019-src.eng.txt, the English source of the WMT19 news
-test set: Loïc Barrault et al., "Findings of the 2019 Conference on Machine Translation
-(WMT19)", 2019, https://aclanthology.org/W19-5301 . The other languages are NTREX's human
-reference translations of it.
-Two whole documents, text unchanged, by the line numbers of NTREX-128/DOCUMENT_IDS.tsv and the
-line-aligned files (counted from 1). The only change is the line endings: NTREX's files end
-their lines with CRLF, these with LF.
-  bbc.381736  lines 1885 to 1898 (14 lines)
-  bbc.381705  lines 1731 to 1744 (14 lines)
-from these files:
-  en.txt       newstest2019-src.eng.txt
-  am.txt       newstest2019-ref.amh.txt
-  ha.txt       newstest2019-ref.hau.txt
-  km.txt       newstest2019-ref.khm.txt
-  sw.txt       newstest2019-ref.swa.txt
-  es.txt       newstest2019-ref.spa.txt
-  zh-Hans.txt  newstest2019-ref.zho-CN.txt
+The English articles, by Wikinews (https://en.wikinews.org), CC BY 2.5, the licence of every
+Wikinews text published from 25 September 2005 to 15 December 2024
+(https://en.wikinews.org/wiki/Wikinews:Copyright):
+  tico-19.Wikinews_3  "SARS-CoV-2 surpasses one million infections worldwide", April 2020
+      https://en.wikinews.org/wiki/SARS-CoV-2_surpasses_one_million_infections_worldwide
+  tico-19.Wikinews_6  "World Health Organization declares COVID-19 pandemic", March 2020
+      https://en.wikinews.org/wiki/World_Health_Organization_declares_COVID-19_pandemic
+(TICO-19's own files mark both CC BY-SA 2.5.)
+
+The translations, and the split of each article into sentences: TICO-19, released under CC0 1.0
+(https://tico-19.github.io/LICENSE.md). Antonios Anastasopoulos et al., "TICO-19: the
+Translation Initiative for COvid-19", Proceedings of the 1st Workshop on NLP for COVID-19
+(Part 2) at EMNLP 2020, https://aclanthology.org/2020.nlpcovid19-2.5 .
+Downloaded from https://tico-19.github.io/data/tico19-testset.zip (SHA-256
+0e82fc7ceaa877606c8934f32ead185716c9d2c54b3818f2a7ae655f5e7a08d8) on 2026-12-22.
+Every line TICO-19 has of each article, by its string ids:
+  tico-19.Wikinews_3  Wikinews_3:1107 to Wikinews_3:1121 (15 lines)
+  tico-19.Wikinews_6  Wikinews_6:1156 to Wikinews_6:1168 (13 lines)
+from these files of tico19-testset/test/:
+  en.txt       test.en-am.tsv (the English column)
+  am.txt       test.en-am.tsv
+  ha.txt       test.en-ha.tsv
+  km.txt       test.en-km.tsv
+  sw.txt       test.en-sw.tsv
+  es.txt       test.en-es-LA.tsv (Latin American Spanish)
+  zh-Hans.txt  test.en-zh.tsv
+Changes: one sentence a line, the spaces around each sentence trimmed, and the TSV files' CSV
+quoting undone ("" is "). No word is changed. In three lines of Wikinews_6 (1159 to 1161) the
+English that the Spanish and Swahili translators were given had no quotation marks, so those
+two translations have none there.

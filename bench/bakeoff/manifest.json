@@ -1,12 +1,12 @@
 {
-  "description": "Coglossa's translation bake-off (CGL-230): each model runs the whole Coglossa pipeline alone (every role) and as a one-pass baseline, on 20 FLORES-200 sentences in each of 10 language pairs and on 2 NTREX-128 news documents into 6 languages, cut into chunks of about 100 words so the guide and the names have to hold across chunks. It also judges sentences with injected errors (the flag test). Rules: docs/model-bakeoff.md.",
+  "description": "Coglossa's translation bake-off (CGL-230): each model runs the whole Coglossa pipeline alone (every role) and as a one-pass baseline, on 20 FLORES-200 sentences in each of 10 language pairs and on 2 Wikinews articles into 6 languages, cut into chunks of about 100 words so the guide and the names have to hold across chunks. It also judges sentences with injected errors (the flag test). Rules: docs/model-bakeoff.md.",
   "suite": "coglossa-translation",
   "suite_version": 1,
   "job": "translation",
   "dataset": {
     "path": "bench/bakeoff/v1/",
-    "source": "FLORES-200 devtest (NLLB Team et al., 2022, https://github.com/facebookresearch/flores): 20 sentences in each language. NTREX-128 (Federmann et al., 2022, https://github.com/MicrosoftTranslator/NTREX at 468c6b69): 2 documents, whose English side is the WMT19 news test source (Barrault et al., 2019) and whose other languages are NTREX's human translations. Lines and files: bench/bakeoff/v1/ATTRIBUTION.txt.",
-    "licence": "CC-BY-SA-4.0",
+    "source": "FLORES-200 devtest (NLLB Team et al., 2022, https://github.com/facebookresearch/flores): 20 sentences in each language. TICO-19 (Anastasopoulos et al., 2020, https://tico-19.github.io): 2 Wikinews articles of 2020 with TICO-19's human translations. Lines, files and changes: bench/bakeoff/v1/ATTRIBUTION.txt.",
+    "licence": "CC-BY-SA-4.0 (sentences); CC-BY-2.5 (the documents' English); CC0-1.0 (the documents' translations)",
     "redistributable": true,
     "personal_data": false,
     "items": 212
@@ -15,7 +15,7 @@
     {
       "name": "chrF",
       "higher_is_better": true,
-      "description": "Corpus chrF (0-100) of each group against its human reference: 10 sentence pairs and 2 documents into 6 languages, 22 groups. The ledger's score is the mean over all 22, each weighted equally. A group that failed, hit the spend cap or was not run has no chrF (pairs.csv leaves it blank); in the ledger's mean only, it counts as an empty translation, chrF 0. This is one reading of the methodology's 'not measured is left blank' against the ledger's score column, which must hold a number; the other reading, a blank score with the reason in notes, needs bonham-ops' ledger test to allow it (a follow-up there). Each model gives two rows: the pipeline under role 'translation' (the manifest's job, as the methodology says) and the one-pass baseline under role 'translation-baseline'. The ledger says rows of one test and role ran on one harness and prompt, and the baseline is a different harness, so it takes a role of its own; the other reading, both rows under 'translation' with the system named in notes, keeps the methodology's role = job but breaks that rule. Which one the ledger wants is the same bonham-ops follow-up."
+      "description": "Corpus chrF (0-100) of each group against its human reference: 10 sentence pairs and 2 documents into 6 languages, 22 groups. The score is the mean over all 22, each weighted equally. A group that failed or came back with a sentence untranslated is incomplete: it is flagged and counts 0, and coverage says how many groups are complete. A run stopped by the spending cap has no score (blank, with the reason in the notes) and is left out of every ranking; so is a run in which no group finished. The pipeline and the one-pass baseline are two roles, 'translation' and 'translation-baseline', ranked apart."
     },
     {
       "name": "MetricX",
@@ -28,9 +28,9 @@
       "description": "The October flag test on 10 sentences in each of 6 pairs, with rule-made errors only (the same for every model): caught injected errors over everything flagged, with the model as judge and back-translator. Pipeline rows only, in the notes."
     },
     {
-      "name": "groups failed",
+      "name": "incomplete groups",
       "higher_is_better": false,
-      "description": "Groups of the 22 that the model failed, kept apart from groups not run because the spend cap was reached."
+      "description": "Groups of the 22 that failed or came back with a sentence untranslated, named in the notes, and kept apart from groups not run because the spending cap was reached."
     },
     {
       "name": "repetition loops",

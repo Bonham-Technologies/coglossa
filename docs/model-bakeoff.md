@@ -6,10 +6,9 @@ comparison of Gemma 4 26B-A4B and Qwen3.6-35B-A3B on the wider FLORES bench is i
 [bench-results-2026-10.md](bench-results-2026-10.md).
 
 The bake-off scores any model on one fixed set of language pairs and documents, the same way
-every time, so that models can be compared row by row in a shared results ledger. It follows
-the shared bake-off methodology of Bonham Technologies' operations repository (`bonham-ops`,
-`docs/bakeoff/methodology.md`); its rows use that repository's ledger format
-(`docs/package/model-results.csv`).
+every time, so that models can be compared row by row. Its rows are in the format of the model
+results ledger Bonham Technologies keeps for all its products: one CSV, one row per model, per
+test, per role, with the columns in `engine/coglossa/bench/ledger.py`.
 
 ## What it measures
 
@@ -24,8 +23,8 @@ The suite (`bench/bakeoff/`) has 22 groups:
 - **Sentences.** 20 FLORES-200 devtest sentences in each of 10 pairs: en>es, en>zh-Hans,
   en>ar, en>ja, en>sw, en>am, en>ha, en>km, sw>en and ar>en. Amharic, Hausa, Khmer and
   Swahili are the low-resource targets that separated the models in October.
-- **Documents.** Two NTREX-128 news documents (14 lines each) into am, ha, km, sw, es and
-  zh-Hans, cut into chunks of about 100 words. FLORES sentences are unrelated to each other,
+- **Documents.** Two Wikinews articles (15 and 13 lines) into am, ha, km, sw, es and
+  zh-Hans, with the human translations of TICO-19, cut into chunks of about 100 words. FLORES sentences are unrelated to each other,
   so they cannot show what the pipeline adds; a document makes the guide, names and terms hold
   across chunks. Their recurring names are organisations, places and public figures.
 - **Flag test.** October's method on 10 sentences of 6 pairs (en>es, en>zh-Hans, en>ar,
@@ -40,22 +39,26 @@ Per model and system it records:
 |---|---|
 | chrF per group (0-100, higher is better) against the human reference | `pairs.csv`, ledger `score` (the mean) |
 | MetricX-24 hybrid large per group (0-25, lower is better), with `--scorer-url` | `pairs.csv`, ledger notes |
-| groups complete, failed, and capped or not run, apart | `pairs.csv`, ledger notes |
+| coverage: groups complete, incomplete, and capped or not run, apart | `pairs.csv`, `results.md`, ledger notes |
 | calls stopped as a repetition loop, and calls that ran to the output limit | `pairs.csv`, ledger notes |
 | flag precision with its counts (caught of injected, flagged of clean) | `flags.json`, pipeline row's notes |
 | tokens in and out, calls, cost and cost per 1,000 source words | `spend.json`, `pairs.csv`, ledger |
 
 ## Data and licences
 
-`bench/bakeoff/v1/` is licensed **CC BY-SA 4.0** and is outside the repository's Apache
-License 2.0; `bench/bakeoff/v1/ATTRIBUTION.txt` has the citations, the exact lines taken and
-the upstream commits.
+The data in `bench/bakeoff/v1/` keeps its own licences and is outside the repository's Apache
+License 2.0; `bench/bakeoff/v1/ATTRIBUTION.txt` has the citations, the exact lines taken, the
+downloads' checksums and every change.
 
-- FLORES-200 (NLLB Team et al., 2022): an excerpt of 20 of the 1,012 devtest lines in each
-  language, text unchanged, fetched by `coglossa bench`'s pinned FLORES download.
-- NTREX-128 (Federmann et al., 2022), released under CC BY-SA 4.0: two documents, lines
-  1731-1744 and 1885-1898, at commit 468c6b69. Their English side is the WMT19 news test
-  source (Barrault et al., 2019); the other languages are NTREX's human translations.
+- FLORES-200 (NLLB Team et al., 2022), CC BY-SA 4.0: an excerpt of 20 of the 1,012 devtest lines
+  in each language, text unchanged, fetched by `coglossa bench`'s pinned FLORES download.
+- Two Wikinews articles of March and April 2020, CC BY 2.5: "World Health Organization declares
+  COVID-19 pandemic" and "SARS-CoV-2 surpasses one million infections worldwide". Both name only
+  public figures.
+- Their translations from TICO-19 (Anastasopoulos et al., 2020), CC0 1.0.
+
+The manifest's shape is fixed by `bench/bakeoff/schema/suite-manifest.schema.json`, and a test
+holds `manifest.json` to it.
 
 Every model folder gets its own `ATTRIBUTION.txt`, and the flag test's altered references are
 marked as modified.
@@ -66,24 +69,25 @@ each model folder, and a folder made with a different digest is refused, so rows
 version all ran on the same data and settings. A test pins version 1's digest: changing any of
 it is a new suite version.
 
-## The ledger's single score
-
-The ledger has one `score` column and needs a number in it. Version 1's rule:
+## The score, and who is ranked
 
 - `score` is **chrF, the mean over all 22 groups, each weighted equally** (`score_max` 100).
-  MetricX, flag precision, loops and failed groups go in the notes, and in `pairs.csv`.
-- A group that failed, hit the spend cap or was not run has no chrF: `pairs.csv` leaves it
-  blank. **In the ledger's mean only**, it counts as an empty translation, chrF 0, so a model
-  cannot raise its score by failing the hard pairs. This is one reading of the methodology's
-  "not measured is left blank" against a score column that must hold a number. The other
-  reading, a blank score with the reason in notes, needs the ledger's test in bonham-ops to
-  allow a blank score; that is a follow-up there.
-- Roles: the pipeline row's `role` is `translation` (the manifest's `job`, as the methodology
-  says) and the baseline row's is `translation-baseline`. The ledger says rows of one test and
-  role ran on one harness and prompt, and the baseline is a different harness, so it takes a
-  role of its own. The other reading, both rows under `translation` with the system in notes,
-  keeps role = job but breaks that rule. Which one the ledger wants is the same bonham-ops
-  follow-up.
+  MetricX, flag precision and loops go in the notes, and in `pairs.csv`.
+- **An incomplete group scores 0 and is flagged.** A group is incomplete when it failed, or when
+  any of its sentences came back untranslated. The mean still divides by 22, so a model cannot
+  raise its score by failing the hard pairs. `pairs.csv` shows its `score` as 0.00 and its `chrf`
+  blank (nothing was measured), and the row's notes and `results.md` name it.
+- **Coverage is always reported**: how many of the 22 groups are complete, and how many of the
+  source words they hold.
+- **A capped run is never ranked.** When the spending cap stops a run, the groups it did not
+  reach say nothing about the model, so the row's `score` is blank and its notes start
+  `capped: ` and the reason. A run in which no group finished has a blank score too, and its
+  notes start `failed: `. Both rows still say what was spent, and `results.md` lists them under
+  "Not ranked". This is judged for each system: a pipeline that finished all 22 groups before the
+  cap keeps its score.
+- **The one-pass baseline is ranked apart.** The pipeline's row has the role `translation` and
+  the baseline's `translation-baseline`: they are two ways of using a model, so `results.md` has
+  one ranking for each and never compares a model's pipeline with another's baseline.
 
 The quality floor, set before any run, is chrF 45. In October, on these 10 sentence pairs,
 Gemma 4 26B-A4B's pipeline averaged 53.1 and Qwen3.6-35B-A3B's 47.3 with its failed Amharic
@@ -92,7 +96,7 @@ counted as 0 (52.6 over the 9 it finished).
 ## Cost
 
 - `cost_usd` is the model's metered tokens (every call that answered, in every group of the
-  folder, failed groups and re-runs included) at the price listed in `candidates.yaml` for the
+  folder, incomplete groups and re-runs included) at the price listed in `candidates.yaml` for the
   one provider the model is pinned to. It is the listed price, not a billed amount.
 - `cost_per_unit` divides it by the source words of the complete groups, in thousands.
 - **Excluded from `cost_usd`, and named in each row's notes:** the flag test's spend, shown on
@@ -101,8 +105,7 @@ counted as 0 (52.6 over the 9 it finished).
   tokens are not known); and the calls of a group interrupted by a crash before its spend was
   saved.
 - An answer of HTTP 402 (no credit left) stops the run: later calls are not sent, the
-  remaining groups are "not run" (apart from "failed"), and the row's notes start with
-  "Capped: not comparable".
+  remaining groups are "not attempted" (apart from "incomplete"), and the run is not ranked.
 - Each open-weight model is pinned to one host from the suite's allowed list (coreweave,
   deepinfra, parasail) at bf16 or fp8, with no fallback; a closed model is pinned to its own
   lab. So the provider in the row is the one that served. A new host is a new suite version.
@@ -139,9 +142,8 @@ are left out of the folder's ledger and logged. Without `--scorer-url` only chrF
 and the notes say "MetricX not measured". The rows name the checkout's commit
 (`--harness-commit` overrides it).
 
-To publish, copy the folder's `model-results.csv` rows into bonham-ops'
-`docs/package/model-results.csv`, and the run's `manifest.json` beside them, as that
-repository's methodology says.
+To publish, add the folder's `model-results.csv` rows to the shared ledger, with the run's
+`manifest.json` beside them, and the tables of `results.md` under **Results** below.
 
 ### Adding a model
 
@@ -158,13 +160,13 @@ written as not confirmed. Then run `--estimate` and, with a go-ahead, `--model <
 <out>/
   model-results.csv     ledger rows of this suite version, every model run here
   manifest.json         the suite manifest these rows ran on
-  results.md            one table: chrF, MetricX, groups, loops, flag precision, $ per 1,000 words
+  results.md            the pipeline's ranking, the baseline's, and the runs not ranked
   <key>/                one model
     suite.json          the suite, version, digest and candidate this folder ran
     configs/            the Coglossa configs it ran (sentences and documents)
     pipeline/ baseline/ each group's bench results
     flags/ flags.json   the flag test, per pair and overall
-    pairs.csv           every group: status, chrF, MetricX, words, tokens, calls, loops, error
+    pairs.csv           every group: status, score, chrF, MetricX, words, tokens, calls, loops, error
     spend.json          metered tokens and calls: pipeline, baseline and flag test
     result.json         the summary the rows are made from
     ATTRIBUTION.txt     the data's licence and sources
@@ -176,7 +178,11 @@ Not run yet.
 
 ## Limits
 
-- NTREX's English side is WMT19 news; models trained on WMT data may have seen it.
+- FLORES-200 and TICO-19 are public test sets; a model may have seen them in training.
+- Both documents are news of the COVID-19 pandemic from early 2020: one subject and one register.
+- TICO-19's references are human but not flawless (some Amharic lines have typing errors), and its
+  Spanish is Latin American. Every model is scored against the same ones, so compare models with
+  each other, not chrF with a perfect 100.
 - The flag test's judge is the model under test, so its flags are not independent of its
   translations; it measures how well a model checks its own kind of output.
 - Reasoning effort is `low` for every reasoning model; October ran Qwen3.6 with reasoning off.

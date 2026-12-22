@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Bonham-Technologies/bonham-ops/blob/main/docs/bakeoff/suite-manifest.schema.json",
-  "title": "Model bake-off suite manifest",
-  "description": "The manifest each product's bake-off suite ships (BORG-323). It fixes what the suite tests, how it is scored and how a model is run, so a model added later is compared like for like. The rules are in methodology.md.",
+  "$id": "https://github.com/Bonham-Technologies/coglossa/blob/main/bench/bakeoff/schema/suite-manifest.schema.json",
+  "title": "Coglossa bake-off manifest",
+  "description": "What bench/bakeoff/manifest.json must say about the translation bake-off, so that two models scored on one suite version were scored on the same thing. docs/model-bakeoff.md explains the rules.",
   "type": "object",
   "required": [
     "suite",
     "suite_version",
+    "description",
     "job",
     "dataset",
     "metrics",
@@ -21,182 +22,205 @@
   "properties": {
     "suite": {
       "type": "string",
-      "description": "The suite's name, lower case with hyphens, the product then the job, such as coglossa-translation. It goes in the ledger's suite column.",
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      "const": "coglossa-translation",
+      "description": "The suite's name, written in every row."
     },
     "suite_version": {
       "type": "integer",
-      "description": "Raised whenever the dataset, a metric, the grader, the quality floor or a setting changes. Rows of different versions are never ranked together. It goes in the ledger's suite_version column.",
-      "minimum": 1
+      "minimum": 1,
+      "description": "Goes up with any change to the data, the settings or the scoring. Scores of two versions are not comparable."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What a run does, for a reader who opens only this file."
     },
     "job": {
       "type": "string",
-      "description": "The job the product gives a model. It goes in the ledger's role column.",
-      "enum": ["drafting", "auditing", "translation", "code-review", "captions"]
+      "const": "translation",
+      "description": "The role of the pipeline's rows. The one-pass baseline's rows add '-baseline'."
     },
     "dataset": {
       "type": "object",
-      "description": "The fixed inputs every model gets. The product repos are public, so it must be redistributable and hold no customer or personal data.",
-      "required": ["path", "source", "licence", "redistributable", "personal_data"],
+      "description": "The texts every model translates.",
+      "required": [
+        "path",
+        "source",
+        "licence",
+        "redistributable",
+        "personal_data",
+        "items"
+      ],
       "additionalProperties": false,
       "properties": {
         "path": {
           "type": "string",
-          "description": "Where the dataset lives in the product repo.",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The data's folder, from the repository root.",
+          "pattern": "^bench/bakeoff/v[0-9]+/$"
         },
         "source": {
           "type": "string",
-          "description": "Where it came from: a URL, a citation, or 'written for this suite'.",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The public test sets the texts were taken from, with a link to each."
         },
         "licence": {
           "type": "string",
-          "description": "The licence it is shared under, by name, such as CC-BY-4.0 or Apache-2.0.",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The licence of each part, by its SPDX name."
         },
         "redistributable": {
           "type": "boolean",
-          "description": "Must be true: the licence lets us publish the dataset in a public repo.",
-          "const": true
+          "const": true,
+          "description": "This repository is public, so only texts whose licence allows sharing them can be in it."
         },
         "personal_data": {
           "type": "boolean",
-          "description": "Must be false: no customer or personal data.",
-          "const": false
+          "const": false,
+          "description": "No text about a private person, and nothing from a customer."
         },
         "items": {
           "type": "integer",
-          "description": "How many items (documents, passages, tools, clips) one run scores.",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Sentences over all sentence pairs, plus documents over all document pairs."
         }
       }
     },
     "metrics": {
       "type": "array",
-      "description": "What is measured for each model, named before the run.",
       "minItems": 1,
+      "description": "Everything a run reports for a model. The quality floor is on one of them.",
       "items": {
         "type": "object",
-        "required": ["name", "higher_is_better"],
+        "description": "One measure.",
+        "required": [
+          "name",
+          "higher_is_better",
+          "description"
+        ],
         "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string",
-            "description": "The metric's name, such as chrF, MetricX, word error rate or seeded bugs found.",
-            "minLength": 1
+            "minLength": 1,
+            "description": "The name the results use."
           },
           "higher_is_better": {
             "type": "boolean",
-            "description": "Whether a bigger number is better."
+            "description": "Which way is good."
           },
           "description": {
             "type": "string",
-            "description": "How it is computed, in a sentence."
+            "minLength": 1,
+            "description": "How it is computed, and what an unfinished group does to it."
           }
         }
       }
     },
     "quality_floor": {
       "type": "object",
-      "description": "The score a model must reach to count as doing the job, set before the run. A model under it is never best value, however cheap.",
-      "required": ["metric", "value"],
+      "description": "The least a model must score to be worth using, decided before any model was run.",
+      "required": [
+        "metric",
+        "value",
+        "reason"
+      ],
       "additionalProperties": false,
       "properties": {
         "metric": {
           "type": "string",
-          "description": "Which metric the floor is on; one of the names in metrics.",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The name of the metric it applies to."
         },
         "value": {
           "type": "number",
-          "description": "The floor itself, on that metric's scale."
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The floor, in that metric's units."
         },
         "reason": {
           "type": "string",
-          "description": "Why this floor: what a user would notice below it."
+          "minLength": 1,
+          "description": "Why the line is drawn there."
         }
       }
     },
     "grader": {
       "type": "object",
-      "description": "Who or what scores the output: an automatic metric, a rubric written before the run, or a blind model grader from a different lab than the model graded.",
-      "required": ["kind"],
+      "description": "Who scores the translations.",
+      "required": [
+        "kind",
+        "note"
+      ],
       "additionalProperties": false,
       "properties": {
         "kind": {
           "type": "string",
-          "description": "metric, rubric or blind-model.",
-          "enum": ["metric", "rubric", "blind-model"]
-        },
-        "rubric": {
-          "type": "string",
-          "description": "For a rubric grader: the repo path of the rubric, committed before the run.",
-          "minLength": 1
-        },
-        "model": {
-          "type": "string",
-          "description": "For a blind-model grader: the grading model's id.",
-          "minLength": 1
-        },
-        "lab": {
-          "type": "string",
-          "description": "For a blind-model grader: the grading model's lab. It never grades a model from its own lab.",
-          "minLength": 1
+          "const": "metric",
+          "description": "Automatic metrics against human references. No model grades another."
         },
         "note": {
           "type": "string",
-          "description": "Anything else a reader needs about the grading."
+          "minLength": 1,
+          "description": "What computes each metric, and any way a score depends on the model it is about."
         }
-      },
-      "allOf": [
-        {
-          "if": {"properties": {"kind": {"const": "rubric"}}},
-          "then": {"required": ["rubric"]}
-        },
-        {
-          "if": {"properties": {"kind": {"const": "blind-model"}}},
-          "then": {"required": ["model", "lab"]}
-        }
-      ]
+      }
     },
     "settings": {
       "type": "object",
-      "description": "The model settings every candidate runs with, fixed for the suite version.",
-      "required": ["temperature", "reasoning_effort", "max_output_tokens", "provider_routing"],
+      "description": "What every model is asked with. Changing one is a new suite version.",
+      "required": [
+        "temperature",
+        "reasoning_effort",
+        "max_output_tokens",
+        "provider_routing"
+      ],
       "additionalProperties": false,
       "properties": {
         "temperature": {
           "type": "number",
-          "description": "The sampling temperature, the same for every model.",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Sampling temperature."
         },
         "reasoning_effort": {
           "type": "string",
-          "description": "Set explicitly and matched across models; never the route's default, which varies by more than ten times between models (phase 1, finding 2).",
-          "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "description": "Sent to each model that has a reasoning control; a model without one runs with none."
         },
         "max_output_tokens": {
           "type": "integer",
-          "description": "The output limit per call.",
-          "minimum": 1
+          "minimum": 1,
+          "description": "The most one answer may hold. An answer cut off there is counted."
         },
         "provider_routing": {
           "type": "object",
-          "description": "How an open-weight model is reached. The provider is pinned, with no fallback, so two runs of one model hit the same host and precision, as Coglossa's 2026-10 bench did. A closed model is reached through its own lab.",
-          "required": ["open_weight_providers", "allow_fallbacks"],
+          "description": "Which hosts may serve a model.",
+          "required": [
+            "open_weight_providers",
+            "allow_fallbacks"
+          ],
           "additionalProperties": false,
           "properties": {
             "open_weight_providers": {
               "type": "array",
-              "description": "The providers an open-weight model may be served by, in order; 'local' for a model run on our own hardware.",
               "minItems": 1,
-              "items": {"type": "string", "minLength": 1}
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The hosts an open-weight model may be pinned to. A closed model is served by the lab that makes it."
             },
             "allow_fallbacks": {
               "type": "boolean",
-              "description": "Must be false: a provider outage stops the row, it does not silently switch hosts.",
-              "const": false
+              "const": false,
+              "description": "A second host could run other weights or another precision, so a failed host fails the group."
             }
           }
         }
@@ -204,22 +228,20 @@
     },
     "unit": {
       "type": "string",
-      "description": "The unit of work cost is measured per. It goes in the ledger's unit column, and cost_per_unit is per one of it.",
-      "enum": ["report", "1,000 words translated", "reviewed tool", "audio hour"]
+      "const": "1,000 words translated",
+      "description": "What the cost of a row is per: source words of the complete groups."
     },
     "run_command": {
       "type": "string",
-      "description": "The command that runs the whole suite on the listed candidates, from the product repo's root.",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Runs every candidate, from the repository root.",
+      "pattern": "^uv run --project engine coglossa bench bakeoff "
     },
     "add_model_command": {
       "type": "string",
-      "description": "The command that runs one more model and appends its rows, with {model} where the model id goes.",
-      "pattern": "\\{model\\}"
-    },
-    "description": {
-      "type": "string",
-      "description": "What the suite is, in a sentence or two."
+      "minLength": 1,
+      "description": "Runs one more model; {model} stands for its id.",
+      "pattern": " --model \\{model\\}$"
     }
   }
 }

@@ -11,7 +11,7 @@ BAKEOFF = Path(__file__).resolve().parents[3] / "bench" / "bakeoff"
 DATA = BAKEOFF / "v1"
 # The digest of suite v1: manifest.json, suite.yaml and v1/SHA256SUMS. A change to any of them
 # is a new suite version (docs/model-bakeoff.md): raise suite_version, then pin the new digest.
-V1_DIGEST = "db0f4146f2705821f4872d56a72974e2c4743d2f341e80e16ad404d98421a727"
+V1_DIGEST = "6cc99d32d3bcd73939d253fe16d5f1965f26c8c8941dc04d090a4963fd94e9ab"
 
 
 @pytest.fixture(scope="module")
@@ -63,13 +63,38 @@ def test_the_attribution_names_licence_sources_and_lines():
         "NLLB Team",
         "Excerpt of 20 of 1,012 devtest lines, text unchanged",
         "b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6",
-        "Federmann",
-        "468c6b69c7f6a75d31d4743d9daba2af566cc18d",
-        "WMT19",
-        "bbc.381736  lines 1885 to 1898",
-        "bbc.381705  lines 1731 to 1744",
+        "https://creativecommons.org/licenses/by/2.5/",
+        "https://en.wikinews.org/wiki/SARS-CoV-2_surpasses_one_million_infections_worldwide",
+        "https://en.wikinews.org/wiki/World_Health_Organization_declares_COVID-19_pandemic",
+        "https://creativecommons.org/publicdomain/zero/1.0/",
+        "Anastasopoulos",
+        "0e82fc7ceaa877606c8934f32ead185716c9d2c54b3818f2a7ae655f5e7a08d8",
+        "Wikinews_3:1107 to Wikinews_3:1121 (15 lines)",
+        "Wikinews_6:1156 to Wikinews_6:1168 (13 lines)",
     ):
         assert needed in text, needed
+
+
+def test_the_attribution_covers_every_document_and_language(suite):
+    text = (DATA / "ATTRIBUTION.txt").read_text("utf-8")
+    ids = suite.config.documents.ids
+    assert sorted(p.name for p in (DATA / "documents").iterdir()) == sorted(ids)
+    for doc in ids:
+        assert f"  {doc}  " in text
+        for path in (DATA / "documents" / doc).iterdir():
+            assert f"  {path.name} " in text, path
+
+
+def test_the_documents_are_plain_sentences(suite):
+    """The TSV files' quoting and padding are gone, and no text of the replaced set is left."""
+    for doc in suite.config.documents.ids:
+        for path in (DATA / "documents" / doc).iterdir():
+            for line in path.read_text("utf-8").splitlines():
+                assert line == line.strip() and '""' not in line and "\t" not in line, path
+    everything = [p for p in BAKEOFF.rglob("*") if p.is_file()]
+    everything.append(BAKEOFF.parents[1] / "docs" / "model-bakeoff.md")
+    for path in everything:
+        assert "NTREX" not in path.read_text("utf-8"), path
 
 
 def test_open_weight_candidates_use_only_the_suites_hosts(suite):

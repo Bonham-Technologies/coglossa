@@ -1,10 +1,8 @@
-"""The bake-off suite's manifest (CGL-230) validates against the shared manifest schema.
+"""The bake-off suite's manifest (CGL-230) validates against the suite's own schema,
+bench/bakeoff/schema/suite-manifest.schema.json.
 
-bench/bakeoff/schema/suite-manifest.schema.json is a byte-for-byte copy of
-docs/bakeoff/suite-manifest.schema.json in the Bonham-Technologies/bonham-ops repository, at
-commit 031dd1c (2026-12-20). The engine has no JSON Schema library, so `validate` below covers
-the keywords that schema uses and refuses any other, so a newer copy with a keyword it does
-not know fails here instead of passing unchecked.
+The engine has no JSON Schema library, so `validate` below covers the keywords that schema uses
+and refuses any other, so a keyword it does not know fails here instead of passing unchecked.
 """
 
 import copy
@@ -40,8 +38,8 @@ def validate(value, schema: dict, where: str = "$") -> list[str]:
     """Every error of `value` against `schema`, for the keywords the manifest schema uses."""
     errors: list[str] = []
     for key, rule in schema.items():
-        if key in ANNOTATIONS or key in {"properties", "then"}:
-            continue  # applied below, with additionalProperties and if
+        if key in ANNOTATIONS or key == "properties":
+            continue  # applied below, and with additionalProperties
         if key == "type":
             if not _is(value, rule):
                 return [f"{where}: not {rule}"]
@@ -60,6 +58,9 @@ def validate(value, schema: dict, where: str = "$") -> list[str]:
         elif key == "minimum":
             if value < rule:
                 errors.append(f"{where}: below {rule}")
+        elif key == "maximum":
+            if value > rule:
+                errors.append(f"{where}: above {rule}")
         elif key == "minLength":
             if len(value) < rule:
                 errors.append(f"{where}: shorter than {rule}")
@@ -72,12 +73,6 @@ def validate(value, schema: dict, where: str = "$") -> list[str]:
         elif key == "items":
             for n, item in enumerate(value):
                 errors += validate(item, rule, f"{where}[{n}]")
-        elif key == "allOf":
-            for part in rule:
-                errors += validate(value, part, where)
-        elif key == "if":
-            if not validate(value, rule, where) and "then" in schema:
-                errors += validate(value, schema["then"], where)
         else:
             raise AssertionError(f"the schema uses {key!r}, which this validator does not know")
     for name, sub in schema.get("properties", {}).items():
@@ -86,15 +81,18 @@ def validate(value, schema: dict, where: str = "$") -> list[str]:
     return errors
 
 
-def test_the_manifest_validates_against_the_shared_schema():
+def test_the_manifest_validates_against_its_schema():
     assert validate(MANIFEST, SCHEMA) == []
 
 
-def test_the_worked_example_shape_validates_too():
-    """The schema's own example: the validator accepts what the schema accepts."""
-    example = copy.deepcopy(MANIFEST)
-    example["grader"] = {"kind": "blind-model", "model": "x/y", "lab": "X"}
-    assert validate(example, SCHEMA) == []
+def test_the_schema_stands_on_its_own():
+    """It describes this repository's suite, for a reader who has only this repository."""
+    assert SCHEMA["$id"].startswith("https://github.com/Bonham-Technologies/coglossa/")
+    assert set(SCHEMA["required"]) == set(SCHEMA["properties"]) == set(MANIFEST)
+    root = BAKEOFF.parents[1]
+    texts = [p for p in BAKEOFF.rglob("*") if p.is_file()] + [root / "docs" / "model-bakeoff.md"]
+    for path in texts:
+        assert not re.search(r"bonham-ops|BORG-\d", path.read_text("utf-8")), path
 
 
 @pytest.mark.parametrize(
@@ -102,7 +100,9 @@ def test_the_worked_example_shape_validates_too():
     [
         (lambda m: m["settings"]["provider_routing"].update(allow_fallbacks=True), "must be False"),
         (lambda m: m.pop("add_model_command"), "add_model_command is missing"),
-        (lambda m: m.update(unit="1,000 words"), "is not one of"),
+        (lambda m: m.update(unit="1,000 words"), "must be '1,000 words translated'"),
+        (lambda m: m["settings"].update(reasoning_effort="lots"), "is not one of"),
+        (lambda m: m["settings"].update(temperature=3), "above 2"),
         (lambda m: m["dataset"].update(redistributable=False), "must be True"),
         (lambda m: m.update(add_model_command="run --model x"), "does not match"),
         (lambda m: m.update(suite_version=0), "below 1"),
@@ -110,8 +110,8 @@ def test_the_worked_example_shape_validates_too():
         (lambda m: m.update(extra="x"), "extra is not allowed"),
         (lambda m: m.update(metrics=[]), "fewer than 1 items"),
         (lambda m: m["metrics"][0].update(name=""), "shorter than 1"),
-        (lambda m: m.update(grader={"kind": "rubric"}), "rubric is missing"),
-        (lambda m: m.update(grader={"kind": "blind-model", "model": "x"}), "lab is missing"),
+        (lambda m: m.update(grader={"kind": "metric"}), "note is missing"),
+        (lambda m: m["grader"].update(kind="blind-model"), "must be 'metric'"),
     ],
 )
 def test_the_validator_refuses_a_bad_manifest(change, error):
@@ -139,10 +139,10 @@ def test_the_suite_reads_its_shared_fields_from_the_manifest():
     ) + sum(1 for g in suite.groups if g.document)
 
 
-def test_the_manifest_states_both_readings_of_a_failed_group():
-    """A failed group counts chrF 0 in the ledger's mean; the other reading is named too."""
+def test_the_manifest_states_the_scoring_rules():
     text = next(m["description"] for m in MANIFEST["metrics"] if m["name"] == "chrF")
-    assert "chrF 0" in text and "blank score" in text and "bonham-ops" in text
+    for rule in ("incomplete", "counts 0", "coverage", "left out of every ranking", "ranked apart"):
+        assert rule in text, rule
 
 
 def test_the_commands_run_from_the_repository_root():
