@@ -4,6 +4,7 @@ from coglossa.problems import (
     CHECK_UNFINISHED,
     CONFIG_CHANGED,
     GUIDE_CHANGED_AGAIN,
+    GUIDE_COMBINED,
     GUIDE_EARLIER,
     GUIDE_LIGHT,
     GUIDE_NOT_BUILT,
@@ -49,7 +50,14 @@ def test_a_light_or_partial_guide():
     excerpt = _guide("model timed out after 3 attempts", chunk_id="c2")
     merge = _guide("the partial guides could not be merged (x); their entries were combined")
     assert _texts([excerpt]) == [("guide", GUIDE_PART)]
-    assert _texts([merge]) == [("guide", GUIDE_PART)]
+    # CGL-253: a guide combined, not merged, is missing nothing: its terms may only repeat
+    assert _texts([merge]) == [("guide", GUIDE_COMBINED)]
+    assert GUIDE_COMBINED == (
+        "All the names and terms for this file's translation guide were gathered, but some may "
+        "be listed more than once."
+    )
+    # an excerpt whose guide is missing is the worse of the two
+    assert _texts([merge, excerpt]) == [("guide", GUIDE_PART)]
     # the worst of a stage's errors names it, once
     not_built = _guide(f"{NOT_BUILT} (bad json); translating without one")
     assert _texts([excerpt, not_built, merge]) == [("guide", GUIDE_NOT_BUILT)]
@@ -140,6 +148,7 @@ def test_the_sentences_use_no_engine_words():
         GUIDE_EARLIER,
         GUIDE_LIGHT,
         GUIDE_PART,
+        GUIDE_COMBINED,
         CONFIG_CHANGED,
         SWEEP_UNFINISHED,
         GUIDE_CHANGED_AGAIN,
