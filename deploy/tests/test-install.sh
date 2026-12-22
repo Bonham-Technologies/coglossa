@@ -428,6 +428,20 @@ if COGLOSSA_ENGINE=podman STUB_VOLUMES="other_pgdata" install "$b"; then fail "p
 COGLOSSA_ENGINE=podman STUB_VOLUMES="coglossa_pgdata" install "$b" || fail "another project's Docker volume: $(cat "$work/out")"
 grep -qx "COGLOSSA_ENGINE=podman" "$b/.env" || fail "another project's Docker volume: podman not recorded"
 echo "ok - COGLOSSA_ENGINE=podman over a Docker install's data is refused"
+# a Docker that cannot be asked (stopped, or no permission) may hold the data: refuse, .env unchanged
+b=$(new_bundle)
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" >"$b/.env"
+cp "$b/.env" "$work/env.before"
+if COGLOSSA_ENGINE=podman STUB_VOLUME_LS_FAIL=1 install "$b"; then fail "COGLOSSA_ENGINE=podman with Docker stopped was accepted"; fi
+grep -q "^error: COGLOSSA_ENGINE=podman is set, but .env records no engine" "$work/out" || fail "podman, docker stopped: $(cat "$work/out")"
+if grep -q "^load" "$work/log" "$work/plog"; then fail "podman, docker stopped: an image was loaded"; fi
+cmp -s "$b/.env" "$work/env.before" || fail "podman, docker stopped: .env changed"
+# the line both messages name settles it, and Docker is not asked again
+echo "COGLOSSA_ENGINE=podman" >>"$b/.env"
+STUB_VOLUMES="coglossa_pgdata" install "$b" || fail "podman recorded by hand: $(cat "$work/out")"
+grep -qx "load -i images/app.tar" "$work/plog" || fail "podman recorded by hand: not loaded with podman: $(cat "$work/plog")"
+if grep -q "^volume" "$work/log"; then fail "podman recorded by hand: docker was asked: $(cat "$work/log")"; fi
+echo "ok - COGLOSSA_ENGINE=podman is refused when Docker cannot say whether it holds the data"
 
 # a .env from a Podman install on a host with only Docker (a move): say which line to delete
 mkdir -p "$work/dbin" && cp "$work/bin/docker" "$work/dbin/docker"

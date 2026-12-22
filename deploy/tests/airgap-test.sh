@@ -129,7 +129,8 @@ want="Using Docker with Docker Compose"
 if [ "$engine" = podman ]; then want="Using Podman"; fi
 grep -q "^$want" "$work/install.log" || fail "install.sh did not say it uses $engine"
 cp config/coglossa.demo.yaml config/coglossa.yaml # the operator's edit: here, the demo models
-"${compose[@]}" up -d --wait --wait-timeout 300
+# --pull never: this host has a network, so an image the bundle did not load must not be fetched
+"${compose[@]}" up -d --wait --wait-timeout 300 --pull never
 
 step "no route out"
 if "${compose[@]}" exec -T api python -c \

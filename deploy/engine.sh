@@ -41,14 +41,19 @@ real_docker() { # docker is installed, and is not podman-docker's shim
   [[ $version != *[Pp]odman* ]]
 }
 
-# docker_has_database: this directory's .env is a Docker install's, and Docker still holds its
-# database volume. A Docker that cannot be asked (no daemon, no permission) counts as no.
-docker_has_database() {
-  local project volumes
-  [ -f .env ] && real_docker || return 1
+# refuse_docker_data: COGLOSSA_ENGINE=podman over a .env that records no engine, which is what a
+# Docker install's looks like: stop if Docker holds this install's database volume, or cannot be
+# asked (no daemon, no permission). Going on would record Podman in a Docker install's .env.
+refuse_docker_data() {
+  local project volumes mine
+  if [ ! -f .env ] || ! real_docker; then return 0; fi
+  mine="If this directory is a Podman install whose .env was copied from a Docker one, add the line COGLOSSA_ENGINE=podman to .env"
   project=${COMPOSE_PROJECT_NAME:-$(dotenv_value COMPOSE_PROJECT_NAME)}
-  volumes=$(docker volume ls --quiet 2>/dev/null) || return 1
-  grep -qxF -- "${project:-coglossa}_pgdata" <<<"$volumes"
+  volumes=$(docker volume ls --quiet 2>/dev/null) \
+    || die "COGLOSSA_ENGINE=podman is set, but .env records no engine, so this may be a Docker install, and docker volume ls failed, so its data cannot be ruled out. Start Docker (or run this as a user who may use it) and run this again. $mine"
+  if grep -qxF -- "${project:-coglossa}_pgdata" <<<"$volumes"; then
+    die "this install's data is in Docker's volumes, and COGLOSSA_ENGINE=podman would use Podman's, which do not hold it. Run it without COGLOSSA_ENGINE, or move the data with a backup and a restore into a new directory (operator guide, Troubleshooting). $mine"
+  fi
 }
 
 choose_engine() {
@@ -65,9 +70,7 @@ choose_engine() {
   if [ -n "$wanted" ] && [ -n "$recorded" ] && [ "$wanted" != "$recorded" ]; then
     die "this install runs on $recorded (COGLOSSA_ENGINE=$recorded in .env), and its data is in $recorded's volumes; COGLOSSA_ENGINE=$wanted would use $wanted's, which do not hold it. Run it without COGLOSSA_ENGINE, or move the data with a backup and a restore (operator guide, Backups)"
   fi
-  if [ "$wanted" = podman ] && [ -z "$recorded" ] && docker_has_database; then
-    die "this install's data is in Docker's volumes, and COGLOSSA_ENGINE=podman would use Podman's, which do not hold it. Run it without COGLOSSA_ENGINE, or move the data with a backup and a restore into a new directory (operator guide, Troubleshooting)"
-  fi
+  if [ "$wanted" = podman ] && [ -z "$recorded" ]; then refuse_docker_data; fi
   engine=${wanted:-$recorded}
   if [ -z "$wanted" ] && [ "$recorded" = podman ] && ! command -v podman >/dev/null; then
     die "this install runs on Podman (COGLOSSA_ENGINE=podman in .env), but podman is not installed here. If you moved to a host with Docker, delete that line from .env and run this again"
