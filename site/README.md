@@ -15,6 +15,7 @@ with the writeup, a recorded walkthrough and sample output from a real run, and 
 | `public/docs/` | The docs pages, built by `tools/build-docs.mjs` from `docs/user/`; never edit them by hand (below) |
 | `vercel.json` | Security headers, the CSP, `noindex` for the licence, data and caption files, clean URLs, and the Ignored Build Step |
 | `check.mjs` | The pre-launch check (below) |
+| `release-formats.json` | The formats each release reads, written by `tools/release_formats.py` ("The docs" below); not served |
 | `tools/` | How the docs, the demo and the fixed images are made (below); not deployed |
 
 ## Design
@@ -104,6 +105,23 @@ for word in the operator guide, the README or the home page; the settings on the
 page must be in `deploy/config/coglossa.example.yaml`; the language tiers must match
 `engine/coglossa/scoring/tiers.yaml`; and the web app's labels in bold on the first-document page
 must be strings in `web/src`.
+
+**Formats and the linked release** (CGL-250). The docs are built from `main`, and the site offers
+the latest release, which can read fewer formats. `release-formats.json` lists the formats `main`
+reads and the formats each release reads; `check.mjs` compares the formats each docs page names
+with the list of the version the home page links, and fails when that version has no list. For now
+a format the release does not read is a note in the check's output (a warning on the run in GitHub
+Actions), not a failure. It looks for the extensions and the words in the file and nothing else, so
+it cannot see a format described in other words, or a feature that is not a format. After a change
+to the formats the engine reads (an engine test fails until you do), and when a release is prepared:
+
+```bash
+cd engine
+uv run python ../site/tools/release_formats.py                  # updates "main"
+uv run python ../site/tools/release_formats.py --release 0.2.0  # also copies it to the version being released
+```
+
+A new format needs a line in `"formats"` first: its extensions, and the words the docs use for it.
 
 **Sitemap dates** (CGL-228). Each docs page's `<lastmod>` in `public/sitemap.xml` is made by the
 same command, from `docs.lock.json` (outside `public/`, so it is never served): for each page, a

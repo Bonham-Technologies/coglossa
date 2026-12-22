@@ -1,0 +1,30 @@
+{
+  "formats": [
+    {"name": "Word", "extensions": [".docx"], "words": ["Word", "DOCX"]},
+    {"name": "PowerPoint", "extensions": [".pptx"], "words": ["PowerPoint", "PPTX"]},
+    {"name": "Excel", "extensions": [".xlsx"], "words": ["Excel", "XLSX"]},
+    {"name": "OpenDocument text", "extensions": [".odt"], "words": ["OpenDocument", "ODT"]},
+    {"name": "OpenDocument spreadsheet", "extensions": [".ods"], "words": ["OpenDocument", "ODS"]},
+    {"name": "OpenDocument presentation", "extensions": [".odp"], "words": ["OpenDocument", "ODP"]},
+    {"name": "PDF", "extensions": [".pdf"], "words": ["PDF"]},
+    {"name": "HTML", "extensions": [".html", ".htm", ".xhtml"], "words": ["HTML", "XHTML"]},
+    {"name": "EPUB", "extensions": [".epub"], "words": ["EPUB"]},
+    {"name": "Plain text", "extensions": [".txt"], "words": ["plain text", "Plain text"]},
+    {"name": "Markdown", "extensions": [".md", ".markdown"], "words": ["Markdown"]},
+    {"name": "SRT", "extensions": [".srt"], "words": ["SRT"]},
+    {"name": "WebVTT", "extensions": [".vtt"], "words": ["WebVTT", "VTT"]},
+    {"name": "JSON", "extensions": [".json"], "words": ["JSON", "app text", "App text", "app's text files", "app strings"]},
+    {"name": "RESX", "extensions": [".resx"], "words": ["RESX", "app text", "App text", "app's text files", "app strings"]},
+    {"name": "XLIFF", "extensions": [".xlf", ".xliff"], "words": ["XLIFF"]},
+    {"name": "PNG", "extensions": [".png"], "words": ["PNG"]},
+    {"name": "JPEG", "extensions": [".jpg", ".jpeg"], "words": ["JPEG", "JPG"]},
+    {"name": "TIFF", "extensions": [".tif", ".tiff"], "words": ["TIFF"]},
+    {"name": "WAV", "extensions": [".wav"], "words": ["WAV", "recordings of speech", "Recordings of speech", "recording"]},
+    {"name": "MP3", "extensions": [".mp3"], "words": ["MP3", "recordings of speech", "Recordings of speech", "recording"]},
+    {"name": "M4A", "extensions": [".m4a"], "words": ["M4A", "recordings of speech", "Recordings of speech", "recording"]}
+  ],
+  "main": [".docx", ".epub", ".htm", ".html", ".jpeg", ".jpg", ".json", ".m4a", ".markdown", ".md", ".mp3", ".odp", ".ods", ".odt", ".pdf", ".png", ".pptx", ".resx", ".srt", ".tif", ".tiff", ".txt", ".vtt", ".wav", ".xhtml", ".xlf", ".xliff", ".xlsx"],
+  "releases": {
+    "0.1.1": [".docx", ".epub", ".htm", ".html", ".jpeg", ".jpg", ".markdown", ".md", ".odp", ".ods", ".odt", ".pdf", ".png", ".pptx", ".srt", ".tif", ".tiff", ".txt", ".vtt", ".xhtml", ".xlsx"]
+  }
+}
