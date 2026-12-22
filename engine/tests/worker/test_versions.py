@@ -823,6 +823,38 @@ async def test_a_version_uploaded_twice_at_once_is_added_once(services, db, tmp_
     assert sorted(type(d).__name__ for d in done) == ["ConflictError", "list"]
 
 
+@pytest.mark.parametrize("meanwhile", ["checked_again", "deleted"])
+async def test_a_kept_passage_stays_checked_whatever_happens_to_the_earlier_version_meanwhile(
+    services, db, tmp_path, monkeypatch, meanwhile
+):
+    """Who checked a passage is looked up when it is stored, later than the choice to keep it: a
+    check made since is not the one it was kept for, and one deleted since names nobody."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    real = execute.process_chunk
+
+    async def after_a_change(*args, **kwargs):
+        if meanwhile == "checked_again":
+            await accept(db, first, user="ben")
+        else:
+            async with db.session() as s, s.begin():
+                earlier = (await runs.get_run(s, first)).document_id
+                await s.execute(delete(Document).where(Document.id == earlier))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(execute, "process_chunk", after_a_change)
+    second = await new_version(services, first, FIRST)
+    detail = await catalog.run_detail(db, second)
+    assert detail.run.state is RunState.COMPLETE and detail.versions.carried == 3
+    assert await checkers(db, second) == [None if meanwhile == "deleted" else "ana"] * 3
+    assert [o.checked_version for o in await origins(db, second)] == [1, 1, 1]
+    # still text a person checked, for the next version too
+    monkeypatch.setattr(execute, "process_chunk", real)
+    third = await new_version(services, second, FIRST)
+    assert [o.checked_version for o in await origins(db, third)] == [1, 1, 1]
+
+
 async def test_a_failure_to_store_a_kept_passage_names_nobody(
     services, db, tmp_path, monkeypatch, caplog
 ):
