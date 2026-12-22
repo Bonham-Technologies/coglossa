@@ -96,8 +96,8 @@ _BLIP = qn("a:blip")
 # Not a drawing object's own pictures: its text boxes' (read with their paragraphs), the copy
 # for older readers, and a hidden fill Office keeps
 _NOT_DRAWN = {qn("w:txbxContent"), f"{{{_NS['mc']}}}Fallback", qn("a:extLst")}
-# Old-style markup that shows a picture, or a shape filled with one
-_OLD_PICTURE = "w:pict[.//v:imagedata or .//v:fill[@r:id and @type!='pattern']]"
+# What shows a picture in old-style markup (w:pict): the picture, or a shape's fill
+_OLD_PICTURE = "*[self::v:imagedata or self::v:fill[@r:id and @type!='pattern']]"
 _LIVE = "[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
 _HEADING_RE = re.compile(r"heading\s*(\d+)")
 # A HYPERLINK field's instruction and its address: `HYPERLINK "https://…" \o "tip"`
@@ -386,8 +386,9 @@ class _Reader:
             marks=marks_from_keys(text, keys) if any(keys) else [],
             # not a picture in deleted or moved-away text kept by tracked changes
             pictures=find("wp:docPr[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
-            # CGL-241: old-style pictures, named when pictures are read
-            + (find(f"{_OLD_PICTURE}{_LIVE}") if self.find_pictures else []),
+            # CGL-241: old-style pictures, named when pictures are read; not a text box for the
+            # pictures in it, which are its own paragraphs' (CGL-259)
+            + (find(f"w:pict[.//{_OLD_PICTURE}{own}]{_LIVE}") if self.find_pictures else []),
         )
 
     def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:

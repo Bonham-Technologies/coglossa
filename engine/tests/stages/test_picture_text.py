@@ -344,6 +344,22 @@ def test_an_old_style_shapes_picture_fill_is_named(tmp_path):
     assert _found(_docx(tmp_path, build)) == [(None, "image 1", 1)]  # not the pattern or colour
 
 
+def test_a_picture_in_an_old_style_text_box_is_found_once(tmp_path):
+    def build(d):
+        p = d.add_paragraph("Texte.")
+        red = _stored(p, RED)
+        old = f'<w:pict><v:shape><v:imagedata r:id="{red}"/></v:shape></w:pict>'
+        box = f"<w:p><w:r>{old}{drawing_xml(member_picture_xml(red), old=red)}</w:r></w:p>"
+        content = f"<v:textbox><w:txbxContent>{box}</w:txbxContent></v:textbox>"
+        add_run_xml(p, f"<w:pict><v:rect>{content}</v:rect></w:pict>")
+
+    # each is the box's own: the box itself shows no picture
+    assert _found(_docx(tmp_path, build)) == [
+        (RED, "text box 1, image 1", 1),
+        (None, "text box 1, image 2", 1),
+    ]
+
+
 async def test_a_header_repeated_in_every_section_is_read_once(tmp_path, ctx, fake_backend):
     def build(d):
         _picture(d.sections[0].header.paragraphs[0], RED)
