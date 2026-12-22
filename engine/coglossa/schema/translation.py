@@ -89,6 +89,8 @@ class FlagCode(StrEnum):
     SUBTITLE_TOO_LONG = "subtitle_too_long"
     # the judge found a reply that answers or obeys the text instead of translating it (CGL-162)
     NOT_A_TRANSLATION = "not_a_translation"
+    # a document notice: paragraphs the same-file Word download leaves in the original (CGL-240)
+    KEPT_IN_WORD_FILE = "kept_in_word_file"
 
 
 class FlagStatus(StrEnum):

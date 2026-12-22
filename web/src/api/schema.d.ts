@@ -553,7 +553,10 @@ export interface paths {
          *     `POST /runs/{run_id}/imports/xliff`; xliff-file
          *     (CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with
          *     the targets of what was translated filled in, named `<name>.<language>.translated.xlf`
-         *     (or `.xliff`, as uploaded).
+         *     (or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with
+         *     its text translated, named `<name>.<language>.translated.docx`, in which a paragraph that
+         *     can't be written back safely keeps its original words (the run's `kept_in_word_file` notice
+         *     names them), while docx is a clean document made new.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1586,7 +1589,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -1605,7 +1608,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation" | "kept_in_word_file";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -2343,6 +2346,11 @@ export interface components {
             source_path: string;
             /** Translation */
             translation?: string | null;
+            /**
+             * Word Kept
+             * @default false
+             */
+            word_kept: boolean;
         };
         /**
          * RefusedPassage
@@ -4368,7 +4376,7 @@ export interface operations {
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx or xliff-file of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file or docx-file of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;

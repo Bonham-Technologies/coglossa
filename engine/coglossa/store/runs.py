@@ -204,6 +204,17 @@ async def holds_given(s: AsyncSession, document_id: uuid.UUID) -> bool:
     return await s.scalar(found.limit(1)) is not None
 
 
+async def holds_word_kept(s: AsyncSession, document_id: uuid.UUID) -> bool:
+    """CGL-240: whether the document has a paragraph the same-file Word download can't write back
+    into, so its original words stay there."""
+    kept = BlockRow.provenance.op("->>")(literal("word_kept", String))
+    found = select(BlockRow.ordinal).where(
+        BlockRow.document_id == document_id,
+        kept.is_not(None),  # stored only when true
+    )
+    return await s.scalar(found.limit(1)) is not None
+
+
 async def first_ingest_notices(s: AsyncSession, document_id: uuid.UUID) -> list[str]:
     """The notices the document's first finished ingest recorded (CGL-87): what its file holds
     that could not be read. Later runs reuse the stored blocks without reading the file, so they

@@ -1,6 +1,6 @@
-"""What the PowerPoint, Excel (CGL-110) and OpenDocument (CGL-146) downloads share: they write
-the translation back into a copy of the original file, so they need the file the run
-translated, unchanged."""
+"""What the PowerPoint, Excel (CGL-110), OpenDocument (CGL-146) and same-file Word (CGL-240)
+downloads share: they write the translation back into a copy of the original file, so they need
+the file the run translated, unchanged."""
 
 import hashlib
 import io
@@ -84,7 +84,8 @@ def mismatch(report: Report, app: str) -> ExportError:
 class ZipPackage:
     """A zip package edited as XML: the parts read with `xml` and marked in `changed` are
     written again; every other part is copied as it is, in its place and with its compression
-    (an OpenDocument file's uncompressed `mimetype` stays first)."""
+    (an OpenDocument file's uncompressed `mimetype` stays first). A changed part the package
+    didn't have (CGL-240: the relationships of a part that had none) is added at its end."""
 
     def __init__(self, data: bytes) -> None:
         self.zip = zipfile.ZipFile(io.BytesIO(data))
@@ -106,4 +107,6 @@ class ZipPackage:
         with zipfile.ZipFile(out, "w") as z:
             for info in self.zip.infolist():
                 z.writestr(info, self.changed.get(info.filename) or self.zip.read(info))
+            for name in sorted(self.changed.keys() - set(self.zip.namelist())):
+                z.writestr(name, self.changed[name], zipfile.ZIP_DEFLATED)
         return out.getvalue()

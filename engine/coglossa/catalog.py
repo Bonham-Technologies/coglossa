@@ -16,6 +16,7 @@ from sqlalchemy.orm import defer
 
 from coglossa import access, service
 from coglossa.access import EVERYONE, Viewer
+from coglossa.export.docx_file import word_file_notices
 from coglossa.export.glossary import (
     GlossaryDownloadFormat,
     glossary_csv,
@@ -479,13 +480,19 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         problems = run_problems(service.stage_errors(rows))
         unread = service.ingest_notices(rows)
         compared = await versions.comparison(s, run_id, rows)
-        subtitles = []
-        if is_timed(doc.format) and RunState(run.state) in _REPORTABLE:
-            # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download
-            # saved as UTF-8, from the current passages
+        downloads = []
+        # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download saved as
+        # UTF-8; CGL-240: the paragraphs the same-file Word download leaves in the original
+        # language; from the current passages
+        if RunState(run.state) in _REPORTABLE and (
+            is_timed(doc.format) or (doc.format == "docx" and await runs.holds_word_kept(s, doc.id))
+        ):
             blocks, segments = await runs.load_source(s, doc.id)
             spans = (await outputs.load_spans(s, run_id)).spans
-            subtitles = subtitle_notices(doc.format, blocks, segments, spans)
+            downloads = [
+                *subtitle_notices(doc.format, blocks, segments, spans),
+                *word_file_notices(doc.format, blocks, segments, spans),
+            ]
     progress = await service.run_progress(db, run_id)
     profile = DocumentProfile.model_validate(run.profile) if run.profile else None
     tier = Reliability(run.language_tier) if run.language_tier else None
@@ -502,7 +509,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         )
         if profile is not None and tier is not None and stats.spans
         else elsewhere_notices(elsewhere, some_elsewhere) + unread_notices(unread)
-    ) + subtitles
+    ) + downloads
     return RunDetail(
         run=run_summary(run, doc),
         progress=progress,
