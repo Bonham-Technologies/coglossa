@@ -1,10 +1,17 @@
+import asyncio
 import json
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from coglossa.llm.types import ContextOverflowError, OutputTruncatedError, PermanentBackendError
+from coglossa.llm.types import (
+    ChatResponse,
+    ContextOverflowError,
+    OutputTruncatedError,
+    PermanentBackendError,
+)
+from coglossa.problems import GUIDE_COMBINED, GUIDE_PART, run_problems
 from coglossa.schema import (
     Chunk,
     DocumentProfile,
@@ -14,8 +21,10 @@ from coglossa.schema import (
     Guide,
     PipelineProfile,
 )
+from coglossa.schema.views import RunProblem
 from coglossa.stages.context import StageContext, StageError
 from coglossa.stages.guide import (
+    NOT_MERGED,
     apply_locked,
     carry_over,
     combine_partials,
@@ -608,3 +617,151 @@ async def test_a_models_guide_lists_no_renderings_to_avoid(make_runner, fake_bac
         _ctx(make_runner()), _profile(PipelineProfile.SHORT), segs, chunks, prior=None
     )
     assert guide.glossary == [GlossaryEntry(term="pluie", rendering="rain")]
+
+
+# CGL-253: a long file's merged guide can outgrow the model's output limit.
+
+
+def _excerpts(n: int):
+    """n excerpts of 1..n words, so each partial guide's summary names its excerpt."""
+    segs = make_segments(*[" ".join(["mot"] * (i + 1)) for i in range(n)])
+    return segs, [Chunk(id=f"c{i + 1}", segment_ids=[s.id]) for i, s in enumerate(segs)]
+
+
+def _s(k: int) -> str:
+    return f"Synthetic summary of {k} words."
+
+
+def _merges(fake_backend, monkeypatch, *, cut_off_above=None, garbled=None):
+    """Each merge the model answers wraps its summary in <...>, so a test sees which partials
+    were merged and which only combined. A merge covering more than `cut_off_above` excerpts
+    is cut off at the output limit; one given the partial `garbled` answers garbage."""
+    chat = fake_backend.chat
+
+    async def answer(request):
+        payload = json.loads(request.messages[1].content.split("INPUT_JSON:", 1)[1])
+        if payload["task"] != "guide_merge":
+            return await chat(request)
+        summaries = [p["summary"] for p in payload["partials"]]
+        if garbled is not None and garbled in summaries:
+            fake_backend.requests.append(request)
+            return ChatResponse(content="garbage", tokens_in=1, tokens_out=1)
+        covered = sum(s.count("Synthetic summary") for s in summaries)
+        if cut_off_above is not None and covered > cut_off_above:
+            fake_backend.requests.append(request)
+            raise OutputTruncatedError("output truncated (finish_reason=length)")
+        response = await chat(request)
+        merged = json.loads(response.content)
+        merged["summary"] = f"<{merged['summary']}>"
+        return response.model_copy(update={"content": json.dumps(merged)})
+
+    monkeypatch.setattr(fake_backend, "chat", answer)
+
+
+def _merged_counts(fake_backend) -> list[int]:
+    """How many excerpts each merge the model was asked for covers, in the order asked."""
+    counts = []
+    for r in fake_backend.requests:
+        payload = json.loads(r.messages[1].content.split("INPUT_JSON:", 1)[1])
+        if payload["task"] == "guide_merge":
+            counts.append(sum(p["summary"].count("Synthetic") for p in payload["partials"]))
+    return counts
+
+
+async def test_a_merge_cut_off_is_merged_in_halves_and_the_halves_combined(
+    make_runner, fake_backend, monkeypatch
+):
+    """A long-form file whose merged guide outgrows the output limit: each half is merged, and
+    the two halves are combined, not every excerpt's guide left unmerged."""
+    _merges(fake_backend, monkeypatch, cut_off_above=4)
+    segs, chunks = _excerpts(8)
+    guide, errors = await run_guide(
+        _ctx(make_runner()), _profile(PipelineProfile.LONG_FORM), segs, chunks, prior=None
+    )
+    assert _merged_counts(fake_backend) == [8, 4, 4]
+    halves = (" ".join(_s(k) for k in range(1, 5)), " ".join(_s(k) for k in range(5, 9)))
+    assert guide.summary == f"<{halves[0]}> <{halves[1]}>"
+    (error,) = errors
+    assert error.chunk_id is None
+    assert error.message.startswith("the partial guides could not be merged (output truncated")
+    assert run_problems(errors) == [RunProblem(stage="guide", text=GUIDE_COMBINED)]
+
+
+async def test_a_merge_cut_off_at_every_size_ends_combined(make_runner, fake_backend, monkeypatch):
+    """Halving stops at single excerpts, and asks for at most one merge fewer than there are
+    excerpts, as a merge in pairs would."""
+    _merges(fake_backend, monkeypatch, cut_off_above=1)
+    segs, chunks = _excerpts(5)
+    guide, errors = await run_guide(
+        _ctx(make_runner()), _profile(PipelineProfile.LONG_FORM), segs, chunks, prior=None
+    )
+    assert len(_merged_counts(fake_backend)) <= 4
+    assert guide.summary == " ".join(_s(k) for k in range(1, 6))
+    assert errors and all(e.message.startswith(NOT_MERGED) for e in errors)
+    assert run_problems(errors) == [RunProblem(stage="guide", text=GUIDE_COMBINED)]
+
+
+async def test_a_failed_merge_keeps_its_siblings_good_merge(
+    make_config, make_runner, fake_backend, monkeypatch
+):
+    """Partials too large to merge at once are merged in halves; a half whose merge fails is
+    combined on its own, and the other half's merge is kept."""
+    _merges(fake_backend, monkeypatch, garbled=_s(1))
+    cfg = make_config(chunking={"reserve_tokens": 32000})  # profiler budget: 768 tokens
+    segs, chunks = _excerpts(8)
+    guide, errors = await run_guide(
+        _ctx(make_runner(cfg)), _profile(PipelineProfile.LONG_FORM), segs, chunks, prior=None
+    )
+    left, right = " ".join(_s(k) for k in range(1, 5)), " ".join(_s(k) for k in range(5, 9))
+    # the left half's merge failed and its partials were combined; the right half's merge is
+    # kept, and the top merge takes both (before CGL-253, every partial ended up combined)
+    assert guide.summary == f"<{left} <{right}>>"
+    (error,) = errors
+    assert error.message.startswith(f"{NOT_MERGED} (guide: invalid")
+    assert error.message.endswith("; their entries were combined as they are")
+    assert run_problems(errors) == [RunProblem(stage="guide", text=GUIDE_COMBINED)]
+
+
+async def test_a_missing_excerpt_outranks_a_combined_guide(make_runner, fake_backend, monkeypatch):
+    """An excerpt whose guide is missing is worse than terms that may repeat: its sentence wins."""
+    fake_backend.script("guide", PermanentBackendError("boom"))
+    _merges(fake_backend, monkeypatch, cut_off_above=1)
+    segs, chunks = _excerpts(3)
+    _, errors = await run_guide(
+        _ctx(make_runner()), _profile(PipelineProfile.LONG_FORM), segs, chunks, prior=None
+    )
+    assert [e.chunk_id for e in errors][0] == "c1"
+    assert run_problems(errors) == [RunProblem(stage="guide", text=GUIDE_PART)]
+
+
+async def test_a_merge_that_fails_the_stage_leaves_no_sibling_running(
+    make_config, make_runner, fake_backend, monkeypatch
+):
+    """A merge whose failure fails the stage stops its sibling half's merge too: no call is left
+    running after the stage has failed."""
+    chat = fake_backend.chat
+    started, cancelled = asyncio.Event(), []
+
+    async def answer(request):
+        payload = json.loads(request.messages[1].content.split("INPUT_JSON:", 1)[1])
+        if payload["task"] != "guide_merge":
+            return await chat(request)
+        if _s(1) in [p["summary"] for p in payload["partials"]]:
+            await started.wait()
+            raise PermanentBackendError("boom")
+        started.set()
+        try:
+            await asyncio.Event().wait()  # the other half's merge never answers on its own
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(fake_backend, "chat", answer)
+    cfg = make_config(chunking={"reserve_tokens": 32000})  # partials merged in halves
+    segs, chunks = _excerpts(8)
+    with pytest.raises(StageError, match="boom"):
+        await run_guide(
+            _ctx(make_runner(cfg)), _profile(PipelineProfile.LONG_FORM), segs, chunks, prior=None
+        )
+    assert cancelled == [True]
