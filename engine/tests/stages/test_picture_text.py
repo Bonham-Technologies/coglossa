@@ -31,6 +31,7 @@ from coglossa.ingest.pictures import (
     PdfPicture,
     PictureError,
     PictureTooLarge,
+    picture_key,
     picture_size,
     render_embedded,
 )
@@ -44,6 +45,13 @@ from coglossa.stages.ocr import READ_FROM_PICTURE, UNREADABLE, read_file
 from coglossa.testing.pdf import Pictured, make_pdf
 from coglossa.testing.pictures import BLUE, GREEN, GREY, PAGE_TEXTS, RED, jpeg_scan, solid
 from tests.conftest import BASE_CONFIG, build_config
+from tests.ingest.docx_parts import (
+    add_run_xml,
+    drawing_xml,
+    member_group_xml,
+    member_picture_xml,
+    member_shape_xml,
+)
 
 OCR_MODELS = {**BASE_CONFIG["models"], "vision": {"backend": "fake", "context_window": 32768}}
 OCR_ROLES = {**BASE_CONFIG["roles"], "ocr": {"model": "vision"}}
@@ -222,6 +230,118 @@ async def test_old_style_and_linked_pictures_are_named(tmp_path, ctx, fake_backe
         "(image 1; image 2)."
     ]
     assert _requests(fake_backend) == []
+
+
+def _stored(paragraph, colour) -> str:
+    """The relationship of a picture stored in the file, for markup that shows it."""
+    return paragraph.part.get_or_add_image(io.BytesIO(solid(colour)))[0]
+
+
+def _found(path):
+    """What each picture found is (its colour), and where."""
+    colours = {picture_key(solid(c)): c for c in (RED, BLUE, GREEN, GREY)}
+    doc, found = docx_ingest.read_with_pictures(path)
+    assert doc == DocxIngestor().ingest(path)  # the blocks are the same without an ocr role
+    return [(None if p.key is None else colours[p.key], p.locator, p.after) for p in found]
+
+
+async def test_pictures_in_a_word_group_and_canvas_are_read(tmp_path, ctx, fake_backend):
+    def build(d):
+        p = d.add_paragraph("Avant.")
+        red, blue = _stored(p, RED), _stored(p, BLUE)
+        group = member_group_xml(
+            member_picture_xml(red) + member_group_xml(member_picture_xml(blue)), tag="wgp"
+        )
+        add_run_xml(p, drawing_xml(group, descr="Deux affiches", old=red))
+        p = d.add_paragraph("Entre.")
+        green = member_picture_xml(_stored(p, GREEN))
+        add_run_xml(p, drawing_xml(f"<wpc:wpc><wpc:bg/><wpc:whole/>{green}</wpc:wpc>"))
+        d.add_paragraph("Après.")
+
+    doc = await read_file(_docx(tmp_path, build), ctx)
+    assert [(str(b.kind), b.text, b.provenance.locator) for b in doc.blocks] == [
+        ("paragraph", "Avant.", None),
+        ("alt_text", "Deux affiches", "picture 1, alt text"),
+        ("picture_text", PAGE_TEXTS[RED], "image 1"),
+        ("picture_text", BLUE_READ, "image 2"),
+        ("paragraph", "Entre.", None),
+        ("picture_text", PAGE_TEXTS[GREEN], "image 3"),
+        ("paragraph", "Après.", None),
+    ]
+    assert doc.notices == []
+    assert len(_requests(fake_backend)) == 3
+
+
+def test_a_word_shapes_picture_fill_is_found(tmp_path):
+    def build(d):
+        p = d.add_paragraph("Texte.")
+        add_run_xml(p, drawing_xml(member_shape_xml(_stored(p, RED))))  # a shape on its own
+        filled = member_shape_xml(_stored(p, BLUE)) + member_shape_xml()  # one has no fill
+        add_run_xml(p, drawing_xml(member_group_xml(filled, tag="wgp")))
+        fill = f'<a:blipFill><a:blip r:embed="{_stored(p, GREEN)}"/></a:blipFill>'
+        add_run_xml(p, drawing_xml(f"<wpc:wpc><wpc:bg>{fill}</wpc:bg></wpc:wpc>"))
+        # a fill Office keeps for a shape that is set to show none
+        hidden = (
+            '<wps:wsp><wps:spPr><a:noFill/><a:extLst><a:ext uri="{909E8E84}"><a14:hiddenFill '
+            f'xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">{fill}'
+            "</a14:hiddenFill></a:ext></a:extLst></wps:spPr></wps:wsp>"
+        )
+        add_run_xml(p, drawing_xml(hidden))
+
+    assert _found(_docx(tmp_path, build)) == [
+        (RED, "image 1", 1),
+        (BLUE, "image 2", 1),
+        (GREEN, "image 3", 1),
+    ]
+
+
+def test_decorative_deleted_and_fallback_pictures_in_a_word_group_are_passed_over(tmp_path):
+    def build(d):
+        p = d.add_paragraph("Texte.")
+        red, grey = _stored(p, RED), _stored(p, GREY)
+        passed_over = (
+            member_picture_xml(grey, decorative=True)
+            + member_shape_xml(grey, decorative=True)
+            + member_group_xml(member_picture_xml(grey), decorative=True)
+            + '<mc:AlternateContent><mc:Choice Requires="wpi"/>'
+            f"<mc:Fallback>{member_picture_xml(grey)}</mc:Fallback></mc:AlternateContent>"
+        )
+        linked = member_picture_xml(red, attr="link")
+        members = passed_over + linked + "<!-- a comment -->" + member_picture_xml(red)
+        group = member_group_xml(members, tag="wgp")
+        add_run_xml(p, drawing_xml(group, old=red))
+        grey_group = member_group_xml(member_picture_xml(grey), tag="wgp")
+        add_run_xml(p, drawing_xml(grey_group, decorative=True))
+        add_run_xml(p, drawing_xml(grey_group), change="del")
+        add_run_xml(p, drawing_xml(grey_group), change="moveFrom")
+
+    # the linked one is named, not read
+    assert _found(_docx(tmp_path, build)) == [(None, "image 1", 1), (RED, "image 2", 1)]
+
+
+def test_a_picture_in_a_text_box_in_a_word_group_belongs_to_the_box(tmp_path):
+    def build(d):
+        p = d.add_paragraph("Texte.")
+        inline = drawing_xml(member_picture_xml(_stored(p, BLUE)))
+        in_group = drawing_xml(member_group_xml(member_picture_xml(_stored(p, GREEN)), tag="wgp"))
+        box = f"<w:p><w:r><w:t>Encadré.</w:t>{inline}{in_group}</w:r></w:p>"
+        members = member_shape_xml(box=box) + member_picture_xml(_stored(p, RED))
+        add_run_xml(p, drawing_xml(member_group_xml(members, tag="wgp")))
+
+    assert _found(_docx(tmp_path, build)) == [
+        (RED, "image 1", 1),
+        (BLUE, "text box 1, image 2", 2),
+        (GREEN, "text box 1, image 3", 2),
+    ]
+
+
+def test_an_old_style_shapes_picture_fill_is_named(tmp_path):
+    def build(d):
+        p = d.add_paragraph("Texte.")
+        for fill in ('type="frame" r:id="rId99"', 'type="pattern" r:id="rId99"', 'color="red"'):
+            add_run_xml(p, f"<w:pict><v:rect><v:fill {fill}/></v:rect></w:pict>")
+
+    assert _found(_docx(tmp_path, build)) == [(None, "image 1", 1)]  # not the pattern or colour
 
 
 async def test_a_header_repeated_in_every_section_is_read_once(tmp_path, ctx, fake_backend):
