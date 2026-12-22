@@ -8,7 +8,7 @@ Coglossa translates documents with a team of AI agents that run on your own mode
 
 ```
 coglossa-<version>/
-  install.sh  backup.sh  restore.sh
+  install.sh  backup.sh  restore.sh  engine.sh
   compose.yaml  compose.gpu.yaml  compose.demo.yaml
   config/coglossa.example.yaml  config/coglossa.demo.yaml  config/tiers.example.yaml  config/bench.example.yaml
   images/app.tar  images/scorer.tar  images/postgres.tar
@@ -24,6 +24,7 @@ coglossa-<version>/
 | `install.sh` | Checks the bundle, loads the images, creates your config and `.env`. |
 | `backup.sh` | Saves the database and the uploaded files. |
 | `restore.sh` | Puts a backup back, replacing all current data. |
+| `engine.sh` | Finds Docker or Podman for the three scripts above, which need it beside them. You don't run it. |
 | `compose.yaml` | The services: database, scorer, worker, API with the web app. |
 | `compose.gpu.yaml` | Adds the NVIDIA GPU to the scorer and selects MetricX XL. |
 | `compose.demo.yaml` | Replaces the model servers and scorer with synthetic ones, to try the stack. |
@@ -53,7 +54,7 @@ The scorer image's Python packages, PyTorch and its CUDA libraries included, are
 - **Memory:** at least 16 GB with the scorer on CPU (MetricX large, the default). 32 GB to run MetricX XL on CPU.
 - **GPU (optional):** an NVIDIA GPU with at least 24 GB of memory for MetricX XL, the NVIDIA driver 525 or newer (the scorer image is built for CUDA 12.6), and the NVIDIA Container Toolkit.
 - **Network:** the host must reach your model servers. Coglossa never needs the internet.
-- **Or Podman, in place of Docker:** Podman 5.4 or newer, rootless or as root, with Docker Compose 2.24 or newer as its compose provider (the `docker-compose` binary on the `PATH` or the Compose plugin in `/usr/libexec/docker/cli-plugins`; podman-compose is not supported) and Podman's API socket running: `systemctl --user enable --now podman.socket` as the user that runs Coglossa, or `sudo systemctl enable --now podman.socket` as root. Check with `podman compose version`. `install.sh`, `backup.sh` and `restore.sh` use Docker when it is installed and Podman otherwise, and `install.sh` says which it uses. See "Podman", below.
+- **Or Podman, in place of Docker:** Podman 5.4 or newer, rootless or as root, with Docker Compose 2.24 or newer as its compose provider (the `docker-compose` binary on the `PATH` or the Compose plugin in `/usr/libexec/docker/cli-plugins`; podman-compose is not supported) and Podman's API socket running: `systemctl --user enable --now podman.socket` as the user that runs Coglossa, or `sudo systemctl enable --now podman.socket` as root. Check with `podman compose version`. `install.sh`, `backup.sh` and `restore.sh` use Docker when it is installed and Podman otherwise, and `install.sh` says which it uses. See "Podman", below. Each release is tested on rootless Podman; running it as root is supported by the scripts but not tested on a real host.
 
 ### Podman
 
