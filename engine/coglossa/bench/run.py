@@ -391,7 +391,9 @@ async def _rescore(
 
 
 class _Untranslated(Exception):
-    pass
+    def __init__(self, message: str, output: SystemOutput) -> None:
+        super().__init__(message)
+        self.output = output
 
 
 def _untranslated(units: list[Unit], sentences: list[str]) -> int:
@@ -403,14 +405,29 @@ def _untranslated(units: list[Unit], sentences: list[str]) -> int:
     )
 
 
-def _failed(name: str, pair: Pair, error: str, seconds: float) -> SystemPairResult:
-    """A failed pair records no units, so it contributes no metrics (never a made-up 0.0)."""
+def _failed(
+    name: str, pair: Pair, error: str, seconds: float, output: SystemOutput | None = None
+) -> SystemPairResult:
+    """A failed pair records no units, so it contributes no metrics (never a made-up 0.0). An
+    output that came back with sentences missing keeps what its calls used (CGL-230)."""
+    spent = (
+        {}
+        if output is None
+        else {
+            "tokens_in": output.tokens_in,
+            "tokens_out": output.tokens_out,
+            "calls": output.calls,
+            "loops": output.loops,
+            "truncated": output.truncated,
+        }
+    )
     return SystemPairResult(
         system=name,
         pair=pair.label,
         status="failed",
         error=_one_line(error),
         seconds=seconds,
+        **spent,
     )
 
 
@@ -432,7 +449,8 @@ async def _run_one(
         missing = _untranslated(output.units, sentences)
         if output.errors and missing:
             raise _Untranslated(
-                f"{missing} of {len(sentences)} sentences untranslated: {output.errors[0]}"
+                f"{missing} of {len(sentences)} sentences untranslated: {output.errors[0]}",
+                output,
             )
         units, scorer_errors = await score_units(
             output.units,
@@ -443,7 +461,7 @@ async def _run_one(
             qe_max_chars=system.cfg.scoring.qe_max_chars,
         )
     except _Untranslated as e:
-        return _failed(name, pair, str(e), clock() - started)
+        return _failed(name, pair, str(e), clock() - started, e.output)
     except Exception as e:
         return _failed(name, pair, f"{type(e).__name__}: {e}", clock() - started)
     metricx_by = None if scorer_errors else identity
@@ -462,6 +480,8 @@ async def _run_one(
         markers_kept=output.markers_kept,
         markers_total=output.markers_total,
         scorecard=output.scorecard,
+        loops=output.loops,
+        truncated=output.truncated,
     )
 
 

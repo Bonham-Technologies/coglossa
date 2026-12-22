@@ -686,6 +686,24 @@ async def test_a_context_overflow_is_not_a_refused_request():
     assert not isinstance(caught.value, RefusedRequestError)
 
 
+async def test_cut_off_answers_carry_the_markers_the_bench_counts():
+    """`coglossa bench` counts loops and cut-offs by these markers (CGL-230): the messages and
+    the counter share one constant each."""
+    from coglossa.llm.types import LOOP_MARKER, TRUNCATED_MARKER
+
+    with pytest.raises(OutputTruncatedError) as whole:
+        await _backend(lambda r: _ok(finish="length")).chat(_req())
+    assert TRUNCATED_MARKER in str(whole.value) and LOOP_MARKER not in str(whole.value)
+    with pytest.raises(OutputTruncatedError) as streamed:
+        await _backend(lambda r: _sse(_sse_body(['{"a": '], finish="length"))).chat(_req())
+    assert TRUNCATED_MARKER in str(streamed.value)
+    backend = _backend(lambda request: _sse(_Endless("ውሃ ንጹህ ነው። ", field="content")))
+    with pytest.raises(OutputTruncatedError) as loop:
+        await backend.chat(_req(max_tokens=16_384))
+    assert LOOP_MARKER in str(loop.value) and TRUNCATED_MARKER not in str(loop.value)
+    await backend.aclose()
+
+
 @pytest.mark.parametrize(
     "response",
     [

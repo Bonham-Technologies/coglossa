@@ -1,0 +1,66 @@
+{
+  "description": "Coglossa's translation bake-off (CGL-230): each model runs the whole Coglossa pipeline alone (every role) and as a one-pass baseline, on 20 FLORES-200 sentences in each of 10 language pairs and on 2 Wikinews articles into 6 languages, cut into chunks of about 100 words so the guide and the names have to hold across chunks. It also judges sentences with injected errors (the flag test). Rules: docs/model-bakeoff.md.",
+  "suite": "coglossa-translation",
+  "suite_version": 1,
+  "job": "translation",
+  "dataset": {
+    "path": "bench/bakeoff/v1/",
+    "source": "FLORES-200 devtest (NLLB Team et al., 2022, https://github.com/facebookresearch/flores): 20 sentences in each language. TICO-19 (Anastasopoulos et al., 2020, https://tico-19.github.io): 2 Wikinews articles of 2020 with TICO-19's human translations. Lines, files and changes: bench/bakeoff/v1/ATTRIBUTION.txt.",
+    "licence": "CC-BY-SA-4.0 (sentences); CC-BY-2.5 (the documents' English); CC0-1.0 (the documents' translations)",
+    "redistributable": true,
+    "personal_data": false,
+    "items": 212
+  },
+  "metrics": [
+    {
+      "name": "chrF",
+      "higher_is_better": true,
+      "description": "Corpus chrF (0-100) of each group against its human reference: 10 sentence pairs and 2 documents into 6 languages, 22 groups. The score is the mean over all 22, each weighted equally. A group that failed or came back with a sentence untranslated is incomplete: it is flagged and counts 0, and coverage says how many groups are complete. A run stopped by the spending cap has no score (blank, with the reason in the notes) and is left out of every ranking; so is a run in which no group finished. The pipeline and the one-pass baseline are two roles, 'translation' and 'translation-baseline', ranked apart."
+    },
+    {
+      "name": "MetricX",
+      "higher_is_better": false,
+      "description": "MetricX-24 hybrid large in reference mode (error 0-25) from the CPU scorer, the mean of each group's own scored passages; not measured without a scorer. In the ledger's notes and pairs.csv."
+    },
+    {
+      "name": "flag precision",
+      "higher_is_better": true,
+      "description": "The October flag test on 10 sentences in each of 6 pairs, with rule-made errors only (the same for every model): caught injected errors over everything flagged, with the model as judge and back-translator. Pipeline rows only, in the notes."
+    },
+    {
+      "name": "incomplete groups",
+      "higher_is_better": false,
+      "description": "Groups of the 22 that failed or came back with a sentence untranslated, named in the notes, and kept apart from groups not run because the spending cap was reached."
+    },
+    {
+      "name": "repetition loops",
+      "higher_is_better": false,
+      "description": "Model calls cut off as a repetition loop, and calls that ran to the output limit, counted separately."
+    }
+  ],
+  "quality_floor": {
+    "metric": "chrF",
+    "value": 45,
+    "reason": "Set before any run. In October's bench on these 10 sentence pairs, Gemma 4 26B-A4B's pipeline averaged chrF 53.1 and Qwen3.6-35B-A3B's 47.3 with its failed Amharic counted as 0 (52.6 over the 9 it finished); below 45 a reader meets mistranslations or missing text in most low-resource passages."
+  },
+  "grader": {
+    "kind": "metric",
+    "note": "chrF is computed by the engine against the human references; MetricX-24 runs on the CPU scorer. No model grades another. The flag test's judge is the model under test itself, so its flags are not independent of its translations."
+  },
+  "settings": {
+    "temperature": 0.2,
+    "reasoning_effort": "low",
+    "max_output_tokens": 16384,
+    "provider_routing": {
+      "open_weight_providers": [
+        "coreweave",
+        "deepinfra",
+        "parasail"
+      ],
+      "allow_fallbacks": false
+    }
+  },
+  "unit": "1,000 words translated",
+  "run_command": "uv run --project engine coglossa bench bakeoff bench/bakeoff/suite.yaml --out bench/bakeoff/results",
+  "add_model_command": "uv run --project engine coglossa bench bakeoff bench/bakeoff/suite.yaml --out bench/bakeoff/results --model {model}"
+}
