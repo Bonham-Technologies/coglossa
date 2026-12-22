@@ -36,7 +36,7 @@ cat >"$work/pbin/podman" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$PODMAN_LOG"
 case "$*" in
-  --version) echo "podman version ${STUB_PODMAN_VERSION:-4.9.3}" ;;
+  --version) echo "podman version ${STUB_PODMAN_VERSION:-5.4.2}" ;;
   "compose version --short")  # the provider's version; STUB_NO_PROVIDER: none found
     if [ -n "${STUB_NO_PROVIDER:-}" ]; then echo "Error: looking up compose provider failed" >&2; exit 125; fi
     echo "${STUB_COMPOSE_VERSION:-2.29.1}" ;;
@@ -333,7 +333,7 @@ podman_only "$b" || fail "podman only: $(cat "$work/out")"
 { grep -qx "load -i images/app.tar" "$work/plog" && grep -qx "load -i images/scorer.tar" "$work/plog"; } \
   || fail "podman only: images not loaded with podman: $(cat "$work/plog")"
 grep -qx "volume ls --quiet" "$work/plog" || fail "podman only: no database volume check: $(cat "$work/plog")"
-grep -qx "Using Podman 4.9.3 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" \
+grep -qx "Using Podman 5.4.2 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" \
   || fail "podman only: the engine is not named: $(cat "$work/out")"
 { grep -q "^  2. podman compose up -d --wait$" "$work/out" && grep -q "podman compose exec api coglossa doctor" "$work/out" \
   && grep -q "podman compose up -d --wait --force-recreate migrate api worker" "$work/out"; } \
@@ -414,6 +414,21 @@ if grep -q "^load" "$work/log" "$work/plog"; then fail "engine conflict: an imag
 cmp -s "$b/.env" "$work/env.before" || fail "engine conflict: .env changed"
 echo "ok - COGLOSSA_ENGINE=podman beside Docker uses Podman, and .env keeps it for later runs"
 
+# COGLOSSA_ENGINE=podman in a Docker install's directory: its data is in Docker's volumes, so refuse
+b=$(new_bundle)
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" >"$b/.env"
+cp "$b/.env" "$work/env.before"
+if COGLOSSA_ENGINE=podman STUB_VOLUMES="coglossa_pgdata" install "$b"; then fail "COGLOSSA_ENGINE=podman over a Docker install was accepted"; fi
+grep -q "^error: this install's data is in Docker's volumes, and COGLOSSA_ENGINE=podman would use Podman's" "$work/out" \
+  || fail "podman over docker: $(cat "$work/out")"
+if grep -q "^load" "$work/log" "$work/plog"; then fail "podman over docker: an image was loaded"; fi
+cmp -s "$b/.env" "$work/env.before" || fail "podman over docker: .env changed"
+printf '%s\n' "COMPOSE_PROJECT_NAME=other" >>"$b/.env"
+if COGLOSSA_ENGINE=podman STUB_VOLUMES="other_pgdata" install "$b"; then fail "podman over docker, own project name: accepted"; fi
+COGLOSSA_ENGINE=podman STUB_VOLUMES="coglossa_pgdata" install "$b" || fail "another project's Docker volume: $(cat "$work/out")"
+grep -qx "COGLOSSA_ENGINE=podman" "$b/.env" || fail "another project's Docker volume: podman not recorded"
+echo "ok - COGLOSSA_ENGINE=podman over a Docker install's data is refused"
+
 # a .env from a Podman install on a host with only Docker (a move): say which line to delete
 mkdir -p "$work/dbin" && cp "$work/bin/docker" "$work/dbin/docker"
 b=$(new_bundle)
@@ -435,7 +450,8 @@ refuses "podman-compose" \
   "podman compose runs compose version 1.0.6; Coglossa needs Docker Compose 2.24.0 or newer as Podman's compose provider (podman-compose is not supported" podman STUB_COMPOSE_VERSION=1.0.6
 refuses "old provider" "podman compose runs compose version 2.20.3;" podman STUB_COMPOSE_VERSION=v2.20.3
 refuses "no provider" "podman compose found no compose provider; install Docker Compose 2.24.0 or newer" podman STUB_NO_PROVIDER=1
-refuses "old podman" "Podman 4.6.2 is too old; Coglossa needs Podman 4.9.0 or newer" podman STUB_PODMAN_VERSION=4.6.2
+refuses "old podman" "Podman 5.3.2 is too old; Coglossa needs Podman 5.4.0 or newer" podman STUB_PODMAN_VERSION=5.3.2
+refuses "Ubuntu 24.04's podman" "Podman 4.9.3 is too old; Coglossa needs Podman 5.4.0 or newer" podman STUB_PODMAN_VERSION=4.9.3
 echo "ok - Podman's version and its compose provider are checked"
 
 refuses "no socket, rootless" \
@@ -444,7 +460,7 @@ refuses "no socket, root" \
   "Podman's API socket is not running, and podman compose needs it; run systemctl enable --now podman.socket" podman STUB_SOCKET=false STUB_ROOTLESS=false
 b=$(new_bundle)
 STUB_ROOTLESS=false podman_only "$b" || fail "root podman: $(cat "$work/out")"
-grep -qx "Using Podman 4.9.3 (root) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "root podman: $(cat "$work/out")"
+grep -qx "Using Podman 5.4.2 (root) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "root podman: $(cat "$work/out")"
 echo "ok - without Podman's API socket install.sh says how to start it"
 
 # DOCKER_HOST would send podman compose to another engine; with Docker it is left alone, as before

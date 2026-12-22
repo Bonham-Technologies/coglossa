@@ -12,7 +12,9 @@
 # (empty) volumes; else Docker when a real docker is installed (not podman-docker's shim); else
 # Podman. A Docker install is exactly what it was: nothing is recorded and nothing else is called.
 
-MIN_PODMAN=4.9.0
+# Podman before 5.4 reports a container's network by its name where Docker Compose 2.32 and newer
+# compare the network's id, so every `up` recreates the running services, a live database included.
+MIN_PODMAN=5.4.0
 # shellcheck disable=SC2034  # read by the scripts that source this file
 COMPOSE_MIN_VERSION=2.24.0
 
@@ -39,6 +41,16 @@ real_docker() { # docker is installed, and is not podman-docker's shim
   [[ $version != *[Pp]odman* ]]
 }
 
+# docker_has_database: this directory's .env is a Docker install's, and Docker still holds its
+# database volume. A Docker that cannot be asked (no daemon, no permission) counts as no.
+docker_has_database() {
+  local project volumes
+  [ -f .env ] && real_docker || return 1
+  project=${COMPOSE_PROJECT_NAME:-$(dotenv_value COMPOSE_PROJECT_NAME)}
+  volumes=$(docker volume ls --quiet 2>/dev/null) || return 1
+  grep -qxF -- "${project:-coglossa}_pgdata" <<<"$volumes"
+}
+
 choose_engine() {
   local wanted=${COGLOSSA_ENGINE:-} recorded
   recorded=$(dotenv_value COGLOSSA_ENGINE)
@@ -52,6 +64,9 @@ choose_engine() {
   esac
   if [ -n "$wanted" ] && [ -n "$recorded" ] && [ "$wanted" != "$recorded" ]; then
     die "this install runs on $recorded (COGLOSSA_ENGINE=$recorded in .env), and its data is in $recorded's volumes; COGLOSSA_ENGINE=$wanted would use $wanted's, which do not hold it. Run it without COGLOSSA_ENGINE, or move the data with a backup and a restore (operator guide, Backups)"
+  fi
+  if [ "$wanted" = podman ] && [ -z "$recorded" ] && docker_has_database; then
+    die "this install's data is in Docker's volumes, and COGLOSSA_ENGINE=podman would use Podman's, which do not hold it. Run it without COGLOSSA_ENGINE, or move the data with a backup and a restore into a new directory (operator guide, Troubleshooting)"
   fi
   engine=${wanted:-$recorded}
   if [ -z "$wanted" ] && [ "$recorded" = podman ] && ! command -v podman >/dev/null; then

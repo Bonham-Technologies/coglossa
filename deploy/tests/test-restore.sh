@@ -12,6 +12,7 @@ cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$DOCKER_LOG"
 case "$*" in
+  "volume ls"*) for v in ${STUB_VOLUMES:-}; do echo "$v"; done ;;
   *"pg_restore -l"*) [ -z "${STUB_BAD_DUMP:-}" ] || exit 1 ;;
   *"pg_restore -f /dev/null"*) [ -z "${STUB_TRUNCATED_DUMP:-}" ] || exit 1 ;;
   *"pg_restore --no-owner"*) [ -z "${STUB_DB_RESTORE_FAIL:-}" ] || exit 1 ;;  # the database step
@@ -114,7 +115,7 @@ mkdir -p "$work/pbin" "$work/site"
 {
   echo '#!/usr/bin/env bash'
   echo 'case "$*" in'
-  echo '  --version) echo "podman version 4.9.3"; exit 0 ;;'
+  echo '  --version) echo "podman version 5.4.2"; exit 0 ;;'
   echo '  "compose version --short") echo 2.29.1; exit 0 ;;'
   echo '  "info --format"*) echo "true true"; exit 0 ;;'
   echo 'esac'
@@ -131,7 +132,7 @@ restore_site() {  # restore.sh --yes in the site; output in $work/out, calls in 
 podman_only() { PATH="$work/pbin:$jail" restore_site "$@"; }
 
 podman_only "$work/db.dump" "$work/files.tar.gz" || fail "podman: $(cat "$work/out")"
-grep -qx "Using Podman 4.9.3 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "podman: not named: $(cat "$work/out")"
+grep -qx "Using Podman 5.4.2 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "podman: not named: $(cat "$work/out")"
 grep -q "^compose stop api worker$" "$work/plog" || fail "podman: no stop: $(cat "$work/plog")"
 grep -q 'pg_restore --no-owner -f - && echo "COMMIT;"' "$work/plog" || fail "podman: no database restore: $(cat "$work/plog")"
 [ "$(tail -n1 "$work/plog")" = "compose up -d --wait" ] || fail "podman: not restarted: $(cat "$work/plog")"
@@ -145,6 +146,15 @@ if STUB_DB_RESTORE_FAIL=1 podman_only "$work/db.dump" "$work/files.tar.gz"; then
 grep -q "^error: the database restore failed and was rolled back" "$work/out" || fail "podman db fail: $(cat "$work/out")"
 [ "$(tail -n1 "$work/plog")" = "compose up -d" ] || fail "podman db fail: not restarted: $(cat "$work/plog")"
 echo "ok - on Podman a bad input is refused before the stop, and a failure restarts Coglossa"
+
+# COGLOSSA_ENGINE=podman in a Docker install's directory: refused before anything runs
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" >"$work/site/.env"
+if COGLOSSA_ENGINE=podman STUB_VOLUMES=coglossa_pgdata restore_site "$work/db.dump" "$work/files.tar.gz"; then
+  fail "COGLOSSA_ENGINE=podman over a Docker install was accepted"
+fi
+grep -q "^error: this install's data is in Docker's volumes" "$work/out" || fail "podman over docker: $(cat "$work/out")"
+if grep -q "^compose" "$work/log" "$work/plog"; then fail "podman over docker: something ran"; fi
+echo "ok - COGLOSSA_ENGINE=podman never restores beside a Docker install's data"
 
 # both engines, and .env records Podman: the restore never reaches Docker's (empty) volumes
 printf '%s\n' "COGLOSSA_DB_PASSWORD=x" "COGLOSSA_ENGINE=podman" >"$work/site/.env"

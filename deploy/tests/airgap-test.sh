@@ -171,30 +171,14 @@ step "a config change: the operator's own tiers, applied as the guide says"
 [ "$(pair_tier 'en>yo')" = None ] || fail "en>yo already has a tier of its own"
 scorer_started=$(started scorer)
 worker_started=$(started worker)
+postgres_started=$(started postgres)
 edit config/tiers.yaml 'pairs: {}' 'pairs: { "en>yo": B }'
 printf 'scoring: { language_tiers_file: tiers.yaml }\n' >>config/coglossa.yaml
 apply_config
 [ "$(started worker)" != "$worker_started" ] || fail "the worker kept running with the old config"
-# Podman before 5.4 reports a container's network by its name where Docker Compose 2.32 and newer
-# compare the network's id, so compose takes every running container for changed and recreates
-# it on each `up`, the scorer included (CGL-242; operator guide, Podman). Assert what happens.
-scorer_kept=true
-if [ "$engine" = podman ]; then
-  podman_version=$(podman --version) && podman_version=${podman_version##* }
-  provider_version=$(podman compose version --short 2>/dev/null) \
-    || fail "podman compose version --short failed: no compose provider?"
-  provider_version=${provider_version#v}
-  if [ "$(printf '%s\n' 5.4.0 "$podman_version" | sort -V | head -n1)" != 5.4.0 ] \
-    && [ "$(printf '%s\n' 2.32.0 "$provider_version" | sort -V | head -n1)" = 2.32.0 ]; then
-    scorer_kept=false
-  fi
-fi
-if $scorer_kept; then
-  [ "$(started scorer)" = "$scorer_started" ] || fail "applying a config change restarted the scorer"
-else
-  [ "$(started scorer)" != "$scorer_started" ] \
-    || fail "Podman $podman_version with Docker Compose $provider_version kept the scorer running; the guide says it restarts"
-fi
+# On Podman too: its floor is 5.4 because older ones recreate every service here (engine.sh)
+[ "$(started scorer)" = "$scorer_started" ] || fail "applying a config change restarted the scorer"
+[ "$(started postgres)" = "$postgres_started" ] || fail "applying a config change restarted the database"
 [ "$(pair_tier 'en>yo')" = B ] || fail "the API does not serve the edited config/tiers.yaml"
 "${compose[@]}" exec -T api coglossa doctor >/dev/null || fail "doctor failed after the config change"
 # the change alters the config hash: a worker still on the old config would end this run
@@ -231,7 +215,9 @@ if smoke check airgap >/dev/null 2>&1; then fail "the data survived $ctr compose
 # backup: a new table that references an old one, and a newer schema revision
 sql "CREATE TABLE newer_feature (id serial PRIMARY KEY, project_id uuid REFERENCES project (id));
       UPDATE alembic_version SET version_num = '9999_newer';"
+postgres_started=$(started postgres)
 ./restore.sh --yes "$db" "$files"
+[ "$(started postgres)" = "$postgres_started" ] || fail "restore.sh restarted the running database"
 [ -z "$(sql "SELECT to_regclass('public.newer_feature')")" ] || fail "the restore kept the newer table"
 [ "$(sql "SELECT version_num FROM alembic_version")" != 9999_newer ] || fail "the restore kept the newer revision"
 smoke check airgap

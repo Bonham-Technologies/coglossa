@@ -15,7 +15,7 @@ cat >"$work/stub" <<'EOF'
 #!/usr/bin/env bash
 if [ "$(basename "$0")" = podman ]; then echo "$*" >>"$PODMAN_LOG"; else echo "$*" >>"$DOCKER_LOG"; fi
 case "$*" in
-  --version) if [ "$(basename "$0")" = podman ]; then echo "podman version 4.9.3"; else echo "Docker version 27.3.1"; fi ;;
+  --version) if [ "$(basename "$0")" = podman ]; then echo "podman version 5.4.2"; else echo "Docker version 27.3.1"; fi ;;
   "compose version --short") echo 2.29.1 ;;
   "info --format"*) echo "true true" ;;
   *"pg_dump"*) [ -z "${STUB_DUMP_FAIL:-}" ] || exit 1; echo dump ;;
@@ -60,7 +60,7 @@ echo "ok - a failed database backup on Docker leaves nothing"
 podman_only || fail "podman: $(cat "$work/out")"
 { grep -q "^compose exec -T postgres pg_dump" "$work/plog" && grep -q "^compose run --rm --no-deps -T --entrypoint tar worker" "$work/plog"; } \
   || fail "podman: not run with podman compose: $(cat "$work/plog")"
-grep -qx "Using Podman 4.9.3 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "podman: not named: $(cat "$work/out")"
+grep -qx "Using Podman 5.4.2 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "podman: not named: $(cat "$work/out")"
 [ "$(kept | wc -l)" -eq 2 ] || fail "podman: $(kept)"
 if STUB_DUMP_FAIL=1 podman_only; then fail "podman: a failed dump was kept"; fi
 grep -qx "error: the database backup failed; is Coglossa running (podman compose ps)?" "$work/out" || fail "podman dump fails: $(cat "$work/out")"
