@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coglossa.schema import CarriedFrom, CarriedPassage, RevisionSource, RunState
+from coglossa.schema import CarriedPassage, RevisionSource, RunState
 from coglossa.schema.views import ReviewAction, VersionComparison
 from coglossa.store import outputs, runs
 from coglossa.store.models import Document, RevisionRow, Run, SpanRow, StageResult
@@ -72,14 +72,11 @@ async def earlier_version(s: AsyncSession, run: Run) -> EarlierVersion | None:
 
 
 def _check(approval: Approval, version: int) -> Check:
-    """Who checked the text, when and in which version. A passage that was itself kept from an
+    """The check, and the version it was made in. A passage that was itself kept from an
     earlier version, and not checked again since, passes on the check it came with."""
     if approval.action is ReviewAction.CARRY_OVER:
-        origin = CarriedFrom.model_validate(approval.payload)
-        return Check(
-            approval.text, origin.checked_version, by=origin.checked_by, at=origin.checked_at
-        )
-    return Check(approval.text, version, by=approval.payload.get("user"), at=approval.at)
+        version = outputs.carried_origin(approval.payload).checked_version
+    return Check(approval.text, version, event=approval.event_id)
 
 
 async def _scored_texts(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, str]:

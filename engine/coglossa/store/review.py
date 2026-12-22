@@ -9,7 +9,6 @@ from collections import defaultdict
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -601,7 +600,7 @@ class Approval:
     text: str
     action: ReviewAction
     payload: dict[str, Any]
-    at: datetime
+    event_id: int
 
 
 async def approved_texts(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, str]:
@@ -655,7 +654,7 @@ async def approvals(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, Appro
                 texts[span_id] = seen[-1]
     return {
         span_id: Approval(
-            text, ReviewAction(latest[span_id].action), latest[span_id].payload, latest[span_id].at
+            text, ReviewAction(latest[span_id].action), latest[span_id].payload, latest[span_id].id
         )
         for span_id, text in texts.items()
     }

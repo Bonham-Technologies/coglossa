@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,7 @@ from coglossa.store.models import (
 async def save_chunk_outcome(
     s: AsyncSession, run_id: uuid.UUID, chunk_ordinal: int, outcome: ChunkOutcome
 ) -> None:
+    checked = await _who_checked(s, outcome.check_events.values())
     for c in outcome.candidates:
         s.add(
             CandidateRow(
@@ -118,7 +120,10 @@ async def save_chunk_outcome(
                 )
             )
         if span.carried_from is not None:
-            _add_carried(s, run_id, row.id, span.text, span.carried_from, now)
+            who = checked.get(
+                outcome.check_events[span.start], {"checked_by": None, "checked_at": None}
+            )
+            _add_carried(s, run_id, row.id, span.text, span.carried_from, who, now)
             continue
         corrections = refined[span.id]
         s.add(
@@ -145,19 +150,38 @@ async def save_chunk_outcome(
     await s.flush()
 
 
+async def _who_checked(
+    s: AsyncSession, event_ids: Collection[int]
+) -> dict[int, dict[str, str | None]]:
+    """Who made each check and when, by its review event's id. One that itself kept a passage
+    from an earlier version passes on what it says."""
+    if not event_ids:
+        return {}
+    found: dict[int, dict[str, str | None]] = {}
+    for event in await s.scalars(select(ReviewEvent).where(ReviewEvent.id.in_(event_ids))):
+        if event.action == ReviewAction.CARRY_OVER.value:
+            by, at = event.payload.get("checked_by"), event.payload.get("checked_at")
+        else:
+            by, at = event.payload.get("user"), event.at.isoformat()
+        found[event.id] = {"checked_by": by, "checked_at": at}
+    return found
+
+
 def _add_carried(
     s: AsyncSession,
     run_id: uuid.UUID,
     span_id: uuid.UUID,
     text: str,
     origin: CarriedFrom,
+    who: dict[str, str | None],
     now: datetime,
 ) -> None:
     """A passage kept from an earlier version of the file (CGL-244): its first revision says
     where it came from, and its event keeps it among the passages a person checked. The event
-    names nobody as its `user`: nobody checked the passage in this run. `checked_by` is who
-    checked it in the earlier version. It has the time of the passage's copied flags, so later
-    ones are told from them (review_summary)."""
+    names nobody as its `user`: nobody checked the passage in this run. `who` checked it in the
+    earlier version, and when, is kept in the event alone: everyone in the set reads the rest
+    (carried_origin), and who reviewed what is for administrators. The event has the time of
+    the passage's copied flags, so later ones are told from them (review_summary)."""
     s.add(
         RevisionRow(
             span_id=span_id,
@@ -172,9 +196,17 @@ def _add_carried(
             run_id=run_id,
             span_id=span_id,
             action=ReviewAction.CARRY_OVER.value,
-            payload={"after": text, **origin.model_dump(mode="json")},
+            payload={"after": text, **origin.model_dump(mode="json"), **who},
             at=now,
         )
+    )
+
+
+def carried_origin(payload: dict[str, Any]) -> CarriedFrom:
+    """What a carry_over event says to everyone who sees the set: never who checked the passage
+    or when."""
+    return CarriedFrom.model_validate(
+        {k: v for k, v in payload.items() if k in CarriedFrom.model_fields}
     )
 
 
@@ -188,10 +220,7 @@ async def carried_origins(
     )
     if span_ids is not None:
         query = query.where(ReviewEvent.span_id.in_(span_ids))
-    return {
-        span_id: CarriedFrom.model_validate(payload)
-        for span_id, payload in (await s.execute(query)).all()
-    }
+    return {span_id: carried_origin(payload) for span_id, payload in (await s.execute(query)).all()}
 
 
 async def delete_chunk_outputs(s: AsyncSession, run_id: uuid.UUID, chunk_ids: list[str]) -> None:

@@ -807,8 +807,9 @@ checked it in the earlier version, its original is the same (only spacing aside:
 stop is a change), and its text follows the set's guide: every locked entry, and no rendering the
 guide says to avoid. Everything else is translated and checked as usual. A locked entry added
 later is applied to kept passages like any others. A kept passage says in the review which
-version it comes from, who last checked it and in which version, and which version its scores are
-from.
+version it comes from, in which version a person last checked it, and which version its scores
+are from. It names nobody: who checked it is in the review summary of that version, for
+administrators only.
 
 The file's page and `coglossa status` say how many passages were kept, translated, and removed or
 changed, and how many were sent back because of the guide. Nothing is kept in a language whose

@@ -1,6 +1,5 @@
 """Agent outputs, candidates, final spans, scores and flags."""
 
-from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -191,17 +190,14 @@ CARRIED = "carried"
 class CarriedFrom(BaseModel):
     """Where a passage kept from an earlier version of its file came from (CGL-244). Its scores
     and a person's latest check of its text can come from different versions, so each says its
-    own."""
+    own. Everyone who sees the set or a report reads this, so it doesn't say who checked the text
+    or when: only the stored review event does (store.outputs)."""
 
     from_version: int = Field(description="The version of the file it was copied from.")
     origin_version: int = Field(
         description="The version its scores were computed in. They were copied, never recomputed."
     )
     checked_version: int = Field(description="The version in which a person last checked its text.")
-    checked_by: str | None = Field(
-        default=None, description="Who checked it; null when nobody was signed in."
-    )
-    checked_at: datetime | None = Field(default=None, description="When they checked it.")
     scored_before_edit: bool = Field(
         default=False,
         description="The text was changed after it was scored: the scores describe the text "
@@ -249,6 +245,7 @@ class CarriedPassage(BaseModel):
     back_translation: str | None = None
     formatting: SpanFormatting | None = None
     origin: CarriedFrom
+    check_event: int  # the review event of the person's latest check: who and when are only there
 
 
 def kept_formatting(span: Span) -> SpanFormatting | None:

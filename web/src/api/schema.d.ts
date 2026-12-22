@@ -1232,19 +1232,10 @@ export interface components {
          * CarriedFrom
          * @description Where a passage kept from an earlier version of its file came from (CGL-244). Its scores
          *     and a person's latest check of its text can come from different versions, so each says its
-         *     own.
+         *     own. Everyone who sees the set or a report reads this, so it doesn't say who checked the text
+         *     or when: only the stored review event does (store.outputs).
          */
         CarriedFrom: {
-            /**
-             * Checked At
-             * @description When they checked it.
-             */
-            checked_at?: string | null;
-            /**
-             * Checked By
-             * @description Who checked it; null when nobody was signed in.
-             */
-            checked_by?: string | null;
             /**
              * Checked Version
              * @description The version in which a person last checked its text.

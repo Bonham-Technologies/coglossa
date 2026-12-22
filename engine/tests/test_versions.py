@@ -2,7 +2,6 @@
 database, no model."""
 
 import time
-from datetime import UTC, datetime
 
 import pytest
 
@@ -38,7 +37,6 @@ from coglossa.versions import (
     plan_carry,
 )
 
-CHECKED_AT = datetime(2026, 12, 1, tzinfo=UTC)
 NO_GUIDE = Guide(summary="", style_guide="")
 
 
@@ -193,7 +191,7 @@ def _passage(n: int, start: str, end: str, text: str, *, check=True, **span) -> 
             score=SpanScore(signals={"qe": 0.9}, meaning=90.0, style=80.0),
             **span,
         ),
-        check=Check(text, 1, by="ana", at=CHECKED_AT) if check else None,
+        check=Check(text, 1, event=7) if check else None,
         scores_version=1,
     )
 
@@ -230,11 +228,10 @@ def test_a_checked_passage_is_kept_with_its_text_scores_and_origin():
         from_version=1,
         origin_version=1,
         checked_version=1,
-        checked_by="ana",
-        checked_at=CHECKED_AT,
         from_run_id="run1",
         from_span_id="row2",
     )
+    assert kept.check_event == 7  # who and when stay in that stored event
     assert [(r.number, r.source) for r in plan.removed] == [(1, "A.")]
     assert plan.removed_total == 1
 

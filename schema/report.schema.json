@@ -97,35 +97,8 @@
       "type": "object"
     },
     "CarriedFrom": {
-      "description": "Where a passage kept from an earlier version of its file came from (CGL-244). Its scores\nand a person's latest check of its text can come from different versions, so each says its\nown.",
+      "description": "Where a passage kept from an earlier version of its file came from (CGL-244). Its scores\nand a person's latest check of its text can come from different versions, so each says its\nown. Everyone who sees the set or a report reads this, so it doesn't say who checked the text\nor when: only the stored review event does (store.outputs).",
       "properties": {
-        "checked_at": {
-          "anyOf": [
-            {
-              "format": "date-time",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "When they checked it.",
-          "title": "Checked At"
-        },
-        "checked_by": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Who checked it; null when nobody was signed in.",
-          "title": "Checked By"
-        },
         "checked_version": {
           "description": "The version in which a person last checked its text.",
           "title": "Checked Version",

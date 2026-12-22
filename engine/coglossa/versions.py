@@ -18,7 +18,6 @@ from bisect import bisect_left
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
@@ -63,9 +62,11 @@ def pair_segments(old: Sequence[str], new: Sequence[str]) -> list[int | None]:
     """For each old text, the place of the new one it pairs with; None: it has none.
 
     What the two begin and end with alike pairs, and so does a text that is there once in each,
-    where the most of those keep their order; a repeated text pairs only in an unbroken stretch
-    of the same texts from one of these, so it is never a guess which of them it is. (A patience
-    diff: difflib's takes hours on a long table whose cells repeat.)"""
+    where the most of those keep their order. A repeated text pairs only in an unbroken stretch
+    of the same texts from one of these: the stretch from the beginning is taken first, then the
+    one from the end, then those around the single texts. So where one of several repeats is
+    gone, the ones the stretch reaches first are kept: [A, X, B, X, C] and [A, X, C] pair the
+    first X. (A patience diff: difflib's takes hours on a long table whose cells repeat.)"""
     a, b = [normalise(t) for t in old], [normalise(t) for t in new]
     places: list[int | None] = [None] * len(a)
     head = 0
@@ -156,8 +157,7 @@ class Check:
 
     text: str  # the text they approved
     version: int  # the version they approved it in
-    by: str | None = None
-    at: datetime | None = None
+    event: int  # the stored review event that says who and when
 
 
 @dataclass(frozen=True)
@@ -341,12 +341,11 @@ def _kept(
             from_version=earlier.version,
             origin_version=passage.scores_version,
             checked_version=check.version,
-            checked_by=check.by,
-            checked_at=check.at,
             scored_before_edit=passage.scored_before_edit,
             from_run_id=earlier.run_id,
             from_span_id=passage.span_id,
         ),
+        check_event=check.event,
     )
 
 

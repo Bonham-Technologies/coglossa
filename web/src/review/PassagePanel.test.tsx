@@ -1315,8 +1315,6 @@ describe("a passage carried over from an earlier version (CGL-244)", () => {
     from_version: 1,
     origin_version: 1,
     checked_version: 1,
-    checked_by: null,
-    checked_at: "2026-10-01T10:00:00Z",
     scored_before_edit: false,
     from_run_id: "r-0",
     from_span_id: "s-0",
@@ -1337,17 +1335,15 @@ describe("a passage carried over from an earlier version (CGL-244)", () => {
     );
   });
 
-  it("credits the latest check and the scores to their own versions", async () => {
-    expect(
-      await note({ from_version: 3, checked_version: 2, checked_by: "Ben", origin_version: 1 }),
-    ).toBe(
-      "Carried over from version 3. Ben last checked it in version 2. Its scores are from version 1.",
+  it("says the latest check and the scores each with its own version", async () => {
+    expect(await note({ from_version: 3, checked_version: 2, origin_version: 1 })).toBe(
+      "Carried over from version 3. A person last checked it in version 2. Its scores are from version 1.",
     );
   });
 
   it("says when the scores are for the text before a person changed it", async () => {
-    expect(await note({ checked_by: "Ana", scored_before_edit: true })).toBe(
-      "Carried over from version 1, where Ana checked it. " +
+    expect(await note({ scored_before_edit: true })).toBe(
+      "Carried over from version 1, where a person checked it. " +
         "Its scores are from version 1, before its text was changed.",
     );
   });

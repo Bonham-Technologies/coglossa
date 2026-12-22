@@ -65,6 +65,9 @@ class ChunkOutcome(BaseModel):
     # CGL-159: the refine step's kept corrections, by chunk-local span id. Left out of dumps
     # when there are none, so a chunk's stored result is what it was without refine.
     revisions: list[Revision] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # CGL-244: for each passage kept from an earlier version, by its first segment, the review
+    # event of the check it was kept for. Only for saving the chunk: never in a dump.
+    check_events: dict[str, int] = Field(default_factory=dict, exclude=True)
 
 
 async def process_chunk(
@@ -386,6 +389,7 @@ def with_kept(ci: ChunkInput, outcome: ChunkOutcome) -> ChunkOutcome:
                 for k, (span, _) in enumerate(pairs)
             ],
             "proposed_terms": [terms for _, terms in pairs],
+            "check_events": {p.start: p.check_event for p in ci.carried},
         }
     )
 

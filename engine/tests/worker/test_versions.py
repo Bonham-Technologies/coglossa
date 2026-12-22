@@ -4,13 +4,17 @@ earlier one, with no model call, and translates the rest."""
 import asyncio
 import io
 import json
+import uuid
+import zipfile
 
 import docx
 import pytest
 from sqlalchemy import delete, select
 
 from coglossa import catalog, review, review_summary, scorecard, service
+from coglossa.export.docx import bilingual_docx, clean_docx
 from coglossa.export.docx_file import translated_docx
+from coglossa.export.html import render_html
 from coglossa.schema import (
     CarriedFrom,
     FlagCode,
@@ -75,6 +79,24 @@ async def edit(db, run_id, number, text, user="ana"):
 
 async def origins(db, run_id) -> list[CarriedFrom | None]:
     return [p.carried_from for p in await passages(db, run_id)]
+
+
+async def checkers(db, run_id) -> list[str | None]:
+    """Who the stored event of each kept passage credits with its latest check, in order."""
+    async with db.session() as s:
+        payloads = await s.scalars(
+            select(ReviewEvent.payload)
+            .join(SpanRow, SpanRow.id == ReviewEvent.span_id)
+            .where(ReviewEvent.run_id == run_id, ReviewEvent.action == "carry_over")
+            .order_by(SpanRow.chunk_ordinal, SpanRow.ordinal)
+        )
+        return [p["checked_by"] for p in payloads]
+
+
+def unzipped(data: bytes) -> str:
+    """The text of every part of a Word file."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return "".join(z.read(name).decode("utf-8", "replace") for name in z.namelist())
 
 
 async def scores(db, run_id):
@@ -178,12 +200,57 @@ async def test_the_history_says_where_a_kept_passage_came_from(services, db, tmp
     assert (revision.after, revision.reason) == (kept.text, "carried over from version 1")
     origin = kept.carried_from
     assert (origin.from_version, origin.origin_version, origin.checked_version) == (1, 1, 1)
-    assert origin.checked_by == "ana" and origin.checked_at is not None
     assert origin.from_run_id == str(first)
     # a report says so too, and one without versions reads as it always did
     report = await service.build_report(db, second)
     assert report.spans[0].carried_from == origin
     assert "carried_from" not in report.spans[1].model_dump()
+
+
+async def test_who_checked_a_kept_passage_and_when_stays_in_its_stored_event(
+    services, db, tmp_path, caplog
+):
+    """Set members and report readers see that a person checked it and in which version. Who and
+    when are for administrators only, so nothing a run stores or serves but the event has them."""
+    caplog.set_level("DEBUG")
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first, 1, 2, user="zoe.checker")
+    async with db.session() as s:
+        checks = list(await s.scalars(select(ReviewEvent).where(ReviewEvent.run_id == first)))
+    times = [e.at.isoformat()[:26] for e in checks]  # to the microsecond, without the zone
+    second = await new_version(services, first, FIRST)
+    third = await new_version(services, second, FIRST)  # and passed on once more
+
+    for run_id in (second, third):
+        async with db.session() as s:
+            events = list(
+                await s.scalars(
+                    select(ReviewEvent).where(ReviewEvent.run_id == run_id).order_by(ReviewEvent.id)
+                )
+            )
+            stages = [str(r.output) for r in await runs.stage_rows(s, run_id)]
+        assert [e.payload["checked_by"] for e in events] == ["zoe.checker"] * 2
+        assert [e.payload["checked_at"][:26] for e in events] == times
+
+        report = await service.build_report(db, run_id)
+        spans = (await passages(db, run_id))[:2]
+        assert all(p.carried_from.checked_version == 1 for p in spans)
+        served = [
+            report.model_dump_json(),
+            render_html(report),
+            (await review.span_page(db, run_id)).model_dump_json(),
+            *[(await review.span_detail(db, run_id, uid(p.id))).model_dump_json() for p in spans],
+            (await catalog.run_detail(db, run_id)).model_dump_json(),
+            (await scorecard.run_csv(db, run_id))[1].decode().replace("checked_by_model", ""),
+            unzipped(bilingual_docx(report)),
+            unzipped(clean_docx(report)),
+            *stages,
+            caplog.text,
+        ]
+        for text in served:
+            assert "zoe" not in text and "checked_by" not in text and "checked_at" not in text
+            assert not any(t in text or t.replace("T", " ") in text for t in times)
 
 
 async def test_only_passages_a_person_checked_are_kept(services, db, tmp_path):
@@ -252,9 +319,9 @@ async def test_an_edit_is_kept_and_its_scores_are_marked_as_from_before_it(judge
     second = await new_version(judged, first, SECOND)
     edited, _, accepted = await passages(db, second)
     assert edited.text == "The cat is asleep."
-    assert edited.carried_from.scored_before_edit and edited.carried_from.checked_by == "ana"
+    assert edited.carried_from.scored_before_edit
     assert not accepted.carried_from.scored_before_edit
-    assert accepted.carried_from.checked_by == "ben"
+    assert await checkers(db, second) == ["ana", "ben"]
 
 
 async def test_the_latest_check_and_the_scores_keep_their_own_versions(judged, db, tmp_path):
@@ -270,15 +337,20 @@ async def test_the_latest_check_and_the_scores_keep_their_own_versions(judged, d
     changed, untouched, _ = await passages(db, third)
     assert changed.text == "The cat is asleep."
     a, b = changed.carried_from, untouched.carried_from
-    assert (a.from_version, a.checked_version, a.checked_by) == (2, 2, "ben")
+    assert (a.from_version, a.checked_version) == (2, 2)
     assert (a.origin_version, a.scored_before_edit) == (1, True)
-    assert (b.from_version, b.checked_version, b.checked_by) == (2, 1, "ana")
+    assert (b.from_version, b.checked_version) == (2, 1)
     assert (b.origin_version, b.scored_before_edit) == (1, False)
+    assert await checkers(db, third) == ["ben", "ana", "ana"]
+    # and the review summary of the version he edited, for administrators, names him
+    _, data = await review_summary.run_csv(db, second)
+    assert "ben" in data.decode("utf-8-sig")
     assert await scores(db, third) == [(1, *row[1:]) for row in await scores(db, first)]
     # the marker lasts for as long as the scores do
     fourth = await new_version(judged, third, FIRST)
     again = (await origins(db, fourth))[0]
-    assert (again.from_version, again.checked_version, again.checked_by) == (3, 2, "ben")
+    assert (again.from_version, again.checked_version) == (3, 2)
+    assert (await checkers(db, fourth))[0] == "ben"
     assert again.scored_before_edit
 
 
@@ -749,3 +821,33 @@ async def test_a_version_uploaded_twice_at_once_is_added_once(services, db, tmp_
         *(add_version(services, first, SECOND) for _ in range(2)), return_exceptions=True
     )
     assert sorted(type(d).__name__ for d in done) == ["ConflictError", "list"]
+
+
+async def test_a_failure_to_store_a_kept_passage_names_nobody(
+    services, db, tmp_path, monkeypatch, caplog
+):
+    """The error a person reads, and the log, say what failed without the values that were being
+    stored (who checked a kept passage is one of them)."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first, user="zoe.checker")
+    real = outputs.save_chunk_outcome
+
+    async def fails(s, *args, **kwargs):
+        await real(s, *args, **kwargs)
+        event = await s.scalar(select(ReviewEvent).where(ReviewEvent.action == "carry_over"))
+        s.add(
+            ReviewEvent(
+                run_id=event.run_id, span_id=uuid.uuid4(), action="x", payload=event.payload
+            )
+        )
+        await s.flush()  # no such passage: the database refuses the row
+
+    monkeypatch.setattr(outputs, "save_chunk_outcome", fails)
+    second = await new_version(services, first, FIRST)
+    progress = (await service.run_progress(db, second)).model_dump_json()
+    async with db.session() as s:
+        errors = [r.error for r in await runs.stage_rows(s, second) if r.error]
+    assert errors and "internal error: IntegrityError" in errors[0]
+    for told in (progress, str(errors), caplog.text):
+        assert "zoe" not in told and "checked_" not in told and "'after'" not in told
