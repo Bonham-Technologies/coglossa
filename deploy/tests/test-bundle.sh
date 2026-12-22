@@ -185,8 +185,11 @@ tar -xOf "$work/archive-v/coglossa-2.0.0-x-linux-amd64.tar" coglossa-2.0.0-x/man
 echo "ok - with no .git and --version the commit is null and git is not called"
 
 # CGL-250: the release's source archive itself, unpacked outside any repository. The cases above copy
-# the files bundle.sh is known to read; here a file missing from the real archive fails. It is made
-# from HEAD as release.yml makes it, so changes that are not committed are not in it.
+# the files bundle.sh is known to read; here one of those, or of its scripts, missing from the real
+# archive fails (not what the Dockerfiles copy: the stub docker builds nothing). It is made from HEAD
+# as release.yml makes it, so changes that are not committed are not in it, a version bump included.
+base=$("$REAL_GIT" -C "$deploy/.." show HEAD:engine/coglossa/__init__.py | sed -n 's/^__version__ = "\(.*\)"$/\1/p')
+[ -n "$base" ] || fail "source archive: no __version__ in engine/coglossa/__init__.py at HEAD"
 mkdir "$work/src"
 "$REAL_GIT" -C "$deploy/.." archive --format=tar.gz --prefix="coglossa-$base/" -o "$work/source.tar.gz" HEAD \
   || fail "source archive: git archive failed (this test needs a git checkout)"
