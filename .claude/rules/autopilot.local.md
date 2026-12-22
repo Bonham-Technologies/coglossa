@@ -13,4 +13,34 @@ Put each rule under a heading that names the policy section it changes, such as
 that section or replaces part of it. A rule that applies only to one role is still read
 by every role, so name the role.
 
-No local rules yet.
+## Shipped files (adds, every role)
+
+Adds to the policy's **Ticket classes** and the builder's **Formerly owner-merge** (**Shipped
+files**), which let a change to files we ship for a customer to run merge once the reviewer and QC
+pass, but only on a path this file names.
+
+**Shipped to customers** (`deploy/bundle.sh` packs them, or builds the shipped images from them):
+
+- `deploy/compose.yaml`, `deploy/compose.gpu.yaml`, `deploy/compose.demo.yaml`;
+- `deploy/install.sh`, `deploy/backup.sh`, `deploy/restore.sh`, and `deploy/engine.sh`, which the
+  three source;
+- `deploy/config/` (the example and demo configuration);
+- `deploy/bundle.sh`, `deploy/docker/app.Dockerfile`, `deploy/docker/scorer.Dockerfile` and
+  `.dockerignore`.
+
+**Our own hosting or release**, still the owner's:
+
+- `deploy/hosted/`, `site/vercel.json` and `.github/workflows/hosted.yml`;
+- `.github/workflows/release.yml` and `deploy/check_release_version.py`.
+
+A path named in neither list counts as hosting.
+
+`deploy/hosted/` reads none of the shipped paths, but keeps two things in step with them by hand:
+`deploy/hosted/modal/app.py` repeats the steps of `deploy/docker/scorer.Dockerfile`, and
+`deploy/hosted/modal/uv-requirements.txt` follows the uv version in both Dockerfiles. A change to
+either Dockerfile that also needs the hosted copy changed is a hosting change too, and waits for the
+owner.
+
+The policy's other lines still apply to a shipped path: a runtime line (a Python or Node version),
+a secret, licence wording, anything a user relies on being removed, or a merge that itself
+publishes the bundle or an image.
