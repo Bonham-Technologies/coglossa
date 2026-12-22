@@ -4,14 +4,17 @@
 # daemon. A failed build must leave nothing under --out; CPU and CUDA bundles must pass
 # check-bundle with their own scorer tags; a docs/ other than docs/user/ and an arm64 image must
 # fail it. Without a .git (a release's source archive) the version is the package's __version__,
-# the commit is null and git is never called.
-# Usage: deploy/tests/test-bundle.sh (Docker with the Compose plugin; no daemon, no images)
+# the commit is null and git is never called. Last, a real source archive of HEAD, made as
+# release.yml makes one, builds a bundle with its own scripts, and that bundle installs (CGL-250).
+# Usage: deploy/tests/test-bundle.sh (a git checkout; Docker with the Compose plugin; no daemon, no
+# images)
 set -euo pipefail
 deploy=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 REAL_DOCKER=$(command -v docker) || fail "needs docker with the Compose plugin"
+REAL_GIT=$(command -v git) || fail "needs git" # before the stub goes on PATH
 REAL_SHA256SUM=$(command -v sha256sum || true)
 BUILD_LOG=$work/builds
 export REAL_DOCKER REAL_SHA256SUM BUILD_LOG
@@ -180,5 +183,59 @@ tar -xOf "$work/archive-v/coglossa-2.0.0-x-linux-amd64.tar" coglossa-2.0.0-x/man
   | grep -q '"commit": null' || fail "no git checkout, --version: the manifest's commit is not null"
 [ ! -s "$GIT_CALLS" ] || fail "no git checkout, --version: git was called: $(cat "$GIT_CALLS")"
 echo "ok - with no .git and --version the commit is null and git is not called"
+
+# CGL-250: the release's source archive itself, unpacked outside any repository. The cases above copy
+# the files bundle.sh is known to read; here a file missing from the real archive fails. It is made
+# from HEAD as release.yml makes it, so changes that are not committed are not in it.
+mkdir "$work/src"
+"$REAL_GIT" -C "$deploy/.." archive --format=tar.gz --prefix="coglossa-$base/" -o "$work/source.tar.gz" HEAD \
+  || fail "source archive: git archive failed (this test needs a git checkout)"
+tar -xzf "$work/source.tar.gz" -C "$work/src"
+src=$work/src/coglossa-$base
+[ ! -e "$src/.git" ] || fail "source archive: it holds a .git"
+for f in app.Dockerfile scorer.Dockerfile; do
+  [ -s "$src/deploy/docker/$f" ] || fail "source archive: no deploy/docker/$f"
+done
+for f in check-app-image.sh check-scorer-image.sh; do # there, then stubbed: the images are fakes
+  [ -x "$src/deploy/tests/$f" ] || fail "source archive: deploy/tests/$f is missing or not executable"
+  printf '#!/bin/sh\nexit 0\n' >"$src/deploy/tests/$f"
+done
+: >"$GIT_CALLS"
+"$src/deploy/bundle.sh" --no-weights --scorer cpu --out "$work/src-out" >"$work/out" 2>&1 \
+  || fail "source archive: bundle.sh: $(cat "$work/out")"
+"$src/deploy/tests/check-bundle.sh" "$work/src-out/coglossa-$base-linux-amd64.tar" >"$work/out" 2>&1 \
+  || fail "source archive: $(cat "$work/out")"
+
+# the bundle it built, unpacked as an operator does, installs to the end; the stub docker is
+# test-install.sh's: it logs its calls, and there are no volumes yet
+mkdir "$work/host" "$work/host-bin"
+cat >"$work/host-bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$DOCKER_LOG"
+case "$*" in
+  --version) echo "Docker version 28.0.0" ;;
+  "compose version --short") echo 2.29.1 ;;
+  "volume ls --quiet") ;;
+  "load -i images/"*) [ -s "$3" ] ;;
+  *) echo "stub docker: unexpected: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/host-bin/docker"
+tar -xf "$work/src-out/coglossa-$base-linux-amd64.tar" -C "$work/host"
+b=$work/host/coglossa-$base
+: >"$work/docker-log"
+env -u COMPOSE_PROJECT_NAME -u COGLOSSA_ENGINE PATH="$work/host-bin:$PATH" DOCKER_LOG="$work/docker-log" \
+  "$b/install.sh" >"$work/out" 2>&1 || fail "source archive: install.sh: $(cat "$work/out")"
+grep -qx "Coglossa $base is installed. Next:" "$work/out" || fail "source archive: install.sh: $(cat "$work/out")"
+for image in app scorer postgres; do
+  grep -qx "load -i images/$image.tar" "$work/docker-log" \
+    || fail "source archive: install.sh did not load $image.tar: $(cat "$work/docker-log")"
+done
+for f in coglossa tiers; do
+  cmp -s "$b/config/$f.yaml" "$b/config/$f.example.yaml" || fail "source archive: config/$f.yaml was not created"
+done
+grep -Eq '^COGLOSSA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail "source archive: .env has no password"
+[ ! -s "$GIT_CALLS" ] || fail "source archive: git was called: $(cat "$GIT_CALLS")"
+echo "ok - a release's source archive, unpacked, builds a bundle with its own scripts, and the bundle installs"
 
 echo "bundle.sh: all tests passed"
