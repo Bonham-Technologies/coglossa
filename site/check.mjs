@@ -17,6 +17,8 @@
 // The docs (CGL-190): built from docs/user/ by tools/build-docs.mjs and committed, they match
 // their sources; each has its own title, description, slash-ended canonical URL served as it is,
 // and a place in the sitemap and the nav and footer; and they publish nothing internal.
+// The formats the docs pages name (CGL-250), by extension or by the words in release-formats.json,
+// are compared with the ones the linked release reads. For now a mismatch is a note, not a failure.
 // The footer (CGL-189) links bonham.tech, unvarnish.tech, corelata.tech and escapesuite.tech by exact
 // href, and no other site.
 // In Chromium: public/ is served the way Vercel serves it (clean URLs and vercel.json's headers),
@@ -82,6 +84,9 @@ const config = JSON.parse(await readFile(join(SITE, "vercel.json"), "utf-8"));
 const PACKAGE_VERSION = (await readFile(join(SITE, "..", "engine", "pyproject.toml"), "utf-8")).match(
   /^version = "([^"]+)"$/m,
 )?.[1];
+
+// The formats each release reads (CGL-250), written by tools/release_formats.py.
+const RELEASE_FORMATS = JSON.parse(await readFile(join(SITE, "release-formats.json"), "utf-8"));
 
 // ---------------------------------------------------------------- files and HTML
 
@@ -504,6 +509,109 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
     fail(`index.html: names release v${shown ?? "?"}, not v${version} (engine/pyproject.toml)`);
   for (const m of page.matchAll(/coglossa-(\d+\.\d+\.\d+[^-\s]*)-source/g))
     if (m[1] !== version) fail(`index.html: names the file of release ${m[1]}, not ${version}`);
+}
+
+// ---------------------------------------------------------------- the docs and the release (CGL-250)
+
+// The docs are built from main and the site offers a release, so the docs can name a format the
+// release does not read. This finds the names in release-formats.json, nothing else: a format
+// with no entry there, one described in other words, and features that are not formats are not seen.
+
+/** What a page says, a line for each block: its description, then its text without markup. */
+function pageText(source) {
+  const description = tags(source, "meta").find((m) => m.name === "description")?.content ?? "";
+  const body = source
+    .replace(/\s+/g, " ")
+    .replace(/<\/?(?:a|b|code|em|strong|span)\b[^>]*>/gi, "")
+    .replace(/<[^>]*>/g, "\n");
+  return `${description}\n${body}`
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+}
+
+/** The formats `text` (pageText's) names that release `version` does not read, each with the names
+ * it goes by there. An extension counts only on its own (`.json`, `.xlf/.xliff`), not as part of a
+ * file name, a pattern or a path; a word only whole and in its own case. Throws when the version
+ * has no list. */
+function unreleasedFormats(text, version, data = RELEASE_FORMATS) {
+  const read = data.releases[version];
+  if (!read) throw new Error(`release-formats.json has no list for release ${version}: run tools/release_formats.py`);
+  const bare = new Set();
+  for (const token of text.split(/[\s,;—–]+/)) {
+    const parts = token.replace(/^[("'“‘[]+|(?:['’]s)?[)"'”’\].:!?]*$/g, "").split("/");
+    if (parts.every((p) => /^\.[a-z0-9]+$/i.test(p))) for (const p of parts) bare.add(p.toLowerCase());
+  }
+  const whole = (word) =>
+    new RegExp(`(?<![\\p{L}\\p{N}_.])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_]|\\.[\\p{L}\\p{N}])`, "u");
+  return data.formats
+    .map(({ name, extensions, words }) => {
+      const unread = extensions.filter((e) => !read.includes(e));
+      const names = unread.length ? [...unread.filter((e) => bare.has(e)), ...words.filter((w) => whole(w).test(text))] : [];
+      return { name, names };
+    })
+    .filter((f) => f.names.length);
+}
+
+{
+  // The function itself, on a table of its own, so these hold whatever the releases read.
+  const table = {
+    formats: [
+      { name: "Word", extensions: [".docx"], words: ["Word"] },
+      { name: "JSON", extensions: [".json"], words: ["JSON", "app's text files"] },
+      { name: "XLIFF", extensions: [".xlf", ".xliff"], words: ["XLIFF"] },
+      { name: "WAV", extensions: [".wav"], words: ["WAV", "recordings of speech"] },
+    ],
+    releases: { "1.0.0": [".docx"], "1.1.0": [".docx", ".json", ".xlf", ".xliff", ".wav"] },
+  };
+  const named = (page, version = "1.0.0") =>
+    unreleasedFormats(pageText(page), version, table).map((f) => f.name).join(" ");
+  for (const [page, want, why] of [
+    ["<p>Translation tools' XLIFF files.</p>", "XLIFF", "an unread format named by word"],
+    ["<td><code>.xlf</code>, <code>.xliff</code></td>", "XLIFF", "an unread format named by extension"],
+    ["<p>Files (.json/.wav), too.</p>", "JSON WAV", "extensions joined by a slash"],
+    ["<p>an app's text\nfiles and <strong>recordings</strong> of\nspeech</p>", "JSON WAV", "a phrase over a line break"],
+    ["<p>Save it as WAV/MP3.</p>", "WAV", "a word beside a slash"],
+    ['<meta name="description" content="Word, XLIFF and more" />', "XLIFF", "the page's description"],
+    ["<p>Word files (<code>.docx</code>).</p>", "", "a format the release reads"],
+    ["<p><code>en.json</code>, <code>&lt;name&gt;.xlf</code>, <code>*.json</code>, <code>config/.json</code></p>", "", "a file name, a pattern or a path"],
+    ["<p><code>exports/json</code>, <code>exports/xliff</code>, WAVE, SDLXLIFF, json</p>", "", "part of a word, or another case"],
+    ["<td>recordings</td><td>of speech</td>", "", "a phrase split over two cells"],
+  ]) {
+    if (named(page) !== want) fail(`check.mjs: unreleasedFormats finds "${named(page)}", not "${want}", for ${why}`);
+    if (named(page, "1.1.0") !== "") fail(`check.mjs: unreleasedFormats finds "${named(page, "1.1.0")}" for a release that reads every format`);
+  }
+  try {
+    named("<p>Word</p>", "2.0.0");
+    fail("check.mjs: unreleasedFormats accepts a version with no list");
+  } catch {
+    // refused, as it should be
+  }
+
+  // The live docs pages and the release the site links: the home page names the packages' version
+  // (above).
+  const unread = [];
+  try {
+    for (const file of DOC_PAGES.filter((f) => fileSet.has(f))) {
+      const found = unreleasedFormats(pageText(await html(file)), PACKAGE_VERSION);
+      if (found.length)
+        unread.push(
+          `${file}: names formats the linked release, v${PACKAGE_VERSION}, does not read: ` +
+            found.map((f) => `${f.name} (${f.names.map((n) => `"${n}"`).join(", ")})`).join("; "),
+        );
+    }
+  } catch (e) {
+    fail(e.message);
+  }
+  // Reported, not failed: v0.1.1 really lacks these formats. The release that reads them deletes
+  // this loop, and the one after it then fails the check instead. In Actions each note is also a
+  // warning on the run.
+  for (const msg of unread.splice(0)) {
+    notes.push(`NOT IN THE RELEASE (reported only, for now) ${msg}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Docs ahead of the release::${msg}`);
+  }
+  for (const msg of unread) fail(msg);
 }
 
 // ---------------------------------------------------------------- the sample matches the report
