@@ -26,6 +26,7 @@ from sqlalchemy import (
     LargeBinary,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -124,6 +125,14 @@ class GuideVersion(Base):
 
 class Document(Base):
     __tablename__ = "document"
+    __table_args__ = (
+        Index(
+            "uq_document_replaces_id",
+            "replaces_id",
+            unique=True,
+            postgresql_where=text("replaces_id IS NOT NULL"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     project_id: Mapped[uuid.UUID] = _cascade("project.id", index=True)
     filename: Mapped[str]
@@ -132,6 +141,12 @@ class Document(Base):
     storage_key: Mapped[str]
     ingested_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # CGL-244: the file this one is the new version of; None: a first version, or one whose
+    # earlier version is gone
+    replaces_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("document.id", ondelete="SET NULL", name="fk_document_replaces_id")
+    )
+    version: Mapped[int | None]  # None: 1
 
 
 class BlockRow(Base):
@@ -269,6 +284,9 @@ class SpanRow(Base):
     proposed_terms: Mapped[JsonList]
     formatting: Mapped[Json | None]  # SpanFormatting (CGL-108); None: none kept, or older runs
     kept: Mapped[str | None]  # KeepReason: left as written (CGL-111); None: translated, or older
+    # CGL-244: a passage kept from an earlier version of its file: the version its scores were
+    # computed in; None: translated in this run, or older
+    carried_version: Mapped[int | None]
 
 
 class SpanScoreRow(Base):
@@ -298,7 +316,7 @@ class RevisionRow(Base):
     __tablename__ = "revision"
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     span_id: Mapped[uuid.UUID] = _cascade("span.id", index=True)
-    source: Mapped[str]  # engine | sweep | user
+    source: Mapped[str]  # engine | sweep | refine | user | carried
     before: Mapped[str | None]
     after: Mapped[str]
     reason: Mapped[str]

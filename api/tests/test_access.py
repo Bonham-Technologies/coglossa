@@ -189,6 +189,21 @@ async def test_team_members_and_admins_see_the_set(people, make_api, db):
     assert [p["name"] for p in members_list.json()] == ["pacific-set"]
 
 
+async def test_another_team_cannot_add_a_version_to_a_set_s_file(people, make_api, db):
+    """CGL-244: a real upload to another team's file reads as an unknown file and stores
+    nothing; a member of the set's team can add it."""
+    seeded = await _desk_set(db)
+    url = f"/api/documents/{seeded.document_id}/versions"
+    upload = {"file": ("story.txt", b"Il neige.", "text/plain")}
+    async with make_api(auth=AUTH) as api:
+        hidden = await api.client.post(url, files=upload, headers=as_("maria", "spanish-desk"))
+        assert hidden.status_code == 404, hidden.text
+        assert hidden.json()["detail"] == f"document {seeded.document_id} not found"
+        assert api.queue.jobs == [] and not any(p.is_file() for p in api.storage_root.rglob("*"))
+        member = await api.client.post(url, files=upload, headers=as_("tevita"))
+    assert member.status_code == 202, member.text
+
+
 async def test_a_search_across_a_set_stays_in_the_set(people, make_api, db):
     """CGL-151: /found answers only for a set the person sees, and only with its files."""
     seeded = await _desk_set(db)

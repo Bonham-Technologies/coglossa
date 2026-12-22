@@ -792,6 +792,32 @@ byte order mark, so Excel opens accents correctly, and a cell that would start a
 with an apostrophe. The same figures are in the API (`GET /api/runs/{id}/review-summary`,
 `GET /api/projects/{id}/review-summary`, and `.csv` after either), for admins only.
 
+### A new version of a file
+
+When a file changes after its translation was reviewed, add the changed file as its next version
+(CGL-244) instead of a new file: **Add a new version…** in the file's ⋯ menu, with
+`coglossa new-version RUN_ID FILE` in the `api` container (the file has to be in it), or with
+`POST /api/documents/{id}/versions` (multipart: `file`). It is translated into every language the
+file is in, with the settings of the file's last run in each language and the set's guide. The
+earlier version stays as it is. A file has one next version: add the one after that to the newest
+version. TMX, CSV and Excel files of existing translations and XLIFF files can't have versions.
+
+A passage is kept, with its text, scores and notes and with no model call, only when a person
+checked it in the earlier version, its original is the same (only spacing aside: a changed full
+stop is a change), and its text follows the set's guide: every locked entry, and no rendering the
+guide says to avoid. Everything else is translated and checked as usual. A locked entry added
+later is applied to kept passages like any others. A kept passage says in the review which
+version it comes from, who last checked it and in which version, and which version its scores are
+from.
+
+The file's page and `coglossa status` say how many passages were kept, translated, and removed or
+changed, and how many were sent back because of the guide. Nothing is kept in a language whose
+earlier version has no finished translation, so let that finish first.
+
+In the review summary, kept passages have their own count: nobody checked them in this version.
+The scorecard doesn't count their errors again. Both CSVs have a last column, `carried_over`. The
+figures for a whole set still include the earlier versions.
+
 ### Finding words in a translation
 
 The review screen's **Find** box (CGL-151) narrows a file's passages to those whose original or

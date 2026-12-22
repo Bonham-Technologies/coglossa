@@ -45,6 +45,12 @@ class ReviewFigures(BaseModel):
         "translator's version for, and has not reopened a flag on since."
     )
     checked_share: float = Field(description="`checked / passages`, from 0 to 1; 0 with none.")
+    carried: int = Field(
+        default=0,
+        description="Passages kept from an earlier version of the file, where a person checked "
+        "them, and not checked again since. They are not in `checked`: nobody checked them in "
+        "this version, and the flags copied with them are not in `flags`.",
+    )
     edited: int = Field(description="Passages a person changed the text of at least once.")
     edited_share: float = Field(description="`edited / passages`, from 0 to 1; 0 with none.")
     edit_distance_total: int = Field(

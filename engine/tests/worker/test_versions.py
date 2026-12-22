@@ -1,0 +1,687 @@
+"""CGL-244 through the worker: a new version of a file keeps the passages a person checked in the
+earlier one, with no model call, and translates the rest."""
+
+import asyncio
+import json
+
+import pytest
+from sqlalchemy import delete, select
+
+from coglossa import catalog, review, review_summary, scorecard, service
+from coglossa.schema import (
+    CarriedFrom,
+    FlagCode,
+    FlagStatus,
+    GlossaryEntry,
+    PipelineProfile,
+    RevisionSource,
+    RunState,
+)
+from coglossa.store import outputs, runs, versions
+from coglossa.store.models import Document, ReviewEvent, SpanRow, SpanScoreRow
+from coglossa.testing.fake_scorer import FakeScorer
+from coglossa.testing.synthetic import MISTRANSLATED
+from coglossa.worker import execute
+from tests.worker.conftest import drain, make_services, submit, tasks_sent, uid
+
+FIRST = "Le chat dort.\n\nIl pleut.\n\nLe jour se lève."
+SECOND = "Le chat dort.\n\nIl neige.\n\nLe jour se lève."
+CAT = GlossaryEntry(term="chat", rendering="cat", locked=True)
+MODELS = {k: {"backend": "fake", "context_window": 32768} for k in ("a", "b", "c", "d")}
+ROLES = {
+    "literal_translator": {"model": "a"},
+    "contextual_translator": {"model": "b"},
+    "reviewer": {"model": "a"},
+    "profiler_guide": {"model": "b"},
+    "judge": {"model": "d"},
+    "roundtrip": {"model": "c"},
+}
+
+
+async def add_version(svc, run_id, text, name="story.txt"):
+    """Uploads `text` as the next version of the run's file; its runs, not yet worked on."""
+    async with svc.db.session() as s:
+        document_id = (await runs.get_run(s, run_id)).document_id
+    return await service.submit_version(
+        svc.db, svc.storage, svc.queue, svc.cfg, svc.prompts, document_id, name, text.encode()
+    )
+
+
+async def new_version(svc, run_id, text, name="story.txt"):
+    """The same, with the queue worked dry; the first run."""
+    ids = await add_version(svc, run_id, text, name)
+    await drain(svc)
+    return ids[0]
+
+
+async def passages(db, run_id):
+    return (await review.span_page(db, run_id)).spans
+
+
+async def accept(db, run_id, *numbers, user="ana"):
+    spans = await passages(db, run_id)
+    for n in numbers or [p.number for p in spans]:
+        await review.accept_span(db, run_id, uid(spans[n - 1].id), user=user)
+
+
+async def edit(db, run_id, number, text, user="ana"):
+    spans = await passages(db, run_id)
+    await review.edit_span(db, run_id, uid(spans[number - 1].id), text, user=user)
+
+
+async def origins(db, run_id) -> list[CarriedFrom | None]:
+    return [p.carried_from for p in await passages(db, run_id)]
+
+
+async def scores(db, run_id):
+    async with db.session() as s:
+        rows = await s.execute(
+            select(SpanRow, SpanScoreRow)
+            .join(SpanScoreRow, SpanScoreRow.span_id == SpanRow.id)
+            .where(SpanRow.run_id == run_id)
+            .order_by(SpanRow.chunk_ordinal, SpanRow.ordinal)
+        )
+        return [
+            (span.carried_version, dict(score.signals), score.meaning, score.style)
+            for span, score in rows
+        ]
+
+
+async def lock(svc, run_id, *glossary):
+    """A person saves the set's guide with these entries."""
+    async with svc.db.session() as s:
+        run = await runs.get_run(s, run_id)
+        project_id = (await runs.get_document(s, run.document_id)).project_id
+    view = await catalog.project_guide(svc.db, project_id)
+    await catalog.save_project_guide(
+        svc.db,
+        project_id,
+        view.guide.model_copy(update={"glossary": list(glossary)}),
+        base_version=view.info.version,
+    )
+
+
+def sent(fake_backend) -> str:
+    """Every segment and passage the models were asked about, as text."""
+    payloads = [
+        json.loads(r.messages[1].content.split("INPUT_JSON:", 1)[1]) for r in fake_backend.requests
+    ]
+    return json.dumps(
+        [[p.get("segments"), p.get("spans"), p.get("translation")] for p in payloads],
+        ensure_ascii=False,
+    )
+
+
+@pytest.fixture
+def judged(db, fake_backend, tmp_path):
+    """A worker that scores, judges, refines and sweeps every file."""
+    svc = make_services(
+        db,
+        fake_backend,
+        tmp_path,
+        models=MODELS,
+        roles=ROLES,
+        profiles={"refine": {"short": True}, "sweep": {"short": True}},
+    )
+    svc.scorer = FakeScorer()
+    return svc
+
+
+async def test_an_unchanged_checked_passage_is_kept_with_its_scores_and_no_model_call(
+    judged, db, fake_backend, tmp_path
+):
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await accept(db, first, 1)
+    fake_backend.requests.clear()
+
+    second = await new_version(judged, first, SECOND)
+
+    detail = await catalog.run_detail(db, second)
+    assert detail.run.state is RunState.COMPLETE
+    after = await passages(db, second)
+    assert [p.text for p in after] == [
+        "[en] Le chat dort.",
+        "[en] Il neige.",
+        "[en] Le jour se lève.",
+    ]
+    asked = sent(fake_backend)
+    assert "Le chat dort." not in asked
+    # changed, new and unchecked passages run the full pipeline
+    assert "Il neige." in asked and "Le jour se lève." in asked
+    assert {"translate", "reconcile", "judge", "back_translate"} <= set(tasks_sent(fake_backend))
+    old, new = await scores(db, first), await scores(db, second)
+    assert new[0] == (1, *old[0][1:]) and new[0][2] is not None
+    assert [row[0] for row in new] == [1, None, None]
+    compared = detail.versions
+    assert (compared.from_version, compared.carried, compared.translated) == (1, 1, 2)
+    assert [(r.number, r.source) for r in compared.removed] == [(2, "Il pleut.")]
+    assert (compared.removed_total, compared.sent_back_for_guide) == (1, 0)
+    # a first version is compared with nothing
+    assert (await catalog.run_detail(db, first)).versions is None
+
+
+async def test_the_history_says_where_a_kept_passage_came_from(services, db, tmp_path):
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first, 1)
+    second = await new_version(services, first, SECOND)
+    kept = (await passages(db, second))[0]
+    detail = await review.span_detail(db, second, uid(kept.id))
+    assert detail.chosen_from == "carried" and not detail.edited
+    (revision,) = detail.revisions
+    assert (revision.source, revision.before) == (RevisionSource.CARRIED, None)
+    assert (revision.after, revision.reason) == (kept.text, "carried over from version 1")
+    origin = kept.carried_from
+    assert (origin.from_version, origin.origin_version, origin.checked_version) == (1, 1, 1)
+    assert origin.checked_by == "ana" and origin.checked_at is not None
+    assert origin.from_run_id == str(first)
+    # a report says so too, and one without versions reads as it always did
+    report = await service.build_report(db, second)
+    assert report.spans[0].carried_from == origin
+    assert "carried_from" not in report.spans[1].model_dump()
+
+
+async def test_only_passages_a_person_checked_are_kept(services, db, tmp_path):
+    """The owner's term 1, whatever a person did short of approving the text or since."""
+    text = "Un chat.\n\nDeux chats.\n\nTrois chats.\n\nQuatre chats."
+    first = await submit(services, tmp_path, text=text)
+    await drain(services)
+    spans = await passages(db, first)
+    flags = {}
+    async with db.session() as s, s.begin():
+        for p in spans[1:3]:
+            row = outputs.FlagRow(
+                span_id=uid(p.id),
+                code=FlagCode.LOW_MEANING.value,
+                explanation="low",
+                evidence={},
+                status=FlagStatus.OPEN.value,
+            )
+            s.add(row)
+            await s.flush()
+            flags[p.number] = row.id
+    await accept(db, first, 1, 3)
+    # "It's fine" for one flag is a decision about the flag, not the text
+    await review.set_flag_status(db, first, flags[2], FlagStatus.ACCEPTED, user="ana")
+    # and reopening one puts an approved passage back among those to check
+    await review.set_flag_status(db, first, flags[3], FlagStatus.OPEN, user="ana")
+
+    second = await new_version(services, first, text)
+
+    assert [o is not None for o in await origins(db, second)] == [True, False, False, False]
+    compared = (await catalog.run_detail(db, second)).versions
+    assert (compared.carried, compared.translated, compared.removed_total) == (1, 3, 0)
+
+
+async def test_changed_final_punctuation_is_translated_again(services, db, fake_backend, tmp_path):
+    """The owner's term 3."""
+    first = await submit(services, tmp_path, text="Tu viens.\n\nIl  dort.")
+    await drain(services)
+    await accept(db, first)
+    fake_backend.requests.clear()
+    second = await new_version(services, first, "Tu viens ?\n\nIl dort.")
+    assert [p.text for p in await passages(db, second)] == ["[en] Tu viens ?", "[en] Il  dort."]
+    assert "Tu viens ?" in sent(fake_backend) and "dort" not in sent(fake_backend)
+
+
+async def test_a_file_whose_passages_are_all_kept_asks_the_translators_nothing(
+    judged, db, fake_backend, tmp_path
+):
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await accept(db, first)
+    fake_backend.requests.clear()
+    second = await new_version(judged, first, FIRST)
+    detail = await catalog.run_detail(db, second)
+    assert detail.run.state is RunState.COMPLETE
+    assert (detail.versions.carried, detail.versions.translated) == (3, 0)
+    assert set(tasks_sent(fake_backend)) <= {"profile", "guide", "guide_merge"}
+
+
+async def test_an_edit_is_kept_and_its_scores_are_marked_as_from_before_it(judged, db, tmp_path):
+    """The owner's term 4, in the plain case: edited in version 1 and kept in version 2."""
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await edit(db, first, 1, "The cat is asleep.", user="ana")
+    await accept(db, first, 3, user="ben")
+    second = await new_version(judged, first, SECOND)
+    edited, _, accepted = await passages(db, second)
+    assert edited.text == "The cat is asleep."
+    assert edited.carried_from.scored_before_edit and edited.carried_from.checked_by == "ana"
+    assert not accepted.carried_from.scored_before_edit
+    assert accepted.carried_from.checked_by == "ben"
+
+
+async def test_the_latest_check_and_the_scores_keep_their_own_versions(judged, db, tmp_path):
+    """The owner's term 4: a passage checked by ana in version 1 and edited by ben in version 2 is
+    ben's in version 3, with version 1's scores; one nobody touched since stays ana's."""
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await accept(db, first, user="ana")
+    second = await new_version(judged, first, FIRST)
+    await edit(db, second, 1, "The cat is asleep.", user="ben")
+    third = await new_version(judged, second, FIRST)
+
+    changed, untouched, _ = await passages(db, third)
+    assert changed.text == "The cat is asleep."
+    a, b = changed.carried_from, untouched.carried_from
+    assert (a.from_version, a.checked_version, a.checked_by) == (2, 2, "ben")
+    assert (a.origin_version, a.scored_before_edit) == (1, True)
+    assert (b.from_version, b.checked_version, b.checked_by) == (2, 1, "ana")
+    assert (b.origin_version, b.scored_before_edit) == (1, False)
+    assert await scores(db, third) == [(1, *row[1:]) for row in await scores(db, first)]
+    # the marker lasts for as long as the scores do
+    fourth = await new_version(judged, third, FIRST)
+    again = (await origins(db, fourth))[0]
+    assert (again.from_version, again.checked_version, again.checked_by) == (3, 2, "ben")
+    assert again.scored_before_edit
+
+
+async def test_a_deleted_middle_version_leaves_what_the_next_one_says(services, db, tmp_path):
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    second = await new_version(services, first, FIRST)
+    third = await new_version(services, second, FIRST)
+    before = (await catalog.run_detail(db, third)).versions
+    async with db.session() as s, s.begin():
+        middle = (await runs.get_run(s, second)).document_id
+        await s.execute(delete(Document).where(Document.id == middle))
+    detail = await catalog.run_detail(db, third)
+    assert detail.versions == before and before.from_version == 2
+    assert [o.from_version for o in await origins(db, third)] == [2, 2, 2]
+    files = await catalog.list_documents(db, uid(detail.run.project_id))
+    assert sorted((d.version, d.replaces) for d in files) == [(1, None), (3, None)]
+
+
+async def test_a_locked_entry_sends_a_checked_passage_back(services, db, tmp_path):
+    """Criterion 4 and the owner's term 2, for a file whose profile runs no sweep. A newer draft
+    of the set's guide counts, as it does for the sweep."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await edit(db, first, 1, "The feline sleeps.")
+    await accept(db, first, 3)
+    await lock(services, first, CAT)
+    second = await new_version(services, first, FIRST)
+    assert [o is not None for o in await origins(db, second)] == [False, False, True]
+    compared = (await catalog.run_detail(db, second)).versions
+    assert (compared.carried, compared.translated, compared.sent_back_for_guide) == (1, 2, 1)
+
+
+async def test_a_rendering_to_avoid_sends_a_checked_passage_back(services, db, tmp_path):
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await edit(db, first, 1, "The kitty sleeps.")
+    await lock(services, first, GlossaryEntry(term="chat", rendering="cat", avoid=["kitty"]))
+    second = await new_version(services, first, FIRST)
+    assert await origins(db, second) == [None, None, None]
+    assert (await catalog.run_detail(db, second)).versions.sent_back_for_guide == 1
+
+
+async def test_an_entry_locked_before_the_comparison_sends_back_instead_of_sweeping(
+    judged, db, tmp_path, monkeypatch
+):
+    """The comparison reads the guide the sweep would enforce: the set's as it is then, not the
+    run's own from before a person locked the entry."""
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await edit(db, first, 1, "The feline sleeps.")
+    real = execute._carry
+
+    async def lock_then_compare(*args):
+        await lock(judged, first, CAT)
+        return await real(*args)
+
+    monkeypatch.setattr(execute, "_carry", lock_then_compare)
+    second = await new_version(judged, first, FIRST)
+    async with db.session() as s:
+        own = await runs.load_guide(s, (await runs.get_run(s, second)).guide_version_id)
+    assert own.glossary == []
+    assert (await origins(db, second))[0] is None
+    assert (await catalog.run_detail(db, second)).versions.sent_back_for_guide == 1
+
+
+async def test_an_entry_locked_while_the_new_version_translates_is_applied_to_kept_text(
+    judged, db, tmp_path, monkeypatch
+):
+    """The owner's term 2: kept passages stay in the sweep."""
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await edit(db, first, 1, "The feline sleeps.")
+    real = execute._memory
+
+    async def lock_after_the_comparison(*args):
+        await lock(judged, first, CAT)
+        return await real(*args)
+
+    monkeypatch.setattr(execute, "_memory", lock_after_the_comparison)
+    second = await new_version(judged, first, FIRST)
+    kept = (await passages(db, second))[0]
+    assert kept.text == "The feline sleeps. cat"
+    detail = await review.span_detail(db, second, uid(kept.id))
+    assert [r.source for r in detail.revisions] == [RevisionSource.CARRIED, RevisionSource.SWEEP]
+
+
+async def test_a_recheck_applies_a_later_entry_to_kept_text_and_to_the_next_version(
+    judged, db, tmp_path
+):
+    """The owner's term 2. The text ana approved now breaks the entry, and nobody approved the
+    recheck's text, so the next version translates the passage again."""
+    first = await submit(judged, tmp_path, text=FIRST)
+    await drain(judged)
+    await edit(db, first, 1, "The feline sleeps.", user="ana")
+    second = await new_version(judged, first, FIRST)
+    assert (await passages(db, second))[0].text == "The feline sleeps."
+    await lock(judged, second, CAT)
+    await service.rerun_sweep(db, judged.queue, second)
+    await drain(judged)
+    assert (await passages(db, second))[0].text == "The feline sleeps. cat"
+    third = await new_version(judged, second, FIRST)
+    assert (await origins(db, third))[0] is None
+    assert (await passages(db, third))[0].text.startswith("[en] Le chat dort.")
+    assert (await catalog.run_detail(db, third)).versions.sent_back_for_guide == 1
+
+
+async def test_a_kept_passage_with_errors_is_not_corrected(judged, db, fake_backend, tmp_path):
+    """Refine is on, and the kept passage has the judge's errors and an open score flag."""
+    text = f"Il pleut {MISTRANSLATED}.\n\nLe chat dort."
+    first = await submit(judged, tmp_path, text=text)
+    await drain(judged)
+    # the person chose the text as it was before the correction, errors and all
+    async with db.session() as s, s.begin():
+        row = await s.scalar(
+            select(SpanRow).where(SpanRow.run_id == first).order_by(SpanRow.ordinal)
+        )
+        row.judge_errors = [
+            {
+                "category": "accuracy/mistranslation",
+                "severity": "critical",
+                "excerpt": MISTRANSLATED,
+                "explanation": "wrong",
+            }
+        ]
+        s.add(
+            outputs.FlagRow(
+                span_id=row.id,
+                code=FlagCode.LOW_MEANING.value,
+                explanation="low",
+                evidence={},
+                status=FlagStatus.OPEN.value,
+            )
+        )
+    await edit(db, first, 1, f"It rains {MISTRANSLATED}.")
+    fake_backend.requests.clear()
+    second = await new_version(judged, first, text.replace("dort", "mange"))
+    assert MISTRANSLATED not in sent(fake_backend)
+    assert "refine" not in tasks_sent(fake_backend)
+    kept = (await passages(db, second))[0]
+    assert kept.text == f"It rains {MISTRANSLATED}."
+    assert [f.code for f in kept.flags] == [FlagCode.LOW_MEANING]
+    detail = await review.span_detail(db, second, uid(kept.id))
+    assert [e.excerpt for e in detail.judge_errors] == [MISTRANSLATED]
+    assert (await scores(db, second))[0] == (1, *(await scores(db, first))[0][1:])
+
+
+def _paragraph(word: str) -> str:
+    return " ".join(f"Le {word} numéro {n} dort." for n in range(24))
+
+
+async def _flag_state(db, run_id):
+    async with db.session() as s:
+        rows = await s.execute(
+            select(outputs.FlagRow, SpanRow.carried_version)
+            .join(SpanRow, SpanRow.id == outputs.FlagRow.span_id)
+            .where(SpanRow.run_id == run_id, SpanRow.carried_version.is_not(None))
+            .order_by(outputs.FlagRow.id)
+        )
+        return [(f.span_id, f.code, f.status, f.evidence, f.dismiss_reason) for f, _ in rows]
+
+
+@pytest.mark.parametrize("failing", ["with_kept_passages", "another"])
+async def test_a_retry_keeps_the_same_passages_and_their_flags(
+    db, fake_backend, tmp_path, monkeypatch, failing
+):
+    """Undoing the sweep for a retry neither reopens nor deletes a kept passage's flags, and a
+    failed chunk shows its kept passages."""
+    svc = make_services(
+        db,
+        fake_backend,
+        tmp_path,
+        chunking={"target_words": 100, "max_words": 200},
+        profiles={"sweep": {"short": True}},
+    )
+    first = await submit(svc, tmp_path, text=f"{_paragraph('chat')}\n\n{_paragraph('chien')}")
+    await drain(svc)
+    async with db.session() as s, s.begin():
+        rows = list(
+            await s.scalars(
+                select(SpanRow)
+                .where(SpanRow.run_id == first)
+                .order_by(SpanRow.chunk_ordinal, SpanRow.ordinal)
+                .limit(2)
+            )
+        )
+        for code, status, evidence in (
+            (FlagCode.LOW_MEANING, FlagStatus.OPEN, {}),
+            (FlagCode.STYLE_DRIFT, FlagStatus.DISMISSED, {"raised_by": "sweep"}),
+            (FlagCode.NUMBER_MISMATCH, FlagStatus.RESOLVED, {}),
+        ):
+            s.add(
+                outputs.FlagRow(
+                    span_id=rows[0].id,
+                    code=code.value,
+                    explanation="x",
+                    evidence=evidence,
+                    status=status.value,
+                )
+            )
+    await accept(db, first, 1, 2)
+    (second,) = await add_version(svc, first, f"{_paragraph('chat')}\n\n{_paragraph('cheval')}")
+    real, broken = execute.process_chunk, []
+
+    async def flaky(ctx, *args, **kwargs):
+        ci = next(a for a in args if hasattr(a, "carried"))
+        if bool(ci.carried) is (failing == "with_kept_passages") and not broken:
+            broken.append(ci.chunk.id)
+            raise RuntimeError("bug")
+        return await real(ctx, *args, **kwargs)
+
+    monkeypatch.setattr(execute, "process_chunk", flaky)
+    await drain(svc)
+    detail = await catalog.run_detail(db, second)
+    assert broken and detail.run.state is RunState.COMPLETE_WITH_ERRORS
+    assert detail.versions.carried == 2  # a failed chunk shows them too
+    before = await _flag_state(db, second)
+    assert [(code, status) for _, code, status, _, _ in before] == [
+        ("low_meaning", "accepted"),
+        ("style_drift", "dismissed"),
+    ]
+    await service.retry_run(db, svc.queue, second)
+    await drain(svc)
+    detail = await catalog.run_detail(db, second)
+    assert detail.run.state is RunState.COMPLETE and detail.versions.carried == 2
+    after = await _flag_state(db, second)
+    if failing == "another":
+        assert after == before
+    assert [row[1:] for row in after] == [row[1:] for row in before]
+    texts = [p.text for p in await passages(db, second)]
+    assert texts[:2] == [p.text for p in (await passages(db, first))[:2]]
+
+
+async def test_a_carried_passage_of_several_originals_takes_its_place(
+    services, db, fake_backend, tmp_path
+):
+    def reply(*spans):
+        return json.dumps(
+            {
+                "spans": [
+                    {
+                        "start": a,
+                        "end": b,
+                        "text": text,
+                        "agreement": "agree",
+                        "chosen_from": "literal",
+                        "rationale": "",
+                        "issues": [],
+                        "cultural_or_wordplay": False,
+                        "proposed_terms": [],
+                    }
+                    for a, b, text in spans
+                ]
+            }
+        )
+
+    fake_backend.script("reconcile", reply(("s1", "s1", "One."), ("s2", "s3", "Two and three.")))
+    first = await submit(services, tmp_path, text="Un. Deux. Trois.")
+    await drain(services)
+    await accept(db, first, 2)
+    second = await new_version(services, first, "Zéro. Un nouveau. Deux. Trois. Quatre.")
+    assert [(p.source, p.text) for p in await passages(db, second)] == [
+        ("Zéro.", "[en] Zéro."),
+        ("Un nouveau.", "[en] Un nouveau."),
+        ("Deux. Trois.", "Two and three."),
+        ("Quatre.", "[en] Quatre."),
+    ]
+
+
+async def test_formatting_is_kept_for_the_same_marks_and_flagged_when_it_is_dropped(
+    services, db, tmp_path
+):
+    one = "<p>Le <b>chat</b> dort.</p><p>Il <b>pleut</b>.</p>"
+    first = await submit(services, tmp_path, text=one, name="page.html")
+    await drain(services)
+    await accept(db, first)
+    two = "<p>Le <b>chat</b> dort.</p><p>Il <i>pleut</i>.</p>"
+    second = await new_version(services, first, two, "page.html")
+    same, other = (await service.build_report(db, second)).spans
+    assert same.carried_from and [m.kind.value for m in same.formatting.marks] == ["bold"]
+    assert same.flags == []
+    assert other.carried_from and other.formatting is None
+    assert [(f.code, f.status) for f in other.flags] == [
+        (FlagCode.FORMATTING_LOST, FlagStatus.OPEN)
+    ]
+
+
+async def test_a_language_with_no_finished_translation_keeps_nothing(services, db, tmp_path):
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    async with db.session() as s:
+        document = await runs.get_document(s, (await runs.get_run(s, first)).document_id)
+    await service.add_language(
+        db,
+        services.queue,
+        services.cfg,
+        services.prompts,
+        document.project_id,
+        service.RunOptions(target_lang="es"),
+    )
+    services.queue.jobs.clear()  # the Spanish run never gets to work
+    english, spanish = await add_version(services, first, FIRST)
+    await drain(services)
+    assert (await catalog.run_detail(db, english)).versions.carried == 3
+    detail = await catalog.run_detail(db, spanish)
+    assert detail.run.target_lang == "es" and detail.run.state is RunState.COMPLETE
+    assert detail.versions is None
+    assert await origins(db, spanish) == [None, None, None]
+
+
+async def test_an_earlier_version_being_rechecked_is_still_compared_with(services, db, tmp_path):
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    async with db.session() as s, s.begin():
+        (await runs.get_run(s, first)).state = RunState.SWEEPING.value
+    (second,) = await add_version(services, first, FIRST)
+    async with db.session() as s:
+        earlier = await versions.earlier_version(s, await runs.get_run(s, second))
+    assert earlier.run_id == str(first) and earlier.version == 1
+
+
+async def test_kept_passages_are_no_ones_work_in_the_review_figures(judged, db, tmp_path):
+    """Their event names nobody as its user, their copied flags and errors were counted in the
+    earlier version, and only a check in this version counts here."""
+    text = f"Il pleut.\n\nLe chat dort {MISTRANSLATED}.\n\nLe jour se lève."
+    first = await submit(judged, tmp_path, text=text)
+    await drain(judged)
+    async with db.session() as s, s.begin():
+        row = await s.scalar(
+            select(SpanRow).where(SpanRow.run_id == first).order_by(SpanRow.ordinal)
+        )
+        s.add(
+            outputs.FlagRow(
+                span_id=row.id,
+                code=FlagCode.LOW_MEANING.value,
+                explanation="low",
+                evidence={},
+                status=FlagStatus.OPEN.value,
+            )
+        )
+    await accept(db, first, 1, 2, user="ana")
+    second = await new_version(judged, first, text)
+    async with db.session() as s:
+        payloads = list(
+            await s.scalars(select(ReviewEvent.payload).where(ReviewEvent.run_id == second))
+        )
+    assert len(payloads) == 2 and all("user" not in p for p in payloads)
+
+    figures = await review_summary.run_summary(db, second)
+    assert (figures.passages, figures.checked, figures.carried) == (3, 0, 2)
+    assert figures.flags == [] and figures.edited == 0
+    _, data = await review_summary.run_csv(db, second)
+    header, *rows = [line.split(",") for line in data.decode("utf-8-sig").splitlines()]
+    assert header[-1] == "carried_over" and [r[-1] for r in rows] == ["yes", "yes", "no"]
+    assert "ana" not in data.decode("utf-8-sig")
+    card = await scorecard.run_scorecard(db, second)
+    assert (card.passages, card.judged, card.not_checked, card.carried) == (3, 1, 0, 2)
+
+    await accept(db, second, 1, user="ben")
+    figures = await review_summary.run_summary(db, second)
+    assert (figures.checked, figures.carried) == (1, 1)
+
+
+async def test_repeats_are_compared_in_the_new_version_only(services, db, fake_backend, tmp_path):
+    """A replaced file leaves the comparison, and the flags a passage had there aren't copied: one
+    already answered would keep the new version's own from being raised."""
+    text = "Oui.\n\nLe chat dort.\n\nOui."
+    first = await submit(services, tmp_path, text=text)
+    await drain(services)
+    await edit(db, first, 1, "Yes.")
+    await edit(db, first, 3, "Yeah.")
+
+    async def repeats(run_id):
+        return [
+            [f.status for f in p.flags if f.code is FlagCode.INCONSISTENT_REPEAT]
+            for p in await passages(db, run_id)
+        ]
+
+    second = await new_version(services, first, text)
+    kept = await passages(db, second)
+    assert [p.text for p in kept] == ["Yes.", "[en] Le chat dort.", "Yeah."]
+    assert await repeats(second) == [[FlagStatus.OPEN], [], [FlagStatus.OPEN]]
+    explained = [f.explanation for p in kept for f in p.flags]
+    assert all(e.count("passage") == 1 for e in explained)  # the other one here, none of v1's
+
+
+async def test_kept_originals_get_no_past_translations(services, db, tmp_path):
+    """Nor are they part of what the examples are chosen for."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first, 1)
+    (second,) = await add_version(services, first, FIRST)
+    await drain(services)
+    async with db.session() as s:
+        plan = versions.CarryPlan.load((await runs.get_stage(s, second, "carry")).output)
+        chunks = await runs.load_chunks(s, second)
+    (left,) = plan.to_translate(chunks)
+    assert len(left.segment_ids) == 2 and chunks[0].segment_ids[0] not in left.segment_ids
+
+
+async def test_a_version_uploaded_twice_at_once_is_added_once(services, db, tmp_path):
+    first = await submit(services, tmp_path, text=FIRST, pipeline_profile=PipelineProfile.SHORT)
+    await drain(services)
+    done = await asyncio.gather(
+        *(add_version(services, first, SECOND) for _ in range(2)), return_exceptions=True
+    )
+    assert sorted(type(d).__name__ for d in done) == ["ConflictError", "list"]

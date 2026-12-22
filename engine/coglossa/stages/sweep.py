@@ -4,6 +4,7 @@ reviewers proposed. Every text change is a SpanChange with a reason; nothing cha
 Scores keep describing the reviewed draft they were computed on."""
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field
@@ -79,16 +80,32 @@ def span_sources(spans: list[Span], segments: list[Segment], lang: str = "") -> 
     language (CGL-118), or with a space when it isn't given."""
     positions = {s.id: i for i, s in enumerate(segments)}
     return [
-        join_sentences(
+        passage_source(
             (seg.text for seg in segments[positions[sp.start] : positions[sp.end] + 1]), lang
         )
         for sp in spans
     ]
 
 
+def passage_source(texts: Iterable[str], lang: str = "") -> str:
+    """One passage's source text, from the texts of its segments (span_sources)."""
+    return join_sentences(texts, lang)
+
+
 def _locked_violations(source: str, text: str, guide: Guide) -> list[GuideViolation]:
     _, violations = guide_check(source, text, guide)
     return [v for v in violations if v.locked]
+
+
+def follows_guide(texts: Iterable[str], translation: str, guide: Guide) -> bool:
+    """Whether the sweep would leave this translation of the segments `texts` as it is, and it
+    uses no rendering the guide says to avoid (CGL-147), which the sweep alone doesn't enforce.
+    What a passage kept from an earlier version of its file must pass (CGL-244)."""
+    source = passage_source(texts)
+    return (
+        not _locked_violations(source, translation, guide)
+        and avoided_check(source, translation, guide) is None
+    )
 
 
 async def run_sweep(

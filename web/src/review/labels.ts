@@ -25,6 +25,8 @@ export const revisionSourceLabel = lookup<RevisionEntry["source"]>({
   refine: "Corrected after a check",
   // any reviewer's edit or choice of another version, not only the viewer's
   user: "Changed by a reviewer",
+  // CGL-244: kept from an earlier version of the file
+  carried: "Carried over",
 });
 
 export const agreementLabel = lookup<SpanDetail["agreement"]>({

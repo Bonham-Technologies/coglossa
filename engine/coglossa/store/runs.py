@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
-from sqlalchemy import String, Table, delete, func, literal, or_, select, update
+from sqlalchemy import Select, String, Table, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -90,7 +90,10 @@ async def add_document(
     format: str,
     sha256: str,
     storage_key: str,
+    replaces_id: uuid.UUID | None = None,
+    version: int | None = None,
 ) -> Document:
+    """`replaces_id`, `version`: a new version of that document (CGL-244)."""
     doc = Document(
         id=document_id,
         project_id=project_id,
@@ -98,10 +101,17 @@ async def add_document(
         format=format,
         sha256=sha256,
         storage_key=storage_key,
+        replaces_id=replaces_id,
+        version=version,
     )
     s.add(doc)
     await s.flush()
     return doc
+
+
+def replaced_documents() -> Select[tuple[uuid.UUID | None]]:
+    """The ids of the documents that have a newer version (CGL-244)."""
+    return select(Document.replaces_id).where(Document.replaces_id.is_not(None))
 
 
 async def get_document(s: AsyncSession, document_id: uuid.UUID) -> Document:

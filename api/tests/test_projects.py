@@ -276,6 +276,60 @@ async def test_translate_a_set_into_another_language(api, db):
     assert bad.status_code == 422
 
 
+REVISED = ("story-2.txt", b"Le chat dort.\n\nIl neige.", "text/plain")
+
+
+async def test_a_new_version_starts_a_run_in_every_language_of_the_file(api, db):
+    """CGL-244"""
+    seeded = await seed_run(db)
+    assert (await api.client.get(f"/api/runs/{seeded.run_id}")).json()["versions"] is None
+    await api.client.post(
+        f"/api/projects/{seeded.project_id}/languages", json={"target_lang": "es"}
+    )
+    api.queue.jobs.clear()
+    url = f"/api/documents/{seeded.document_id}/versions"
+    started = await api.client.post(url, files={"file": REVISED})
+    assert started.status_code == 202, started.text
+    new = started.json()
+    assert [(r["target_lang"], r["filename"], r["state"]) for r in new] == [
+        ("en", "story-2.txt", "created"),
+        ("es", "story-2.txt", "created"),
+    ]
+    assert len({r["document_id"] for r in new}) == 1
+    assert [j.kwargs["run_id"] for j in api.queue.jobs] == [r["id"] for r in new]
+    files = (await api.client.get(f"/api/projects/{seeded.project_id}/documents")).json()
+    assert {(d["filename"], d["version"], d["replaces"]) for d in files} == {
+        ("story.txt", 1, None),
+        ("story-2.txt", 2, str(seeded.document_id)),
+    }
+
+    again = await api.client.post(url, files={"file": REVISED})
+    assert again.status_code == 409, again.text
+    assert "already has a newer version" in again.json()["detail"]
+
+
+async def test_a_new_version_is_refused_for_an_unknown_file_and_for_unreadable_ones(api, db):
+    """CGL-244"""
+    seeded = await seed_run(db)
+    missing = await api.client.post(
+        f"/api/documents/{uuid.uuid4()}/versions", files={"file": REVISED}
+    )
+    assert missing.status_code == 404
+    url = f"/api/documents/{seeded.document_id}/versions"
+    for name in ("story.xlf", "story.exe"):
+        refused = await api.client.post(url, files={"file": (name, b"x", "text/plain")})
+        assert refused.status_code == 422, (name, refused.text)
+    assert (await api.client.post(url)).status_code == 422
+    assert api.queue.jobs == []
+
+
+async def test_new_version_documents_its_404_and_409_in_the_openapi():
+    from coglossa_api.openapi import openapi_document
+
+    path = openapi_document()["paths"]["/api/documents/{document_id}/versions"]
+    assert {"202", "404", "409", "422"} <= set(path["post"]["responses"])
+
+
 @contextlib.contextmanager
 def _reads():
     """The SELECT statements every database engine runs inside the block."""

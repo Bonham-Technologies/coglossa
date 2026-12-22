@@ -3,8 +3,9 @@ and for the sweep's changes. A span's current text is its latest revision."""
 
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from coglossa.schema import (
     Agreement,
     Candidate,
+    CarriedFrom,
     Flag,
     FlagCode,
     FlagStatus,
@@ -25,9 +27,18 @@ from coglossa.schema import (
     SpanFormatting,
     SpanScore,
 )
+from coglossa.schema.views import ReviewAction
 from coglossa.stages.chunk import ChunkOutcome
 from coglossa.stages.sweep import SWEPT, SpanChange
-from coglossa.store.models import CandidateRow, FlagRow, RevisionRow, SpanRow, SpanScoreRow
+from coglossa.store.models import (
+    CandidateRow,
+    FlagRow,
+    ReviewEvent,
+    RevisionRow,
+    SpanRow,
+    SpanScoreRow,
+    utcnow,
+)
 
 
 async def save_chunk_outcome(
@@ -72,6 +83,9 @@ async def save_chunk_outcome(
                 span.formatting.model_dump(mode="json") if span.formatting is not None else None
             ),
             kept=span.kept.value if span.kept is not None else None,
+            carried_version=(
+                span.carried_from.origin_version if span.carried_from is not None else None
+            ),
         )
         rows.append(row)
         s.add(row)
@@ -80,6 +94,7 @@ async def save_chunk_outcome(
     refined: dict[str, list[Revision]] = defaultdict(list)
     for r in outcome.revisions:  # CGL-159: kept refine corrections, oldest first
         refined[r.span_id].append(r)
+    now = utcnow()
     for row, span in zip(rows, outcome.spans, strict=True):
         s.add(
             SpanScoreRow(
@@ -99,8 +114,12 @@ async def save_chunk_outcome(
                     evidence=f.model_dump(mode="json")["evidence"],
                     status=f.status.value,
                     dismiss_reason=f.dismiss_reason,
+                    created_at=now,
                 )
             )
+        if span.carried_from is not None:
+            _add_carried(s, run_id, row.id, span.text, span.carried_from, now)
+            continue
         corrections = refined[span.id]
         s.add(
             RevisionRow(
@@ -124,6 +143,55 @@ async def save_chunk_outcome(
                 )
             )
     await s.flush()
+
+
+def _add_carried(
+    s: AsyncSession,
+    run_id: uuid.UUID,
+    span_id: uuid.UUID,
+    text: str,
+    origin: CarriedFrom,
+    now: datetime,
+) -> None:
+    """A passage kept from an earlier version of the file (CGL-244): its first revision says
+    where it came from, and its event keeps it among the passages a person checked. The event
+    names nobody as its `user`: nobody checked the passage in this run. `checked_by` is who
+    checked it in the earlier version. It has the time of the passage's copied flags, so later
+    ones are told from them (review_summary)."""
+    s.add(
+        RevisionRow(
+            span_id=span_id,
+            source=RevisionSource.CARRIED.value,
+            before=None,
+            after=text,
+            reason=f"carried over from version {origin.from_version}",
+        )
+    )
+    s.add(
+        ReviewEvent(
+            run_id=run_id,
+            span_id=span_id,
+            action=ReviewAction.CARRY_OVER.value,
+            payload={"after": text, **origin.model_dump(mode="json")},
+            at=now,
+        )
+    )
+
+
+async def carried_origins(
+    s: AsyncSession, run_id: uuid.UUID, span_ids: Collection[uuid.UUID] | None = None
+) -> dict[uuid.UUID, CarriedFrom]:
+    """Where the run's passages kept from an earlier version came from (CGL-244), by span row
+    id; `span_ids`: only those."""
+    query = select(ReviewEvent.span_id, ReviewEvent.payload).where(
+        ReviewEvent.run_id == run_id, ReviewEvent.action == ReviewAction.CARRY_OVER.value
+    )
+    if span_ids is not None:
+        query = query.where(ReviewEvent.span_id.in_(span_ids))
+    return {
+        span_id: CarriedFrom.model_validate(payload)
+        for span_id, payload in (await s.execute(query)).all()
+    }
 
 
 async def delete_chunk_outputs(s: AsyncSession, run_id: uuid.UUID, chunk_ids: list[str]) -> None:
@@ -183,6 +251,7 @@ async def load_spans(s: AsyncSession, run_id: uuid.UUID) -> StoredSpans:
             )
         ).all()
     }
+    origins = await carried_origins(s, run_id)
     spans: list[Span] = []
     row_ids: dict[str, uuid.UUID] = {}
     proposed: list[GlossaryEntry] = []
@@ -229,6 +298,7 @@ async def load_spans(s: AsyncSession, run_id: uuid.UUID) -> StoredSpans:
                     else None
                 ),
                 kept=KeepReason(row.kept) if row.kept is not None else None,
+                carried_from=origins.get(row.id),
             )
         )
         proposed.extend(GlossaryEntry.model_validate(t) for t in row.proposed_terms)

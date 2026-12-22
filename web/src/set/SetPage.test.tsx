@@ -998,3 +998,117 @@ it("offers to check a translation made elsewhere again, not to translate it (CGL
   expect(within(menu).getByRole("menuitem", { name: "Check again" })).toBeInTheDocument();
   expect(within(menu).queryByRole("menuitem", { name: "Translate again" })).toBeNull();
 });
+
+describe("a new version of a file (CGL-244)", () => {
+  const next = {
+    ...documentSummary,
+    id: "d-9",
+    filename: "histoire-2.txt",
+    created_at: "2026-10-03T09:00:00Z",
+    version: 2,
+    replaces: "d-1",
+    runs: [{ ...documentRun, id: "r-9", document_id: "d-9" }],
+  };
+  const openMenu = async (user: ReturnType<typeof open>["user"]) => {
+    await user.click(await screen.findByRole("button", { name: "More actions" }));
+    return screen.getByRole("menu", { name: "More actions" });
+  };
+
+  it("uploads the file picked in the dialog and opens its translation", async () => {
+    vi.stubGlobal("FormData", await nodeFormData());
+    let sent: FormData | undefined;
+    serve([documentSummary]);
+    server.use(
+      http.post("*/api/documents/d-1/versions", async ({ request }) => {
+        sent = await request.formData();
+        const created = { ...runSummary, document_id: "d-9", state: "created" };
+        return HttpResponse.json(
+          [
+            { ...created, id: "r-8", target_lang: "es" },
+            { ...created, id: "r-9", target_lang: "en" },
+          ],
+          { status: 202 },
+        );
+      }),
+    );
+    const { user, router } = open();
+    await user.click(
+      within(await openMenu(user)).getByRole("menuitem", { name: "Add a new version…" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Add a new version" });
+    expect(dialog).toHaveTextContent("Passages a person checked are kept when their original");
+    const add = within(dialog).getByRole("button", { name: "Add and translate" });
+    expect(add).toBeDisabled();
+    const choose = within(dialog).getByLabelText("Choose the new version");
+    await user.upload(choose, new File(["Un."], "wrong.txt"));
+    await user.upload(choose, new File(["Deux."], "histoire-2.txt"));
+    const chosen = within(dialog).getByRole("list", { name: "Chosen files" });
+    expect(within(chosen).getAllByRole("listitem")).toHaveLength(1); // the second replaces it
+    await user.click(add);
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/t/p-1/r-9"));
+    expect([...sent!.keys()]).toEqual(["file"]);
+    expect((sent!.get("file") as File).name).toBe("histoire-2.txt");
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the server's reason when the file is refused", async () => {
+    vi.stubGlobal("FormData", await nodeFormData());
+    serve([documentSummary]);
+    server.use(
+      http.post("*/api/documents/d-1/versions", () =>
+        HttpResponse.json({ detail: "histoire.txt already has a newer version" }, { status: 409 }),
+      ),
+    );
+    const { user } = open();
+    await user.click(
+      within(await openMenu(user)).getByRole("menuitem", { name: "Add a new version…" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Add a new version" });
+    await user.upload(
+      within(dialog).getByLabelText("Choose the new version"),
+      new File(["Deux."], "histoire-2.txt"),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Add and translate" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "already has a newer version",
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("takes one new version of a file, and links the earlier file to it", async () => {
+    serve([documentSummary, next]);
+    const { user } = open("/t/p-1/r-1");
+    expect(await screen.findByRole("link", { name: "See the newer version" })).toHaveAttribute(
+      "href",
+      "/t/p-1/r-9",
+    );
+    const menu = await openMenu(user);
+    const item = within(menu).getByRole("menuitem", { name: "Add a new version…" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveAccessibleDescription("This file already has a newer version");
+    await user.click(item);
+    expect(screen.queryByRole("dialog", { name: "Add a new version" })).toBeNull();
+    expectAllowedMenuChildren(menu);
+  });
+
+  it("waits while a file of the set is still being translated", async () => {
+    const running = {
+      ...documentSummary,
+      runs: [{ ...documentRun, state: "translating" as const, finished_at: null }],
+    };
+    serve([running]);
+    const { user } = open();
+    const item = within(await openMenu(user)).getByRole("menuitem", {
+      name: "Add a new version…",
+    });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveAccessibleDescription("Available when this translation finishes");
+  });
+
+  it("offers no new version of a file that brings its own translations", async () => {
+    serve([checkedFile]);
+    const { user } = open("/t/p-1/r-2");
+    const menu = await openMenu(user);
+    expect(within(menu).queryByRole("menuitem", { name: "Add a new version…" })).toBeNull();
+  });
+});

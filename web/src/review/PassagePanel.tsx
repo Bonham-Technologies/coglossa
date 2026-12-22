@@ -7,6 +7,7 @@ import { Loading } from "../components/Loading";
 import { flagExplanation, flagTitle } from "../lib/flags";
 import { AlwaysTranslate } from "./AlwaysTranslate";
 import { byTranslator, type Choice } from "./byTranslator";
+import { CarriedNote } from "./CarriedNote";
 import {
   CHART_TEXT_NOTE,
   COMMENT_NOTE,
@@ -520,6 +521,7 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
           {keptLabel(d.kept)}
         </p>
       ) : null}
+      {d.carried_from ? <CarriedNote origin={d.carried_from} /> : null}
       {d.picture_description ? (
         <p className="muted" role="note">
           {PICTURE_DESCRIPTION_NOTE}
