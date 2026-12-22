@@ -536,6 +536,11 @@ references carry injected errors. Share them with any output you hand on.
 File names write a pair `en-es`; the summaries write `en>es`. The offline bundle ships FLORES-200
 and runs bench in the worker container (operator guide, "Benchmark your models").
 
+`coglossa bench bakeoff bench/bakeoff/suite.yaml` scores a hosted model on a fixed, versioned
+suite of sentences and documents and writes rows for a shared model-results ledger;
+`--estimate` prices a run without calling anything and `--dry-run` runs it with a stub model
+(`docs/model-bakeoff.md`).
+
 ## Installing (offline bundle)
 
 Coglossa ships as one offline bundle, `coglossa-<version>-linux-amd64.tar`, with its `.sha256`.

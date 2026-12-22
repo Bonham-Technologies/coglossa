@@ -24,6 +24,36 @@ fi
 EOF
 chmod +x "$work/bin/docker" "$work/bin/sha256"
 export PATH="$work/bin:$PATH"
+
+# CGL-242: Podman. A stub `podman` that records its calls in $PODMAN_LOG, and a PATH "jail" holding
+# only the tools install.sh uses, so a case can run with podman and no docker, or with neither.
+# shellcheck source=deploy/tests/jail.sh
+. "$deploy/tests/jail.sh"
+mkdir -p "$work/pbin" "$work/shim"
+jail=$(make_jail "$work/jail" bash env dirname basename sed grep tail tr sort head paste cat cp chmod find od mv rm \
+  sha256sum shasum)
+cat >"$work/pbin/podman" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$PODMAN_LOG"
+case "$*" in
+  --version) echo "podman version ${STUB_PODMAN_VERSION:-5.4.2}" ;;
+  "compose version --short")  # the provider's version; STUB_NO_PROVIDER: none found
+    if [ -n "${STUB_NO_PROVIDER:-}" ]; then echo "Error: looking up compose provider failed" >&2; exit 125; fi
+    echo "${STUB_COMPOSE_VERSION:-2.29.1}" ;;
+  "info --format"*) echo "${STUB_ROOTLESS:-true} ${STUB_SOCKET:-true}" ;;
+  "volume ls"*)
+    if [ -n "${STUB_VOLUME_LS_FAIL:-}" ]; then echo "Error: cannot list volumes" >&2; exit 125; fi
+    for v in ${STUB_VOLUMES:-}; do echo "$v"; done ;;
+esac
+EOF
+# the podman-docker package's `docker`: a script that runs podman
+cat >"$work/shim/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg." >&2
+exec podman "$@"
+EOF
+chmod +x "$work/pbin/podman" "$work/shim/docker"
+cp "$work/pbin/podman" "$work/bin/podman"  # beside the stub docker: called only with COGLOSSA_ENGINE=podman
 unset COMPOSE_PROJECT_NAME  # install.sh reads it for the volume names; the tests set it themselves
 
 new_bundle() {  # a fresh bundle directory, checksummed as bundle.sh does; prints its path
@@ -31,7 +61,7 @@ new_bundle() {  # a fresh bundle directory, checksummed as bundle.sh does; print
   local b
   b=$(mktemp -d "$work/bundle-XXXXXX")
   mkdir -p "$b/images" "$b/config"
-  cp "$deploy/install.sh" "$b/"
+  cp "$deploy/install.sh" "$deploy/engine.sh" "$b/"
   echo app >"$b/images/app.tar"
   echo scorer >"$b/images/scorer.tar"
   cp "$deploy/config/coglossa.example.yaml" "$b/config/"
@@ -46,8 +76,10 @@ new_bundle() {  # a fresh bundle directory, checksummed as bundle.sh does; print
 install() {  # runs install.sh in bundle $1 with args; output in $work/out, docker calls in $work/log
   local b=$1; shift
   : >"$work/log"
-  DOCKER_LOG="$work/log" "$b/install.sh" "$@" >"$work/out" 2>&1
+  : >"$work/plog"
+  DOCKER_LOG="$work/log" PODMAN_LOG="$work/plog" "$b/install.sh" "$@" >"$work/out" 2>&1
 }
+podman_only() { PATH="$work/pbin:$jail" install "$@"; }  # podman, no docker
 
 # a fresh install loads every image and creates the config and .env
 b=$(new_bundle)
@@ -294,6 +326,184 @@ grep -qx "error: docker could not list its volumes; is the Docker daemon running
   || fail "volume ls fails: $(cat "$work/out")"
 if [ -e "$b/.env" ] || grep -q "^load" "$work/log"; then fail "volume ls fails: something was written or loaded"; fi
 echo "ok - a failed volume list stops install.sh"
+
+# CGL-242: a host with Podman and no Docker installs with podman, says so, and records the engine
+b=$(new_bundle)
+podman_only "$b" || fail "podman only: $(cat "$work/out")"
+{ grep -qx "load -i images/app.tar" "$work/plog" && grep -qx "load -i images/scorer.tar" "$work/plog"; } \
+  || fail "podman only: images not loaded with podman: $(cat "$work/plog")"
+grep -qx "volume ls --quiet" "$work/plog" || fail "podman only: no database volume check: $(cat "$work/plog")"
+grep -qx "Using Podman 5.4.2 (rootless) with Docker Compose 2.29.1 (podman compose)." "$work/out" \
+  || fail "podman only: the engine is not named: $(cat "$work/out")"
+{ grep -q "^  2. podman compose up -d --wait$" "$work/out" && grep -q "podman compose exec api coglossa doctor" "$work/out" \
+  && grep -q "podman compose up -d --wait --force-recreate migrate api worker" "$work/out"; } \
+  || fail "podman only: the next steps do not use podman compose: $(cat "$work/out")"
+if grep -q "docker" "$work/out"; then fail "podman only: the output names docker: $(cat "$work/out")"; fi
+grep -qx "COGLOSSA_ENGINE=podman" "$b/.env" || fail "podman only: the engine is not recorded in .env: $(cat "$b/.env")"
+grep -Eq '^COGLOSSA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail "podman only: no password"
+[ "$(stat -c %a "$b/.env" 2>/dev/null || stat -f %Lp "$b/.env")" = 600 ] || fail "podman only: .env must be mode 600"
+cp "$b/.env" "$work/env.before"
+podman_only "$b" || fail "podman only, second run: $(cat "$work/out")"
+cmp -s "$b/.env" "$work/env.before" || fail "podman only: a second run changed .env"
+echo "ok - with Podman and no Docker, install.sh uses podman, says so and records it in .env"
+
+untouched() {  # $1: the case's name; nothing was loaded with either engine and no file was written
+  if grep -q "^load" "$work/log" "$work/plog"; then fail "$1: an image was loaded"; fi
+  if [ -e "$b/.env" ] || [ -e "$b/config/coglossa.yaml" ]; then fail "$1: a file was written"; fi
+}
+refuses() {  # NAME ERROR HOW [VAR=value ...]: install.sh in a new bundle, HOW being docker (the stubs'
+  # PATH), podman (podman, no docker) or none (neither), with the variables set, stops with
+  # "error: ERROR" (a grep pattern) before anything is loaded or written
+  local name=$1 want=$2 how=$3; shift 3
+  b=$(new_bundle)
+  if (
+    # shellcheck disable=SC2163  # "$@" holds VAR=value words, exported as they are
+    if [ $# -gt 0 ]; then export "$@"; fi
+    case $how in
+      docker) install "$b" ;;
+      podman) podman_only "$b" ;;
+      none) PATH="$jail" install "$b" ;;
+    esac
+  ); then fail "$name: accepted"; fi
+  grep -q "^error: $want" "$work/out" || fail "$name: $(cat "$work/out")"
+  untouched "$name"
+}
+
+refuses "neither engine" "neither Docker nor Podman is installed (operator guide, Requirements)$" none
+echo "ok - with neither Docker nor Podman, install.sh says so before anything changes"
+# the engine is read only at step 2: --help, a bad option and a damaged bundle need neither
+b=$(new_bundle)
+PATH="$jail" "$b/install.sh" --help >"$work/out" 2>&1 || fail "--help, no engine: $(cat "$work/out")"
+grep -q "Usage: ./install.sh" "$work/out" || fail "--help, no engine: $(cat "$work/out")"
+if PATH="$jail" install "$b" --bogus; then fail "--bogus, no engine: accepted"; fi
+grep -q "^error: unknown option --bogus" "$work/out" || fail "--bogus, no engine: $(cat "$work/out")"
+echo x >>"$b/images/scorer.tar"
+if PATH="$jail" install "$b"; then fail "damaged, no engine: accepted"; fi
+grep -q "^error: the bundle is damaged or incomplete" "$work/out" || fail "damaged, no engine: $(cat "$work/out")"
+b=$(new_bundle)
+rm "$b/engine.sh"
+(cd "$b" && grep -v ' \./engine\.sh$' SHA256SUMS >SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
+if install "$b"; then fail "no engine.sh: accepted"; fi
+grep -qx "error: engine.sh is missing: this is not a complete Coglossa bundle; copy it again" "$work/out" \
+  || fail "no engine.sh: $(cat "$work/out")"
+untouched "no engine.sh"
+echo "ok - --help, a bad option and a damaged bundle need no engine; a missing engine.sh is named"
+
+refuses "bad COGLOSSA_ENGINE" "COGLOSSA_ENGINE must be docker or podman, not 'lxc'$" docker COGLOSSA_ENGINE=lxc
+echo "ok - an unknown COGLOSSA_ENGINE is refused"
+
+# Docker is chosen whenever it is installed, and then podman is never called (AC5)
+b=$(new_bundle)
+install "$b" || fail "docker and podman: $(cat "$work/out")"
+grep -qx "Using Docker with Docker Compose 2.29.1 (docker compose)." "$work/out" || fail "docker: the engine is not named: $(cat "$work/out")"
+[ ! -s "$work/plog" ] || fail "docker: podman was called: $(cat "$work/plog")"
+if grep -q "COGLOSSA_ENGINE" "$b/.env"; then fail "docker: the engine was recorded in .env"; fi
+echo "ok - with Docker installed, install.sh uses Docker, says so and never calls podman"
+
+b=$(new_bundle)
+COGLOSSA_ENGINE=podman install "$b" || fail "COGLOSSA_ENGINE=podman: $(cat "$work/out")"
+grep -qx "load -i images/app.tar" "$work/plog" || fail "COGLOSSA_ENGINE=podman: not loaded with podman: $(cat "$work/plog")"
+if grep -q "^load" "$work/log"; then fail "COGLOSSA_ENGINE=podman: loaded with docker"; fi
+# a re-run without COGLOSSA_ENGINE keeps Podman (recorded in .env), and the other engine is refused
+install "$b" || fail "recorded podman: $(cat "$work/out")"
+grep -qx "load -i images/app.tar" "$work/plog" || fail "recorded podman: the re-run did not use podman: $(cat "$work/plog")"
+cp "$b/.env" "$work/env.before"
+if COGLOSSA_ENGINE=docker install "$b"; then fail "COGLOSSA_ENGINE=docker over a Podman install was accepted"; fi
+grep -q "^error: this install runs on podman (COGLOSSA_ENGINE=podman in .env)" "$work/out" || fail "engine conflict: $(cat "$work/out")"
+if grep -q "^load" "$work/log" "$work/plog"; then fail "engine conflict: an image was loaded"; fi
+cmp -s "$b/.env" "$work/env.before" || fail "engine conflict: .env changed"
+echo "ok - COGLOSSA_ENGINE=podman beside Docker uses Podman, and .env keeps it for later runs"
+
+# COGLOSSA_ENGINE=podman in a Docker install's directory: its data is in Docker's volumes, so refuse
+b=$(new_bundle)
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" >"$b/.env"
+cp "$b/.env" "$work/env.before"
+if COGLOSSA_ENGINE=podman STUB_VOLUMES="coglossa_pgdata" install "$b"; then fail "COGLOSSA_ENGINE=podman over a Docker install was accepted"; fi
+grep -q "^error: this install's data is in Docker's volumes, and COGLOSSA_ENGINE=podman would use Podman's" "$work/out" \
+  || fail "podman over docker: $(cat "$work/out")"
+if grep -q "^load" "$work/log" "$work/plog"; then fail "podman over docker: an image was loaded"; fi
+cmp -s "$b/.env" "$work/env.before" || fail "podman over docker: .env changed"
+printf '%s\n' "COMPOSE_PROJECT_NAME=other" >>"$b/.env"
+if COGLOSSA_ENGINE=podman STUB_VOLUMES="other_pgdata" install "$b"; then fail "podman over docker, own project name: accepted"; fi
+COGLOSSA_ENGINE=podman STUB_VOLUMES="coglossa_pgdata" install "$b" || fail "another project's Docker volume: $(cat "$work/out")"
+grep -qx "COGLOSSA_ENGINE=podman" "$b/.env" || fail "another project's Docker volume: podman not recorded"
+echo "ok - COGLOSSA_ENGINE=podman over a Docker install's data is refused"
+# a Docker that cannot be asked (stopped, or no permission) may hold the data: refuse, .env unchanged
+b=$(new_bundle)
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" >"$b/.env"
+cp "$b/.env" "$work/env.before"
+if COGLOSSA_ENGINE=podman STUB_VOLUME_LS_FAIL=1 install "$b"; then fail "COGLOSSA_ENGINE=podman with Docker stopped was accepted"; fi
+grep -q "^error: COGLOSSA_ENGINE=podman is set, but .env records no engine" "$work/out" || fail "podman, docker stopped: $(cat "$work/out")"
+if grep -q "^load" "$work/log" "$work/plog"; then fail "podman, docker stopped: an image was loaded"; fi
+cmp -s "$b/.env" "$work/env.before" || fail "podman, docker stopped: .env changed"
+# the line both messages name settles it, and Docker is not asked again
+echo "COGLOSSA_ENGINE=podman" >>"$b/.env"
+STUB_VOLUMES="coglossa_pgdata" install "$b" || fail "podman recorded by hand: $(cat "$work/out")"
+grep -qx "load -i images/app.tar" "$work/plog" || fail "podman recorded by hand: not loaded with podman: $(cat "$work/plog")"
+if grep -q "^volume" "$work/log"; then fail "podman recorded by hand: docker was asked: $(cat "$work/log")"; fi
+echo "ok - COGLOSSA_ENGINE=podman is refused when Docker cannot say whether it holds the data"
+
+# a .env from a Podman install on a host with only Docker (a move): say which line to delete
+mkdir -p "$work/dbin" && cp "$work/bin/docker" "$work/dbin/docker"
+b=$(new_bundle)
+printf '%s\n' "COGLOSSA_DB_PASSWORD=x" "COGLOSSA_ENGINE=podman" >"$b/.env"
+if PATH="$work/dbin:$jail" install "$b"; then fail "a Podman .env on a Docker host was accepted"; fi
+grep -qx "error: this install runs on Podman (COGLOSSA_ENGINE=podman in .env), but podman is not installed here. If you moved to a host with Docker, delete that line from .env and run this again" "$work/out" \
+  || fail "podman .env, docker host: $(cat "$work/out")"
+if grep -q "^load" "$work/log"; then fail "podman .env, docker host: an image was loaded"; fi
+echo "ok - a Podman .env on a host with only Docker names the line to delete"
+
+# podman-docker's shim is Podman: install.sh uses podman directly
+b=$(new_bundle)
+PATH="$work/shim:$work/pbin:$jail" install "$b" || fail "shim: $(cat "$work/out")"
+grep -qx "load -i images/app.tar" "$work/plog" || fail "shim: not loaded with podman: $(cat "$work/plog")"
+grep -q "^Using Podman" "$work/out" || fail "shim: $(cat "$work/out")"
+echo "ok - podman-docker's docker counts as Podman"
+
+refuses "podman-compose" \
+  "podman compose runs compose version 1.0.6; Coglossa needs Docker Compose 2.24.0 or newer as Podman's compose provider (podman-compose is not supported" podman STUB_COMPOSE_VERSION=1.0.6
+refuses "old provider" "podman compose runs compose version 2.20.3;" podman STUB_COMPOSE_VERSION=v2.20.3
+refuses "no provider" "podman compose found no compose provider; install Docker Compose 2.24.0 or newer" podman STUB_NO_PROVIDER=1
+refuses "old podman" "Podman 5.3.2 is too old; Coglossa needs Podman 5.4.0 or newer" podman STUB_PODMAN_VERSION=5.3.2
+refuses "Ubuntu 24.04's podman" "Podman 4.9.3 is too old; Coglossa needs Podman 5.4.0 or newer" podman STUB_PODMAN_VERSION=4.9.3
+echo "ok - Podman's version and its compose provider are checked"
+
+refuses "no socket, rootless" \
+  "Podman's API socket is not running, and podman compose needs it; run systemctl --user enable --now podman.socket" podman STUB_SOCKET=false
+refuses "no socket, root" \
+  "Podman's API socket is not running, and podman compose needs it; run systemctl enable --now podman.socket" podman STUB_SOCKET=false STUB_ROOTLESS=false
+b=$(new_bundle)
+STUB_ROOTLESS=false podman_only "$b" || fail "root podman: $(cat "$work/out")"
+grep -qx "Using Podman 5.4.2 (root) with Docker Compose 2.29.1 (podman compose)." "$work/out" || fail "root podman: $(cat "$work/out")"
+echo "ok - without Podman's API socket install.sh says how to start it"
+
+# DOCKER_HOST would send podman compose to another engine; with Docker it is left alone, as before
+refuses "DOCKER_HOST" "DOCKER_HOST is set; on Podman" podman DOCKER_HOST=unix:///run/docker.sock
+b=$(new_bundle)
+DOCKER_HOST=unix:///run/user/1000/podman/podman.sock install "$b" || fail "DOCKER_HOST with docker: $(cat "$work/out")"
+echo "ok - DOCKER_HOST is refused on Podman and left alone on Docker"
+
+b=$(new_bundle)
+if STUB_VOLUMES="coglossa_pgdata" podman_only "$b"; then fail "podman: a new .env over an earlier database volume"; fi
+grep -qx "error: .env is missing, but the database volume coglossa_pgdata from an earlier install still exists.*" "$work/out" \
+  || fail "podman volume: $(cat "$work/out")"
+untouched "podman volume"
+grep -Fq "COGLOSSA_DB_PASSWORD=unused podman compose down -v" "$work/out" || fail "podman volume: not podman compose: $(cat "$work/out")"
+if STUB_VOLUME_LS_FAIL=1 podman_only "$b"; then fail "podman: a failed volume list was ignored"; fi
+grep -qx "error: podman could not list its volumes; does podman info work for this user?" "$work/out" \
+  || fail "podman volume ls fails: $(cat "$work/out")"
+echo "ok - on Podman, an earlier database volume and a failed volume list stop install.sh"
+
+# --gpu on Podman: a note that points to the guide's CDI section, and the install goes on
+b=$(new_bundle)
+podman_only "$b" --gpu || fail "podman --gpu: $(cat "$work/out")"
+grep -q '^note: on Podman, --gpu does not give the scorer the GPU by itself; see the operator guide, "GPU with Podman (CDI)"' "$work/out" \
+  || fail "podman --gpu: no note: $(cat "$work/out")"
+grep -qx 'COMPOSE_FILE=compose.yaml:compose.gpu.yaml' "$b/.env" || fail "podman --gpu: no COMPOSE_FILE"
+b=$(new_bundle)
+install "$b" --gpu || fail "docker --gpu: $(cat "$work/out")"
+if grep -q "^note" "$work/out"; then fail "docker --gpu: a Podman note: $(cat "$work/out")"; fi
+echo "ok - --gpu on Podman says where the guide covers the GPU"
 
 b=$(new_bundle)
 (cd / && "$b/install.sh" --help) >"$work/out" 2>&1 || fail "--help failed: $(cat "$work/out")"

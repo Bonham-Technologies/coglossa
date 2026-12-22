@@ -218,3 +218,42 @@ async def test_a_pipeline_system_keeps_the_checking_models_scorecard(tmp_path, f
     )  # 7 + 3 + 4 source words
     assert (card.minor, card.major, card.critical, card.penalty_total) == (1, 1, 0, 6)
     assert card.penalty_per_1000_words == pytest.approx(6 / 14 * 1000)
+
+
+def test_cut_off_calls_counts_loops_and_truncations_by_their_markers():
+    from coglossa.bench.systems import cut_off_calls
+    from coglossa.llm.types import LOOP_MARKER, TRUNCATED_MARKER
+    from coglossa.schema.common import LLMCallRecord
+
+    def rec(error):
+        return LLMCallRecord.model_construct(error=error)
+
+    records = [
+        rec(None),
+        rec(f"gpu: repeated 'x' 40 times in a row, 900 characters in {LOOP_MARKER}"),
+        rec(f"gpu: {TRUNCATED_MARKER}"),
+        rec(f"gpu: {TRUNCATED_MARKER}"),
+        rec("gpu: HTTP 500"),
+    ]
+    assert cut_off_calls(records) == (1, 2)
+    assert cut_off_calls([]) == (0, 0)
+
+
+async def test_a_baseline_counts_its_looping_and_cut_off_calls(tmp_path, fake_backend):
+    from coglossa.llm.types import (
+        LOOP_MARKER,
+        TRUNCATED_MARKER,
+        OutputTruncatedError,
+        RepetitionLoopError,
+    )
+
+    cfg = build_config(chunking={"target_words": 100, "max_words": 200, "reserve_tokens": 3000})
+    fake_backend.script(
+        "translate",
+        RepetitionLoopError(f"fake: repeated 'a' 9 times in a row, 90 characters in {LOOP_MARKER}"),
+        OutputTruncatedError(f"fake: {TRUNCATED_MARKER}"),
+    )
+    out = await run_baseline_system(
+        cfg, "model-b", parse_pair("en>es"), LONG, tmp_path, backends={"fake": fake_backend}
+    )
+    assert (out.loops, out.truncated) == (1, 1)
