@@ -9,10 +9,10 @@ test (`run_flag_test`, rule-made errors only, so every model judges the same err
 writes the model's rows in the shared model-results ledger's format (`coglossa.bench.ledger`).
 
 Spend is measured where it happens: every backend is wrapped so the tokens of each call that
-answered are counted, whatever becomes of its group, and an HTTP 402 (the bake-off key's cap)
-stops every later call of the run. A group that did not finish scores 0 and is flagged; a run
-the cap stopped has no score and is never ranked. The rules a reader needs are in
-docs/model-bakeoff.md.
+answered are counted, whatever becomes of its group, and an answer that says the money is spent
+(HTTP 402, or the HTTP 403 of a key's own limit) stops every later call of the run. A group that
+did not finish scores 0 and is flagged; a run the cap stopped has no score and is never ranked.
+The rules a reader needs are in docs/model-bakeoff.md.
 """
 
 import argparse
@@ -66,7 +66,16 @@ ROLES = (
     "judge",
     "roundtrip",
 )
-CAP_MARKER = "HTTP 402"  # what OpenRouter answers once a key's spending cap is reached
+# What OpenRouter answers once the money is spent: 402 with no credit left, and 403 for a spent
+# key limit or budget (https://openrouter.ai/docs/api/reference/errors-and-debugging, "Budget
+# errors"). Any other 403 (moderation, a guardrail) is about one request. NOT_SENT is this
+# module's own, for the calls after it.
+NOT_SENT = "not sent: the spending cap was reached"
+_CAP = re.compile(
+    rf"HTTP 402\b|HTTP 403\b.*(openrouter_(key_limit|\w+_budget)|(key|budget) limit exceeded)"
+    rf"|{NOT_SENT}",
+    re.IGNORECASE | re.DOTALL,
+)
 GRADER = "chrF against human references (automatic)"
 # October's measured tokens per source word (in, out), for --estimate: the complete rows of
 # bench/m6-calibration/results/summary.md (both models, 21 pairs), over the source words of
@@ -488,11 +497,16 @@ class Spend:
 @dataclass
 class _Cap:
     hit: bool = False
+    refused: int = 0  # calls the cap refused, by the server's answer or by not being sent
+
+
+def says_capped(error: str) -> bool:
+    return _CAP.search(error) is not None
 
 
 class MeteredBackend:
-    """A backend that counts the tokens of every call that answered, and after an HTTP 402
-    (the key's spending cap) sends nothing more."""
+    """A backend that counts the tokens of every call that answered, and once an answer says the
+    spending cap is reached sends nothing more."""
 
     def __init__(self, inner: Backend, spend: Spend, cap: _Cap) -> None:
         self.name = inner.name
@@ -502,14 +516,14 @@ class MeteredBackend:
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         if self._cap.hit:
-            raise PermanentBackendError(
-                f"{self.name}: not sent: an earlier call hit the spending cap ({CAP_MARKER})"
-            )
+            self._cap.refused += 1
+            raise PermanentBackendError(f"{self.name}: {NOT_SENT}")
         try:
             response = await self._inner.chat(request)
         except BackendError as e:
-            if CAP_MARKER in str(e):
+            if says_capped(str(e)):
                 self._cap.hit = True
+                self._cap.refused += 1
             raise
         self._spend.calls += 1
         self._spend.tokens_in += response.tokens_in or 0
@@ -566,7 +580,7 @@ class FlagResult:
 
 
 def group_status(result: SystemPairResult) -> Status:
-    if any(CAP_MARKER in e for e in [result.error or "", *result.errors]):
+    if any(says_capped(e) for e in [result.error or "", *result.errors]):
         return "capped"
     untranslated = any(u.source.strip() and not u.output.strip() for u in result.units)
     return "incomplete" if result.status != "complete" or untranslated else "complete"
@@ -602,7 +616,11 @@ class _Run:
         write_atomic(self.folder / "spend.json", json.dumps(data, indent=2))
 
     async def group(self, system: str, group: Group) -> Outcome:
-        if self.cap.hit:
+        """One group's outcome. After the cap, a group finished in an earlier run still counts
+        (it needs no call). What the cap cut short is never kept: a stage can carry on without
+        its model, so the file can read as finished, and the next run would not redo it."""
+        capped, refused = self.cap.hit, self.cap.refused
+        if capped and self.force:
             return Outcome(system, group, "not attempted")
         dataset = DatasetConfig(
             kind="parallel",
@@ -628,6 +646,11 @@ class _Run:
         path = where / "runs" / system / f"{group.pair.slug}.json"
         result = SystemPairResult.model_validate_json(path.read_text(encoding="utf-8"))
         status = group_status(result)
+        if self.cap.refused > refused:
+            path.unlink()
+            if capped:
+                return Outcome(system, group, "not attempted")
+            status = "capped"
         self.log(f"bakeoff: {self.cand.model} {system} {group.label}: {status}")
         return Outcome(system, group, status, result)
 
@@ -637,7 +660,8 @@ class _Run:
         part = self.suite.config.flags
         sentences = self.suite.config.sentences.dir
         for pair in part.parsed():
-            if self.cap.hit:
+            capped, refused = self.cap.hit, self.cap.refused
+            if capped and self.force:
                 found.statuses[pair.label] = "not attempted"
                 continue
             dataset = DatasetConfig(
@@ -664,13 +688,20 @@ class _Run:
             except ConfigError:
                 raise
             except Exception as e:  # a failed pair is reported, and the others still run
-                status = "capped" if self.cap.hit else "failed"
+                status = "failed"
+                if self.cap.refused > refused:
+                    status = "not attempted" if capped else "capped"
                 found.statuses[pair.label] = status
                 self.log(f"bakeoff: {self.cand.model} flags {pair.label}: {status}: {e}")
                 continue
             finally:
                 self._save_spend()
-            text = (where / "flags" / f"{pair.slug}.jsonl").read_text(encoding="utf-8")
+            jsonl = where / "flags" / f"{pair.slug}.jsonl"
+            if self.cap.refused > refused:  # it carries on without its judge: not a measurement
+                jsonl.unlink()
+                found.statuses[pair.label] = "not attempted" if capped else "capped"
+                continue
+            text = jsonl.read_text(encoding="utf-8")
             records += [SpanRecord.model_validate_json(line) for line in text.splitlines()]
             found.statuses[pair.label] = "complete"
         if records:
@@ -766,6 +797,8 @@ def _flag_note(flags: FlagResult, spend: Spend, cand: Candidate) -> str:
             f"{caught} of {injected} injected errors, flagged {o.false_positives} of "
             f"{o.clean_total} clean sentences."
         )
+        if o.scoring_errors:
+            head += f" {o.scoring_errors} of its passages lost a check to a failed call."
     cost = (
         f" (${cand.price.cost(spend.tokens_in, spend.tokens_out):.4f})"
         if cand.price.listed()
@@ -799,7 +832,7 @@ def ledger_row(
     notes: list[str] = []
     if state == "capped":  # the ledger reads these two prefixes on a row with a blank score
         notes.append(
-            f"capped: the spending cap (HTTP 402) stopped the run with {len(not_run)} of {n} "
+            f"capped: the spending cap stopped the run with {len(not_run)} of {n} "
             "groups not finished, so it has no score and is not ranked."
         )
     elif state == "failed":
@@ -1021,9 +1054,13 @@ def results_md(suite: Suite, runs: list[dict[str, Any]]) -> str:
         f"# {suite.name} version {suite.version}",
         "",
         "chrF is the mean over every group; an incomplete group counts 0. The pipeline and the "
-        "one-pass baseline are ranked apart, never against each other.",
+        "one-pass baseline are ranked apart, never against each other. MetricX is the mean over "
+        "the complete groups it scored, so it leaves out the ones that count 0 in chrF: compare it "
+        "only between runs with every group complete.",
         "",
     ]
+    if any(r["model"] == STUB.model for r in runs):
+        lines += ["**Dry run with a stub model: not a result.**", ""]
     for system in SYSTEMS:
         lines += _ranking(system, runs)
     unscored = [r for r in runs if r["state"] != "scored"]

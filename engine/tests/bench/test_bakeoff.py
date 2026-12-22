@@ -188,18 +188,27 @@ class KhmerFails(FakeBackend):
         return await super().chat(request)
 
 
+NO_CREDIT = 'openrouter: HTTP 402: {"error": "key limit reached"}'
+# as OpenRouter's documentation gives a spent budget or key limit
+KEY_LIMIT = (
+    'openrouter: HTTP 403: {"error":{"code":403,"message":"Budget exceeded. $5.00 of $5.00 '
+    'used.","metadata":{"limit_source":"openrouter_key_limit"}}}'
+)
+
+
 class CapAfter(FakeBackend):
     """Answers `n` calls, then says the key's spending cap is reached."""
 
-    def __init__(self, n: int) -> None:
+    def __init__(self, n: int, answer: str = NO_CREDIT) -> None:
         super().__init__(name="openrouter")
         self.n = n
+        self.answer = answer
         self.calls = 0
 
     async def chat(self, request):
         self.calls += 1
         if self.calls > self.n:
-            raise PermanentBackendError('openrouter: HTTP 402: {"error": "key limit reached"}')
+            raise PermanentBackendError(self.answer)
         return await super().chat(request)
 
 
@@ -307,6 +316,7 @@ async def test_a_run_writes_rows_pairs_and_flags(suite, tmp_path):
     flags = json.loads((folder / "flags.json").read_text("utf-8"))
     assert flags["pairs"] == {"en>es": "complete"} and flags["overall"]["clean_total"] == 2
     assert "Its spend is not in cost_usd" in pipeline["notes"]
+    assert "lost a check" not in pipeline["notes"]
     assert "injected errors" in (folder / "ATTRIBUTION.txt").read_text("utf-8")
     configs = yaml.safe_load((folder / "configs" / "documents.yaml").read_text("utf-8"))
     assert configs["chunking"]["target_words"] == 100
@@ -344,6 +354,7 @@ async def test_an_incomplete_group_is_flagged_and_scores_zero(suite, tmp_path):
         ("complete", " ", [], "incomplete"),  # a sentence with no translation, and no error
         ("failed", "", [], "incomplete"),
         ("complete", "hola", ["openrouter: HTTP 402: limit"], "capped"),
+        ("complete", "hola", [KEY_LIMIT], "capped"),
         ("complete", "hola", ["judge: HTTP 500"], "complete"),
     ],
 )
@@ -374,9 +385,28 @@ async def test_a_run_in_which_no_group_finished_has_no_score(suite, tmp_path):
     assert "| lab/open-model | pipeline | failed | 0 of 3, **incomplete**: " in text
 
 
-async def test_the_spending_cap_stops_the_run_and_leaves_it_out_of_the_ranking(suite, tmp_path):
+@pytest.mark.parametrize(
+    ("error", "capped"),
+    [
+        (NO_CREDIT, True),
+        (KEY_LIMIT, True),
+        ("openrouter: HTTP 403: Key limit exceeded (total limit).", True),
+        ('openrouter: HTTP 403: {"limit_source":"openrouter_workspace_budget"}', True),
+        ("openrouter: HTTP 403: the input was flagged by moderation", False),
+        ("openrouter: HTTP 429: rate limit exceeded", False),
+        ("openrouter: HTTP 500: down", False),
+    ],
+)
+def test_what_says_the_spending_cap_is_reached(error, capped):
+    assert bakeoff.says_capped(error) is capped
+
+
+@pytest.mark.parametrize("answer", [NO_CREDIT, KEY_LIMIT])
+async def test_the_spending_cap_stops_the_run_and_leaves_it_out_of_the_ranking(
+    suite, tmp_path, answer
+):
     out = tmp_path / "out"
-    backend = CapAfter(5)
+    backend = CapAfter(5, answer)
     rows = await run(suite, out, backend=backend)
     calls = backend.calls
     groups = pairs_csv(out / "open")
@@ -384,9 +414,11 @@ async def test_the_spending_cap_stops_the_run_and_leaves_it_out_of_the_ranking(s
     assert statuses[0] == "capped"
     assert set(statuses[1:]) == {"not attempted"}
     assert {(g["score"], g["chrf"]) for g in groups} == {("", "")}  # not a zero
-    assert calls == 6  # five answers, then the 402; nothing was sent after it
+    assert calls == 6  # five answers, then the refusal; nothing was sent after it
     for row in rows:
-        assert row["notes"].startswith("capped: the spending cap (HTTP 402)")
+        assert row["notes"].startswith(
+            "capped: the spending cap stopped the run with 3 of 3 groups"
+        )
         assert row["score"] == "" and row["cost_usd"] != ""
         assert row["cost_per_unit"] == "" and row["unit"] == ""
         assert check_rows([row]) == []
@@ -416,6 +448,46 @@ async def test_a_run_capped_after_some_groups_finished_is_still_not_ranked(suite
     assert "lab/open-model" not in ranked
     assert "| lab/open-model | pipeline | capped | 1 of 3 | 2 |" in unranked
     assert "| lab/open-model | baseline | capped | 1 of 3 | 2 |" in unranked
+
+
+async def test_a_run_the_cap_stopped_anywhere_can_be_finished_later(suite, tmp_path):
+    """Wherever the cap falls, what it cut short is done again and no flag pair it reached counts
+    as measured: a stage that carries on without its model leaves a file that looks finished."""
+    counted = CapAfter(10**9)
+    whole = await run(suite, tmp_path / "whole", backend=counted)
+    for calls in range(1, counted.calls):
+        out = tmp_path / str(calls)
+        await run(suite, out, backend=CapAfter(calls))
+        flags = json.loads((out / "open" / "flags.json").read_text("utf-8"))
+        assert flags["pairs"]["en>es"] in {"capped", "not attempted"} and not flags["overall"]
+        rows = await run(suite, out)
+        assert {g["status"] for g in pairs_csv(out / "open")} == {"complete"}, calls
+        assert [r["score"] for r in rows] == [r["score"] for r in whole]
+        assert "Flag test (1 of 1 pairs" in rows[0]["notes"]
+
+
+async def test_groups_finished_earlier_count_when_a_later_run_is_capped(suite, tmp_path):
+    out = tmp_path / "out"
+    await run(suite, out, backend=KhmerFails(name="openrouter"))
+    rows = await run(suite, out, backend=CapAfter(0))  # it only tries Khmer again
+    statuses = {(g["system"], g["pair"], g["part"]): g["status"] for g in pairs_csv(out / "open")}
+    assert statuses.pop(("pipeline", "en>km", "sentences")) == "capped"
+    assert statuses.pop(("baseline", "en>km", "sentences")) == "not attempted"
+    assert set(statuses.values()) == {"complete"}
+    assert all("2 of 3 groups complete" in r["notes"] and r["score"] == "" for r in rows)
+    assert "Flag test (1 of 1 pairs" in rows[0]["notes"]
+
+
+async def test_a_forced_run_that_is_capped_keeps_what_it_did_not_reach(suite, tmp_path):
+    out = tmp_path / "out"
+    whole = await run(suite, out)
+    await run(suite, out, backend=CapAfter(0), force=True)
+    statuses = [g["status"] for g in pairs_csv(out / "open")]
+    assert statuses == ["capped"] + ["not attempted"] * 5
+    backend = CapAfter(10**9)
+    rows = await run(suite, out, backend=backend)
+    assert [r["score"] for r in rows] == [r["score"] for r in whole]
+    assert 0 < backend.calls < 20  # the one group the cap cut short, not the whole suite
 
 
 def _summary_of(model: str, system: str, score: float | None, **changes) -> dict:
@@ -479,6 +551,20 @@ async def test_a_flag_pair_that_fails_is_reported_and_the_rows_still_written(
     assert "Flag test not measured: no pair of the flag test finished" in rows[0]["notes"]
 
 
+async def test_flag_passages_whose_judge_failed_are_counted_in_the_notes(suite, tmp_path):
+    class NoJudge(FakeBackend):
+        async def chat(self, request):
+            if request.schema_name == "JudgeOutput":
+                raise PermanentBackendError("openrouter: HTTP 500: no judge today")
+            return await super().chat(request)
+
+    rows = await run(suite, tmp_path / "out", backend=NoJudge(name="openrouter"))
+    flags = json.loads((tmp_path / "out" / "open" / "flags.json").read_text("utf-8"))
+    lost = flags["overall"]["scoring_errors"]
+    assert lost > 0
+    assert f"{lost} of its passages lost a check to a failed call." in rows[0]["notes"]
+
+
 async def test_a_flag_test_config_error_stops_the_run(suite, tmp_path, monkeypatch):
     async def refused(*args, **kwargs):
         raise ConfigError("bad config")
@@ -537,6 +623,7 @@ def test_one_model_at_a_time_joins_the_rows_of_the_same_suite_version(suite, tmp
     ]
     text = (out / "results.md").read_text("utf-8")
     assert text.count("| lab/open-model | ") == 2 and "## Not ranked" not in text
+    assert "Dry run" not in text
     assert json.loads((out / "manifest.json").read_text("utf-8"))["suite_version"] == 1
 
 
@@ -696,6 +783,7 @@ def test_a_dry_run_of_the_committed_suite_needs_no_network_and_spends_nothing(
         assert row["cost_usd"] == "0.0000"
         assert row["suite"] == "coglossa-translation" and row["suite_version"] == "1"
     assert validate(json.loads((out / "manifest.json").read_text("utf-8")), SCHEMA) == []
+    assert "**Dry run with a stub model: not a result.**" in (out / "results.md").read_text("utf-8")
     groups = pairs_csv(out / "stub")
     assert len(groups) == 44  # 10 sentence pairs and 2 documents into 6 languages, 2 systems
     assert {g["status"] for g in groups} == {"complete"}

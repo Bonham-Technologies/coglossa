@@ -24,9 +24,10 @@ The suite (`bench/bakeoff/`) has 22 groups:
   en>ar, en>ja, en>sw, en>am, en>ha, en>km, sw>en and ar>en. Amharic, Hausa, Khmer and
   Swahili are the low-resource targets that separated the models in October.
 - **Documents.** Two Wikinews articles (15 and 13 lines) into am, ha, km, sw, es and
-  zh-Hans, with the human translations of TICO-19, cut into chunks of about 100 words. FLORES sentences are unrelated to each other,
-  so they cannot show what the pipeline adds; a document makes the guide, names and terms hold
-  across chunks. Their recurring names are organisations, places and public figures.
+  zh-Hans, with the human translations of TICO-19, cut into chunks of about 100 words. FLORES
+  sentences are unrelated to each other, so they cannot show what the pipeline adds; a document
+  makes the guide, names and terms hold across chunks. Their recurring names are organisations,
+  places and public figures.
 - **Flag test.** October's method on 10 sentences of 6 pairs (en>es, en>zh-Hans, en>ar,
   en>sw, en>ha, en>km): rule-made errors (omissions, changed numbers and names, locked and
   avoided terms, untranslated text) are injected into reference translations and the pipeline's checks, with the model under test as judge and
@@ -104,8 +105,11 @@ counted as 0 (52.6 over the 9 it finished).
   (a server that stops an answer at the output limit or a loop reports no usage, so its
   tokens are not known); and the calls of a group interrupted by a crash before its spend was
   saved.
-- An answer of HTTP 402 (no credit left) stops the run: later calls are not sent, the
-  remaining groups are "not attempted" (apart from "incomplete"), and the run is not ranked.
+- An answer that says the money is spent stops the run: HTTP 402 (no credit left), or HTTP 403
+  for the key's own limit or a budget. Later calls are not sent, the remaining groups are "not
+  attempted" (apart from "incomplete") unless an earlier run finished them, and the run is not
+  ranked. The group the cap cut short is not kept, so running again after a top-up does it and
+  the remaining ones, and the run can then be ranked.
 - Each open-weight model is pinned to one host from the suite's allowed list (coreweave,
   deepinfra, parasail) at bf16 or fp8, with no fallback; a closed model is pinned to its own
   lab. So the provider in the row is the one that served. A new host is a new suite version.
