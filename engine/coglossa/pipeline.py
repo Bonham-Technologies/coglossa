@@ -19,6 +19,7 @@ from coglossa.config import (
     report_roles,
     route_names,
 )
+from coglossa.export.docx_file import word_file_notices
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
@@ -342,5 +343,6 @@ def _assemble(
                 some_elsewhere=holds_given(doc.blocks),  # CGL-203
             ),
             *subtitle_notices(doc.format, doc.blocks, segments, spans),
+            *word_file_notices(doc.format, doc.blocks, segments, spans),
         ],
     )

@@ -8,13 +8,18 @@ from coglossa.config import load_config
 from coglossa.testing.fake_openai import FakeOpenAIServer
 from coglossa.testing.fake_scorer import FakeScorerServer
 from coglossa.testing.pdf import make_pdf
+from coglossa.testing.pictures import GREEN, solid
 from coglossa.worker.app import run_worker
+from docx.enum.section import WD_ORIENT
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 from openpyxl import Workbook, load_workbook
 from pptx import Presentation
 from pptx.util import Inches
 
 from coglossa_api.app import create_app
 from coglossa_api.routes.exports import (
+    DOCX,
     ODP,
     ODS,
     ODT,
@@ -509,3 +514,89 @@ async def test_opendocument_files_come_back_translated(db, tmp_path, monkeypatch
             assert refused.json()["detail"] == (
                 "only a translation of an OpenDocument spreadsheet file can be downloaded as one"
             )
+
+
+def _word_file() -> bytes:
+    """A Word file with a header, a picture, a paragraph with a page number, a link and two
+    sections, the second one turned on its side."""
+    d = docx.Document()
+    d.sections[0].header.paragraphs[0].text = "Note interne."
+    d.add_paragraph("Le chat dort près de la fenêtre.", style="List Number")
+    d.add_picture(io.BytesIO(solid(GREEN)))
+    page = d.add_paragraph("Voir la page ")
+    page._p.append(
+        parse_xml(
+            f'<w:fldSimple {nsdecls("w")} w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple>'
+        )
+    )
+    section = d.add_section()
+    section.orientation = WD_ORIENT.LANDSCAPE
+    section.page_width, section.page_height = section.page_height, section.page_width
+    d.add_paragraph("Il pleut encore ce matin.")
+    out = io.BytesIO()
+    d.save(out)
+    return out.getvalue()
+
+
+async def test_a_word_file_comes_back_as_the_same_file(db, tmp_path, monkeypatch, pg_url):
+    """CGL-240: a .docx is uploaded, translated and downloaded as the same file, its pictures,
+    sections and styles as they were; the run page names the paragraph that keeps its original
+    words there, and a run of another format has no such download."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    original = _word_file()
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post(
+                    "/api/projects",
+                    json={"name": "word", "target_lang": "en", "source_lang": "fr"},
+                )
+            ).json()
+            runs = {}
+            for name, content in (("Rapport.docx", original), ("notes.txt", b"Le chat dort.")):
+                uploaded = await client.post(
+                    f"/api/projects/{project['id']}/runs", files={"file": (name, content)}
+                )
+                assert uploaded.status_code == 202, uploaded.text
+                runs[name] = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+
+            got = await client.get(f"/api/runs/{runs['Rapport.docx']}/exports/docx-file")
+            assert got.status_code == 200, got.text
+            assert got.headers["content-type"] == DOCX
+            assert got.headers["content-disposition"] == content_disposition(
+                "Rapport.en.translated.docx"
+            )
+            detail = (await client.get(f"/api/runs/{runs['Rapport.docx']}")).json()
+            [kept] = [n for n in detail["notices"] if n["code"] == "kept_in_word_file"]
+            assert kept["explanation"].startswith("In the Same file (Word) download, ")
+            assert "Voir la page 7" in kept["explanation"]
+
+            refused = await client.get(f"/api/runs/{runs['notes.txt']}/exports/docx-file")
+            assert refused.status_code == 422
+            assert refused.json()["detail"] == (
+                "only a translation of a Word file can be downloaded as one"
+            )
+    before, after = docx.Document(io.BytesIO(original)), docx.Document(io.BytesIO(got.content))
+    texts = [p.text for p in after.paragraphs if p.text]
+    assert texts == [
+        "[en] Le chat dort près de la fenêtre.",
+        "Voir la page ",  # and its page number, a field
+        "[en] Il pleut encore ce matin.",
+    ]
+    [page] = [p._p.xml for p in after.paragraphs if p.text == "Voir la page "]
+    assert page in [p._p.xml for p in before.paragraphs]
+    assert after.sections[0].header.paragraphs[0].text == "[en] Note interne."
+    assert after.paragraphs[0].style.name == "List Number"
+    assert [(s.orientation, s.page_width) for s in after.sections] == [
+        (s.orientation, s.page_width) for s in before.sections
+    ]
+    [picture] = after.inline_shapes
+    assert picture.width == before.inline_shapes[0].width
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(got.content)) as b:
+        assert a.namelist() == b.namelist()
+        for name in ("word/media/image1.png", "word/styles.xml", "word/numbering.xml"):
+            assert a.read(name) == b.read(name)

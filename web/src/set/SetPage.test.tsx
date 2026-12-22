@@ -114,6 +114,7 @@ it("offers a recording back as either kind of subtitle file (CGL-198)", async ()
 it.each([
   ["Rapport annuel.PPTX", "PowerPoint file", "pptx"],
   ["Budget.xlsx", "Excel file", "xlsx"],
+  ["Rapport.DOCX", "Same file (Word)", "docx-file"], // CGL-240
   ["Rapport.ODT", "OpenDocument text", "odt"], // CGL-146
   ["ventes.ods", "OpenDocument spreadsheet", "ods"],
   ["slides.odp", "OpenDocument presentation", "odp"],
