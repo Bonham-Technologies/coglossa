@@ -64,9 +64,10 @@ translation.
 Bold, italic, underlined, superscript and subscript words and links come back on the translated
 words (or the passage is flagged `formatting_lost`). The rest of a paragraph's look, such as its
 font, size and colour, is that of its first words. Into a right-to-left language such as Arabic or
-Hebrew, each translated paragraph is set to run right to left, and tables keep the order of their
-columns; a paragraph set right to left is set left to right for a translation that is read that
-way. A footnote's or comment's mark, a picture or a page break stays at the sentence it was at:
+Hebrew, the translated words are marked right to left, but each paragraph keeps the direction and
+alignment it had, and tables keep the order of their columns: set them right to left in Word where
+you need to. A paragraph set right to left is set left to right for a translation that is read
+that way. A footnote's or comment's mark, a picture or a page break stays at the sentence it was at:
 one in the middle of a sentence comes after that sentence's translation, or after the whole
 passage when several sentences were translated together. Several of them in one link, or in one
 piece of text as Word stores it, stay together at the place of the first. When sentences of two
@@ -74,9 +75,9 @@ paragraphs were translated together, the translation is in the first and the sec
 
 A paragraph keeps its original words in this download when:
 
-- it holds something a translation can't safely be written around: a page number, a table of
+- it holds something a translation can't safely be written around, such as a page number, a table of
   contents, a cross-reference or another field, a tracked change, a form control, an equation, a
-  symbol, or a link to a place in the file;
+  symbol or a link to a place in the file;
 - a part of it was not translated;
 - it shares a sentence with one of those.
 

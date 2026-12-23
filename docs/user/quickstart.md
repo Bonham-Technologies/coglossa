@@ -60,12 +60,12 @@ If a file changes after you have checked its translation, you don't have to star
 file's **⋯** menu, choose **Add a new version…** and give Coglossa the changed file. It is
 translated into every language the file is in, and the earlier version stays as it is.
 
-A passage is kept, with its text, its scores and its notes, when a person checked it in the
+A passage is kept, with its text, its scores and its notes, only when a person checked it in the
 earlier version, its original hasn't changed, and it still follows the translation guide.
 Everything else is translated and checked as usual. So a passage you had checked can be
-translated again: when its original changed, even by one comma, or when the guide has since
-locked a term it doesn't use, or says to avoid one it does. Nothing is kept in a language whose
-earlier version has no finished translation, so let that finish first.
+translated again: when its original changed, even by one comma, when it moved to another place in
+the file, or when the guide locks a term it doesn't use or says to avoid one it does. Nothing is
+kept in a language whose earlier version has no finished translation, so let that finish first.
 
 The file's page says how many passages were kept, how many were translated, and how many of the
 earlier version's were removed or changed, and lists those. A kept passage says "Carried over from
