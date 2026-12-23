@@ -25,6 +25,7 @@
   ],
   "main": [".docx", ".epub", ".htm", ".html", ".jpeg", ".jpg", ".json", ".m4a", ".markdown", ".md", ".mp3", ".odp", ".ods", ".odt", ".pdf", ".png", ".pptx", ".resx", ".srt", ".tif", ".tiff", ".txt", ".vtt", ".wav", ".xhtml", ".xlf", ".xliff", ".xlsx"],
   "releases": {
-    "0.1.1": [".docx", ".epub", ".htm", ".html", ".jpeg", ".jpg", ".markdown", ".md", ".odp", ".ods", ".odt", ".pdf", ".png", ".pptx", ".srt", ".tif", ".tiff", ".txt", ".vtt", ".xhtml", ".xlsx"]
+    "0.1.1": [".docx", ".epub", ".htm", ".html", ".jpeg", ".jpg", ".markdown", ".md", ".odp", ".ods", ".odt", ".pdf", ".png", ".pptx", ".srt", ".tif", ".tiff", ".txt", ".vtt", ".xhtml", ".xlsx"],
+    "0.2.0": [".docx", ".epub", ".htm", ".html", ".jpeg", ".jpg", ".json", ".m4a", ".markdown", ".md", ".mp3", ".odp", ".ods", ".odt", ".pdf", ".png", ".pptx", ".resx", ".srt", ".tif", ".tiff", ".txt", ".vtt", ".wav", ".xhtml", ".xlf", ".xliff", ".xlsx"]
   }
 }
