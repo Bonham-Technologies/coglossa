@@ -88,7 +88,7 @@ _NS = {
     "v": "urn:schemas-microsoft-com:vml",
 }
 # A drawing object's alt text, in the order it is read: (attribute, what its locator calls it)
-_ALT = (("title", "alt title"), ("descr", "alt text"))
+ALT = (("title", "alt title"), ("descr", "alt text"))
 _P, _TBL, _SDT, _SDT_CONTENT = qn("w:p"), qn("w:tbl"), qn("w:sdt"), qn("w:sdtContent")
 _CUSTOM_XML, _ALT_CHUNK = qn("w:customXml"), qn("w:altChunk")
 _TR, _TC = qn("w:tr"), qn("w:tc")
@@ -108,8 +108,12 @@ _LIVE = "[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
 _HEADING_RE = re.compile(r"heading\s*(\d+)")
 # A HYPERLINK field's instruction and its address: `HYPERLINK "https://…" \o "tip"`
 _HYPERLINK_FIELD = re.compile(r'\s*HYPERLINK\s+(?:"([^"]*)"|([^\s"\\]\S*))', re.IGNORECASE)
+# Its switches for a tooltip and for the frame it opens in, each with a quoted value that may hold
+# an escaped quote, and the hyperlink's own settings for them
+_LINK_SWITCH = re.compile(r'\\([ot])\s+"((?:[^"\\]|\\.)*)"', re.IGNORECASE)
+_LINK_SETTINGS = {"o": qn("w:tooltip"), "t": qn("w:tgtFrame")}
 _FLD_CHAR, _INSTR_TEXT = qn("w:fldChar"), qn("w:instrText")
-_BR, _RPR = qn("w:br"), qn("w:rPr")
+_BR, RPR = qn("w:br"), qn("w:rPr")
 # What a run holds of a paragraph's words and its links' fields, which a translation replaces;
 # anything else in a run (a picture, a note's mark, a page break) stays in it (CGL-240)
 _WORDS = {
@@ -259,7 +263,7 @@ def _other_field(runs: list[Any]) -> bool:
             elif instruction is not None:
                 if child.tag == _INSTR_TEXT:
                     instruction += child.text or ""
-                elif child.tag != _RPR and not is_words(child):
+                elif child.tag != RPR and not is_words(child):
                     return True
     return instruction is not None
 
@@ -280,9 +284,10 @@ def _in_open_fields(root: Any) -> set[Any]:
     return inside
 
 
-def _field_links(runs: list[Any]) -> list[str | None]:
-    """For each run, the address of the HYPERLINK complex field it shows the result of (begin,
-    instruction, separate, result, end), the innermost one when fields are nested."""
+def link_fields(runs: list[Any]) -> list[str | None]:
+    """For each run, the instruction of the HYPERLINK complex field to a web address it shows the
+    result of (begin, instruction, separate, result, end), the innermost one when fields are
+    nested."""
     fields: list[list[Any]] = []  # [instruction so far, showing its result] for each open field
     out: list[str | None] = []
     for r in runs:
@@ -297,9 +302,18 @@ def _field_links(runs: list[Any]) -> list[str | None]:
                     fields[-1][1] = True
                 elif kind == "end" and fields:
                     fields.pop()
-        targets = (_field_target(i) for i, shown in reversed(fields) if shown)
-        out.append(next((t for t in targets if t is not None), None))
+        shown = (i for i, shows in reversed(fields) if shows)
+        out.append(next((i for i in shown if _field_target(i) is not None), None))
     return out
+
+
+def link_settings(instruction: str) -> dict[str, str]:
+    """The tooltip and the target frame a HYPERLINK field's instruction gives its link, as the
+    settings of a hyperlink (CGL-267)."""
+    found = {}
+    for switch, value in _LINK_SWITCH.findall(instruction):
+        found[_LINK_SETTINGS[switch.lower()]] = re.sub(r"\\(.)", r"\1", value)
+    return found
 
 
 def _join(*parts: str | None) -> str | None:
@@ -400,7 +414,7 @@ def _shape(provenance: Provenance) -> tuple[Any, ...]:
     return (provenance.level, tuple(position), tuple(provenance.note_refs))
 
 
-class _Reader:
+class Reader:
     def __init__(self, document: Any, source_path: str, *, pictures: bool = False) -> None:
         self.document = document
         self.source_path = source_path
@@ -422,9 +436,14 @@ class _Reader:
         # header and footer parts already read, and the first block of each
         self.furniture: dict[tuple[Any, ...], int] = {}
         self.part = document.part  # the part being read, whose relationships links name
-        self.char_styles = {
-            s.style_id: s for s in document.styles if s.type == WD_STYLE_TYPE.CHARACTER
+        by_type: dict[Any, dict[str, Any]] = {
+            WD_STYLE_TYPE.CHARACTER: {},
+            WD_STYLE_TYPE.PARAGRAPH: {},
         }
+        for s in document.styles:
+            by_type.setdefault(s.type, {})[s.style_id] = s
+        self.char_styles = by_type[WD_STYLE_TYPE.CHARACTER]
+        self.paragraph_styles = by_type[WD_STYLE_TYPE.PARAGRAPH]
 
     def read(self) -> None:
         self._page_furniture(Region.HEADER)
@@ -489,11 +508,11 @@ class _Reader:
         find, own = own_finder(p), _own(p)
         runs = find("w:r[not(ancestor::w:del) and not(ancestor::w:moveFrom)]")
         texts = [r.text for r in runs]
-        fields = _field_links(runs)
+        fields = link_fields(runs)
         keys = [
             k
             for r, t, field in zip(runs, texts, fields, strict=True)
-            for k in [self._format(r, field)] * len(t)
+            for k in [self.format(r, field)] * len(t)
         ]
         text = "".join(texts)
         refs = [
@@ -550,7 +569,7 @@ class _Reader:
             return False
         return rel is not None and rel.is_external and link_target(rel.target_ref) is not None
 
-    def _fonts(self, r: Any) -> list[Any]:
+    def fonts(self, r: Any) -> list[Any]:
         """A run's own font settings, after its character style's, after those of the styles that
         one is based on: the last that sets something decides it."""
         fonts = [Run(r, None).font]
@@ -563,14 +582,14 @@ class _Reader:
         return fonts
 
     def _font_name(self, r: Any) -> str:
-        names = [font.name for font in self._fonts(r) if font.name]
+        names = [font.name for font in self.fonts(r) if font.name]
         return names[-1].lower() if names else ""
 
-    def _format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
+    def format(self, r: Any, field: str | None = None) -> frozenset[MarkKey]:
         """A run's formatting: its own, over its character style's, over those of the styles
         that one is based on; and the web address of the link it is in, a hyperlink or a
-        HYPERLINK field (`field`, from `_field_links`)."""
-        fonts = self._fonts(r)
+        HYPERLINK field (`field`: its instruction, from `link_fields`)."""
+        fonts = self.fonts(r)
         keys: set[MarkKey] = set()
         for attr, kind in _RUN_MARKS:
             value = None
@@ -584,7 +603,8 @@ class _Reader:
         href = link_target(rel.target_ref) if rel is not None and rel.is_external else None
         simple = _xpath(r, "ancestor::w:fldSimple/@w:instr")
         targets = (_field_target(i) for i in reversed(simple))  # the innermost first
-        href = href or next((t for t in targets if t is not None), None) or field
+        href = href or next((t for t in targets if t is not None), None)
+        href = href or (_field_target(field) if field is not None else None)
         if href is not None:
             keys.add((MarkKind.LINK, href))
         return frozenset(keys)
@@ -646,7 +666,7 @@ class _Reader:
                 continue
             if is_decorative(doc_pr):
                 continue
-            texts = [(name, alt_text(doc_pr.get(attr))) for attr, name in _ALT]
+            texts = [(name, alt_text(doc_pr.get(attr))) for attr, name in ALT]
             if any(text is not None for _, text in texts):
                 self.pictures += 1
             for name, text in texts:
@@ -801,13 +821,13 @@ class _Reader:
         self.part = self.document.part
 
 
-def walk(file: str | IO[bytes], name: str, source_path: str, *, pictures: bool) -> _Reader:
+def walk(file: str | IO[bytes], name: str, source_path: str, *, pictures: bool) -> Reader:
     """The file read block by block: what ingest stores, and where each block came from."""
     try:
         document = docx.Document(file)
     except Exception as e:  # python-docx raises several unrelated types for bad files
         raise IngestError(f"{name} is not a readable DOCX file ({e})") from e
-    reader = _Reader(document, source_path, pictures=pictures)
+    reader = Reader(document, source_path, pictures=pictures)
     try:
         reader.read()
     except Exception as e:  # malformed markup in a file that opens: bad numbers, ids, parts

@@ -8,24 +8,27 @@ sections repeat), footnotes and endnotes. The paragraph keeps its own settings a
 words' look (font, size, colour); bold, italic, underlined, superscript and subscript words and
 links come back on the translated words where the passage kept them (CGL-108). What a paragraph
 holds besides words stays in it: what stood before its first word stays before the translation, and
-the rest (a picture, a page break, a note's mark, a comment's) comes after it. A table cell's
+the rest (a picture, a page break, a note's mark, a comment's) comes after the translation of the
+passage it stood in or after (CGL-267). A table cell's
 passages go back to the paragraphs they started in, and passages on different lines of a paragraph
 stay on lines of their own. A paragraph whose sentences were translated
 together with an earlier one's is left empty. A picture's title and description (CGL-197) are
 translated in place; one without a translation keeps its words, and so does every one in a file
 translated before alt text was read. Runs of a right-to-left translation are marked right to left,
-as in the clean download.
+as in the clean download; a paragraph set right to left is set left to right for a translation that
+is read that way (CGL-267).
 
-A paragraph that can't be written back safely (`word_kept`: a field, a tracked change and the like)
-keeps its original words, and so does every paragraph that shares a passage with one that does,
-however long the chain (`kept_blocks`), so no text is lost or said twice. The run's notices name
-them (`word_file_notices`).
+A paragraph that can't be written back safely (`word_kept`: a field, a tracked change and the like),
+or with a passage that has no translation (CGL-267), keeps its original words, and so does every
+paragraph that shares a passage with one that does, however long the chain (`kept_blocks`), so no
+text is lost or said twice. The run's notices name them (`word_file_notices`).
 
 Not translated here: charts, SmartArt, comments, equations and embedded objects, which ingest does
 not read; the text read in a picture (CGL-241); and the copy of a text box kept for older versions
 of Word. Only the parts written to are saved again: every other part is copied as it is."""
 
 import io
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
@@ -33,6 +36,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from docx.enum.style import WD_STYLE_TYPE
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.oxml import serialize_part_xml
 from docx.oxml import OxmlElement
@@ -54,12 +58,13 @@ from coglossa.export.office import (
 from coglossa.export.rows import is_rtl, source_name
 from coglossa.ingest.base import IngestError
 from coglossa.ingest.docx import (
-    _ALT,
-    _RPR,
+    ALT,
+    RPR,
+    Reader,
     Source,
-    _field_links,
-    _Reader,
     is_words,
+    link_fields,
+    link_settings,
     own_finder,
     walk,
 )
@@ -90,7 +95,7 @@ FORMAT, APP, EXTENSION = "docx", "Word", ".docx"
 LISTED = 10  # the paragraphs the notice names; it counts the rest
 _EXCERPT = 60  # the characters of a paragraph the notice shows
 _RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
-_HYPERLINK, _ID = qn("w:hyperlink"), qn("r:id")
+_HYPERLINK, _ID, _BIDI = qn("w:hyperlink"), qn("r:id"), qn("w:bidi")
 # What gives a run its text, as python-docx reads it
 _TEXT = {qn(tag) for tag in ("w:t", "w:tab", "w:cr", "w:br", "w:noBreakHyphen")}
 # A run's settings that the translation's own formatting and direction replace
@@ -103,29 +108,55 @@ _KINDS = {
     "position": ("superscript", "subscript"),
 }
 
-Part = tuple[str, list[InlineMark]]  # a piece of translation and its formatting
+_Part = tuple[str, list[InlineMark]]  # a piece of translation and its formatting
+# What follows a paragraph's w:bidi in its settings, whose order is fixed
+_AFTER_BIDI = tuple(
+    f"w:{name}"
+    for name in (
+        *("adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents"),
+        *("suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap"),
+        *("outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"),
+    )
+)
 
 
 # ------------------------------------------------------------- what keeps its original words
 
 
+def _covered(segments: Sequence[Segment], spans: Iterable[Span]) -> Iterable[tuple[Span, set[str]]]:
+    """Each passage with the ids of the blocks it covers."""
+    order = {seg.id: n for n, seg in enumerate(segments)}
+    for span in spans:
+        yield span, {seg.block_id for seg in segments[order[span.start] : order[span.end] + 1]}
+
+
+def _untranslated(
+    blocks: Iterable[Block], segments: Sequence[Segment], spans: Iterable[Span]
+) -> set[str]:
+    """The ids of the paragraphs and cells with a passage that has no translation (CGL-267). A
+    picture's title or description without one keeps its words by itself (`alt_translation`)."""
+    alone = {b.id for b in blocks if b.kind is BlockKind.ALT_TEXT or b.provenance.from_picture}
+    blank = (ids for span, ids in _covered(segments, spans) if not span.text.strip())
+    return set().union(*blank) - alone
+
+
 def kept_blocks(
-    blocks: Iterable[Block],
+    blocks: Sequence[Block],
     segments: Sequence[Segment],
-    spans: Iterable[Span],
+    spans: Sequence[Span],
     unsafe: AbstractSet[str] = frozenset(),
 ) -> set[str]:
     """The ids of the blocks that keep their original words: those marked `word_kept`, those in
-    `unsafe`, and every block that shares a passage with one of them, and so on until none does.
-    A picture's text (CGL-241) is no part of it: the picture is not written to."""
+    `unsafe`, those with a passage that has no translation, and every block that shares a passage
+    with one of them, and so on until none does. A picture's text (CGL-241) is no part of it: the
+    picture is not written to."""
     pictures = {b.id for b in blocks if b.provenance.from_picture}
     kept = {b.id for b in blocks if b.provenance.word_kept} | set(unsafe)
+    kept |= _untranslated(blocks, segments, spans)
     if not kept:
         return kept
-    order = {seg.id: n for n, seg in enumerate(segments)}
     shared: dict[str, list[set[str]]] = defaultdict(list)  # a block's passages over several
-    for span in spans:
-        covered = {seg.block_id for seg in segments[order[span.start] : order[span.end] + 1]}
+    for _, covered in _covered(segments, spans):
         covered -= pictures
         if len(covered) > 1:
             for block_id in covered:
@@ -145,12 +176,22 @@ def _named(block: Block) -> str:
     return f'"{text}"' + (f" ({where})" if where else "")
 
 
+def _kind(kept: Sequence[Block]) -> str:
+    """What the kept blocks are called: paragraphs, table cells or both."""
+    cells = [b.kind is BlockKind.TABLE_CELL for b in kept]
+    if len(kept) == 1:
+        return "table cell" if cells[0] else "paragraph"
+    if any(cells):
+        return "table cells" if all(cells) else "paragraphs and table cells"
+    return "paragraphs"
+
+
 def word_file_notices(
     fmt: str, blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
 ) -> list[Flag]:
-    """A document notice naming the paragraphs the same-file Word download leaves in the
-    original language. None for a run of another format, when there are none, or for a file read
-    before they were marked."""
+    """A document notice naming the paragraphs and table cells the same-file Word download leaves
+    in the original language. None for a run of another format, when there are none, or for a file
+    read before they were marked, unless a passage has no translation."""
     if fmt != FORMAT:
         return []
     ids = kept_blocks(blocks, segments, spans)
@@ -161,16 +202,26 @@ def word_file_notices(
     named = "; ".join(_named(b) for b in kept[:LISTED])
     if len(kept) > LISTED:
         named += f"; and {len(kept) - LISTED} more"
+    held = (
+        "holds something a translation can't be written around, such as a page number, a "
+        "cross-reference or a tracked change"
+    )
+    blank = "has a part that was not translated"
+    empty = bool(_untranslated(kept, segments, spans) & ids)
+    if one:
+        why = f"It {held if kept[0].provenance.word_kept else blank}."
+    elif empty:
+        why = f"Each {held}, {blank}, or shares a sentence with one like that."
+    else:
+        why = f"Each {held}, or shares a sentence with one that does."
+    others = "what was translated" if empty else ("its translation" if one else "their translation")
     return [
         Flag(
             code=FlagCode.KEPT_IN_WORD_FILE,
             explanation=(
-                f"In the Same file (Word) download, {len(kept)} "
-                f"{'paragraph keeps its' if one else 'paragraphs keep their'} original words: "
-                f"{named}. A paragraph is left as it was when it holds something a translation "
-                "can't be written around, such as a page number, a cross-reference or a tracked "
-                "change, or when it shares a sentence with one that does. The other downloads "
-                f"have {'its' if one else 'their'} translation."
+                f"In the Same file (Word) download, {len(kept)} {_kind(kept)} "
+                f"{'keeps its' if one else 'keep their'} original words: {named}. {why} "
+                f"The other downloads have {others}."
             ),
             evidence={"blocks": [b.id for b in kept]},
         )
@@ -192,7 +243,7 @@ class _Item:
         return self.block.provenance.locator or ""
 
 
-def _match(report: Report, original: bytes, name: str) -> tuple[_Reader, list[_Item], list[Block]]:
+def _match(report: Report, original: bytes, name: str) -> tuple[Reader, list[_Item], list[Block]]:
     """The file walked again, and each place in it with the run's block for it. The run may have
     read the pictures too (CGL-241), and then tells headers apart by them: the file is walked
     without them first, then, if that isn't what was translated, afresh with them."""
@@ -237,12 +288,25 @@ def translated_docx(report: Report, original: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class _Passage:
-    """A passage's translation, and the lines of its block it was made from."""
+    """A passage's translation, and the place in its block it was made from: where its original
+    starts, on which line, and how many lines it has."""
 
     text: str
     marks: list[InlineMark]
+    start: int
     line: int
     lines: int
+
+
+@dataclass(frozen=True)
+class _Piece:
+    """A passage's translation, or some lines of it, for one paragraph: where its original starts
+    in the paragraph's words, and what separates it from the piece before."""
+
+    start: int
+    gap: str
+    text: str
+    marks: list[InlineMark]
 
 
 def _passages(report: Report) -> dict[str, list[_Passage]]:
@@ -261,6 +325,7 @@ def _passages(report: Report) -> dict[str, list[_Passage]]:
             _Passage(
                 text=span.text,
                 marks=formatting.marks if formatting is not None else [],
+                start=first.start,
                 line=text.count("\n", 0, first.start),
                 lines=text.count("\n", first.start, end) + 1,
             )
@@ -268,61 +333,73 @@ def _passages(report: Report) -> dict[str, list[_Passage]]:
     return out
 
 
-def _line_owners(source: Source, block: Block) -> list[int]:
-    """For each line of the block's text, which of its paragraphs with words the line is in (an
-    empty paragraph's goes with the one before it)."""
-    owners: list[int] = []
-    owner = -1
-    for _, text in source.paragraphs:
-        owner += bool(text.strip())
-        owners += [max(owner, 0)] * (text.count("\n") + 1)
+def _lines(source: Source, block: Block) -> list[tuple[int, int]]:
+    """For each line of the block's text: which of its paragraphs with words it is in (an empty
+    paragraph's goes with the one before it), and where it starts in that paragraph's words."""
     joined = "\n".join(text for _, text in source.paragraphs)
-    start = joined[: len(joined) - len(joined.lstrip())].count("\n")  # the block's text is stripped
-    return owners[start : start + block.text.count("\n") + 1]
+    lead = len(joined) - len(joined.lstrip())  # the block's text is stripped
+    owners: list[int] = []
+    begins: list[int] = []  # in the joined text, by paragraph with words
+    at = 0
+    for _, text in source.paragraphs:
+        if text.strip():
+            begins.append(at)
+        owners += [max(len(begins) - 1, 0)] * (text.count("\n") + 1)
+        at += len(text) + 1
+    owners = owners[joined.count("\n", 0, lead) :]
+    starts = [0, *(n + 1 for n, char in enumerate(block.text) if char == "\n")]
+    return [
+        (owner, lead + start - begins[owner]) for owner, start in zip(owners, starts, strict=False)
+    ]
 
 
 def _shares(
     source: Source, block: Block, passages: list[_Passage], lang: str
-) -> dict[int, list[Part]]:
+) -> dict[int, list[_Piece]]:
     """Which of a block's translation goes in which of its paragraphs with words: a passage
     goes line by line where it has the lines its original has, else all where it starts. After an
     earlier passage of the same paragraph comes what separates the two: the line breaks between
     their originals, or the space between two sentences of the target language."""
-    owners = _line_owners(source, block)
-    shares: dict[int, list[Part]] = defaultdict(list)
+    lines = _lines(source, block)
+    owners = [owner for owner, _ in lines]
+    shares: dict[int, list[_Piece]] = defaultdict(list)
     last = 0  # the line of the block's text the passage before ends on
     for passage in passages:
-        before = shares[owners[passage.line]]
+        owner, begins = lines[passage.line]
+        begins += passage.start - (block.text.rfind("\n", 0, passage.start) + 1)
+        before = shares[owner]
+        gap = ""
         if before:
-            breaks = passage.line - last
-            before.append(("\n" * breaks or sentence_gap(before[-1][0], lang), []))
+            gap = "\n" * (passage.line - last) or sentence_gap(before[-1].text, lang)
         last = passage.line + passage.lines - 1
-        lines = passage.text.split("\n")
-        if len(lines) != passage.lines:
-            shares[owners[passage.line]].append((passage.text, passage.marks))
+        translated = passage.text.split("\n")
+        if len(translated) != passage.lines:
+            before.append(_Piece(begins, gap, passage.text, passage.marks))
             continue
         start = 0  # of the lines that go in one paragraph
         end = -1
-        for n, line in enumerate(lines, passage.line):
+        for n, line in enumerate(translated, passage.line):
             end += len(line) + 1
-            if n + 1 == passage.line + len(lines) or owners[n + 1] != owners[n]:
+            if n + 1 == passage.line + len(translated) or owners[n + 1] != owners[n]:
                 part = strip_marked(passage.text[start:end], clip_marks(passage.marks, start, end))
                 if part[0]:
-                    shares[owners[n]].append(part)
-                start = end + 1
+                    shares[owners[n]].append(_Piece(begins, gap, *part))
+                start, gap = end + 1, ""
+                begins = 0  # what goes in the next paragraph starts it
     return shares
 
 
 class _Writer:
     """Writes translations into the parts of the file `reader` walked, and saves those."""
 
-    def __init__(self, reader: _Reader, lang: str) -> None:
+    def __init__(self, reader: Reader, lang: str) -> None:
         self.reader = reader
         self.lang = lang
         self.rtl = is_rtl(lang)
         self.roots: dict[Any, Any] = {}  # each part written to: its root element
         self.links: dict[Any, dict[str, str]] = {}  # and the links it gained: id -> address
         self.written: set[Any] = set()  # paragraphs: two sections can share a header's part
+        self.bidi: dict[str | None, bool] = {}  # by paragraph style, whether it says right to left
 
     def _edit(self, part: Any, element: Any) -> None:
         self.roots.setdefault(part, element.getroottree().getroot())
@@ -330,7 +407,7 @@ class _Writer:
     def alt(self, source: Source, locator: str, text: str | None) -> None:
         """A picture's title or description; None keeps it."""
         if text is not None:
-            attr = next(a for a, called in _ALT if locator.endswith(called))
+            attr = next(a for a, called in ALT if locator.endswith(called))
             source.doc_pr.set(attr, text)
             self._edit(source.part, source.doc_pr)
 
@@ -342,8 +419,37 @@ class _Writer:
                 continue
             self.written.add(p)
             self._edit(source.part, p)
-            text, marks = join_marked(shares[n], "")
-            _Paragraph(self, source.part, p, original).write(text, marks)
+            _Paragraph(self, source.part, p, original).write(shares[n])
+            if not self.rtl:
+                self._left_to_right(p)
+
+    def _left_to_right(self, p: Any) -> None:
+        """A paragraph set right to left, by itself or by its style, is set left to right
+        (CGL-267); its alignment follows, as Word counts it from the side a line starts on."""
+        own = p.pPr.find(_BIDI) if p.pPr is not None else None
+        if p.style not in self.bidi:
+            self.bidi[p.style] = self._bidi_by_style(p.style)
+        by_style = self.bidi[p.style]
+        if not (by_style if own is None else _is_on(own)):
+            return
+        if own is not None:
+            p.pPr.remove(own)
+        if by_style:
+            off = OxmlElement("w:bidi", attrs={qn("w:val"): "0"})
+            p.get_or_add_pPr().insert_element_before(off, *_AFTER_BIDI)
+
+    def _bidi_by_style(self, style_id: str | None) -> bool:
+        styles = self.reader.document.styles
+        style = self.reader.paragraph_styles.get(style_id, styles.default(WD_STYLE_TYPE.PARAGRAPH))
+        seen: set[str] = set()  # styles based on each other end the chain
+        while style is not None and style.style_id not in seen:
+            seen.add(style.style_id)
+            ppr = style.element.pPr
+            if ppr is not None and ppr.find(_BIDI) is not None:
+                return _is_on(ppr.find(_BIDI))
+            style = style.base_style
+        default = styles.element.find(f"{qn('w:docDefaults')}/{qn('w:pPrDefault')}//{_BIDI}")
+        return default is not None and _is_on(default)
 
     def link(self, part: Any, href: str) -> str:
         """The id of the part's link to `href`, a new one if it has none."""
@@ -385,19 +491,23 @@ class _Paragraph:
         self.runs = self.find("w:r")
         reader = writer.reader
         reader.part = part  # whose relationships its links name
-        fields = _field_links(self.runs)
+        fields = link_fields(self.runs)
         worded = [(r, f) for r, f in zip(self.runs, fields, strict=True) if r.text.strip()]
-        hrefs = [self._href(reader._format(r, f)) for r, f in worded]
+        hrefs = [self._href(reader.format(r, f)) for r, f in worded]
         plain = [r for (r, _), href in zip(worded, hrefs, strict=True) if href is None]
         # each link's own look and settings, which its translated words take again
         self.styles: dict[str, str | None] = {}
         self.settings: dict[str, dict[str, str]] = {}
-        for (r, _), href in zip(worded, hrefs, strict=True):
+        for (r, field), href in zip(worded, hrefs, strict=True):
             if href is not None:
                 self.styles.setdefault(href, r.style)
                 for link in r.iterancestors(_HYPERLINK):
                     self.settings.setdefault(href, dict(link.attrib))
-        fonts = {r: reader._fonts(r) for r, _ in worded}
+                simple = [f.get(qn("w:instr")) for f in r.iterancestors(qn("w:fldSimple"))]
+                for instruction in (*simple, field):
+                    if instruction is not None:
+                        self.settings.setdefault(href, link_settings(instruction))
+        fonts = {r: reader.fonts(r) for r, _ in worded}
         self.off = {kind for kind in _KINDS if _turned_off(kind, fonts.values())}
         base = plain[0] if plain else worded[0][0]
         self.base = self._base(base, fonts[base], linked=not plain)
@@ -453,61 +563,112 @@ class _Paragraph:
         r.text = clean_text(text)
         if href is None:
             return r
-        settings = self.settings.get(href)
-        link = OxmlElement("w:hyperlink", attrs=settings)
-        if settings is None:
+        link = OxmlElement("w:hyperlink", attrs=self.settings.get(href))
+        if link.get(_ID) is None:
             link.set(_ID, self.writer.link(self.part, href))
         link.append(r)
         return link
 
-    def write(self, text: str, marks: list[InlineMark]) -> None:
-        place, follows = self._first_word()
-        new: list[Any] = []
-        if text:  # with the spaces, tabs and line breaks the original has around its words
-            before, after = self.before, self.original[len(self.original.rstrip()) :]
-            keys = [frozenset(), *char_keys(len(text), marks), frozenset()]
-            pieces = [before, *text, after]
-            start = 0
-            while start < len(pieces):
-                end = start + 1
-                while end < len(pieces) and keys[end] == keys[start]:
-                    end += 1
-                piece = "".join(pieces[start:end])
-                if piece:
-                    new.append(self._run(piece, keys[start]))
-                start = end
-        for element in new:
-            if follows:
-                place.addnext(element)
-                place = element
+    def write(self, pieces: list[_Piece]) -> None:
+        self._read_places()
+        # with the spaces, tabs and line breaks the original has around its words
+        after = self.original[len(self.original.rstrip()) :]
+        groups = self._groups(pieces)
+        # the child the last group's original is in, and the last thing written
+        within = tail = None
+        behind = False  # whether that group was written after the child
+        for n, (start, parts) in enumerate(groups):
+            place, follows = self._place(start)
+            if place is within and behind:  # both in one link
+                place = tail
             else:
-                place.addprevious(element)
+                within, behind = place, follows
+            ends = (self.before if n == 0 else "", after if n == len(groups) - 1 else "")
+            for element in self._elements(*join_marked(parts, ""), *ends):
+                if follows:
+                    place.addnext(element)
+                    place = element
+                else:
+                    place.addprevious(element)
+                tail = element
         self._remove_words()
 
-    def _first_word(self) -> tuple[Any, bool]:
-        """The child of the paragraph its first word is in, and whether something else in that
-        child stands before it (a note's number, a picture), so that the translation follows it.
-        Spaces and tabs before such a thing are left where they are; those after it are `before`."""
+    def _groups(self, pieces: list[_Piece]) -> list[tuple[int, list[_Part]]]:
+        """The pieces to write in one go, up to a picture, a page break or a note's mark that
+        stood between two of them (CGL-267), and where the first one's original starts. The space
+        between the two goes on the side of it the original's was on."""
+        groups: list[tuple[int, list[_Part]]] = []
+        for before, piece in zip([None, *pieces], pieces, strict=False):
+            n = bisect_right(self.things, piece.start)
+            last = self.things[n - 1] if n else -1  # the place of the last one before the piece
+            between = before is not None and before.start < last
+            if before is None or between:
+                groups.append((piece.start, []))
+            gap = groups[-2] if between and last == piece.start else groups[-1]
+            gap[1].append((piece.gap, []))
+            groups[-1][1].append((piece.text, piece.marks))
+        return groups
+
+    def _elements(self, text: str, marks: list[InlineMark], before: str, after: str) -> list[Any]:
+        """The runs and links of a translation, between the spaces around it."""
+        keys = [frozenset(), *char_keys(len(text), marks), frozenset()]
+        pieces = [before, *text, after]
+        new: list[Any] = []
+        start = 0
+        while start < len(pieces):
+            end = start + 1
+            while end < len(pieces) and keys[end] == keys[start]:
+                end += 1
+            piece = "".join(pieces[start:end])
+            if piece:
+                new.append(self._run(piece, keys[start]))
+            start = end
+        return new
+
+    def _child(self, r: Any) -> Any:
+        """The paragraph's child a run is in."""
+        while r.getparent() is not self.p:
+            r = r.getparent()
+        return r
+
+    def _read_places(self) -> None:
+        """Reads where the paragraph's words are, for `_place`. Spaces and tabs before something
+        that is no word (a note's number, a picture), all before the first word, are left where
+        they are; those after it are `before`. The places of all such things, counted in the
+        paragraph's words, are `things`."""
         self.left: set[Any] = set()  # the spaces that stay
+        self.things: list[int] = []
+        # each piece of the words: where it ends, the child it is in, and whether something that
+        # is no word stands before it in that child
+        self.ends: list[int] = []
+        self.places: list[tuple[Any, bool]] = []
+        self.first = len(self.original) - len(self.original.lstrip())
         spaces: list[Any] = []
-        thing = None  # the run of the last thing that is no word
+        thing = None  # the child of the last thing that is no word
+        at = 0
         for r in self.runs:
+            place = self._child(r)
             for child in r:
-                if child.tag != _RPR and not is_words(child):
-                    self.left.update(spaces)
-                    spaces, thing = [], r
-                elif child.tag in _TEXT and str(child).strip():
-                    text = str(child)
-                    self.before = "".join(map(str, spaces)) + text[: -len(text.lstrip())]
-                    place = r
-                    while place.getparent() is not self.p:
-                        place = place.getparent()
-                    return place, thing is place or (
-                        thing is not None and place in thing.iterancestors()
-                    )
+                if child.tag != RPR and not is_words(child):
+                    self.things.append(at)
+                    thing = place
+                    if at <= self.first:
+                        self.left.update(spaces)
+                        spaces = []
                 elif child.tag in _TEXT:
-                    spaces.append(child)
-        raise AssertionError("a paragraph written to has words")  # pragma: no cover
+                    text = str(child)
+                    if at + len(text) <= self.first:
+                        spaces.append(child)
+                    elif at <= self.first:
+                        self.before = "".join(map(str, spaces)) + text[: self.first - at]
+                    at += len(text)
+                    self.ends.append(at)
+                    self.places.append((place, thing is place))
+
+    def _place(self, start: int) -> tuple[Any, bool]:
+        """The child of the paragraph the word that starts at `start` is in, and whether something
+        else in that child stands before the word, so that the translation follows it."""
+        return self.places[bisect_right(self.ends, max(start, self.first))]
 
     def _remove_words(self) -> None:
         """The original's words, and the runs, links and fields left with nothing in them. What
@@ -515,7 +676,7 @@ class _Paragraph:
         for r in self.runs:
             for child in [c for c in r if is_words(c) and c not in self.left]:
                 r.remove(child)
-            if all(child.tag == _RPR for child in r):
+            if all(child.tag == RPR for child in r):
                 r.getparent().remove(r)
         around = "*[self::w:hyperlink or self::w:fldSimple or self::w:dir or self::w:bdo]"
         for wrapper in reversed(self.find(around)):
@@ -527,8 +688,12 @@ class _Paragraph:
             mark.getparent().remove(mark)
 
 
+def _is_on(setting: Any) -> bool:
+    return setting.get(qn("w:val")) not in ("0", "false", "off")
+
+
 def _value(kind: str, fonts: list[Any]) -> bool | None:
-    """Whether a run's settings (`_Reader._fonts`) turn a kind of formatting on, or off; None
+    """Whether a run's settings (`Reader.fonts`) turn a kind of formatting on, or off; None
     when they say neither, and the paragraph's own style decides."""
     value = None
     for font in fonts:
