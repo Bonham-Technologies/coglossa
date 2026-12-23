@@ -109,11 +109,11 @@ must be strings in `web/src`.
 **Formats and the linked release** (CGL-250). The docs are built from `main`, and the site offers
 the latest release, which can read fewer formats. `release-formats.json` lists the formats `main`
 reads and the formats each release reads; `check.mjs` compares the formats each docs page names
-with the list of the version the home page links, and fails when that version has no list. For now
-a format the release does not read is a note in the check's output (a warning on the run in GitHub
-Actions), not a failure. It looks for the extensions and the words in the file and nothing else, so
-it cannot see a format described in other words, or a feature that is not a format. After a change
-to the formats the engine reads (an engine test fails until you do), and when a release is prepared:
+with the list of the version the home page links, and fails when a page names a format that release
+does not read, or when that version has no list. So the docs of a new format wait for the release
+that reads it. It looks for the extensions and the words in the file and nothing else, so it cannot
+see a format described in other words, or a feature that is not a format. After a change to the
+formats the engine reads (an engine test fails until you do), and when a release is prepared:
 
 ```bash
 cd engine
