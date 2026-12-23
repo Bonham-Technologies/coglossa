@@ -886,7 +886,8 @@ the stored original is no longer the file that was translated.
   (CGL-267).
 - A footnote's, endnote's or comment's mark, a picture or a page break stays at the sentence it
   was at: one in the middle of a sentence comes after that sentence's translation, or after the
-  whole passage when several sentences were translated together (CGL-267).
+  whole passage when several sentences were translated together. Several of them in one link, or
+  in one piece of text as Word stores it, stay together at the place of the first (CGL-267).
 - When sentences of two paragraphs were translated together, the translation is in the first and
   the second is left empty.
 - A paragraph keeps its original words when it holds something a translation can't safely be
