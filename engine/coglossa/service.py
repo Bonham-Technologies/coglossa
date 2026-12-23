@@ -60,7 +60,7 @@ from coglossa.scoring.aggregate import any_scored, document_notices
 from coglossa.stages.elsewhere import holds_given
 from coglossa.stages.sweep import resolve_proposals
 from coglossa.storage import Storage, StorageError, display_name, safe_filename
-from coglossa.store import outputs, runs
+from coglossa.store import outputs, runs, versions
 from coglossa.store.db import Database
 from coglossa.store.models import Document, GuideVersion, Project, Run, StageResult, utcnow
 from coglossa.text import clean_guide
@@ -234,7 +234,7 @@ async def submit_bytes(
     if is_xliff(name):  # CGL-195: a translation tool's file, in its own two languages only
         opts = await asyncio.to_thread(_xliff_options, name, data, opts)
         all_languages = False
-    return await _store_and_queue(
+    run_ids = await _store_and_queue(
         db,
         storage,
         queue,
@@ -247,6 +247,77 @@ async def submit_bytes(
         all_languages=all_languages,
         fmt=Path(name).suffix.lower().lstrip("."),
     )
+    return run_ids[0]
+
+
+async def submit_version(
+    db: Database,
+    storage: Storage,
+    queue: JobQueue,
+    cfg: CoglossaConfig,
+    prompts: PromptLibrary,
+    document_id: uuid.UUID,
+    filename: str,
+    data: bytes,
+) -> list[uuid.UUID]:
+    """CGL-244: store a new version of a file of a set, and queue a run of it in every language
+    the file is translated into, with the languages and settings of the file's own runs and the
+    set's guide. Each run keeps the passages a person checked in the earlier version whose
+    original is unchanged (coglossa.versions) and translates the rest. A file has one next
+    version at most (409); one that brings its own translations has none (422)."""
+    name = _upload_name(filename, data)
+    async with db.session() as s:  # refused before anything is stored; checked again under lock
+        doc, _ = await _next_version(s, cfg, name, document_id)
+    return await _store_and_queue(
+        db,
+        storage,
+        queue,
+        cfg,
+        prompts,
+        name,
+        data,
+        None,
+        project=doc.project_id,
+        fmt=Path(name).suffix.lower().lstrip("."),
+        replaces=document_id,
+    )
+
+
+async def _next_version(
+    s: AsyncSession, cfg: CoglossaConfig, name: str, document_id: uuid.UUID
+) -> tuple[Document, list[RunOptions]]:
+    """The document the file `name` would be the new version of, and the options of the new
+    version's runs: one per language, as the document's newest run in it was asked for."""
+    doc = await runs.get_document(s, document_id)
+    if is_xliff(name) or made_elsewhere(doc.format) or is_xliff_format(doc.format):
+        raise InvalidRequestError(
+            "a file that brings its own translations can't have versions; add it to the set as "
+            "a new file"
+        )
+    if await s.scalar(select(Document.id).where(Document.replaces_id == doc.id)) is not None:
+        raise ConflictError(
+            f"{doc.filename} already has a newer version; add the next one to that version"
+        )
+    by_language: dict[str, RunOptions] = {}
+    for run in await s.scalars(
+        select(Run).where(Run.document_id == doc.id).order_by(Run.created_at, Run.id)
+    ):
+        by_language[runs.language_key(run.target_lang)] = RunOptions(
+            target_lang=run.target_lang,
+            source_lang=run.source_lang,
+            pipeline_profile=PipelineProfile(run.pipeline_profile)
+            if run.pipeline_profile
+            else None,
+            checkpoint=run.checkpoint,
+            use_project_guide=True,
+        )
+    options = list(by_language.values())
+    pairs = [_pair(opts) for opts in options]
+    if not pairs:  # pragma: no cover - a document is stored with its first run
+        raise InvalidRequestError(f"{doc.filename} has no languages to translate it in")
+    _refuse_unheard(cfg, name, pairs)
+    check_extension(name, pictures=_reads_pictures(cfg, pairs), audio=_hears(cfg, pairs))
+    return doc, options
 
 
 def _pair(opts: RunOptions) -> tuple[str | None, str]:
@@ -344,9 +415,10 @@ async def submit_pairs(
         checkpoint=False,
         use_project_guide=True,
     )
-    return await _store_and_queue(
+    run_ids = await _store_and_queue(
         db, storage, queue, cfg, prompts, name, data, opts, project=project, fmt=PAIRS_FORMAT
     )
+    return run_ids[0]
 
 
 async def _store_and_queue(
@@ -357,12 +429,15 @@ async def _store_and_queue(
     prompts: PromptLibrary,
     name: str,
     data: bytes,
-    opts: RunOptions,
+    opts: RunOptions | None,
     *,
     project: str | uuid.UUID,
     fmt: str,
     all_languages: bool = False,
-) -> uuid.UUID:
+    replaces: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
+    """The runs of the stored file: the one `opts` asks for first, or, for a new version of the
+    document `replaces` (CGL-244, no `opts`), one per language of that document."""
     document_id = uuid.uuid4()
     stored_dir: str | None = None
     committing = False
@@ -379,18 +454,25 @@ async def _store_and_queue(
             await _to_the_end(storage.put, key, data)
             # after the file is stored: the lock orders this upload with a language being added
             row = await runs.lock_project(s, row.id)
-            opts = await _in_set_spelling(s, row, opts)
-            wanted = runs.language_key(opts.target_lang)
-            also = (
-                [
-                    lang
-                    for lang in await runs.set_languages(s, row)
-                    if runs.language_key(lang) != wanted
-                ]
-                if all_languages
-                else []
-            )
-            pairs = [_pair(opts), *((opts.source_lang, lang) for lang in also)]
+            version: int | None = None
+            if replaces is not None:
+                before, options = await _next_version(s, cfg, name, replaces)
+                version = versions.number(before) + 1
+            else:
+                assert opts is not None
+                opts = await _in_set_spelling(s, row, opts)
+                wanted = runs.language_key(opts.target_lang)
+                also = (
+                    [
+                        lang
+                        for lang in await runs.set_languages(s, row)
+                        if runs.language_key(lang) != wanted
+                    ]
+                    if all_languages
+                    else []
+                )
+                options = [opts, *(dataclasses.replace(opts, target_lang=lang) for lang in also)]
+            pairs = [_pair(o) for o in options]
             if is_picture(name) and all_languages:  # CGL-214: refused unless one of them reads it
                 check_extension(name, pictures=_reads_pictures(cfg, pairs))
             if all_languages:  # CGL-252: a recording likewise, unless one of them hears it
@@ -403,12 +485,10 @@ async def _store_and_queue(
                 format=fmt,
                 sha256=hashlib.sha256(data).hexdigest(),
                 storage_key=key,
+                replaces_id=replaces,
+                version=version,
             )
-            run_id = await _new_run(s, doc.id, cfg, prompts, opts)
-            others = [
-                await _new_run(s, doc.id, cfg, prompts, dataclasses.replace(opts, target_lang=lang))
-                for lang in also
-            ]
+            run_ids = [await _new_run(s, doc.id, cfg, prompts, o) for o in options]
             committing = True  # the commit follows: from here the run may exist
     except BaseException:
         if stored_dir is None:
@@ -424,9 +504,9 @@ async def _store_and_queue(
         with contextlib.suppress(StorageError):  # rolled back: nothing points at the file
             await _to_the_end(storage.delete_prefix, stored_dir)
         raise
-    for queued in (run_id, *others):
+    for queued in run_ids:
         await _queue_run_job(queue, TASK_START_RUN, queued)
-    return run_id
+    return run_ids
 
 
 async def _to_the_end[T](fn: Callable[..., T], *args: Any) -> T:
@@ -551,7 +631,7 @@ async def add_language(
     transaction under the project lock: every file gets a run or none does. The runs build the
     new language's own guide and never pause for it. A translation made elsewhere (CGL-145) and
     a translation tool's XLIFF file (CGL-195) are in their own language only, so they get no
-    run."""
+    run; nor does a file with a newer version (CGL-244)."""
     opts = dataclasses.replace(opts, checkpoint=False, use_project_guide=False)
     async with db.session() as s, s.begin():
         project = await runs.lock_project(s, project_id)
@@ -567,6 +647,8 @@ async def add_language(
                     Document.project_id == project_id,
                     # in their own language only (CGL-145, CGL-195)
                     Document.format.not_in((PAIRS_FORMAT, *XLIFF_FORMATS)),
+                    # the newest version of each file only (CGL-244)
+                    Document.id.not_in(runs.replaced_documents()),
                 )
                 .order_by(Document.created_at, Document.id)
             )

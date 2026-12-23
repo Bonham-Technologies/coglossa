@@ -56,7 +56,7 @@ def _run_id(out: str) -> str:
 def test_db_upgrade_is_idempotent(setup, capsys):
     config, _ = setup
     code, out, _ = _cli(capsys, "db", "upgrade", "--config", str(config))
-    assert code == 0 and "at revision 0015" in out and "coglossa:coglossa@" not in out
+    assert code == 0 and "at revision 0016" in out and "coglossa:coglossa@" not in out
 
 
 def test_submit_work_status_report(setup, capsys, tmp_path):
@@ -125,6 +125,60 @@ def test_checkpoint_review_and_approval(setup, capsys, tmp_path):
         capsys, "report", run_id, "--out", str(tmp_path / "o2"), "--config", str(config)
     )
     assert code == 0 and "1 revised by the sweep" in out
+
+
+def test_new_version_keeps_checked_passages_and_status_counts_them(setup, capsys, tmp_path, pg_url):
+    """CGL-244"""
+    import asyncio
+
+    from coglossa import review
+    from coglossa.store.db import Database
+
+    config, doc = setup
+    doc.write_text("Le chat dort.\n\nIl pleut.", encoding="utf-8")
+    argv = ("--target-lang", "en", "--source-lang", "fr", "--config", str(config))
+    _, out, _ = _cli(capsys, "submit", str(doc), *argv)
+    first = _run_id(out)
+    _cli(capsys, "worker", "--burst", "--config", str(config))
+    _, out, _ = _cli(capsys, "status", first, "--config", str(config))
+    assert "compared with" not in out
+
+    async def check() -> None:
+        db = Database(pg_url)
+        spans = (await review.span_page(db, uuid.UUID(first))).spans
+        await review.accept_span(db, uuid.UUID(first), uuid.UUID(spans[0].id))
+        await db.dispose()
+
+    asyncio.run(check())
+    revised = tmp_path / "story-2.txt"
+    revised.write_text("Le chat dort.\n\nIl neige.\n\nIl vente.", encoding="utf-8")
+    code, out, _ = _cli(capsys, "new-version", first, str(revised), "--config", str(config))
+    second = _run_id(out)
+    assert code == 0 and second != first
+    assert f"coglossa status {second}" in out and "coglossa worker" in out
+    _cli(capsys, "worker", "--burst", "--config", str(config))
+    code, out, _ = _cli(capsys, "status", second, "--config", str(config))
+    line = "compared with version 1: 1 kept, 2 translated, 1 removed or changed"
+    assert code == 0 and line in out and "guide" not in out
+    code, _, err = _cli(capsys, "new-version", first, str(revised), "--config", str(config))
+    assert code == 1 and "already has a newer version" in err
+    missing = str(tmp_path / "missing.txt")
+    code, _, err = _cli(capsys, "new-version", second, missing, "--config", str(config))
+    assert code == 1 and "cannot read" in err and "Traceback" not in err
+
+
+def test_status_says_how_many_passages_the_guide_sent_back():
+    """CGL-244"""
+    from coglossa.cli_ops import _version_line
+    from coglossa.schema.views import VersionComparison
+
+    counts = VersionComparison(
+        from_version=2, carried=4, translated=3, sent_back_for_guide=1, removed_total=0, removed=[]
+    )
+    assert _version_line(counts).strip() == (
+        "compared with version 2: 4 kept, 3 translated, 0 removed or changed; "
+        "1 sent back because of the guide"
+    )
 
 
 def test_guide_prints_json_to_stdout(setup, capsys):

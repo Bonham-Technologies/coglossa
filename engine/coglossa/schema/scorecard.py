@@ -28,6 +28,12 @@ class QualityScorecard(BaseModel):
         "passage was left as written); their errors are unknown, so they take no part in the "
         "penalty."
     )
+    carried: int = Field(
+        default=0,
+        description="Passages kept from an earlier version of the file. The checking model "
+        "checked them there, if at all, not in this translation: they are neither in `judged` "
+        "nor in `not_checked`, and take no part in the penalty.",
+    )
     judged_words: int = Field(
         description="Source words of the passages the checking model checked: the evaluation "
         "word count the penalty is divided by."

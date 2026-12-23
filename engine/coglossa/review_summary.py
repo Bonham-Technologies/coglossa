@@ -4,6 +4,8 @@ its flags. It only reads; nothing here changes a threshold or teaches the engine
 
 Definitions (also in the response schema, coglossa.schema.review_summary):
 - checked: a person approved the passage's text, by the rule of CGL-89's approved texts;
+- carried: kept from an earlier version of the file, where a person checked it, and not checked
+  again since (CGL-244): not checked here, and no reviewer is named for it;
 - edited: a person changed the passage's text at least once (a user revision);
 - the engine's text: the passage's last revision before the first user revision;
 - edit distance: Levenshtein distance in Unicode code points between the engine's text and the
@@ -34,6 +36,7 @@ from coglossa.schema.review_summary import (
     RunReviewSummary,
     SetReviewSummary,
 )
+from coglossa.schema.views import ReviewAction
 from coglossa.store import review as review_store
 from coglossa.store import runs
 from coglossa.store.db import Database
@@ -140,6 +143,7 @@ class _Flag:
     status: str
     reason: str | None
     created_at: datetime
+    copied: bool = False  # came with a passage kept from an earlier version (CGL-244)
 
 
 @dataclass
@@ -148,6 +152,7 @@ class _Passage:
     number: int
     flags: list[_Flag] = field(default_factory=list)
     checked: bool = False
+    carried: bool = False
     edits: list[datetime] = field(default_factory=list)  # when a person changed the text
     engine_text: str = ""
     reviewed_text: str = ""
@@ -227,10 +232,19 @@ async def _passages(s: AsyncSession, run_ids: Sequence[uuid.UUID]) -> list[_Pass
         reviewers = by_span[span_id].reviewers  # the event's passage: rows cascade with it
         if user and user not in reviewers:
             reviewers.append(user)
+    for span_id, at in await s.execute(
+        select(ReviewEvent.span_id, ReviewEvent.at).where(
+            ReviewEvent.run_id.in_(run_ids), ReviewEvent.action == ReviewAction.CARRY_OVER.value
+        )
+    ):
+        for copied in by_span[span_id].flags:
+            copied.copied = copied.created_at <= at  # stored together (outputs._add_carried)
     for run_id in run_ids:
-        for span_id, text in (await review_store.approved_texts(s, run_id)).items():
-            by_span[span_id].checked = True
-            by_span[span_id].reviewed_text = text
+        for span_id, approval in (await review_store.approvals(s, run_id)).items():
+            passage = by_span[span_id]
+            passage.carried = approval.action is ReviewAction.CARRY_OVER
+            passage.checked = not passage.carried
+            passage.reviewed_text = approval.text
     for span_id, passage in by_span.items():
         if passage.edited and not passage.checked:
             passage.reviewed_text = current.get(span_id, passage.engine_text)
@@ -264,6 +278,8 @@ def _flag_figures(passages: list[_Passage]) -> list[FlagReviewFigures]:
     reasons: dict[str, Counter[str]] = defaultdict(Counter)
     for i, p in enumerate(passages):
         for f in p.flags:
+            if f.copied:
+                continue
             raised[f.code] += 1
             statuses[f.code][f.status] += 1
             flagged[f.code].add(i)
@@ -302,6 +318,7 @@ def _figures(passages: list[_Passage]) -> ReviewFigures:
         passages=total,
         checked=checked,
         checked_share=_share(checked, total),
+        carried=sum(p.carried for p in passages),
         edited=len(edited),
         edited_share=_share(len(edited), total),
         edit_distance_total=distance,
@@ -394,6 +411,7 @@ CSV_HEADER = [
     "edit_ratio",
     "distance_estimated",
     "reviewers",
+    "carried_over",  # CGL-244: after the older columns, so a sheet built on them still works
 ]
 
 
@@ -439,6 +457,7 @@ def _csv(rows: list[tuple[_Counted, _Passage]]) -> bytes:
             "" if p.distance is None else f"{p.ratio:.3f}",
             "" if p.exact else "yes",
             "; ".join(p.reviewers),
+            _yes(p.carried),
         ]
         writer.writerow([csv_cell(c) for c in cells])
     return out.getvalue().encode("utf-8-sig")

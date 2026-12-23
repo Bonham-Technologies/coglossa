@@ -66,6 +66,12 @@ function Figures({ summary, lang }: { summary: LanguageReviewSummary; lang: stri
           {summary.checked} of {plural(summary.passages, "passage")} checked (
           {percent(summary.checked_share)}).
         </li>
+        {summary.carried > 0 ? (
+          <li>
+            {plural(summary.carried, "passage")} carried over from an earlier version of a file,
+            where a person checked {summary.carried === 1 ? "it" : "them"}.
+          </li>
+        ) : null}
         <li>
           {summary.edited} of {plural(summary.passages, "passage")} changed by a reviewer (
           {percent(summary.edited_share)}).

@@ -31,7 +31,7 @@ from coglossa.schema import (
 from coglossa.stages.chunk import ChunkOutcome
 from coglossa.storage import LocalStorage
 from coglossa.store import outputs, runs
-from coglossa.store.models import Run, utcnow
+from coglossa.store.models import Document, Run, utcnow
 from coglossa.testing.queue import RecordingQueue
 from tests.conftest import build_config
 
@@ -951,3 +951,116 @@ async def test_an_xliff_file_stays_in_its_own_language(env, tmp_path):
         await service.submit_run(
             db, *env[1:3], cfg, prompts, path, service.SubmitOptions(target_lang="it")
         )
+
+
+# ------------------------------------------------- a new version of a file (CGL-244)
+
+
+async def _document_id(db, run_id):
+    async with db.session() as s:
+        return (await runs.get_run(s, run_id)).document_id
+
+
+async def _new_version(env, document_id, name="a-v2.txt", data=b"Le chat dort."):
+    db, storage, queue, cfg, prompts = env
+    return await service.submit_version(db, storage, queue, cfg, prompts, document_id, name, data)
+
+
+async def test_a_new_version_runs_once_per_language_with_the_settings_of_the_last_run(env):
+    db, storage, queue, cfg, prompts = env
+    first = await _upload(env, "a.txt", "Le chat.")
+    document_id = await _document_id(db, first)
+    for opts in (
+        service.RunOptions(target_lang="de"),
+        service.RunOptions(
+            target_lang="en",
+            source_lang="fr",
+            checkpoint=True,
+            pipeline_profile=PipelineProfile.SHORT,
+        ),
+    ):
+        await service.submit_existing(db, queue, cfg, prompts, document_id, opts)
+    queue.jobs.clear()
+    started = await _new_version(env, document_id)
+    async with db.session() as s:
+        made = [await runs.get_run(s, r) for r in started]
+        doc = await runs.get_document(s, made[0].document_id)
+        before = await runs.get_document(s, document_id)
+    assert (doc.replaces_id, doc.version, before.version) == (document_id, 2, None)
+    assert doc.project_id == before.project_id
+    assert storage.get(doc.storage_key) == b"Le chat dort."
+    asked = {r.target_lang: (r.source_lang, r.checkpoint, r.pipeline_profile) for r in made}
+    assert asked == {"en": ("fr", True, "short"), "de": (None, None, None)}
+    assert all(r.use_project_guide for r in made)
+    assert [j.kwargs["run_id"] for j in queue.jobs] == [str(r) for r in started]
+    third = await _new_version(env, doc.id, "a-v3.txt")
+    async with db.session() as s:
+        assert (await runs.get_document(s, await _document_id(db, third[0]))).version == 3
+
+
+async def test_a_file_has_one_next_version(env, tmp_path):
+    db, _, queue, _, _ = env
+    document_id = await _document_id(db, await _upload(env, "a.txt", "Le chat."))
+    await _new_version(env, document_id)
+    queue.jobs.clear()
+    stored = sorted(p for p in (tmp_path / "files").rglob("*") if p.is_file())
+    with pytest.raises(service.ConflictError, match="a.txt already has a newer version"):
+        await _new_version(env, document_id, "again.txt")
+    assert sorted(p for p in (tmp_path / "files").rglob("*") if p.is_file()) == stored
+    assert queue.jobs == []
+
+
+async def test_a_file_that_brings_its_own_translations_has_no_versions(env):
+    db, storage, queue, cfg, prompts = env
+    plain = await _document_id(db, await _upload(env, "a.txt", "Le chat."))
+    xliff = await _document_id(db, await _upload(env, "job.xlf", XLF, target_lang="en-GB"))
+    async with db.session() as s:
+        project_id = (await runs.get_document(s, plain)).project_id
+    pairs = await service.submit_pairs(
+        db,
+        storage,
+        queue,
+        cfg,
+        prompts,
+        "pairs.csv",
+        b"Le chat.,The cat.\n",
+        project=project_id,
+        source_lang="fr",
+        target_lang="en",
+    )
+    queue.jobs.clear()
+    for document_id, name, data in (
+        (plain, "job2.xlf", XLF.encode()),
+        (xliff, "b.txt", b"Le chien."),
+        (await _document_id(db, pairs), "b.txt", b"Le chien."),
+    ):
+        with pytest.raises(service.InvalidRequestError, match="brings its own translations"):
+            await _new_version(env, document_id, name, data)
+    with pytest.raises(UnsupportedFormatError):
+        await _new_version(env, plain, "image.gif")
+    with pytest.raises(runs.NotFoundError):
+        await _new_version(env, uuid.uuid4())
+    async with db.session() as s:
+        assert len(list(await s.scalars(select(Document.id)))) == 3
+    assert queue.jobs == []
+
+
+async def test_a_new_language_translates_the_newest_version_only(env):
+    db, _, queue, cfg, prompts = env
+    document_id = await _document_id(db, await _upload(env, "a.txt", "Le chat."))
+    [newest] = await _new_version(env, document_id)
+    project_id = uuid.UUID((await catalog.run_detail(db, newest)).run.project_id)
+    [started] = await service.add_language(
+        db, queue, cfg, prompts, project_id, service.RunOptions(target_lang="es")
+    )
+    assert await _document_id(db, started) == await _document_id(db, newest)
+
+
+async def test_deleting_a_set_removes_every_version(env, tmp_path):
+    db, storage, *_ = env
+    document_id = await _document_id(db, await _upload(env, "a.txt", "Le chat."))
+    await _new_version(env, document_id)
+    await service.delete_project(db, storage, "set")
+    async with db.session() as s:
+        assert list(await s.scalars(select(Document.id))) == []
+    assert not any((tmp_path / "files" / "projects").iterdir())

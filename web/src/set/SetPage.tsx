@@ -137,6 +137,9 @@ export function SetPage() {
   const pending = uploads.filter(
     (u) => u.status !== "done" || (u.runId !== null && !listed.has(u.runId)),
   );
+  // CGL-244: the file that replaces the one shown
+  const newer = picked ? docs.find((d) => d.replaces === picked.doc.id) : undefined;
+  const newerRun = newer ? newestIn(newer, lang) : undefined;
   const unknown = runId !== undefined && documents.data !== undefined && picked === null;
   return (
     <section className="set">
@@ -188,6 +191,12 @@ export function SetPage() {
             <p className="notice">
               An earlier version.{" "}
               <Link to={`/t/${p.id}/${newestIn(picked.doc, lang)!.id}`}>See the latest</Link>
+            </p>
+          ) : null}
+          {newerRun ? (
+            <p className="notice">
+              This file has a newer version.{" "}
+              <Link to={`/t/${p.id}/${newerRun.id}`}>See the newer version</Link>
             </p>
           ) : null}
           <RunView
