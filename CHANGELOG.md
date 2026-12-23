@@ -5,8 +5,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## Unreleased
 
-## 0.2.0 — 2026-12-22
+## 0.2.0 — 2026-12-23
 
+- A file in a set can get a new version ("Add a new version…" in its menu, `coglossa new-version`, or `POST /documents/{id}/versions`): passages a person checked whose original hasn't changed and that still follow the translation guide are kept with their text, scores and notes and no model call, the rest is translated, and the file says how many passages were kept, translated, and removed or changed. (CGL-244)
+- The user docs now say that, with a picture-reading model, the text in pictures inside Word, PowerPoint and PDF files is read and translated, and list what is still not read (CGL-258)
+- The tests that check long texts are handled quickly measure again when the machine is busy, so they no longer fail on correct code. (CGL-269)
 - A Word file can be downloaded as "Same file (Word)" (`exports/docx-file`): the original file with its translation written back in, its pictures, charts, sections, page setup, styles and numbering unchanged, and bold, italic and links on the translated words; a paragraph that can't be written back safely (one with a page number or a tracked change, say) keeps its original words and is named in the run's notices, while a file uploaded before this change downloads the same way but gets no such notice. (CGL-240)
 - With an `ocr` role, pictures inside a Word file's drawing groups and canvases, and pictures that fill a shape, are now read like its other pictures instead of being left out without a word; a shape filled with a picture in old-style markup is named in the notices. (CGL-259)
 - `site/check.mjs` now fails when a docs page names a file format that the release coglossa.tech links does not read, from the list of formats per release in `site/release-formats.json`, and `deploy/tests/test-bundle.sh` builds a bundle from a real source archive and installs it. (CGL-250)
