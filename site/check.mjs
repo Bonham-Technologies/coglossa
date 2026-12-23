@@ -18,7 +18,7 @@
 // their sources; each has its own title, description, slash-ended canonical URL served as it is,
 // and a place in the sitemap and the nav and footer; and they publish nothing internal.
 // The formats the docs pages name (CGL-250), by extension or by the words in release-formats.json,
-// are compared with the ones the linked release reads. For now a mismatch is a note, not a failure.
+// are all read by the release the site links.
 // The footer (CGL-189) links bonham.tech, unvarnish.tech, corelata.tech and escapesuite.tech by exact
 // href, and no other site.
 // In Chromium: public/ is served the way Vercel serves it (clean URLs and vercel.json's headers),
@@ -554,6 +554,17 @@ function unreleasedFormats(text, version, data = RELEASE_FORMATS) {
     .filter((f) => f.names.length);
 }
 
+/** One message for each docs page, given as [file, html], that names a format the release does not
+ * read. */
+function docsAheadOfRelease(pages, version, data = RELEASE_FORMATS) {
+  return pages.flatMap(([file, page]) => {
+    const found = unreleasedFormats(pageText(page), version, data);
+    if (!found.length) return [];
+    const names = found.map((f) => `${f.name} (${f.names.map((n) => `"${n}"`).join(", ")})`).join("; ");
+    return [`${file}: names formats the linked release, v${version}, does not read: ${names}`];
+  });
+}
+
 {
   // The function itself, on a table of its own, so these hold whatever the releases read.
   const table = {
@@ -588,30 +599,19 @@ function unreleasedFormats(text, version, data = RELEASE_FORMATS) {
   } catch {
     // refused, as it should be
   }
+  const ahead = docsAheadOfRelease([["a.html", "<p>Word</p>"], ["b.html", "<p>XLIFF</p>"]], "1.0.0", table);
+  if (ahead.join() !== 'b.html: names formats the linked release, v1.0.0, does not read: XLIFF ("XLIFF")')
+    fail(`check.mjs: docsAheadOfRelease reports "${ahead.join()}" for one page ahead of the release`);
 
   // The live docs pages and the release the site links: the home page names the packages' version
   // (above).
-  const unread = [];
   try {
-    for (const file of DOC_PAGES.filter((f) => fileSet.has(f))) {
-      const found = unreleasedFormats(pageText(await html(file)), PACKAGE_VERSION);
-      if (found.length)
-        unread.push(
-          `${file}: names formats the linked release, v${PACKAGE_VERSION}, does not read: ` +
-            found.map((f) => `${f.name} (${f.names.map((n) => `"${n}"`).join(", ")})`).join("; "),
-        );
-    }
+    const pages = [];
+    for (const file of DOC_PAGES.filter((f) => fileSet.has(f))) pages.push([file, await html(file)]);
+    for (const msg of docsAheadOfRelease(pages, PACKAGE_VERSION)) fail(msg);
   } catch (e) {
     fail(e.message);
   }
-  // Reported, not failed: v0.1.1 really lacks these formats. The release that reads them deletes
-  // this loop, and the one after it then fails the check instead. In Actions each note is also a
-  // warning on the run.
-  for (const msg of unread.splice(0)) {
-    notes.push(`NOT IN THE RELEASE (reported only, for now) ${msg}`);
-    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Docs ahead of the release::${msg}`);
-  }
-  for (const msg of unread) fail(msg);
 }
 
 // ---------------------------------------------------------------- the sample matches the report
