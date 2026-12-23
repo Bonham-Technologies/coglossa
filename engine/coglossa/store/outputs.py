@@ -241,6 +241,10 @@ class StoredSpans:
     proposed_terms: list[GlossaryEntry]  # reading order
 
 
+# What `str.strip` takes off, so that the database calls the same texts blank as the download does
+_SPACES = "".join(c for c in map(chr, range(0x3001)) if c.isspace())
+
+
 def _run_spans(run_id: uuid.UUID) -> Select[tuple[uuid.UUID]]:
     return select(SpanRow.id).where(SpanRow.run_id == run_id)
 
@@ -261,7 +265,7 @@ def _latest(run_id: uuid.UUID) -> Select[tuple[uuid.UUID, str]]:
 async def holds_untranslated(s: AsyncSession, run_id: uuid.UUID) -> bool:
     """CGL-267: whether a passage of the run has no translation, so the same-file Word download
     keeps its paragraph's original words."""
-    blank = func.btrim(RevisionRow.after, " \t\r\n") == ""
+    blank = func.btrim(RevisionRow.after, _SPACES) == ""
     return await s.scalar(_latest(run_id).where(blank).limit(1)) is not None
 
 

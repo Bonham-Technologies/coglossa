@@ -1096,6 +1096,25 @@ def test_a_mark_inside_a_link_over_two_passages_stays_in_the_paragraph(tmp_path)
     assert _shape_of(p) == ["One.", "footnoteReference", " Two. Three."]
 
 
+def test_a_page_break_stays_before_a_paragraph_s_first_passage(tmp_path):
+    """CGL-267: when the sentence before it was translated with the paragraph above."""
+    d = docx.Document()
+    d.add_paragraph("Un.")
+    add_inline(d.add_paragraph(), _T.format("Deux.") + _PAGE + _T.format("Trois."))
+    original = _bytes(d)
+    report = _report_of(original, tmp_path)
+    one, two = report.segments
+    segments = [
+        one,
+        two.model_copy(update={"end": 5, "text": "Deux."}),
+        two.model_copy(update={"id": "s3", "start": 5, "text": "Trois."}),
+    ]
+    report = report.model_copy(update={"segments": segments})
+    report = _merged(report, (one.id, two.id, "One two."), ("s3", "s3", "Three."))
+    paragraphs = docx.Document(io.BytesIO(translated_docx(report, original))).paragraphs
+    assert [_shape_of(p._p) for p in paragraphs] == [["One two."], ["br", "Three."]]
+
+
 def test_a_paragraph_without_a_translation_keeps_its_words(tmp_path):
     """CGL-267: it isn't left empty, nor is one that shares a passage with it, and the notice
     names it; a picture's description without one keeps its words and isn't named."""

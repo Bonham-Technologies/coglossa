@@ -1777,7 +1777,10 @@ async def test_a_word_paragraph_kept_in_the_same_file_is_named_on_the_run(servic
     assert none == []
 
 
-async def test_a_word_paragraph_without_a_translation_is_named_on_the_run(services, tmp_path):
+@pytest.mark.parametrize("blank", ["", " \u00a0\u3000\n"])
+async def test_a_word_paragraph_without_a_translation_is_named_on_the_run(
+    services, tmp_path, blank
+):
     """CGL-267: the run and its report name it, though nothing in the paragraph stops it from
     being written back."""
     from coglossa.store.models import RevisionRow, SpanRow
@@ -1798,7 +1801,7 @@ async def test_a_word_paragraph_without_a_translation_is_named_on_the_run(servic
     await drain(services)
     async with services.db.session() as s, s.begin():
         ids = select(SpanRow.id).where(SpanRow.run_id == run_id)
-        await s.execute(update(RevisionRow).where(RevisionRow.span_id.in_(ids)).values(after=""))
+        await s.execute(update(RevisionRow).where(RevisionRow.span_id.in_(ids)).values(after=blank))
     report = await service.build_report(services.db, run_id)
     detail = await catalog.run_detail(services.db, run_id)
     for notices in (report.notices, detail.notices):

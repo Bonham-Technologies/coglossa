@@ -28,6 +28,7 @@ not read; the text read in a picture (CGL-241); and the copy of a text box kept 
 of Word. Only the parts written to are saved again: every other part is copied as it is."""
 
 import io
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
@@ -398,6 +399,7 @@ class _Writer:
         self.roots: dict[Any, Any] = {}  # each part written to: its root element
         self.links: dict[Any, dict[str, str]] = {}  # and the links it gained: id -> address
         self.written: set[Any] = set()  # paragraphs: two sections can share a header's part
+        self.bidi: dict[str | None, bool] = {}  # by paragraph style, whether it says right to left
 
     def _edit(self, part: Any, element: Any) -> None:
         self.roots.setdefault(part, element.getroottree().getroot())
@@ -425,7 +427,9 @@ class _Writer:
         """A paragraph set right to left, by itself or by its style, is set left to right
         (CGL-267); its alignment follows, as Word counts it from the side a line starts on."""
         own = p.pPr.find(_BIDI) if p.pPr is not None else None
-        by_style = self._bidi_by_style(p)
+        if p.style not in self.bidi:
+            self.bidi[p.style] = self._bidi_by_style(p.style)
+        by_style = self.bidi[p.style]
         if not (by_style if own is None else _is_on(own)):
             return
         if own is not None:
@@ -434,9 +438,9 @@ class _Writer:
             off = OxmlElement("w:bidi", attrs={qn("w:val"): "0"})
             p.get_or_add_pPr().insert_element_before(off, *_AFTER_BIDI)
 
-    def _bidi_by_style(self, p: Any) -> bool:
+    def _bidi_by_style(self, style_id: str | None) -> bool:
         styles = self.reader.document.styles
-        style = self.reader.paragraph_styles.get(p.style, styles.default(WD_STYLE_TYPE.PARAGRAPH))
+        style = self.reader.paragraph_styles.get(style_id, styles.default(WD_STYLE_TYPE.PARAGRAPH))
         seen: set[str] = set()  # styles based on each other end the chain
         while style is not None and style.style_id not in seen:
             seen.add(style.style_id)
@@ -566,16 +570,19 @@ class _Paragraph:
         return link
 
     def write(self, pieces: list[_Piece]) -> None:
-        place, follows = self._first_word()
+        self._read_places()
         # with the spaces, tabs and line breaks the original has around its words
         after = self.original[len(self.original.rstrip()) :]
         groups = self._groups(pieces)
-        tail = None  # the last thing written
+        # the child the last group's original is in, and the last thing written
+        within = tail = None
+        behind = False  # whether that group was written after the child
         for n, (start, parts) in enumerate(groups):
-            if n:
-                place, follows = self._place(start)
-                if self.p.index(place) < self.p.index(tail):  # both in one link
-                    place, follows = tail, True
+            place, follows = self._place(start)
+            if place is within and behind:  # both in one link
+                place = tail
+            else:
+                within, behind = place, follows
             ends = (self.before if n == 0 else "", after if n == len(groups) - 1 else "")
             for element in self._elements(*join_marked(parts, ""), *ends):
                 if follows:
@@ -592,12 +599,12 @@ class _Paragraph:
         between the two goes on the side of it the original's was on."""
         groups: list[tuple[int, list[_Part]]] = []
         for before, piece in zip([None, *pieces], pieces, strict=False):
-            between = [
-                at for at in self.things if before is not None and before.start < at <= piece.start
-            ]
+            n = bisect_right(self.things, piece.start)
+            last = self.things[n - 1] if n else -1  # the place of the last one before the piece
+            between = before is not None and before.start < last
             if before is None or between:
                 groups.append((piece.start, []))
-            gap = groups[-2] if between and between[-1] == piece.start else groups[-1]
+            gap = groups[-2] if between and last == piece.start else groups[-1]
             gap[1].append((piece.gap, []))
             groups[-1][1].append((piece.text, piece.marks))
         return groups
@@ -624,46 +631,44 @@ class _Paragraph:
             r = r.getparent()
         return r
 
-    def _first_word(self) -> tuple[Any, bool]:
-        """Where the translation goes (`_place`) for the paragraph's first word. Spaces and tabs
-        before something that is no word (a note's number, a picture) are left where they are;
-        those after it are `before`. The places of all such things, counted in the paragraph's
-        words, are `things`."""
+    def _read_places(self) -> None:
+        """Reads where the paragraph's words are, for `_place`. Spaces and tabs before something
+        that is no word (a note's number, a picture), all before the first word, are left where
+        they are; those after it are `before`. The places of all such things, counted in the
+        paragraph's words, are `things`."""
         self.left: set[Any] = set()  # the spaces that stay
         self.things: list[int] = []
-        first = len(self.original) - len(self.original.lstrip())
+        # each piece of the words: where it ends, the child it is in, and whether something that
+        # is no word stands before it in that child
+        self.ends: list[int] = []
+        self.places: list[tuple[Any, bool]] = []
+        self.first = len(self.original) - len(self.original.lstrip())
         spaces: list[Any] = []
+        thing = None  # the child of the last thing that is no word
         at = 0
         for r in self.runs:
+            place = self._child(r)
             for child in r:
                 if child.tag != RPR and not is_words(child):
                     self.things.append(at)
-                    if at <= first:
+                    thing = place
+                    if at <= self.first:
                         self.left.update(spaces)
                         spaces = []
                 elif child.tag in _TEXT:
-                    if at + len(str(child)) <= first:
+                    text = str(child)
+                    if at + len(text) <= self.first:
                         spaces.append(child)
-                    elif at <= first:
-                        self.before = "".join(map(str, spaces)) + str(child)[: first - at]
-                    at += len(str(child))
-        return self._place(first)
+                    elif at <= self.first:
+                        self.before = "".join(map(str, spaces)) + text[: self.first - at]
+                    at += len(text)
+                    self.ends.append(at)
+                    self.places.append((place, thing is place))
 
     def _place(self, start: int) -> tuple[Any, bool]:
         """The child of the paragraph the word that starts at `start` is in, and whether something
         else in that child stands before the word, so that the translation follows it."""
-        thing = None  # the child of the last thing that is no word
-        at = 0
-        for r in self.runs:
-            for child in r:
-                if child.tag != RPR and not is_words(child):
-                    thing = self._child(r)
-                elif child.tag in _TEXT:
-                    at += len(str(child))
-                    if at > start:
-                        place = self._child(r)
-                        return place, thing is place
-        raise AssertionError("a paragraph written to has words")  # pragma: no cover
+        return self.places[bisect_right(self.ends, max(start, self.first))]
 
     def _remove_words(self) -> None:
         """The original's words, and the runs, links and fields left with nothing in them. What
