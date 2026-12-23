@@ -44,14 +44,56 @@ so. So is one that unpacks to more than 256 MB or holds more than 20,000 parts, 
 small file built to fill the worker's memory (a "zip bomb") out.
 
 Every translation downloads as a web page, a Word file, or a side-by-side Word file with the
-reviewer's notes, and as a translation memory (TMX) for other translation tools. A PowerPoint,
-Excel, OpenDocument, subtitle, app text or XLIFF file also comes back as the same file with the
-translated text in place, and a recording's translation downloads as a subtitle file, SRT or
-WebVTT. The clean Word file leaves out chart text and comments, as it leaves out picture
-descriptions and the text read from pictures; diagram text stays in. The side-by-side Word file
-and the web page have them, each named chart text, diagram text, comment or text in a picture.
+reviewer's notes, and as a translation memory (TMX) for other translation tools. A Word,
+PowerPoint, Excel, OpenDocument, subtitle, app text or XLIFF file also comes back as the same
+file with the translated text in place, and a recording's translation downloads as a subtitle
+file, SRT or WebVTT. The clean Word file leaves out chart text and comments, as it leaves out
+picture descriptions and the text read from pictures; diagram text stays in. The side-by-side Word
+file and the web page have them, each named chart text, diagram text, comment or text in a picture.
 
 ## What each format keeps
+
+### Word
+
+**Same file (Word)** in the Download menu (`exports/docx-file`) is your original file with the
+translation written back into its paragraphs, tables, text boxes, headers, footers, footnotes and
+endnotes. Pictures, charts, sections, page setup, styles and numbering stay as they were. The
+other two Word downloads, the clean file and the side-by-side one, are new documents made from the
+translation.
+
+Bold, italic, underlined, superscript and subscript words and links come back on the translated
+words (or the passage is flagged `formatting_lost`). The rest of a paragraph's look, such as its
+font, size and colour, is that of its first words. Into a right-to-left language such as Arabic or
+Hebrew, each translated paragraph is set to run right to left, and tables keep the order of their
+columns; a paragraph set right to left is set left to right for a translation that is read that
+way. A footnote's or comment's mark, a picture or a page break stays at the sentence it was at:
+one in the middle of a sentence comes after that sentence's translation, or after the whole
+passage when several sentences were translated together. Several of them in one link, or in one
+piece of text as Word stores it, stay together at the place of the first. When sentences of two
+paragraphs were translated together, the translation is in the first and the second is left empty.
+
+A paragraph keeps its original words in this download when:
+
+- it holds something a translation can't safely be written around: a page number, a table of
+  contents, a cross-reference or another field, a tracked change, a form control, an equation, a
+  symbol, or a link to a place in the file;
+- a part of it was not translated;
+- it shares a sentence with one of those.
+
+The translation's notices name the first ten of these paragraphs and count the rest, so you know
+what to translate by hand; the other downloads have what was translated of them. To have a
+paragraph with a tracked change translated here, accept or reject the change in Word before you
+upload the file. To get translated headings in a table of contents, update it in Word after
+downloading.
+
+Not translated in this download: charts, SmartArt diagrams, comments, equations, embedded objects
+and the text in pictures. A text box also holds a copy for Word 2007 and earlier, which keeps its
+original words.
+
+Most Word files uploaded to an earlier version of Coglossa can be downloaded this way too, but no
+notice names the paragraphs that keep their original words for what they hold, and some are
+refused with a message that the file does not match the text that was translated. Upload the file
+again to get the download with its notice.
 
 ### PowerPoint and Excel
 
@@ -132,9 +174,9 @@ place of it) are translated in Word, PowerPoint, Excel, OpenDocument, HTML and E
 (`descr` and `title` in Office files, `svg:desc` and `svg:title` in OpenDocument files, `alt` on
 HTML images). Each is a passage of its own, never joined with the text around it, and the review
 screen, the web page download and the side-by-side Word file call it a picture description. The
-PowerPoint, Excel and OpenDocument downloads write the translation in its place; an alt text
-left without a translation keeps its words. The clean Word download has no pictures, so it
-leaves them out. Not read: an empty description, one that is only a file name, and a picture
+PowerPoint, Excel, OpenDocument and same-file Word downloads write the translation in its place;
+an alt text left without a translation keeps its words. The clean Word download has no pictures,
+so it leaves them out. Not read: an empty description, one that is only a file name, and a picture
 marked decorative (or an HTML or EPUB image with `role="presentation"`, an empty `alt`,
 `aria-hidden="true"` on it or on an element around it, or marked not to translate). Still left as written: pictures only in old-style (VML) markup in Word files,
 pictures on PowerPoint layouts, masters and notes pages, pictures in an OpenDocument file's
@@ -149,9 +191,9 @@ When a vision model reads pictures (the optional `ocr` role), the text in the pi
 Word, PowerPoint and PDF files is read and translated, each picture's text as a passage of its
 own, with a note to check it against the original. A picture that appears more than once is
 read by the model once; one on three or more pages or slides, such as a logo, gives one passage,
-where it first appears. The PowerPoint download
-leaves every picture as it is, and the clean Word download leaves the text in pictures out; the
-side-by-side Word file and the web page show it as "Text in a picture".
+where it first appears. The PowerPoint and same-file Word
+downloads leave every picture as it is, and the clean Word download leaves the text in pictures
+out; the side-by-side Word file and the web page show it as "Text in a picture".
 
 Named in the translation's notices, so you know to check them by hand:
 
@@ -166,8 +208,8 @@ Passed over without a notice:
 
 - pictures marked decorative, the poster picture of a video or sound, and pictures too small to
   hold text;
-- in Word, pictures grouped with shapes or placed on a drawing canvas, and in Word and PowerPoint,
-  a picture used as a shape's fill. A later version will read these.
+- in PowerPoint, a picture used as a shape's fill. In Word these are read, and so are pictures
+  grouped with shapes or placed on a drawing canvas.
 
 Not read at all: pictures on PowerPoint layouts, masters and notes pages, a slide's background
 picture, and pictures in
