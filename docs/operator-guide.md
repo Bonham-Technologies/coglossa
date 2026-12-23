@@ -881,17 +881,24 @@ the stored original is no longer the file that was translated.
 - Bold, italic, underline, superscript, subscript and links come back on the translated words
   where the passage kept them. The rest of a paragraph's look (font, size, colour) is that of
   its first words. Translations into Arabic, Hebrew and other right-to-left languages are marked
-  right to left, as in the clean Word download; tables keep the order of their columns.
+  right to left, as in the clean Word download; tables keep the order of their columns. A
+  paragraph set right to left is set left to right when the translation is read that way
+  (CGL-267).
+- A footnote's, endnote's or comment's mark, a picture or a page break stays at the sentence it
+  was at: one in the middle of a sentence comes after that sentence's translation, or after the
+  whole passage when several sentences were translated together (CGL-267).
 - When sentences of two paragraphs were translated together, the translation is in the first and
   the second is left empty.
 - A paragraph keeps its original words when it holds something a translation can't safely be
   written around: a field such as a page number, a cross-reference or a table of contents, a
   tracked change, a form control, an equation, a symbol, or a link to a place in the file. So
-  does every paragraph that shares a sentence with one of those. The run page, the web page
-  download and `coglossa report` name the first ten and count the rest; the other downloads have
-  their translation.
-- Word files uploaded before this download existed can be downloaded this way too, with the same
-  paragraphs left as they were, but no notice names them. Upload the file again to get the notice.
+  does a paragraph with a part that was not translated (CGL-267), and every paragraph that shares
+  a sentence with one of those. The run page, the web page download and `coglossa report` name the
+  first ten and count the rest; the other downloads have what was translated.
+- Most Word files uploaded before this download existed can be downloaded this way too, with the
+  same paragraphs left as they were, but no notice names the ones left for what they hold. A file
+  read by an older version that found its text differently is refused with a message that it "does
+  not match the text that was translated". In both cases, upload the file again.
 - Not translated: charts, SmartArt, comments, equations, embedded objects and the text inside
   pictures. A text box also holds a copy for older versions of Word (2007 and earlier), which
   keeps its original words.

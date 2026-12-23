@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 import docx
 import pytest
 from docx.enum.section import WD_ORIENT
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
 from lxml import etree
@@ -985,3 +987,220 @@ async def test_the_command_line_report_names_the_kept_paragraphs(
     assert '"Voir la page 7"' in notice.explanation
     data = translated_docx(report, path.read_bytes())
     assert [t for t, _ in _read(data, tmp_path)] == [report.spans[0].text, "Voir la page 7"]
+
+
+def _apart(report: Report, *words: str) -> Report:
+    """The report of a one-paragraph file with a passage for each of its sentences."""
+    [block] = report.blocks
+    [whole] = report.segments
+    segments, at = [], 0
+    for n, sentence in enumerate(block.text.replace("\n", " ").split(". "), start=1):
+        end = min(at + len(sentence) + 1, len(block.text))
+        text = block.text[at:end]
+        segments.append(
+            whole.model_copy(update={"id": f"s{n}", "start": at, "end": end, "text": text})
+        )
+        at = end + 1
+    report = report.model_copy(update={"segments": segments})
+    pairs = zip(segments, words, strict=True)
+    return _merged(report, *((s.id, s.id, w) for s, w in pairs))
+
+
+def _shape_of(p) -> list[str]:
+    """What a paragraph's runs hold, in order: the words, or the name of what is no word."""
+    out = []
+    for child in (c for r in p.iter(qn("w:r")) for c in r if c.tag != qn("w:rPr")):
+        name = etree.QName(child).localname
+        out.append(child.text if name == "t" else name)
+    return out
+
+
+_NOTE = '<w:r><w:footnoteReference w:id="1"/></w:r>'
+_PAGE = '<w:r><w:br w:type="page"/></w:r>'
+_T = '<w:r><w:t xml:space="preserve">{}</w:t></w:r>'
+
+
+@pytest.mark.parametrize(
+    ("xml", "expected"),
+    [
+        # a note's mark after a sentence stays there, the space after it too
+        (
+            _T.format("Un.") + _NOTE + _T.format(" Deux.") + _NOTE,
+            ["One.", "footnoteReference", " Two.", "footnoteReference"],
+        ),
+        # one in the middle of a sentence goes after it
+        (
+            _T.format("Un") + _NOTE + _T.format(" . Deux."),
+            ["One.", "footnoteReference", " Two."],
+        ),
+        # what stands right before a sentence stays before it, and the space before that
+        (
+            _T.format("Un. ") + _PAGE + _T.format("Deux."),
+            ["One. ", "br", "Two."],
+        ),
+        # in the run of the second sentence's words
+        (
+            _T.format("Un. ") + '<w:r><w:br w:type="page"/><w:t>Deux.</w:t></w:r>',
+            ["One. ", "br", "Two."],
+        ),
+        # a mark before the first sentence, one between and a picture after the last
+        (
+            _NOTE + _T.format(" Un.") + _NOTE + _T.format(" Deux. ") + _LOGO,
+            [
+                *("footnoteReference", " One.", "footnoteReference", " Two. ", "drawing"),
+            ],
+        ),
+        # a tab or a line break is part of the words, not something between them
+        (
+            _T.format("Un.") + "<w:r><w:tab/></w:r>" + _T.format("Deux."),
+            ["One. Two."],
+        ),
+    ],
+)
+def test_what_stands_between_two_passages_stays_between_them(tmp_path, xml, expected):
+    """CGL-267: at the sentence boundary it was at, or the next one."""
+    d = docx.Document()
+    p = d.add_paragraph()
+    add_inline(p, xml)
+    add_notes(d, {1: "La note"})
+    original = _bytes(d)
+    report = _report_of(original, tmp_path)
+    text = report.blocks[0].text
+    split = text.index("Deux")
+    [first, *rest] = report.segments
+    segments = [
+        first.model_copy(update={"id": "s1", "end": split - 1, "text": text[: split - 1]}),
+        first.model_copy(update={"id": "s1b", "start": split, "text": text[split:]}),
+        *rest,
+    ]
+    report = report.model_copy(update={"segments": segments})
+    tail = [(s.id, s.id, "The note") for s in rest]
+    report = _merged(report, ("s1", "s1", "One."), ("s1b", "s1b", "Two."), *tail)
+    data = translated_docx(report, original)
+    [p] = docx.Document(io.BytesIO(data)).paragraphs
+    assert _shape_of(p._p) == expected
+
+
+def test_a_mark_inside_a_link_over_two_passages_stays_in_the_paragraph(tmp_path):
+    """The link is one place for both passages: their order is kept, and nothing is lost."""
+    d = docx.Document()
+    p = d.add_paragraph()
+    add_hyperlink(p, d.part, "Un.", "https://example.org/x")
+    add_inline(p, _NOTE + _T.format(" Deux.") + _T.format(" Trois."))
+    p._p[0].extend([p._p[1], p._p[2]])
+    original = _bytes(d)
+    data = translated_docx(
+        _apart(_report_of(original, tmp_path), "One.", "Two.", "Three."), original
+    )
+    [p] = docx.Document(io.BytesIO(data)).element.body.iter(qn("w:p"))
+    assert _shape_of(p) == ["One.", "footnoteReference", " Two. Three."]
+
+
+def test_a_paragraph_without_a_translation_keeps_its_words(tmp_path):
+    """CGL-267: it isn't left empty, nor is one that shares a passage with it, and the notice
+    names it; a picture's description without one keeps its words and isn't named."""
+    d = docx.Document()
+    d.add_paragraph("Un.")
+    pictured = d.add_paragraph("Deux.")
+    pictured.add_run().add_picture(io.BytesIO(solid(GREEN)))
+    pictured._p.xpath(".//wp:docPr")[0].set("descr", "Un carré vert")
+    d.add_table(rows=1, cols=1).cell(0, 0).text = "Trois."
+    original = _bytes(d)
+    report = _report_of(original, tmp_path)
+    blank = _with_text(_with_text(report, "Deux.", ""), "Un carré vert", " ")
+    data = translated_docx(blank, original)
+    assert [t for t, _ in _read(data, tmp_path)] == [
+        *("[en] Un.", "Deux.", "Un carré vert", "[en] Trois.")
+    ]
+    [notice] = word_file_notices("docx", blank.blocks, blank.segments, blank.spans)
+    assert notice.explanation == (
+        'In the Same file (Word) download, 1 paragraph keeps its original words: "Deux.". It has '
+        "a part that was not translated. The other downloads have what was translated."
+    )
+    blank = _with_text(_with_text(report, "Deux.", ""), "Trois.", "")
+    [notice] = word_file_notices("docx", blank.blocks, blank.segments, blank.spans)
+    assert notice.explanation == (
+        "In the Same file (Word) download, 2 paragraphs and table cells keep their original "
+        'words: "Deux."; "Trois." (table 1 row 1 col 1). Each holds something a translation '
+        "can't be written around, such as a page number, a cross-reference or a tracked change, "
+        "has a part that was not translated, or shares a sentence with one like that. The other "
+        "downloads have what was translated."
+    )
+    only = _with_text(report, "Un carré vert", "")
+    assert word_file_notices("docx", only.blocks, only.segments, only.spans) == []
+
+
+def test_the_notice_calls_a_table_cell_a_table_cell(tmp_path):
+    d = docx.Document()
+    table = d.add_table(rows=1, cols=2)
+    for n, cell in enumerate(table.rows[0].cells):
+        add_field_link(cell.paragraphs[0], str(n), " PAGE ")
+    report = _report_of(_bytes(d), tmp_path)
+    [both] = word_file_notices("docx", report.blocks, report.segments, report.spans)
+    assert "2 table cells keep their original words: " in both.explanation
+    assert "Each holds something" in both.explanation
+    assert "or shares a sentence with one that does." in both.explanation
+    [one] = word_file_notices("docx", report.blocks[:1], report.segments[:1], report.spans[:1])
+    assert one.explanation == (
+        'In the Same file (Word) download, 1 table cell keeps its original words: "0" (table 1 '
+        "row 1 col 1). It holds something a translation can't be written around, such as a page "
+        "number, a cross-reference or a tracked change. The other downloads have its translation."
+    )
+
+
+def _bidi(p) -> list[str | None]:
+    return [b.get(qn("w:val")) for b in p.iter(qn("w:bidi"))]
+
+
+def test_a_paragraph_set_right_to_left_is_set_left_to_right(tmp_path):
+    """CGL-267: by itself, by its style, or by the file's defaults; one that is not stays as it
+    was, and so does every one for another right-to-left language."""
+    d = docx.Document()
+    bidi, off = "<w:bidi/>", '<w:bidi w:val="0"/>'
+    style = d.styles.add_style("Droite", WD_STYLE_TYPE.PARAGRAPH)
+    style.element.get_or_add_pPr().append(OxmlElement("w:bidi"))
+    d.styles.add_style("Sous", WD_STYLE_TYPE.PARAGRAPH).base_style = style
+    paragraph = "<w:p><w:pPr>{}</w:pPr><w:r><w:t>قطة</w:t></w:r></w:p>"
+    styled = '<w:pStyle w:val="Sous"/>'
+    settings = (bidi + '<w:jc w:val="left"/>', styled + '<w:jc w:val="right"/>', styled + off, "")
+    add_body(d, "".join(map(paragraph.format, settings)))
+    original = _bytes(d)
+    found = {}
+    for lang in ("en", "he"):
+        data = translated_docx(_report_of(original, tmp_path, lang), original)
+        body = docx.Document(io.BytesIO(data)).element.body
+        found[lang] = [_bidi(p) for p in body.iter(qn("w:p"))]
+        settings = [[etree.QName(c).localname for c in p.pPr] for p in body.iter(qn("w:p"))]
+        if lang == "en":  # in the order Word needs
+            assert settings == [["jc"], ["pStyle", "bidi", "jc"], ["pStyle", "bidi"], []]
+    assert found == {"en": [[], ["0"], ["0"], []], "he": [[None], [], ["0"], []]}
+
+    defaults = d.styles.element.find(qn("w:docDefaults")).find(qn("w:pPrDefault"))
+    if defaults.find(qn("w:pPr")) is None:
+        defaults.append(OxmlElement("w:pPr"))
+    defaults.find(qn("w:pPr")).append(OxmlElement("w:bidi"))
+    original = _bytes(d)
+    data = translated_docx(_report_of(original, tmp_path), original)
+    last = docx.Document(io.BytesIO(data)).paragraphs[-1]
+    assert _bidi(last._p) == ["0"]
+
+
+def test_a_link_made_with_a_field_keeps_its_tooltip_and_frame(tmp_path):
+    d = docx.Document()
+    address = 'HYPERLINK "https://example.org/{}"'
+    switches = r' \o "Une \"astuce\"" \t "_blank"'
+    add_field_link(d.add_paragraph(), "un", address.format("a") + switches)
+    add_complex_field_link(d.add_paragraph(), ["deux"], address.format("b") + switches)
+    add_field_link(d.add_paragraph(), "trois", address.format("c"))
+    original = _bytes(d)
+    report = _report_of(original, tmp_path)
+    for word, name in (("un", "a"), ("deux", "b"), ("trois", "c")):
+        mark = InlineMark(start=0, end=4, kind=MarkKind.LINK, href=f"https://example.org/{name}")
+        report = _with_text(report, word, "link", (mark,))
+    document = docx.Document(io.BytesIO(translated_docx(report, original)))
+    links = list(document.element.body.iter(qn("w:hyperlink")))
+    assert [(k.get(qn("w:tooltip")), k.get(qn("w:tgtFrame"))) for k in links] == [
+        *(('Une "astuce"', "_blank"), ('Une "astuce"', "_blank"), (None, None))
+    ]
+    targets = [document.part.rels[k.get(qn("r:id"))].target_ref for k in links]
+    assert targets == [f"https://example.org/{name}" for name in "abc"]

@@ -58,7 +58,7 @@ export const FLAG_MEANINGS: Record<FlagCode, string> = {
     "This passage was translated outside Coglossa; it was checked and kept as it was.",
   subtitle_too_long: "The subtitle may be too long to read in the time it is on screen.",
   kept_in_word_file:
-    "In the “Same file (Word)” download only, some paragraphs couldn't be replaced safely, so they stay in the original language.",
+    "In the “Same file (Word)” download only, some paragraphs couldn't be replaced safely or were not fully translated, so they stay in the original language.",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */

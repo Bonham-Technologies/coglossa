@@ -485,7 +485,11 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         # UTF-8; CGL-240: the paragraphs the same-file Word download leaves in the original
         # language; from the current passages
         if RunState(run.state) in _REPORTABLE and (
-            is_timed(doc.format) or (doc.format == "docx" and await runs.holds_word_kept(s, doc.id))
+            is_timed(doc.format)
+            or doc.format == "docx"
+            and (
+                await runs.holds_word_kept(s, doc.id) or await outputs.holds_untranslated(s, run_id)
+            )
         ):
             blocks, segments = await runs.load_source(s, doc.id)
             spans = (await outputs.load_spans(s, run_id)).spans
