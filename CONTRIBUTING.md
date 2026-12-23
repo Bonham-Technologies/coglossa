@@ -41,7 +41,7 @@ Your machine should run what a client runs, so a regression shows up before a de
   `deploy/hosted/modal/uv-requirements.txt`, hash-checked: a uv bump changes the
   `ghcr.io/astral-sh/uv` tags in `deploy/docker/*.Dockerfile` and that file's version and hashes
   in the same pull request, or `make deploy-check` fails. The builds use uv's
-  `--require-build-hashes`, which uv 0.13 marks experimental: read uv's changelog for it on
+  `--require-build-hashes`, which uv 0.14 still marks experimental: read uv's changelog for it on
   every uv bump.
 - **Postgres 16,** the same image in `deploy/compose.dev.yaml` as in `deploy/compose.yaml`.
 
