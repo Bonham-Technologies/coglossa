@@ -15,8 +15,9 @@ stay on lines of their own. A paragraph whose sentences were translated
 together with an earlier one's is left empty. A picture's title and description (CGL-197) are
 translated in place; one without a translation keeps its words, and so does every one in a file
 translated before alt text was read. Runs of a right-to-left translation are marked right to left,
-as in the clean download; a paragraph set right to left is set left to right for a translation that
-is read that way (CGL-267).
+as in the clean download. A translated paragraph is set the way its translation is read, right to
+left (CGL-274) or left to right (CGL-267); Word counts its alignment and indents from the side a
+line starts on, so they change sides with it.
 
 A paragraph that can't be written back safely (`word_kept`: a field, a tracked change and the like),
 or with a passage that has no translation (CGL-267), keeps its original words, and so does every
@@ -43,6 +44,7 @@ from docx.oxml.ns import qn
 from docx.text.run import Run
 from lxml import etree
 
+from coglossa.export.docx import BIDI, set_bidi
 from coglossa.export.kept import kept_blocks
 from coglossa.export.office import (
     ExportError,
@@ -89,7 +91,7 @@ from coglossa.text import clean_text
 
 FORMAT, APP, EXTENSION = "docx", "Word", ".docx"
 _RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
-_HYPERLINK, _ID, _BIDI = qn("w:hyperlink"), qn("r:id"), qn("w:bidi")
+_HYPERLINK, _ID = qn("w:hyperlink"), qn("r:id")
 # What gives a run its text, as python-docx reads it
 _TEXT = {qn(tag) for tag in ("w:t", "w:tab", "w:cr", "w:br", "w:noBreakHyphen")}
 # A run's settings that the translation's own formatting and direction replace
@@ -103,15 +105,6 @@ _KINDS = {
 }
 
 _Part = tuple[str, list[InlineMark]]  # a piece of translation and its formatting
-# What follows a paragraph's w:bidi in its settings, whose order is fixed
-_AFTER_BIDI = tuple(
-    f"w:{name}"
-    for name in (
-        *("adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents"),
-        *("suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap"),
-        *("outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"),
-    )
-)
 
 
 # --------------------------------------------------------------------------- the download
@@ -306,23 +299,22 @@ class _Writer:
             self.written.add(p)
             self._edit(source.part, p)
             _Paragraph(self, source.part, p, original).write(shares[n])
-            if not self.rtl:
-                self._left_to_right(p)
+            self._direct(p)
 
-    def _left_to_right(self, p: Any) -> None:
-        """A paragraph set right to left, by itself or by its style, is set left to right
-        (CGL-267); its alignment follows, as Word counts it from the side a line starts on."""
-        own = p.pPr.find(_BIDI) if p.pPr is not None else None
+    def _direct(self, p: Any) -> None:
+        """Sets the paragraph the way its translation is read, unless it already is, by itself or
+        by its style: left to right (CGL-267) or right to left (CGL-274). Its alignment and
+        indents follow, as Word counts them from the side a line starts on."""
+        own = p.pPr.find(BIDI) if p.pPr is not None else None
         if p.style not in self.bidi:
             self.bidi[p.style] = self._bidi_by_style(p.style)
         by_style = self.bidi[p.style]
-        if not (by_style if own is None else _is_on(own)):
+        if self.rtl == (by_style if own is None else _is_on(own)):
             return
         if own is not None:
             p.pPr.remove(own)
-        if by_style:
-            off = OxmlElement("w:bidi", attrs={qn("w:val"): "0"})
-            p.get_or_add_pPr().insert_element_before(off, *_AFTER_BIDI)
+        if self.rtl != by_style:
+            set_bidi(p, self.rtl)
 
     def _bidi_by_style(self, style_id: str | None) -> bool:
         styles = self.reader.document.styles
@@ -331,10 +323,10 @@ class _Writer:
         while style is not None and style.style_id not in seen:
             seen.add(style.style_id)
             ppr = style.element.pPr
-            if ppr is not None and ppr.find(_BIDI) is not None:
-                return _is_on(ppr.find(_BIDI))
+            if ppr is not None and ppr.find(BIDI) is not None:
+                return _is_on(ppr.find(BIDI))
             style = style.base_style
-        default = styles.element.find(f"{qn('w:docDefaults')}/{qn('w:pPrDefault')}//{_BIDI}")
+        default = styles.element.find(f"{qn('w:docDefaults')}/{qn('w:pPrDefault')}//{BIDI}")
         return default is not None and _is_on(default)
 
     def link(self, part: Any, href: str) -> str:
