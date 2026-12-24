@@ -67,7 +67,8 @@ class RunScorecard(QualityScorecard):
 
 class LanguageScorecard(QualityScorecard):
     """One language of a set: the newest run of each file in that language, as the set page
-    shows them, together and file by file."""
+    shows them, together and file by file. A file that a newer version replaces
+    is left out."""
 
     target_lang: str
     files: list[RunScorecard] = Field(description="Each file's newest run in the language.")

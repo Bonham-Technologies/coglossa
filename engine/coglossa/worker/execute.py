@@ -77,7 +77,7 @@ from coglossa.store import outputs, repeats, runs, subtitles, versions
 from coglossa.store.db import Database
 from coglossa.store.models import Run, StageResult, utcnow
 from coglossa.text import entry_key
-from coglossa.versions import CarryPlan, plan_carry
+from coglossa.versions import plan_carry
 
 log = logging.getLogger("coglossa.worker")
 
@@ -470,8 +470,7 @@ async def _memory(
             units = await memory_store.load_units(s, doc.project_id, pair)
             blocks, segments = await runs.load_source(s, doc.id)
             chunks = await runs.load_chunks(s, run_id)
-            carry = await runs.get_stage(s, run_id, versions.STAGE)
-            plan = CarryPlan.load(carry.output if carry is not None else None)
+            plan = await versions.carry_plan(s, run_id)
 
     async def nothing(s: AsyncSession) -> None:
         return None
@@ -498,8 +497,10 @@ async def _carry(
 ) -> tuple[dict[str, Any], Saver]:
     """CGL-244: which passages a file's new version keeps from the earlier one, decided once for
     the run against the guide its sweep would enforce now. A run with nothing earlier to keep
-    from is an ordinary one."""
+    from is an ordinary one. The earlier version is read as it is at one moment: a retry of it
+    meanwhile deletes the passages it does again (CGL-271)."""
     async with svc.db.session() as s:
+        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         run = await runs.get_run(s, run_id)
         earlier = await versions.earlier_version(s, run)
         if earlier is not None:
@@ -514,7 +515,11 @@ async def _carry(
         return {"plan": None}, nothing
     # comparing two long files takes a while: off the event loop
     plan = await asyncio.to_thread(plan_carry, earlier, segments, blocks, chunks, guide)
-    return {"plan": plan.model_dump(mode="json")}, nothing
+
+    async def save(s: AsyncSession) -> None:
+        await versions.store_carried(s, run_id, plan)
+
+    return {"plan": plan.model_dump(mode="json", exclude={"carried"})}, save
 
 
 @_job

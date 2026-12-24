@@ -92,6 +92,30 @@ it("recheckSet skips runs that are not finished and 409s", async () => {
   expect(swept).toEqual(["r-a", "r-c"]); // never an older run of a file
 });
 
+it("recheckSet leaves a replaced version alone, unless it is asked for", async () => {
+  // CGL-271: the dialog says an earlier version stays as it is
+  const doc = (id: string, runId: string, replaces: string | null) => ({
+    ...documentSummary,
+    id,
+    replaces,
+    runs: [{ ...documentRun, id: runId, state: "complete" as const }],
+  });
+  server.use(
+    http.get("*/api/projects/p-1/documents", () =>
+      HttpResponse.json([
+        doc("d-1", "r-1", null),
+        doc("d-2", "r-2", "d-1"),
+        doc("d-3", "r-3", null),
+      ]),
+    ),
+    http.post("*/api/runs/:runId/sweep", () =>
+      HttpResponse.json({ message: "ok", progress }, { status: 202 }),
+    ),
+  );
+  expect((await recheckSet("p-1", "en")).started).toEqual(["r-2", "r-3"]);
+  expect((await recheckSet("p-1", "en", ["r-1"])).started).toEqual(["r-1"]);
+});
+
 it("recheckSet carries on past a real failure and reports it", async () => {
   const swept: string[] = [];
   const doc = (id: string, runId: string) => ({

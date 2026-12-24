@@ -2227,11 +2227,11 @@
         "type": "object"
       },
       "LanguageReviewSummary": {
-        "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them.",
+        "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them. A file that a newer version replaces is left out.",
         "properties": {
           "carried": {
             "default": 0,
-            "description": "Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.",
+            "description": "Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags` until someone does.",
             "title": "Carried",
             "type": "integer"
           },
@@ -2319,7 +2319,7 @@
         "type": "object"
       },
       "LanguageScorecard": {
-        "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them, together and file by file.",
+        "description": "One language of a set: the newest run of each file in that language, as the set page\nshows them, together and file by file. A file that a newer version replaces\nis left out.",
         "properties": {
           "carried": {
             "default": 0,
@@ -3689,7 +3689,7 @@
         "properties": {
           "carried": {
             "default": 0,
-            "description": "Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.",
+            "description": "Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags` until someone does.",
             "title": "Carried",
             "type": "integer"
           },

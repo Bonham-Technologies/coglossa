@@ -816,8 +816,12 @@ changed, and how many were sent back because of the guide. Nothing is kept in a 
 earlier version has no finished translation, so let that finish first.
 
 In the review summary, kept passages have their own count: nobody checked them in this version.
-The scorecard doesn't count their errors again. Both CSVs have a last column, `carried_over`. The
-figures for a whole set still include the earlier versions.
+The flags that came with one count once a person checks it again in this version. The scorecard
+doesn't count their errors again. Both CSVs have a last column, `carried_over`. The figures for a
+whole set count only the newest version of each file, as do the set's counts in the list of
+translations; an earlier version keeps its own review summary and scorecard. Rechecking a set
+after a change to its guide leaves earlier versions as they are; to recheck one, use
+`POST /api/runs/{id}/sweep`.
 
 ### Finding words in a translation
 

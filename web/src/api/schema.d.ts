@@ -2031,12 +2031,12 @@ export interface components {
         /**
          * LanguageReviewSummary
          * @description One language of a set: the newest run of each file in that language, as the set page
-         *     shows them.
+         *     shows them. A file that a newer version replaces is left out.
          */
         LanguageReviewSummary: {
             /**
              * Carried
-             * @description Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.
+             * @description Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags` until someone does.
              * @default 0
              */
             carried: number;
@@ -2101,7 +2101,8 @@ export interface components {
         /**
          * LanguageScorecard
          * @description One language of a set: the newest run of each file in that language, as the set page
-         *     shows them, together and file by file.
+         *     shows them, together and file by file. A file that a newer version replaces
+         *     is left out.
          */
         LanguageScorecard: {
             /**
@@ -2643,7 +2644,7 @@ export interface components {
         RunReviewSummary: {
             /**
              * Carried
-             * @description Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags`.
+             * @description Passages kept from an earlier version of the file, where a person checked them, and not checked again since. They are not in `checked`: nobody checked them in this version, and the flags copied with them are not in `flags` until someone does.
              * @default 0
              */
             carried: number;

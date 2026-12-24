@@ -49,7 +49,7 @@ class ReviewFigures(BaseModel):
         default=0,
         description="Passages kept from an earlier version of the file, where a person checked "
         "them, and not checked again since. They are not in `checked`: nobody checked them in "
-        "this version, and the flags copied with them are not in `flags`.",
+        "this version, and the flags copied with them are not in `flags` until someone does.",
     )
     edited: int = Field(description="Passages a person changed the text of at least once.")
     edited_share: float = Field(description="`edited / passages`, from 0 to 1; 0 with none.")
@@ -86,7 +86,7 @@ class RunReviewSummary(ReviewFigures):
 
 class LanguageReviewSummary(ReviewFigures):
     """One language of a set: the newest run of each file in that language, as the set page
-    shows them."""
+    shows them. A file that a newer version replaces is left out."""
 
     target_lang: str
     run_ids: list[str] = Field(description="The runs counted: each file's newest in the language.")

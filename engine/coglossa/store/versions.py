@@ -15,7 +15,7 @@ from coglossa.store.models import Document, RevisionRow, Run, SpanRow, StageResu
 from coglossa.store.review import Approval, approvals, run_span_ids
 from coglossa.versions import CarryPlan, Check, EarlierPassage, EarlierVersion
 
-STAGE = "carry"
+STAGE = "carry"  # its output has the counts and the removed list; runs.CARRIED the passages
 
 
 def number(doc: Document) -> int:
@@ -93,13 +93,39 @@ async def _scored_texts(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, s
     return dict(rows.all())  # the last one of each passage
 
 
+async def store_carried(s: AsyncSession, run_id: uuid.UUID, plan: CarryPlan) -> None:
+    """The kept passages, in a stage row of their own (CGL-271): the run's page and its status
+    read the carry stage's counts without them."""
+    row = await runs.begin_stage(s, run_id, runs.CARRIED)
+    runs.finish_stage(row, plan.model_dump(mode="json", include={"carried"}))
+
+
+async def carry_plan(s: AsyncSession, run_id: uuid.UUID) -> CarryPlan | None:
+    """What the run's carry stage decided, with the kept passages. None: nothing earlier to keep
+    anything from, or not decided yet."""
+    decided = await runs.get_stage(s, run_id, STAGE)
+    plan = CarryPlan.load(decided.output if decided is not None else None)
+    if plan is None:
+        return None
+    kept = await runs.get_stage(s, run_id, runs.CARRIED)
+    if kept is None:  # a run compared before CGL-271: the plan has them itself
+        return plan
+    return CarryPlan.model_validate({**plan.model_dump(), **(kept.output or {})})
+
+
 async def carried_in_chunk(
     s: AsyncSession, run_id: uuid.UUID, chunk_id: str
 ) -> tuple[CarriedPassage, ...]:
     """The passages the run keeps in this chunk; the rest of the plan is not read."""
+    in_chunk = func.coalesce(
+        StageResult.output["carried"][chunk_id],
+        StageResult.output["plan"]["carried"][chunk_id],  # compared before CGL-271
+    )
     found = await s.scalar(
-        select(StageResult.output["plan"]["carried"][chunk_id]).where(
-            StageResult.run_id == run_id, StageResult.stage == STAGE
+        select(in_chunk).where(
+            StageResult.run_id == run_id,
+            StageResult.stage.in_((STAGE, runs.CARRIED)),
+            in_chunk.is_not(None),
         )
     )
     return tuple(CarriedPassage.model_validate(p) for p in found or ())
