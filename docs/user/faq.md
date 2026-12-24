@@ -51,6 +51,19 @@ text files, translation tools' XLIFF files and recordings of speech (with a spee
 between any languages your models handle. See
 [Formats and languages](formats-and-languages.md).
 
+## Can I get my Word file back as the same file?
+
+Yes. Choose **Same file (Word)** in the Download menu: the original file with the translation
+written back into it. Its pictures, page setup and styles stay as they were. A few kinds of
+paragraph, such as one with a page number or a tracked change, keep their original words, and the
+translation's notices name them. See [Word](formats-and-languages.md#word).
+
+## What if the original changes after we checked the translation?
+
+Choose **Add a new version…** in the file's **⋯** menu. Passages a person checked are kept when
+their original hasn't changed and they still follow the translation guide, and the rest is
+translated. See [When the original changes](quickstart.md#when-the-original-changes).
+
 ## Can several people use it?
 
 Yes. Behind your own sign-in proxy, people see the translations of their teams. Without one,
