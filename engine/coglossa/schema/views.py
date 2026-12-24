@@ -51,7 +51,8 @@ class ProjectInfo(BaseModel):
     guide_version: int | None  # the first language's guide version; None: no guide yet
     languages: list[SetLanguage]  # the default language first, then by first run (CGL-24)
     last_activity_at: datetime  # the latest of created_at and its runs' created and finished times
-    # Counted per file and language: each file's newest run in each of its languages.
+    # Counted per file and language: each file's newest run in each of its languages. A file that
+    # a newer version replaces is left out (CGL-271), but is one of `documents`.
     files_translating: int  # newest run still under way (or waiting for approval)
     files_ready: int  # newest run finished with output
     files_failed: int  # newest run failed or was cancelled

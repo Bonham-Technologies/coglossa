@@ -6,7 +6,7 @@ import { ApiError, client, formData, unwrap } from "./client";
 import { guideChanged } from "./guide";
 import { projectKeys } from "./projects";
 import { markSweeping, POLL_MS, runKeys } from "./runs";
-import { newestIn, newestRuns } from "../set/languages";
+import { newestIn, newestRuns, newestVersions } from "../set/languages";
 import type { CreateProject, ProjectInfo, RunState } from "./types";
 
 export const MAX_NAME_TRIES = 50;
@@ -153,11 +153,11 @@ export function recheckFailureText(failed: number): string {
 }
 
 /** Spec §5.4 step 4: re-run the sweep on the newest finished run of every file in the set, in
- * one language (CGL-24: each language has its own guide). A
- * file still running, or one whose sweep cannot start (409), is skipped: it picks the guide up
- * when its own translation finishes. A failure on one file does not stop the rest: it is listed in
- * `failed` (only a failure to list the files throws). `only` limits it to those runs: a retry of
- * the failed ones. */
+ * one language (CGL-24: each language has its own guide). A file still running, or one whose
+ * sweep cannot start (409), is skipped: it picks the guide up when its own translation finishes.
+ * A file with a newer version stays as it is (CGL-271). A failure on one file does not stop the
+ * rest: it is listed in `failed` (only a failure to list the files throws). `only` limits it to
+ * those runs, whatever their version: a retry of the failed ones. */
 export async function recheckSet(
   projectId: string,
   targetLang: string,
@@ -169,7 +169,7 @@ export async function recheckSet(
     }),
   );
   const result: RecheckResult = { started: [], skipped: [], failed: [] };
-  for (const doc of documents) {
+  for (const doc of only === undefined ? newestVersions(documents) : documents) {
     const run = newestIn(doc, targetLang);
     if (run === undefined || (only !== undefined && !only.includes(run.id))) continue;
     if (!RECHECKABLE.includes(run.state)) {

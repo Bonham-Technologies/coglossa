@@ -16,7 +16,7 @@ import { AddLanguageDialog } from "./AddLanguageDialog";
 import { MoveTeamDialog } from "./MoveTeamDialog";
 import { FileTabs } from "./FileTabs";
 import { LanguageTabs } from "./LanguageTabs";
-import { languagesOf, newestIn } from "./languages";
+import { languagesOf, newestIn, newestVersions } from "./languages";
 import { ReviewSummary } from "./ReviewSummary";
 import { RunView } from "./RunView";
 import { SetHeader } from "./SetHeader";
@@ -222,7 +222,7 @@ export function SetPage() {
       <MoveTeamDialog project={p} open={moving} onClose={() => setMoving(false)} />
       <AddLanguageDialog
         project={p}
-        files={docs.length}
+        files={newestVersions(docs).length}
         open={addingLanguage}
         onClose={() => setAddingLanguage(false)}
       />

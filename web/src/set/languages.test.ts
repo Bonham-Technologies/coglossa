@@ -7,6 +7,7 @@ import {
   listLanguages,
   newestIn,
   newestRuns,
+  newestVersions,
   runsIn,
   sameLanguage,
 } from "./languages";
@@ -84,6 +85,19 @@ it("counts the passages left to check in a language's ready files", () => {
   expect(languageStatus([...both, busy], "en")?.text).toBe("translating…");
   const failed: DocumentSummary = { ...doc, runs: [{ ...documentRun, state: "failed" }] };
   expect(languageStatus([...both, failed], "en")?.text).toBe("needs attention");
+});
+
+it("counts only the newest version of a file", () => {
+  // CGL-271: what is left to check in a replaced version isn't the set's work
+  const version = (id: string, replaces: string | null, toCheck: number): DocumentSummary => ({
+    ...documentSummary,
+    id,
+    replaces,
+    runs: [{ ...documentRun, to_check: toCheck }],
+  });
+  const docs = [version("d-1", null, 3), version("d-2", "d-1", 1), version("d-3", null, 1)];
+  expect(newestVersions(docs).map((d) => d.id)).toEqual(["d-2", "d-3"]);
+  expect(languageStatus(docs, "en")?.text).toBe("2 to check");
 });
 
 it("names languages in a sentence", () => {

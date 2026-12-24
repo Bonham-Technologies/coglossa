@@ -5,7 +5,8 @@ its flags. It only reads; nothing here changes a threshold or teaches the engine
 Definitions (also in the response schema, coglossa.schema.review_summary):
 - checked: a person approved the passage's text, by the rule of CGL-89's approved texts;
 - carried: kept from an earlier version of the file, where a person checked it, and not checked
-  again since (CGL-244): not checked here, and no reviewer is named for it;
+  again since (CGL-244): not checked here, no reviewer is named for it, and the flags that came
+  with it count only once a person checks it again here (CGL-271);
 - edited: a person changed the passage's text at least once (a user revision);
 - the engine's text: the passage's last revision before the first user revision;
 - edit distance: Levenshtein distance in Unicode code points between the engine's text and the
@@ -143,7 +144,7 @@ class _Flag:
     status: str
     reason: str | None
     created_at: datetime
-    copied: bool = False  # came with a passage kept from an earlier version (CGL-244)
+    copied: bool = False  # came with a passage kept from an earlier version, not checked since
 
 
 @dataclass
@@ -244,6 +245,9 @@ async def _passages(s: AsyncSession, run_ids: Sequence[uuid.UUID]) -> list[_Pass
             passage = by_span[span_id]
             passage.carried = approval.action is ReviewAction.CARRY_OVER
             passage.checked = not passage.carried
+            if passage.checked:  # whoever checked it again here dealt with its flags (CGL-271)
+                for flag in passage.flags:
+                    flag.copied = False
             passage.reviewed_text = approval.text
     for span_id, passage in by_span.items():
         if passage.edited and not passage.checked:
@@ -357,14 +361,15 @@ class _Counted:
 
 async def _newest_runs(s: AsyncSession, project_id: uuid.UUID) -> dict[str, list[_Counted]]:
     """Each language of the set (in the set's order, its own spelling) with the newest run of
-    each file in it, files in upload order: what the set page shows."""
+    each file in it, files in upload order. Of a file with versions, only the newest one counts
+    (CGL-271)."""
     project = await runs.get_project(s, project_id)
     languages = await runs.set_languages(s, project)
     spelling = {runs.language_key(lang): lang for lang in languages}
     rows = await s.execute(
         select(Run.id, Run.target_lang, Run.document_id, Document.filename)
         .join(Document, Run.document_id == Document.id)
-        .where(Document.project_id == project_id)
+        .where(Document.project_id == project_id, Document.id.not_in(runs.replaced_documents()))
         .order_by(Document.created_at, Document.id, Run.created_at.desc(), Run.id.desc())
     )
     seen: set[tuple[uuid.UUID, str]] = set()

@@ -793,6 +793,20 @@ it("offers Translate into another language when the set has files", async () => 
   ).toBeInTheDocument();
 });
 
+it("counts only the newest version of a file among those another language translates", async () => {
+  // CGL-271: the server leaves a replaced version out of the new language
+  serve([
+    documentSummary,
+    { ...documentSummary, id: "d-2", version: 2, replaces: "d-1", runs: [] },
+  ]);
+  const { user } = open();
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Translate into another language…" }));
+  const dialog = screen.getByRole("dialog", { name: "Translate into another language" });
+  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Language" }), "fr");
+  expect(await within(dialog).findByText(/^The file will be translated into/)).toBeInTheDocument();
+});
+
 it("does not offer another language before the set has files", async () => {
   serve([]);
   server.use(http.get("*/api/projects/p-1", () => HttpResponse.json({ ...project, documents: 0 })));

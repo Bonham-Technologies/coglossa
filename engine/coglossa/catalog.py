@@ -153,7 +153,10 @@ async def _set_summaries(
     ranked = (
         select(Run.id, Run.state, Document.project_id, rank.label("rank"))
         .join(Document, Run.document_id == Document.id)
-        .where(Document.project_id.in_(project_ids))
+        .where(
+            Document.project_id.in_(project_ids),
+            Document.id.not_in(runs.replaced_documents()),  # CGL-271
+        )
         .subquery()
     )
     newest = (

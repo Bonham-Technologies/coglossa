@@ -37,13 +37,20 @@ export function newestRuns(doc: DocumentSummary): DocumentRun[] {
   });
 }
 
+/** CGL-271: the files without those a newer version replaces, which stay as they are. */
+export function newestVersions(docs: DocumentSummary[]): DocumentSummary[] {
+  const replaced = new Set(docs.map((d) => d.replaces));
+  return docs.filter((d) => !replaced.has(d.id));
+}
+
 const URGENCY: Status["tone"][] = ["bad", "busy", "warn", "ok", "none"];
 
-/** A language tab's status: the most pressing status of its files' newest runs. A stopped file
- * needs attention, as the sidebar counts it. When every file is ready, the passages still to
- * check across them, as the sidebar puts them before "ready" (CGL-73). */
+/** A language tab's status: the most pressing status of its files' newest runs, in the newest
+ * version of each file. A stopped file needs attention, as the sidebar counts it. When every file
+ * is ready, the passages still to check across them, as the sidebar puts them before "ready"
+ * (CGL-73). */
 export function languageStatus(docs: DocumentSummary[], lang: string): Status | null {
-  const newest = docs.flatMap((d) => newestIn(d, lang) ?? []);
+  const newest = newestVersions(docs).flatMap((d) => newestIn(d, lang) ?? []);
   if (newest.length === 0) return null;
   const worst = newest
     .map((run) => runStateStatus(run.state === "cancelled" ? { ...run, state: "failed" } : run))

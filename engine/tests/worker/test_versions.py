@@ -10,6 +10,7 @@ import zipfile
 import docx
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa import catalog, review, review_summary, scorecard, service
 from coglossa.export.docx import bilingual_docx, clean_docx
@@ -79,6 +80,16 @@ async def edit(db, run_id, number, text, user="ana"):
 
 async def origins(db, run_id) -> list[CarriedFrom | None]:
     return [p.carried_from for p in await passages(db, run_id)]
+
+
+def _open_flag(span_id):
+    return outputs.FlagRow(
+        span_id=span_id,
+        code=FlagCode.LOW_MEANING.value,
+        explanation="low",
+        evidence={},
+        status=FlagStatus.OPEN.value,
+    )
 
 
 async def checkers(db, run_id) -> list[str | None]:
@@ -477,15 +488,7 @@ async def test_a_kept_passage_with_errors_is_not_corrected(judged, db, fake_back
                 "explanation": "wrong",
             }
         ]
-        s.add(
-            outputs.FlagRow(
-                span_id=row.id,
-                code=FlagCode.LOW_MEANING.value,
-                explanation="low",
-                evidence={},
-                status=FlagStatus.OPEN.value,
-            )
-        )
+        s.add(_open_flag(row.id))
     await edit(db, first, 1, f"It rains {MISTRANSLATED}.")
     fake_backend.requests.clear()
     second = await new_version(judged, first, text.replace("dort", "mange"))
@@ -685,15 +688,7 @@ async def test_kept_passages_are_no_ones_work_in_the_review_figures(judged, db, 
         row = await s.scalar(
             select(SpanRow).where(SpanRow.run_id == first).order_by(SpanRow.ordinal)
         )
-        s.add(
-            outputs.FlagRow(
-                span_id=row.id,
-                code=FlagCode.LOW_MEANING.value,
-                explanation="low",
-                evidence={},
-                status=FlagStatus.OPEN.value,
-            )
-        )
+        s.add(_open_flag(row.id))
     await accept(db, first, 1, 2, user="ana")
     second = await new_version(judged, first, text)
     async with db.session() as s:
@@ -715,6 +710,104 @@ async def test_kept_passages_are_no_ones_work_in_the_review_figures(judged, db, 
     await accept(db, second, 1, user="ben")
     figures = await review_summary.run_summary(db, second)
     assert (figures.checked, figures.carried) == (1, 1)
+    # CGL-271: checked again here, so the flag that came with it is this version's work too
+    assert [(f.code, f.raised, f.accepted) for f in figures.flags] == [("low_meaning", 1, 1)]
+
+
+async def test_a_sets_figures_count_only_the_newest_version_of_each_file(judged, db, tmp_path):
+    """CGL-271: the replaced version keeps its own figures, but adds nothing to the set's."""
+    text = f"Il pleut.\n\nLe chat dort {MISTRANSLATED}."
+    first = await submit(judged, tmp_path, text=text)
+    await drain(judged)
+    async with db.session() as s:
+        document = await runs.get_document(s, (await runs.get_run(s, first)).document_id)
+        row = await s.scalar(select(SpanRow).where(SpanRow.run_id == first))
+        s.add(_open_flag(row.id))
+        await s.commit()
+    project_id = document.project_id
+    before = await catalog.get_project(db, project_id)
+    assert (before.files_ready, before.open_flags) == (1, 1)
+    (second,) = await add_version(judged, first, "Le jour se lève.")
+    waiting = await catalog.get_project(db, project_id)
+    assert (waiting.files_ready, waiting.files_translating, waiting.open_flags) == (0, 1, 0)
+    await drain(judged)
+
+    info = await catalog.get_project(db, project_id)
+    assert (info.files_ready, info.open_flags) == (1, 0) and info.documents == 2
+    (figures,) = (await review_summary.set_summary(db, project_id)).languages
+    assert (figures.run_ids, figures.passages) == ([str(second)], 1)
+    _, data = await review_summary.set_csv(db, project_id)
+    assert len(data.decode("utf-8-sig").splitlines()) == 2
+    (card,) = (await scorecard.set_scorecard(db, project_id)).languages
+    assert ([f.run_id for f in card.files], card.passages) == ([str(second)], 1)
+    assert (await review_summary.run_summary(db, first)).passages == 2
+
+
+async def test_the_run_page_reads_the_counts_without_the_kept_passages(services, db, tmp_path):
+    """CGL-271: they are stored apart, and only the chunk that keeps them reads them."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    second = await new_version(services, first, SECOND)
+    async with db.session() as s:
+        rows = await runs.stage_rows(s, second)
+        plan = await versions.carry_plan(s, second)
+        chunk_ids = [c.id for c in await runs.load_chunks(s, second)]
+    outputs_read = {r.stage: r.output for r in rows}
+    assert outputs_read["carry"] and "[en]" not in json.dumps(outputs_read["carry"])
+    assert runs.CARRIED not in outputs_read
+    assert [p.text for c in chunk_ids for p in plan.carried.get(c, ())] == [
+        "[en] Le chat dort.",
+        "[en] Le jour se lève.",
+    ]
+    compared = (await catalog.run_detail(db, second)).versions
+    assert (compared.carried, compared.translated, compared.removed_total) == (2, 1, 1)
+
+
+async def test_a_plan_stored_with_its_passages_is_still_read(services, db, tmp_path):
+    """A run that was compared before CGL-271 has them in the carry stage's own output."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    second = await new_version(services, first, FIRST)
+    async with db.session() as s, s.begin():
+        plan = await versions.carry_plan(s, second)
+        (await runs.get_stage(s, second, "carry")).output = {"plan": plan.model_dump(mode="json")}
+        await runs.delete_stages(s, second, stages=[runs.CARRIED])
+    async with db.session() as s:
+        assert await versions.carry_plan(s, second) == plan
+        (chunk_id,) = plan.carried
+        assert len(await versions.carried_in_chunk(s, second, chunk_id)) == 3
+
+
+async def test_a_retry_of_the_earlier_version_while_it_is_read_fails_nothing(
+    db, fake_backend, tmp_path, monkeypatch
+):
+    """CGL-271: a retry deletes the passages of the chunks it does again. The new version reads
+    the earlier one as it was before that."""
+    svc = make_services(db, fake_backend, tmp_path)
+    first = await submit(svc, tmp_path, text=FIRST)
+    await drain(svc)
+    await accept(db, first)
+    async with db.session() as s, s.begin():
+        (await runs.get_run(s, first)).state = RunState.COMPLETE_WITH_ERRORS.value
+        (await runs.get_stage(s, first, "score", "c1")).error_count = 1
+    (second,) = await add_version(svc, first, FIRST)
+    real, retried = AsyncSession.scalars, []
+
+    async def then_retried(self, statement, *args, **kwargs):
+        """The retry comes between load_spans' passages and their scores."""
+        found = await real(self, statement, *args, **kwargs)
+        if not retried and statement.get_final_froms() == [SpanRow.__table__]:
+            retried.append(first)
+            await service.retry_run(db, svc.queue, first)
+        return found
+
+    monkeypatch.setattr(AsyncSession, "scalars", then_retried)
+    await drain(svc)
+    assert len(retried) == 1
+    detail = await catalog.run_detail(db, second)
+    assert detail.run.state is RunState.COMPLETE and detail.versions.carried == 3
 
 
 async def test_repeats_are_compared_in_the_new_version_only(services, db, fake_backend, tmp_path):
@@ -748,7 +841,7 @@ async def test_kept_originals_get_no_past_translations(services, db, tmp_path):
     (second,) = await add_version(services, first, FIRST)
     await drain(services)
     async with db.session() as s:
-        plan = versions.CarryPlan.load((await runs.get_stage(s, second, "carry")).output)
+        plan = await versions.carry_plan(s, second)
         chunks = await runs.load_chunks(s, second)
     (left,) = plan.to_translate(chunks)
     assert len(left.segment_ids) == 2 and chunks[0].segment_ids[0] not in left.segment_ids
