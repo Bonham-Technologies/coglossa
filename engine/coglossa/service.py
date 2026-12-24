@@ -27,7 +27,7 @@ from coglossa.config import (
     report_roles,
     route_names,
 )
-from coglossa.export.docx_file import word_file_notices
+from coglossa.export.kept import kept_notices
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.audio import AudioNeedsSpeechModelError, is_audio
 from coglossa.ingest.base import IngestError
@@ -941,7 +941,7 @@ async def build_report(
                 some_elsewhere=not elsewhere and holds_given(blocks),  # CGL-203
             ),
             *subtitle_notices(doc.format, blocks, segments, stored.spans),
-            *word_file_notices(doc.format, blocks, segments, stored.spans),
+            *kept_notices(doc.format, blocks, segments, stored.spans),
         ],
         errors=errors,
         usage=usage,

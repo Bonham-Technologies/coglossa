@@ -319,3 +319,29 @@ def test_a_processing_instruction_after_root_that_cannot_be_found_is_refused(tmp
     report, _ = _report(tmp_path, "P.resx", original, "resx")
     with pytest.raises(ExportError, match="does not match the text that was translated"):
         translated_resx(report, original)
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "write"),
+    [
+        ("fr.json", b'{"a": "Un.\\nDeux."}', translated_json),
+        (
+            "S.resx",
+            b'<root><data name="a"><value>Un.\nDeux.</value></data></root>',
+            translated_resx,
+        ),
+    ],
+)
+def test_a_line_break_between_two_passages_of_a_string_stays(tmp_path, name, data, write):
+    """CGL-273: written as the file writes a line break."""
+    report, doc = _report(tmp_path, name, data, name.split(".")[1])
+    [segment], [block] = report.segments, doc.blocks
+    assert block.text == "Un.\nDeux."
+    segments = [
+        segment.model_copy(update={"end": 3, "text": "Un."}),
+        segment.model_copy(update={"id": "s2", "start": 4, "text": "Deux."}),
+    ]
+    spans = [make_span("p1", "s1", "s1", "One."), make_span("p2", "s2", "s2", "Two.")]
+    report = report.model_copy(update={"segments": segments, "spans": spans})
+    got = write(report, data)
+    assert got.replace(b"\r\n", b"\n") == data.replace(b"Un.", b"One.").replace(b"Deux.", b"Two.")

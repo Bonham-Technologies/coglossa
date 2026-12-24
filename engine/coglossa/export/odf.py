@@ -10,7 +10,8 @@ on the translated words where the passage kept them (CGL-108), each look as an a
 style of the file's own. What a paragraph holds besides text stays in it: pictures, text boxes,
 comments and bookmarks at its start, footnotes and endnotes at its end (where among the words
 they stood is not kept). A spreadsheet cell's lines are its paragraphs. A paragraph or cell whose
-sentences were translated together with an earlier one's is left empty. A picture's title or
+sentences were translated together with an earlier one's is left empty; one with a passage that
+has no translation keeps its original words, as it was (CGL-273). A picture's title or
 description without a translation keeps its words, and so does every one in a file translated
 before alt text was read; likewise a comment's paragraphs, which take the translation a line
 each.
@@ -27,6 +28,7 @@ from typing import Any
 
 from lxml import etree
 
+from coglossa.export.kept import kept_blocks
 from coglossa.export.office import (
     ExportError,
     ZipPackage,
@@ -113,7 +115,8 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
     if [u.locator for u in units] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, odf.app)
     try:
-        texts = translations(report)
+        kept = kept_blocks(report.blocks, report.segments, report.spans)
+        texts = translations(report, kept)
         styles = Styles(document.content, document.styles)
         writer = _Writer(document.content, styles, report.profile.target_lang)
         for unit, block in zip(units, blocks, strict=True):
@@ -124,6 +127,8 @@ def translated_odf(report: Report, original: bytes, fmt: str) -> bytes:
             if unit.kind is BlockKind.COMMENT:  # never left empty (CGL-202)
                 if item is not None and clean_text(item.text).strip():
                     writer.lines(unit, clean_text(item.text), item.marks)
+                continue
+            if block.id in kept:
                 continue
             text, marks = (clean_text(item.text), item.marks) if item else ("", [])
             writer.write(unit, text, marks)

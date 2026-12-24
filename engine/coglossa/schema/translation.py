@@ -90,6 +90,9 @@ class FlagCode(StrEnum):
     NOT_A_TRANSLATION = "not_a_translation"
     # a document notice: paragraphs the same-file Word download leaves in the original (CGL-240)
     KEPT_IN_WORD_FILE = "kept_in_word_file"
+    # a document notice: paragraphs or cells the PowerPoint, Excel or OpenDocument download leaves
+    # in the original, as they have no translation (CGL-273)
+    KEPT_IN_SAME_FILE = "kept_in_same_file"
 
 
 class FlagStatus(StrEnum):

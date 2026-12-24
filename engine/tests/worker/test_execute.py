@@ -5,6 +5,7 @@ import json
 
 import docx
 import pytest
+from pptx import Presentation
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import OperationalError
 
@@ -1806,6 +1807,37 @@ async def test_a_word_paragraph_without_a_translation_is_named_on_the_run(
     detail = await catalog.run_detail(services.db, run_id)
     for notices in (report.notices, detail.notices):
         [notice] = [n for n in notices if n.code is FlagCode.KEPT_IN_WORD_FILE]
+        assert '"Le chat dort."' in notice.explanation
+
+
+async def test_a_slide_paragraph_without_a_translation_is_named_on_the_run(services, tmp_path):
+    """CGL-273: the run and its report name it, as for a Word file."""
+    from coglossa.store.models import RevisionRow, SpanRow
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    slide.shapes.title.text = "Le chat dort."
+    path = tmp_path / "simple.pptx"
+    presentation.save(path)
+    run_id = await service.submit_run(
+        services.db,
+        services.storage,
+        services.queue,
+        services.cfg,
+        services.prompts,
+        path,
+        service.SubmitOptions(project="novel", target_lang="en", source_lang="fr"),
+    )
+    await drain(services)
+    detail = await catalog.run_detail(services.db, run_id)
+    assert FlagCode.KEPT_IN_SAME_FILE not in {n.code for n in detail.notices}
+    async with services.db.session() as s, s.begin():
+        ids = select(SpanRow.id).where(SpanRow.run_id == run_id)
+        await s.execute(update(RevisionRow).where(RevisionRow.span_id.in_(ids)).values(after=""))
+    report = await service.build_report(services.db, run_id)
+    detail = await catalog.run_detail(services.db, run_id)
+    for notices in (report.notices, detail.notices):
+        [notice] = [n for n in notices if n.code is FlagCode.KEPT_IN_SAME_FILE]
         assert '"Le chat dort."' in notice.explanation
 
 

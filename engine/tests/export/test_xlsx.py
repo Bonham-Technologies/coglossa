@@ -10,11 +10,12 @@ from lxml import etree
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 
+from coglossa.export.kept import kept_notices
 from coglossa.export.office import ExportError
 from coglossa.export.xlsx import _label_cells, translated_xlsx
 from coglossa.ingest import registry
-from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
-from tests.export.conftest import translated_report
+from coglossa.schema import BlockKind, FlagCode, InlineMark, MarkKind, Report, SpanFormatting
+from tests.export.conftest import halved, translated_report
 from tests.ingest.office_files import (
     OLE_HEADER,
     alt_workbook,
@@ -762,3 +763,96 @@ def test_a_run_with_notes_but_from_before_chart_text_was_read_still_downloads(tm
     assert "[en] Chiffres provisoires" in "".join(_xml(data, "xl/comments1.xml").itertext())
     assert _strings(_part(data, "xl/charts/chart1.xml"))[:2] == ["Ventes par région", "Région"]
     assert _part(data, "xl/diagrams/data1.xml") == _part(original, "xl/diagrams/data1.xml")
+
+
+def test_a_cell_without_a_translation_keeps_its_words(tmp_path):
+    """CGL-273: also where another cell with the same words is translated, as Excel stores the
+    words of both once."""
+    original = workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    blank = {
+        s.id: s.model_copy(update={"text": ""})
+        for s in (report.spans[4], next(s for s in report.spans if s.text == "[en] Total"))
+    }
+    report = report.model_copy(update={"spans": [blank.get(s.id, s) for s in report.spans]})
+    data = translated_xlsx(report, original)
+    ws = load_workbook(io.BytesIO(data), rich_text=True)["Budget"]
+    was = load_workbook(io.BytesIO(original), rich_text=True)["Budget"]
+    assert ws["A3"].value == was["A3"].value and str(was["A3"].value) == "Frais urgents à payer"
+    assert ws["A4"].value == "Total"
+    assert load_workbook(io.BytesIO(data))["Notes"]["B2"].value == "[en] Total"
+    assert ws["A2"].value == "[en] Loyer du bureau"
+    [notice] = kept_notices("xlsx", report.blocks, report.segments, report.spans)
+    assert notice.code is FlagCode.KEPT_IN_SAME_FILE
+    assert notice.explanation.startswith(
+        "In the Excel file download, 2 cells keep their original words: "
+        "\"Frais urgents à payer\" (sheet 'Budget', cell A3); "
+    )
+    assert notice.explanation.endswith(
+        "Each has a part that was not translated, or shares a sentence with one that does. "
+        "The other downloads have what was translated."
+    )
+
+
+def test_a_chart_keeps_the_words_of_a_cell_that_keeps_its_words(tmp_path):
+    original = chart_workbook(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, name="charts")
+    spans = [s.model_copy(update={"text": ""}) if s.text == "[en] Sud" else s for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    cached = _strings(_part(data, "xl/charts/chart1.xml"))
+    assert cached[4:7] == ["[en] Nord", "Sud", "2026"]
+
+
+def test_text_that_keeps_its_words_by_itself_is_not_named(tmp_path):
+    """Comments, chart text and alt text without a translation stay as they are (CGL-202)."""
+    original = chart_workbook(tmp_path, extras=True).read_bytes()
+    report = _report_of(original, tmp_path, name="charts")
+    alone = {
+        b.id
+        for b in report.blocks
+        if b.kind in (BlockKind.COMMENT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT)
+    }
+    ids = {s.id for s in report.segments if s.block_id in alone}
+    spans = [s.model_copy(update={"text": ""}) if s.start in ids else s for s in report.spans]
+    assert len(ids) > 2
+    assert kept_notices("xlsx", report.blocks, report.segments, spans) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "first", "part"),
+    [
+        ("Chiffres provisoires", "Chiffres", "xl/comments1.xml"),
+        ("Ventes par région", "Ventes par", "xl/charts/chart1.xml"),
+        ("Agir vite", "Agir", "xl/diagrams/data1.xml"),
+    ],
+)
+def test_a_comment_or_chart_text_with_a_part_not_translated_is_not_cut_short(
+    tmp_path, text, first, part
+):
+    original = chart_workbook(tmp_path, extras=True).read_bytes()
+    report = halved(_report_of(original, tmp_path, name="charts"), text, first)
+    written = re.sub("<[^>]+>", "", _part(translated_xlsx(report, original), part))
+    assert text in written and f"[en] {first}" not in written
+    [notice] = kept_notices("xlsx", report.blocks, report.segments, report.spans)
+    assert f'"{text}"' in notice.explanation
+
+
+def test_a_chart_label_is_its_own_cells_word(tmp_path):
+    """Two cells with the same words, one without a translation: the chart's first label is the
+    first cell's."""
+    path = tmp_path / "twice.xlsx"
+    wb = xlsxwriter.Workbook(path)
+    ws = wb.add_worksheet("Ventes")
+    ws.write_column("A2", ["Total", "Nord", "Total"])
+    ws.write_column("B2", [12, 7, 3])
+    chart = wb.add_chart({"type": "column"})
+    chart.add_series({"categories": "=Ventes!$A$2:$A$4", "values": "=Ventes!$B$2:$B$4"})
+    ws.insert_chart("D2", chart)
+    wb.close()
+    original = path.read_bytes()
+    report = _report_of(original, tmp_path, name="twice")
+    first = next(s for s in report.spans if s.text == "[en] Total")
+    spans = [s.model_copy(update={"text": ""}) if s is first else s for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    cached = [t for t in _strings(_part(data, "xl/charts/chart1.xml")) if "o" in t]
+    assert cached == ["Total", "[en] Nord", "[en] Total"]

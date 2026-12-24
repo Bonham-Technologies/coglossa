@@ -865,6 +865,14 @@ left in the original language.
   comments and replies can use either the older or the modern comment format.
 - Excel's printed headers and footers keep formatting codes such as `&"font"` as well as
   page and date codes. Check the left, centre and right sections separately.
+- In PowerPoint, Excel and OpenDocument downloads, a paragraph or cell with a part that was not
+  translated keeps its original words instead of being left empty or cut short (CGL-273), as in
+  the same Word file. So do a comment, a picture description and chart or diagram text. So does every one that shares a sentence with it. The run page, the web
+  page download and `coglossa report` name the first ten and count the rest
+  (`kept_in_same_file`); the other downloads have what was translated.
+- Two lines of one paragraph or cell stay on two lines in the downloads (CGL-273), unless their
+  sentences were translated together. Plain text and Markdown files are the exception: there, a
+  line end inside a paragraph is read as a space, as before.
 - For Arabic, Hebrew and other right-to-left languages, Word, PowerPoint and OpenDocument
   downloads mark translated paragraphs with the target language and reading direction.
   OpenDocument does the same for translated spreadsheet cells. Neither OpenDocument nor
@@ -876,30 +884,33 @@ See [Formats and languages](user/formats-and-languages.md) for the rules for eac
 ### Word files returned as the same file
 
 For a Word file (`.docx`) the Download menu offers "Same file (Word)" first
-(`GET /api/runs/{id}/exports/docx-file`, CGL-240): a copy of the uploaded file with the
-translation written back into its paragraphs, tables, text boxes, headers, footers and notes.
-Pictures, charts, sections, page setup, styles and numbering stay as they were. The clean and
-side-by-side Word downloads are unchanged. Like the other same-file downloads, it is refused when
-the stored original is no longer the file that was translated.
+(`GET /api/runs/{id}/exports/docx-file`, CGL-240): a copy of the uploaded file with the translation
+written back into its paragraphs, tables, text boxes, headers, footers and notes. Pictures, charts,
+sections, page setup, styles and numbering stay as they were. Like the other same-file downloads, it
+is refused when the stored original is no longer the file that was translated.
 
 - Bold, italic, underline, superscript, subscript and links come back on the translated words
   where the passage kept them. The rest of a paragraph's look (font, size, colour) is that of
-  its first words. Translations into Arabic, Hebrew and other right-to-left languages are marked
-  right to left, as in the clean Word download; tables keep the order of their columns. A
-  paragraph set right to left is set left to right when the translation is read that way
-  (CGL-267).
+  its first words.
+- Each translated paragraph is set the way its translation is read: right to left for Arabic,
+  Hebrew and other right-to-left languages (CGL-274), left to right for the others (CGL-267). Its
+  alignment changes sides with it, because Word counts left and right from the side a line starts
+  on: once set right to left, a left-aligned paragraph, or one with no alignment set, is on the
+  right, and a right-aligned one on the left. Tables keep the order of their columns. The clean
+  Word download sets its paragraphs, and the side-by-side one each language's column, the same way.
 - A footnote's, endnote's or comment's mark, a picture or a page break stays at the sentence it
   was at: one in the middle of a sentence comes after that sentence's translation, or after the
   whole passage when several sentences were translated together. Several of them in one link, or
   in one piece of text as Word stores it, stay together at the place of the first (CGL-267).
 - When sentences of two paragraphs were translated together, the translation is in the first and
   the second is left empty.
-- A paragraph keeps its original words when it holds something a translation can't safely be
-  written around: a field such as a page number, a cross-reference or a table of contents, a
-  tracked change, a form control, an equation, a symbol, or a link to a place in the file. So
-  does a paragraph with a part that was not translated (CGL-267), and every paragraph that shares
-  a sentence with one of those. The run page, the web page download and `coglossa report` name the
-  first ten and count the rest; the other downloads have what was translated.
+- A paragraph keeps its original words when it holds something a translation can't safely be written
+  around: a field such as a page number, a cross-reference or a table of contents, a tracked change,
+  a form control, an equation, a symbol, or a link to a place in the file. So does a paragraph with
+  a part that was not translated (CGL-267), and every paragraph that shares a sentence with one of
+  those. A table cell is kept as a whole when one of its paragraphs can't be written back. The run
+  page, the web page download and `coglossa report` name the first ten and count the rest; the other
+  downloads have what was translated.
 - Most Word files uploaded before this download existed can be downloaded this way too, with the
   same paragraphs left as they were, but no notice names the ones left for what they hold. A file
   read by an older version that found its text differently is refused with a message that it "does
