@@ -47,10 +47,36 @@ it, choose **Update the translations** to bring the finished translations in lin
 ## Download the result
 
 **Download** gives the translation as a web page, a Word file, or a side-by-side Word file with
-the reviewer's notes. A PowerPoint, Excel, OpenDocument, subtitle, app text or XLIFF file also
-comes back as the same file, translated. A recording's translation downloads as a subtitle
-file, SRT or WebVTT. A translation memory (TMX), of every passage or only the ones a person
-checked, takes the translation to other translation tools.
+the reviewer's notes. A Word file also comes back as **Same file (Word)**: the original, with its
+pictures, page setup and styles, and the translation in place of its text (see
+[Word](formats-and-languages.md#word) for what keeps its original words). A PowerPoint, Excel,
+OpenDocument, subtitle, app text or XLIFF file comes back as the same file too. A recording's
+translation downloads as a subtitle file, SRT or WebVTT. A translation memory (TMX), of every
+passage or only the ones a person checked, takes the translation to other translation tools.
+
+## When the original changes
+
+If a file changes after you have checked its translation, you don't have to start again. Open the
+file's **⋯** menu, choose **Add a new version…** and give Coglossa the changed file. It is
+translated into every language the file is in, and the earlier version stays as it is.
+
+A passage is kept, with its text, its scores and its notes, only when a person checked it in the
+earlier version, its original hasn't changed, and it still follows the translation guide.
+Everything else is translated and checked as usual. So a passage you had checked can be
+translated again: when its original changed, even by one comma, when it moved to another place in
+the file, or when the guide locks a term it doesn't use or says to avoid one it does. Nothing is
+kept in a language whose earlier version has no finished translation, so let that finish first.
+
+The file's page says how many passages were kept, how many were translated, and how many of the
+earlier version's were removed or changed, and lists those. A kept passage says "Carried over from
+version 1" (or the version it comes from), and which version its scores are from. In the
+spreadsheets (CSV) administrators download, the `carried_over` column says which passages were
+kept and not checked again (the review summary), or how many were kept (the quality scorecard).
+
+A file has one next version: add the one after that to the newest version. Files of existing
+translations (TMX, CSV, Excel) and XLIFF files can't have versions. On the computer that runs
+Coglossa, `coglossa new-version RUN_ID FILE` in the `api` container does the same; the
+[operator guide](../operator-guide.md#a-new-version-of-a-file) has the details.
 
 ## Already have a translation?
 

@@ -444,7 +444,7 @@ The web app (`web/`, React + Vite) is how reviewers use Coglossa:
 - **A translation's page:** one tab per file, with live steps while it works, then a plain summary of how it went and the original beside the translation.
 - **Review:** open any passage to see why it was flagged, edit it, choose a better version, mark it checked, or fix a name or term everywhere.
 - **Translation guide:** the names, terms and style a translation follows; edit it, and update the translations to match.
-- **Download:** the translation as a web page, Word file or side-by-side Word file, a PowerPoint, Excel, OpenDocument or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
+- **Download:** the translation as a web page, Word file or side-by-side Word file, a Word, PowerPoint, Excel, OpenDocument or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
 - **Review summary (admins):** under Technical details on a translation's page, how much reviewing each language took: passages checked and changed, how much was changed, and what became of each kind of flag, with a CSV of every passage; and a quality scorecard: the checking model's errors by type and severity, with a penalty per 1,000 words, per file and for the set, as a CSV too.
 - **Settings:** installation checks and, under Technical details, the scores and settings behind the results.
 
