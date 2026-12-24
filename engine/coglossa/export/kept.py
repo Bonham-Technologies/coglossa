@@ -26,7 +26,7 @@ _DOWNLOADS = {
     "odp": "OpenDocument presentation",
 }
 KEPT_FORMATS = frozenset(_DOWNLOADS)
-# Text that keeps its words by itself when it has no translation (CGL-197, CGL-201, CGL-202)
+# Text that keeps its words by itself when none of it has a translation (CGL-197, CGL-201, CGL-202)
 _ALONE = frozenset(
     {BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT, BlockKind.COMMENT}
 )
@@ -43,10 +43,19 @@ def _untranslated(
     blocks: Iterable[Block], segments: Sequence[Segment], spans: Iterable[Span]
 ) -> set[str]:
     """The ids of the paragraphs and cells with a passage that has no translation (CGL-267), but
-    for the text that keeps its words by itself (`_ALONE`)."""
-    alone = {b.id for b in blocks if b.kind in _ALONE or b.provenance.from_picture}
-    blank = (ids for span, ids in _covered(segments, spans) if not span.text.strip())
-    return set().union(*blank) - alone
+    for the text read in a picture, and the text that keeps its words by itself (`_ALONE`) when
+    none of it was translated: with a part that was, it would be cut short."""
+    blank: set[str] = set()
+    worded: set[str] = set()
+    for span, ids in _covered(segments, spans):
+        (worded if span.text.strip() else blank).update(ids)
+    return {
+        b.id
+        for b in blocks
+        if b.id in blank
+        and not b.provenance.from_picture
+        and (b.kind not in _ALONE or b.id in worded)
+    }
 
 
 def kept_blocks(

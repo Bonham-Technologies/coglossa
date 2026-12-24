@@ -863,7 +863,7 @@ left in the original language.
   page and date codes. Check the left, centre and right sections separately.
 - In PowerPoint, Excel and OpenDocument downloads, a paragraph or cell with a part that was not
   translated keeps its original words instead of being left empty or cut short (CGL-273), as in
-  the same Word file. So does every one that shares a sentence with it. The run page, the web
+  the same Word file. So do a comment, a picture description and chart or diagram text. So does every one that shares a sentence with it. The run page, the web
   page download and `coglossa report` name the first ten and count the rest
   (`kept_in_same_file`); the other downloads have what was translated.
 - Two lines of one paragraph or cell stay on two lines in the downloads (CGL-273), unless their

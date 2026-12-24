@@ -182,3 +182,25 @@ def make_cjk_report(
     ]
     profile = report.profile.model_copy(update={"source_lang": source_lang})
     return report.model_copy(update={"segments": segments, "profile": profile})
+
+
+def halved(report: Report, block_text: str, first: str) -> Report:
+    """The report with the block that reads `block_text` in two passages: `first`, translated,
+    and the rest, without a translation (CGL-273)."""
+    block = next(b for b in report.blocks if b.text == block_text)
+    n, whole = next((n, s) for n, s in enumerate(report.segments) if s.block_id == block.id)
+    pieces = ((whole.id, 0, len(first)), (f"{whole.id}b", len(first) + 1, len(block_text)))
+    halves = [
+        Segment(id=i, block_id=block.id, start=a, end=b, text=block_text[a:b]) for i, a, b in pieces
+    ]
+    at = next(i for i, s in enumerate(report.spans) if s.start == whole.id)
+    two = [
+        make_span("h1", halves[0].id, halves[0].id, f"[en] {first}"),
+        make_span("h2", halves[1].id, halves[1].id, ""),
+    ]
+    return report.model_copy(
+        update={
+            "segments": [*report.segments[:n], *halves, *report.segments[n + 1 :]],
+            "spans": [*report.spans[:at], *two, *report.spans[at + 1 :]],
+        }
+    )

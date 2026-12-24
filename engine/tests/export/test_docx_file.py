@@ -34,7 +34,7 @@ from coglossa.schema import (
 )
 from coglossa.testing.pictures import BLUE, GREEN, PAGE_TEXTS, RED, solid
 from tests.conftest import BASE_CONFIG, build_config
-from tests.export.conftest import make_span, translated_report
+from tests.export.conftest import halved, make_span, translated_report
 from tests.ingest.docx_parts import (
     add_body,
     add_character_style,
@@ -924,6 +924,10 @@ def test_alt_text_is_translated_in_place_or_keeps_its_words(tmp_path):
 
     assert alt(report) == ["[en] Le chat", "[en] Un chat"]
     assert alt(_with_text(report, "Un chat", " ")) == ["[en] Le chat", "Un chat"]
+    partly = halved(report, "Un chat", "Un")  # not cut short (CGL-273)
+    assert alt(partly) == ["[en] Le chat", "Un chat"]
+    [notice] = kept_notices("docx", partly.blocks, partly.segments, partly.spans)
+    assert '"Un chat"' in notice.explanation
     # a run from before alt text was read (CGL-197)
     assert alt(_without_alt(report)) == ["Le chat", "Un chat"]
 

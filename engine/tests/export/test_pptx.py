@@ -1,6 +1,7 @@
 """The PowerPoint download (CGL-110): the translation written back into a copy of the deck."""
 
 import io
+import re
 import zipfile
 from datetime import UTC, datetime
 
@@ -24,7 +25,7 @@ from coglossa.schema import (
     Segment,
     SpanFormatting,
 )
-from tests.export.conftest import make_span, translated_report
+from tests.export.conftest import halved, make_span, translated_report
 from tests.ingest.office_files import (
     BROKEN_CHARTS,
     OLE_HEADER,
@@ -770,3 +771,22 @@ def test_two_lines_of_a_paragraph_stay_two_lines(tmp_path):
     report = report.model_copy(update={"segments": segments, "spans": spans})
     paragraph = _body(translated_pptx(report, original))[1]
     assert paragraph.text == "[en] Le chat voit ici\v[en] Deuxième ligne."
+
+
+def test_text_with_a_part_not_translated_is_not_cut_short(tmp_path):
+    """CGL-273: a comment and a picture's description."""
+    for builder, text, first in (
+        (alt_deck, "Le logo de la ville", "Le logo"),
+        (chart_deck, "Agir vite", "Agir"),
+    ):
+        folder = tmp_path / builder.__name__
+        folder.mkdir()
+        original = builder(folder).read_bytes()
+        report = halved(_report_of(original, folder), text, first)
+        with zipfile.ZipFile(io.BytesIO(translated_pptx(report, original))) as z:
+            written = b"".join(z.read(n) for n in z.namelist() if n.endswith(".xml")).decode()
+        if builder is chart_deck:
+            written = re.sub("<[^>]+>", "", written)
+        assert text in written and f"[en] {first}" not in written
+        [notice] = kept_notices("pptx", report.blocks, report.segments, report.spans)
+        assert f'"{text}"' in notice.explanation

@@ -15,7 +15,7 @@ from coglossa.export.office import ExportError
 from coglossa.export.xlsx import _label_cells, translated_xlsx
 from coglossa.ingest import registry
 from coglossa.schema import BlockKind, FlagCode, InlineMark, MarkKind, Report, SpanFormatting
-from tests.export.conftest import translated_report
+from tests.export.conftest import halved, translated_report
 from tests.ingest.office_files import (
     OLE_HEADER,
     alt_workbook,
@@ -816,3 +816,43 @@ def test_text_that_keeps_its_words_by_itself_is_not_named(tmp_path):
     spans = [s.model_copy(update={"text": ""}) if s.start in ids else s for s in report.spans]
     assert len(ids) > 2
     assert kept_notices("xlsx", report.blocks, report.segments, spans) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "first", "part"),
+    [
+        ("Chiffres provisoires", "Chiffres", "xl/comments1.xml"),
+        ("Ventes par région", "Ventes par", "xl/charts/chart1.xml"),
+        ("Agir vite", "Agir", "xl/diagrams/data1.xml"),
+    ],
+)
+def test_a_comment_or_chart_text_with_a_part_not_translated_is_not_cut_short(
+    tmp_path, text, first, part
+):
+    original = chart_workbook(tmp_path, extras=True).read_bytes()
+    report = halved(_report_of(original, tmp_path, name="charts"), text, first)
+    written = re.sub("<[^>]+>", "", _part(translated_xlsx(report, original), part))
+    assert text in written and f"[en] {first}" not in written
+    [notice] = kept_notices("xlsx", report.blocks, report.segments, report.spans)
+    assert f'"{text}"' in notice.explanation
+
+
+def test_a_chart_label_is_its_own_cells_word(tmp_path):
+    """Two cells with the same words, one without a translation: the chart's first label is the
+    first cell's."""
+    path = tmp_path / "twice.xlsx"
+    wb = xlsxwriter.Workbook(path)
+    ws = wb.add_worksheet("Ventes")
+    ws.write_column("A2", ["Total", "Nord", "Total"])
+    ws.write_column("B2", [12, 7, 3])
+    chart = wb.add_chart({"type": "column"})
+    chart.add_series({"categories": "=Ventes!$A$2:$A$4", "values": "=Ventes!$B$2:$B$4"})
+    ws.insert_chart("D2", chart)
+    wb.close()
+    original = path.read_bytes()
+    report = _report_of(original, tmp_path, name="twice")
+    first = next(s for s in report.spans if s.text == "[en] Total")
+    spans = [s.model_copy(update={"text": ""}) if s is first else s for s in report.spans]
+    data = translated_xlsx(report.model_copy(update={"spans": spans}), original)
+    cached = [t for t in _strings(_part(data, "xl/charts/chart1.xml")) if "o" in t]
+    assert cached == ["Total", "[en] Nord", "[en] Total"]

@@ -20,6 +20,7 @@ cached words are those of a cell that was read takes that cell's translation (no
 cell was left empty), so the chart shows what its cells hold before Excel next reads them."""
 
 import re
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from typing import Any
 
@@ -267,8 +268,7 @@ def _translated(report: Report, original: bytes) -> bytes:
         if where is None or part is None:
             raise mismatch(report, APP)
         wanted.setdefault(part, {})[where[1]] = block
-        if block.id not in kept:
-            cell_blocks[where] = block
+        cell_blocks[where] = block
     for (_, cache), written in diagrams.items():
         if cache is not None and write_diagram_cache(package.xml(cache), None, written, lang):
             package.changed[cache] = b""
@@ -290,7 +290,7 @@ def _translated(report: Report, original: bytes) -> bytes:
             package.changed[part] = b""
         if found != len(cells):
             raise mismatch(report, APP)
-    _match_cells(package, all_sheets.values(), cell_blocks, texts)
+    _match_cells(package, all_sheets.values(), cell_blocks, texts, kept)
     extra.write_printed()
     if strings:
         _empty_unused(package, strings, shared, sheets.values())
@@ -337,9 +337,11 @@ def _match_cells(
     sheets: Any,
     cell_blocks: dict[tuple[str, str], Block],
     texts: dict[str, TranslatedBlock],
+    kept: AbstractSet[str],
 ) -> None:
     """Each label a chart caches from a cell that was read, with that cell's words, takes the
-    cell's translation, or nothing when the cell was left empty (CGL-201)."""
+    cell's translation, nothing when the cell was left empty (CGL-201), or keeps its words when
+    the cell does (CGL-273)."""
     charts = {
         part
         for sheet in sheets
@@ -353,6 +355,8 @@ def _match_cells(
             for where in _label_cells(label.formula, label.level, label.index):
                 block = cell_blocks.get(where)
                 if block is not None and block.text == label.text:
+                    if block.id in kept:
+                        break
                     item = texts.get(block.id)
                     text = clean_text(item.text) if item is not None else ""
                     write_label(label.values, _LOOKS_ESCAPED.sub("_x005F_", text))

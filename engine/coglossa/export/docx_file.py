@@ -156,7 +156,7 @@ def translated_docx(report: Report, original: bytes) -> bytes:
     # also what this walk finds: a file read before paragraphs were marked has no `word_kept`
     unsafe = {b.id for i, b in zip(items, blocks, strict=True) if i.block.provenance.word_kept}
     kept = kept_blocks(report.blocks, report.segments, report.spans, unsafe)
-    texts, passages = translations(report), _passages(report)
+    texts, passages = translations(report, kept), _passages(report)
     try:
         writer = _Writer(reader, report.profile.target_lang)
         for item, block in zip(items, blocks, strict=True):
