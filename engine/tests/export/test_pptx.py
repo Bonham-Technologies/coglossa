@@ -10,12 +10,21 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.oxml.ns import qn
 
+from coglossa.export.kept import kept_notices
 from coglossa.export.office import ExportError
 from coglossa.export.pptx import translated_pptx
 from coglossa.ingest import registry
 from coglossa.pipeline import RunOptions, run_document
-from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, SpanFormatting
-from tests.export.conftest import translated_report
+from coglossa.schema import (
+    BlockKind,
+    FlagCode,
+    InlineMark,
+    MarkKind,
+    Report,
+    Segment,
+    SpanFormatting,
+)
+from tests.export.conftest import make_span, translated_report
 from tests.ingest.office_files import (
     BROKEN_CHARTS,
     OLE_HEADER,
@@ -705,3 +714,59 @@ def test_a_run_with_comments_but_from_before_chart_text_was_read_still_downloads
     before, after = _xml_parts(original), _xml_parts(data)
     for name in ("ppt/charts/chart1.xml", "ppt/diagrams/data20.xml"):
         assert before[name] == after[name]
+
+
+def test_a_paragraph_without_a_translation_keeps_its_words(tmp_path):
+    """CGL-273: it is not left empty, and nothing about it changes."""
+    original = deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, target_lang="ar")
+    spans = [
+        s.model_copy(update={"text": " "}) if "Le chiffre d'affaires" in s.text else s
+        for s in report.spans
+    ]
+    report = report.model_copy(update={"spans": spans})
+    body, before = _body(translated_pptx(report, original)), _body(original)
+    assert etree.tostring(body[0]._p) == etree.tostring(before[0]._p)
+    assert body[1].text.startswith("[en] ")
+    [notice] = kept_notices("pptx", report.blocks, report.segments, report.spans)
+    assert notice.code is FlagCode.KEPT_IN_SAME_FILE
+    where = notice.explanation.split("words: ")[1].split(". It has")[0]
+    assert where.startswith('"Le chiffre d\'affaires augmente." (slide 2')
+    assert notice.explanation == (
+        f"In the PowerPoint file download, 1 paragraph keeps its original words: {where}. It has "
+        "a part that was not translated. The other downloads have what was translated."
+    )
+
+
+def test_a_paragraph_that_shares_a_passage_with_an_untranslated_one_keeps_its_words(tmp_path):
+    original = deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    first = next(s for s in report.spans if s.text == "[en] Le chiffre d'affaires augmente.")
+    second = report.spans[report.spans.index(first) + 1]
+    merged = first.model_copy(update={"end": second.end, "text": ""})
+    spans = [merged if s is first else s for s in report.spans if s is not second]
+    report = report.model_copy(update={"spans": spans})
+    data = translated_pptx(report, original)
+    assert [p.text for p in _body(data)] == [p.text for p in _body(original)]
+    [notice] = kept_notices("pptx", report.blocks, report.segments, report.spans)
+    assert "2 paragraphs keep their original words" in notice.explanation
+
+
+def test_two_lines_of_a_paragraph_stay_two_lines(tmp_path):
+    """CGL-273: the break between two passages comes back as a line break."""
+    original = deck(tmp_path).read_bytes()
+    report = _report_of(original, tmp_path)
+    block = next(b for b in report.blocks if b.text == "Le chat voit ici\nDeuxième ligne.")
+    segment = next(s for s in report.segments if s.block_id == block.id)
+    lines = [
+        Segment(id=f"{segment.id}{x}", block_id=block.id, start=a, end=a + len(t), text=t)
+        for x, a, t in (("a", 0, "Le chat voit ici"), ("b", 17, "Deuxième ligne."))
+    ]
+    at, n = report.segments.index(segment), 0
+    segments = [*report.segments[:at], *lines, *report.segments[at + 1 :]]
+    n = next(i for i, s in enumerate(report.spans) if s.start == segment.id)
+    two = [make_span(f"q{s.id}", s.id, s.id, f"[en] {s.text}") for s in lines]
+    spans = [*report.spans[:n], *two, *report.spans[n + 1 :]]
+    report = report.model_copy(update={"segments": segments, "spans": spans})
+    paragraph = _body(translated_pptx(report, original))[1]
+    assert paragraph.text == "[en] Le chat voit ici\v[en] Deuxième ligne."

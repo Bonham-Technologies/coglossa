@@ -69,6 +69,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.TRANSLATED_ELSEWHERE: "Translated outside Coglossa",
     FlagCode.SUBTITLE_TOO_LONG: "This subtitle may be too long to read",
     FlagCode.KEPT_IN_WORD_FILE: "Some paragraphs keep their original words in the same Word file",
+    FlagCode.KEPT_IN_SAME_FILE: "Some text keeps its original words in the same-file download",
 }
 
 # The flags the web app words from their evidence (web/src/lib/flags.ts, `flagExplanation`).
@@ -148,26 +149,41 @@ class TranslatedBlock:
     marks: list[InlineMark] = field(default_factory=list)  # the passages' formatting (CGL-108)
 
 
+# CGL-273: formats where a line end inside a paragraph is usually a wrapped line, not a break
+_WRAPPED_FORMATS = frozenset({"txt", "md"})
+
+
 def translated_blocks(report: Report) -> list[TranslatedBlock]:
     """Each source block with the translation of the spans that start in it (a span merged
     across blocks belongs to the block it starts in), and the inline formatting the spans
-    kept, joined as sentences of the target language (no space in Chinese or Japanese,
-    CGL-118). Breaks keep a marker; blocks left without text (their sentences went to an earlier
-    block's span) are left out."""
-    block_of = {seg.id: seg.block_id for seg in report.segments}
+    kept. Two spans are joined with the line breaks that stand between their originals (CGL-273),
+    else as sentences of the target language (no space in Chinese or Japanese, CGL-118). Breaks
+    keep a marker; blocks left without text (their sentences went to an earlier block's span, or
+    were not translated) are left out."""
+    segments = {seg.id: seg for seg in report.segments}
+    sources = {block.id: block.text for block in report.blocks}
     lang = report.profile.target_lang
+    wrapped = report.document.format in _WRAPPED_FORMATS
     texts: dict[str, list[tuple[str, list[InlineMark]]]] = {}
+    ends: dict[str, int] = {}  # where the original of each block's last span with text ends
     for span in report.spans:
         if span.text.strip():
+            first, last = segments[span.start], segments[span.end]
+            source, parts = sources.get(first.block_id, ""), texts.setdefault(first.block_id, [])
+            if parts:
+                at = ends[first.block_id]
+                breaks = 0 if wrapped else source.count("\n", at, first.start)
+                parts.append(("\n" * breaks or sentence_gap(parts[-1][0], lang), []))
             formatting = kept_formatting(span)
-            marks = formatting.marks if formatting is not None else []
-            texts.setdefault(block_of[span.start], []).append((span.text, marks))
+            parts.append((span.text, formatting.marks if formatting is not None else []))
+            same = last.block_id == first.block_id
+            ends[first.block_id] = last.end if same else len(source)
     out: list[TranslatedBlock] = []
     for block in report.blocks:
         if block.kind is BlockKind.BREAK:
             out.append(TranslatedBlock(block=block, text=BREAK_MARKER))
         elif block.id in texts:
-            text, marks = join_marked(texts[block.id], lambda before: sentence_gap(before, lang))
+            text, marks = join_marked(texts[block.id], "")
             out.append(TranslatedBlock(block=block, text=text, marks=marks))
     return out
 

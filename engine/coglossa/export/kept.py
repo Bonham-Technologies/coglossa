@@ -1,0 +1,141 @@
+"""What keeps its original words in a same-file download, and the notice that names it (CGL-240,
+CGL-267, CGL-273).
+
+A paragraph or cell with a passage that has no translation keeps its words, rather than being
+left empty; so does a Word paragraph a translation can't be written back into safely
+(`word_kept`), and every one that shares a passage with one of those, however long the chain, so
+no text is lost or said twice. One whose sentences were all translated in an earlier one's
+passage is still left empty: its translation is there."""
+
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from collections.abc import Set as AbstractSet
+
+from coglossa.schema import Block, BlockKind, Flag, FlagCode, Segment, Span
+
+LISTED = 10  # the paragraphs the notice names; it counts the rest
+_EXCERPT = 60  # the characters of a paragraph the notice shows
+_WORD = "docx"
+# Each format's download, as the Download menu names it (web/src/set/SetHeader.tsx)
+_DOWNLOADS = {
+    _WORD: "Same file (Word)",
+    "pptx": "PowerPoint file",
+    "xlsx": "Excel file",
+    "odt": "OpenDocument text",
+    "ods": "OpenDocument spreadsheet",
+    "odp": "OpenDocument presentation",
+}
+KEPT_FORMATS = frozenset(_DOWNLOADS)
+# Text that keeps its words by itself when it has no translation (CGL-197, CGL-201, CGL-202)
+_ALONE = frozenset(
+    {BlockKind.ALT_TEXT, BlockKind.CHART_TEXT, BlockKind.DIAGRAM_TEXT, BlockKind.COMMENT}
+)
+
+
+def _covered(segments: Sequence[Segment], spans: Iterable[Span]) -> Iterable[tuple[Span, set[str]]]:
+    """Each passage with the ids of the blocks it covers."""
+    order = {seg.id: n for n, seg in enumerate(segments)}
+    for span in spans:
+        yield span, {seg.block_id for seg in segments[order[span.start] : order[span.end] + 1]}
+
+
+def _untranslated(
+    blocks: Iterable[Block], segments: Sequence[Segment], spans: Iterable[Span]
+) -> set[str]:
+    """The ids of the paragraphs and cells with a passage that has no translation (CGL-267), but
+    for the text that keeps its words by itself (`_ALONE`)."""
+    alone = {b.id for b in blocks if b.kind in _ALONE or b.provenance.from_picture}
+    blank = (ids for span, ids in _covered(segments, spans) if not span.text.strip())
+    return set().union(*blank) - alone
+
+
+def kept_blocks(
+    blocks: Sequence[Block],
+    segments: Sequence[Segment],
+    spans: Sequence[Span],
+    unsafe: AbstractSet[str] = frozenset(),
+) -> set[str]:
+    """The ids of the blocks that keep their original words: those marked `word_kept`, those in
+    `unsafe`, those with a passage that has no translation, and every block that shares a passage
+    with one of them, and so on until none does. A picture's text (CGL-241) is no part of it: the
+    picture is not written to."""
+    pictures = {b.id for b in blocks if b.provenance.from_picture}
+    kept = {b.id for b in blocks if b.provenance.word_kept} | set(unsafe)
+    kept |= _untranslated(blocks, segments, spans)
+    if not kept:
+        return kept
+    shared: dict[str, list[set[str]]] = defaultdict(list)  # a block's passages over several
+    for _, covered in _covered(segments, spans):
+        covered -= pictures
+        if len(covered) > 1:
+            for block_id in covered:
+                shared[block_id].append(covered)
+    todo = list(kept)
+    while todo:
+        for covered in shared[todo.pop()]:
+            todo += covered - kept
+            kept |= covered
+    return kept
+
+
+def _named(block: Block) -> str:
+    text = " ".join(block.text.split())
+    text = text if len(text) <= _EXCERPT else f"{text[:_EXCERPT].rstrip()}…"
+    where = block.provenance.locator
+    return f'"{text}"' + (f" ({where})" if where else "")
+
+
+def _kind(fmt: str, kept: Sequence[Block]) -> str:
+    """What the kept blocks are called: paragraphs, table cells (a spreadsheet's are cells) or
+    both."""
+    cell = "cell" if fmt in ("xlsx", "ods") else "table cell"
+    cells = [b.kind is BlockKind.TABLE_CELL for b in kept]
+    if len(kept) == 1:
+        return cell if cells[0] else "paragraph"
+    if any(cells):
+        return f"{cell}s" if all(cells) else f"paragraphs and {cell}s"
+    return "paragraphs"
+
+
+def kept_notices(
+    fmt: str, blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
+) -> list[Flag]:
+    """A document notice naming the paragraphs and table cells a run's same-file download leaves
+    in the original language. None for a format without such a download, when there are none, or,
+    in a Word file read before they were marked, for those a translation can't be written into."""
+    if fmt not in KEPT_FORMATS:
+        return []
+    ids = kept_blocks(blocks, segments, spans)
+    kept = [b for b in sorted(blocks, key=lambda b: b.provenance.index) if b.id in ids]
+    if not kept:
+        return []
+    one = len(kept) == 1
+    named = "; ".join(_named(b) for b in kept[:LISTED])
+    if len(kept) > LISTED:
+        named += f"; and {len(kept) - LISTED} more"
+    held = (
+        "holds something a translation can't be written around, such as a page number, a "
+        "cross-reference or a tracked change"
+    )
+    blank = "has a part that was not translated"
+    empty = bool(_untranslated(kept, segments, spans) & ids)
+    if one:
+        why = f"It {held if kept[0].provenance.word_kept else blank}."
+    elif fmt != _WORD:
+        why = f"Each {blank}, or shares a sentence with one that does."
+    elif empty:
+        why = f"Each {held}, {blank}, or shares a sentence with one like that."
+    else:
+        why = f"Each {held}, or shares a sentence with one that does."
+    others = "what was translated" if empty else ("its translation" if one else "their translation")
+    return [
+        Flag(
+            code=FlagCode.KEPT_IN_WORD_FILE if fmt == _WORD else FlagCode.KEPT_IN_SAME_FILE,
+            explanation=(
+                f"In the {_DOWNLOADS[fmt]} download, {len(kept)} {_kind(fmt, kept)} "
+                f"{'keeps its' if one else 'keep their'} original words: {named}. {why} "
+                f"The other downloads have {others}."
+            ),
+            evidence={"blocks": [b.id for b in kept]},
+        )
+    ]

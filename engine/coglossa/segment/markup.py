@@ -13,7 +13,7 @@ of its chunk is numbered past the numbers it shows, and in a passage over it tho
 its text, never markers. A passage over such a segment that had formatting is flagged."""
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -79,23 +79,15 @@ def shift_marks(marks: Iterable[InlineMark], offset: int) -> list[InlineMark]:
 
 
 def join_marked(
-    parts: Sequence[tuple[str, Sequence[InlineMark]]], sep: str | Callable[[str], str]
+    parts: Sequence[tuple[str, Sequence[InlineMark]]], sep: str
 ) -> tuple[str, list[InlineMark]]:
-    """Texts joined with `sep`, and their marks. A callable `sep` gets the text before each gap
-    and returns what goes in it."""
-    gap: Callable[[str], str] = sep if callable(sep) else lambda _before: sep
-    out: list[str] = []
+    """Texts joined with `sep`, and their marks."""
     marks: list[InlineMark] = []
     pos = 0
-    for k, (text, own) in enumerate(parts):
-        if k:
-            between = gap(parts[k - 1][0])
-            out.append(between)
-            pos += len(between)
+    for text, own in parts:
         marks += shift_marks(own, pos)
-        out.append(text)
-        pos += len(text)
-    return "".join(out), marks
+        pos += len(text) + len(sep)
+    return sep.join(text for text, _ in parts), marks
 
 
 def strip_marked(text: str, marks: Sequence[InlineMark]) -> tuple[str, list[InlineMark]]:

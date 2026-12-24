@@ -5,7 +5,8 @@ Each paragraph that was read (`coglossa.ingest.pptx`) gets the translation of it
 place of its text. The paragraph keeps its own settings (bullets, indents, alignment) and its
 first run's look (font, size, colour); bold, italic, underlined, superscript and subscript words
 and links come back on the translated words where the passage kept them (CGL-108). A paragraph
-whose sentences were translated together with an earlier paragraph's is left empty. A shape's
+whose sentences were translated together with an earlier paragraph's is left empty; one with a
+passage that has no translation keeps its original words, as it was (CGL-273). A shape's
 description and title (its alt text, CGL-197) get their translation in place; one without a
 translation keeps its words.
 
@@ -27,6 +28,7 @@ from pptx.opc.oxml import serialize_part_xml
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 
+from coglossa.export.kept import kept_blocks
 from coglossa.export.office import (
     ExportError,
     ZipPackage,
@@ -204,7 +206,8 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
     paragraphs = present_alt(paragraphs, report, is_added)
     if [p.locator for p in paragraphs] != [b.provenance.locator for b in blocks]:
         raise mismatch(report, APP)
-    texts = translations(report)
+    kept = kept_blocks(report.blocks, report.segments, report.spans)
+    texts = translations(report, kept)
     lang = report.profile.target_lang
     diagrams: dict[Any, tuple[Any, Any, dict[str, TranslatedBlock]]] = {}
     changed: set[str] = set()  # the comments parts written to
@@ -223,8 +226,8 @@ def translated_pptx(report: Report, original: bytes) -> bytes:
             elif text is not None:
                 write_label(paragraph.values, text)
             continue
-        if paragraph.kind in _OWN and alt_translation(item) is None:
-            continue  # chart or diagram text without a translation keeps its words
+        if block.id in kept or (paragraph.kind in _OWN and alt_translation(item) is None):
+            continue  # text without a translation keeps its words (CGL-201, CGL-273)
         write_paragraph(paragraph.p, paragraph.part, item, lang)
         if paragraph.kind is BlockKind.DIAGRAM_TEXT and item is not None:
             _, _, written = diagrams.setdefault(paragraph.part, (paragraph.p, paragraph.cache, {}))

@@ -263,8 +263,8 @@ def _latest(run_id: uuid.UUID) -> Select[tuple[uuid.UUID, str]]:
 
 
 async def holds_untranslated(s: AsyncSession, run_id: uuid.UUID) -> bool:
-    """CGL-267: whether a passage of the run has no translation, so the same-file Word download
-    keeps its paragraph's original words."""
+    """CGL-267: whether a passage of the run has no translation, so its file's own
+    download keeps that paragraph's original words (CGL-273)."""
     blank = func.btrim(RevisionRow.after, _SPACES) == ""
     return await s.scalar(_latest(run_id).where(blank).limit(1)) is not None
 

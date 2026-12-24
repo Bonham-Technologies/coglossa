@@ -556,7 +556,9 @@ export interface paths {
          *     (or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with
          *     its text translated, named `<name>.<language>.translated.docx`, in which a paragraph that
          *     can't be written back safely, or has a part that was not translated, keeps its original words
-         *     (the run's `kept_in_word_file` notice names them), while docx is a clean document made new.
+         *     (the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In
+         *     pptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its
+         *     original words too (`kept_in_same_file`, CGL-273).
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1599,7 +1601,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation" | "kept_in_word_file";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation" | "kept_in_word_file" | "kept_in_same_file";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.

@@ -25,6 +25,7 @@ export const FLAG_CODES: FlagCode[] = [
   "translated_elsewhere",
   "subtitle_too_long",
   "kept_in_word_file",
+  "kept_in_same_file",
 ];
 
 export function score(text: string | null): number | null {

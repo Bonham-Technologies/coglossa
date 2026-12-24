@@ -8,7 +8,8 @@ which would drop what it cannot read (charts, shapes). A translated cell holds i
 place ("inline"), with its words' bold, italic, underlined, superscript and subscript where the
 passage kept them (CGL-108) and the look of its first original run; shared texts no cell uses
 any more are emptied, so the original text does not stay hidden in the file. A cell whose
-sentences were translated together with an earlier cell's is left empty. A picture's title or
+sentences were translated together with an earlier cell's is left empty; one with a passage that
+has no translation keeps its original words (CGL-273). A picture's title or
 description takes its translation in its drawing part; one without a translation keeps its
 words, and so does every one in a workbook translated before alt text was read.
 
@@ -25,6 +26,7 @@ from typing import Any
 from lxml import etree
 from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter
 
+from coglossa.export.kept import kept_blocks
 from coglossa.export.office import (
     ExportError,
     ZipPackage,
@@ -213,7 +215,8 @@ def _translated(report: Report, original: bytes) -> bytes:
     cell_blocks: dict[tuple[str, str], Block] = {}  # (sheet name, cell) -> its block
     strings = next((p for _, t, p in rels if t == _RT_STRINGS), None)
     shared = list(package.xml(strings).iter(_q("si"))) if strings else []
-    texts = translations(report)
+    kept = kept_blocks(report.blocks, report.segments, report.spans)
+    texts = translations(report, kept)
     objects: dict[str, list[tuple[str, Any]]] = {}  # sheet name -> its drawing objects
 
     wanted: dict[str, dict[str, Any]] = {}  # sheet part -> cell -> its block
@@ -264,7 +267,8 @@ def _translated(report: Report, original: bytes) -> bytes:
         if where is None or part is None:
             raise mismatch(report, APP)
         wanted.setdefault(part, {})[where[1]] = block
-        cell_blocks[where] = block
+        if block.id not in kept:
+            cell_blocks[where] = block
     for (_, cache), written in diagrams.items():
         if cache is not None and write_diagram_cache(package.xml(cache), None, written, lang):
             package.changed[cache] = b""
@@ -276,12 +280,14 @@ def _translated(report: Report, original: bytes) -> bytes:
                 continue
             if c.get("t") not in _TEXT_TYPES or c.find(_q("f")) is not None:
                 raise mismatch(report, APP)
+            found += 1
+            if block.id in kept:
+                continue  # no translation: it keeps its words (CGL-273)
             item = texts.get(block.id)
             text, marks = (clean_text(item.text), item.marks) if item else ("", [])
             base = _base_props(_string_items(c, shared))
             _write_cell(c, _inline(text, marks, base) if text else None)
             package.changed[part] = b""
-            found += 1
         if found != len(cells):
             raise mismatch(report, APP)
     _match_cells(package, all_sheets.values(), cell_blocks, texts)

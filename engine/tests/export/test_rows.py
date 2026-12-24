@@ -1,7 +1,16 @@
 import pytest
 
 from coglossa.export.rows import export_basename, export_rows, is_rtl, translated_blocks
-from coglossa.schema import BlockKind, FlagCode, InlineMark, MarkKind, SpanFormatting
+from coglossa.schema import (
+    Block,
+    BlockKind,
+    FlagCode,
+    InlineMark,
+    MarkKind,
+    Provenance,
+    Segment,
+    SpanFormatting,
+)
 from tests.export.conftest import make_cjk_report, make_report, make_span
 
 
@@ -156,3 +165,63 @@ def test_the_source_language_decides_how_the_source_sentences_join():
     assert [r.source for r in export_rows(report)][1] == "猫が寝ている。雨が降っている。"
     # the English translation is joined as before
     assert [b.text for b in translated_blocks(report)][1] == "The cat sleeps. It rains."
+
+
+def _lined(fmt: str, source: str, *sentences: str, target_lang: str = "en"):
+    """A report of one paragraph of `sentences`, each a passage of its own."""
+    block = Block(
+        id="b1",
+        kind=BlockKind.PARAGRAPH,
+        text=source,
+        provenance=Provenance(source_path=f"a.{fmt}", index=0),
+    )
+    segments, at = [], 0
+    for n, sentence in enumerate(sentences, 1):
+        at = source.index(sentence, at)
+        segments.append(
+            Segment(id=f"s{n}", block_id="b1", start=at, end=at + len(sentence), text=sentence)
+        )
+        at += len(sentence)
+    report = make_report(
+        target_lang=target_lang,
+        spans=[make_span(f"p{n}", s.id, s.id, f"T{n}.") for n, s in enumerate(segments, 1)],
+    )
+    document = report.document.model_copy(update={"format": fmt})
+    return report.model_copy(update={"document": document, "blocks": [block], "segments": segments})
+
+
+@pytest.mark.parametrize("fmt", ["docx", "pptx", "xlsx", "odt", "html", "json", "srt"])
+def test_a_line_break_between_two_passages_stays(fmt):
+    """CGL-273: two lines of one paragraph stay two lines."""
+    report = _lined(fmt, "Un.\nDeux. Trois.\n\nQuatre.", "Un.", "Deux.", "Trois.", "Quatre.")
+    assert [b.text for b in translated_blocks(report)] == ["T1.\nT2. T3.\n\nT4."]
+
+
+@pytest.mark.parametrize("fmt", ["txt", "md"])
+def test_a_wrapped_line_of_plain_text_is_no_break(fmt):
+    report = _lined(fmt, "Un.\nDeux.", "Un.", "Deux.")
+    assert [b.text for b in translated_blocks(report)] == ["T1. T2."]
+
+
+def test_a_line_break_stays_in_a_language_without_spaces():
+    report = _lined("pptx", "Un.\nDeux. Trois.", "Un.", "Deux.", "Trois.", target_lang="zh")
+    spans = [s.model_copy(update={"text": f"{n}。"}) for n, s in enumerate(report.spans, 1)]
+    [block] = translated_blocks(report.model_copy(update={"spans": spans}))
+    assert block.text == "1。\n2。3。"
+
+
+def test_a_line_break_beside_a_passage_without_a_translation_is_kept_once():
+    """The gap runs from the last passage with text, over the one without."""
+    report = _lined("pptx", "Un.\nDeux. Trois.", "Un.", "Deux.", "Trois.")
+    spans = [report.spans[0], report.spans[1].model_copy(update={"text": " "}), report.spans[2]]
+    [block] = translated_blocks(report.model_copy(update={"spans": spans}))
+    assert block.text == "T1.\nT3."
+
+
+def test_marks_move_with_the_line_break():
+    report = _lined("pptx", "Un.\nDeux.", "Un.", "Deux.")
+    formatting = SpanFormatting(text="T2.", marks=[InlineMark(start=0, end=2, kind=MarkKind.BOLD)])
+    spans = [report.spans[0], report.spans[1].model_copy(update={"formatting": formatting})]
+    [block] = translated_blocks(report.model_copy(update={"spans": spans}))
+    assert block.text == "T1.\nT2."
+    assert [(m.start, m.end, m.kind) for m in block.marks] == [(4, 6, MarkKind.BOLD)]

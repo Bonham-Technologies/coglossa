@@ -1322,7 +1322,8 @@
           "avoided_term",
           "subtitle_too_long",
           "not_a_translation",
-          "kept_in_word_file"
+          "kept_in_word_file",
+          "kept_in_same_file"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -6741,7 +6742,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged, or (CGL-198) for a run of a\nrecording heard by a speech model: its cues with the times they were heard; json-file and\nresx (CGL-163) for a run of a JSON or RESX string file: the same file with its strings\ntranslated (`json` is the report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one\nunit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`; xliff-file\n(CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with\nthe targets of what was translated filled in, named `<name>.<language>.translated.xlf`\n(or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with\nits text translated, named `<name>.<language>.translated.docx`, in which a paragraph that\ncan't be written back safely, or has a part that was not translated, keeps its original words\n(the run's `kept_in_word_file` notice names them), while docx is a clean document made new.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged, or (CGL-198) for a run of a\nrecording heard by a speech model: its cues with the times they were heard; json-file and\nresx (CGL-163) for a run of a JSON or RESX string file: the same file with its strings\ntranslated (`json` is the report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one\nunit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`; xliff-file\n(CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with\nthe targets of what was translated filled in, named `<name>.<language>.translated.xlf`\n(or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with\nits text translated, named `<name>.<language>.translated.docx`, in which a paragraph that\ncan't be written back safely, or has a part that was not translated, keeps its original words\n(the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In\npptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its\noriginal words too (`kept_in_same_file`, CGL-273).",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {

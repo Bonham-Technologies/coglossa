@@ -6,6 +6,7 @@ import hashlib
 import io
 import zipfile
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from typing import Any, Protocol
 
 from lxml import etree
@@ -45,10 +46,13 @@ def blocks_in_order(report: Report) -> list[Block]:
     return sorted(report.blocks, key=lambda b: b.provenance.index)
 
 
-def translations(report: Report) -> dict[str, TranslatedBlock]:
-    """Each block's translation by block id. A block left out had its sentences translated in
-    an earlier block's passage, so its place is left empty."""
-    return {item.block.id: item for item in translated_blocks(report)}
+def translations(
+    report: Report, kept: AbstractSet[str] = frozenset()
+) -> dict[str, TranslatedBlock]:
+    """Each block's translation by block id, but for the blocks that keep their original words
+    (`coglossa.export.kept`). Any other block left out had its sentences translated in an earlier
+    block's passage, so its place is left empty."""
+    return {i.block.id: i for i in translated_blocks(report) if i.block.id not in kept}
 
 
 class _Located(Protocol):

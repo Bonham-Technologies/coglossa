@@ -16,13 +16,13 @@ from sqlalchemy.orm import defer
 
 from coglossa import access, service
 from coglossa.access import EVERYONE, Viewer
-from coglossa.export.docx_file import word_file_notices
 from coglossa.export.glossary import (
     GlossaryDownloadFormat,
     glossary_csv,
     glossary_entries,
     glossary_tbx,
 )
+from coglossa.export.kept import KEPT_FORMATS, kept_notices
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.glossary_import import (
     ImportStatus,
@@ -482,11 +482,11 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         compared = await versions.comparison(s, run_id, rows)
         downloads = []
         # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download saved as
-        # UTF-8; CGL-240: the paragraphs the same-file Word download leaves in the original
-        # language; from the current passages
+        # UTF-8; CGL-240, CGL-273: the paragraphs and cells a same-file download leaves in the
+        # original language; from the current passages
         if RunState(run.state) in _REPORTABLE and (
             is_timed(doc.format)
-            or doc.format == "docx"
+            or doc.format in KEPT_FORMATS
             and (
                 await runs.holds_word_kept(s, doc.id) or await outputs.holds_untranslated(s, run_id)
             )
@@ -495,7 +495,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
             spans = (await outputs.load_spans(s, run_id)).spans
             downloads = [
                 *subtitle_notices(doc.format, blocks, segments, spans),
-                *word_file_notices(doc.format, blocks, segments, spans),
+                *kept_notices(doc.format, blocks, segments, spans),
             ]
     progress = await service.run_progress(db, run_id)
     profile = DocumentProfile.model_validate(run.profile) if run.profile else None
