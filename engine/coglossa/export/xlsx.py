@@ -8,7 +8,8 @@ which would drop what it cannot read (charts, shapes). A translated cell holds i
 place ("inline"), with its words' bold, italic, underlined, superscript and subscript where the
 passage kept them (CGL-108) and the look of its first original run; shared texts no cell uses
 any more are emptied, so the original text does not stay hidden in the file. A cell whose
-sentences were translated together with an earlier cell's is left empty. A picture's title or
+sentences were translated together with an earlier cell's is left empty; one with a passage that
+has no translation keeps its original words (CGL-273). A picture's title or
 description takes its translation in its drawing part; one without a translation keeps its
 words, and so does every one in a workbook translated before alt text was read.
 
@@ -19,12 +20,14 @@ cached words are those of a cell that was read takes that cell's translation (no
 cell was left empty), so the chart shows what its cells hold before Excel next reads them."""
 
 import re
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from typing import Any
 
 from lxml import etree
 from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter
 
+from coglossa.export.kept import kept_blocks
 from coglossa.export.office import (
     ExportError,
     ZipPackage,
@@ -213,7 +216,8 @@ def _translated(report: Report, original: bytes) -> bytes:
     cell_blocks: dict[tuple[str, str], Block] = {}  # (sheet name, cell) -> its block
     strings = next((p for _, t, p in rels if t == _RT_STRINGS), None)
     shared = list(package.xml(strings).iter(_q("si"))) if strings else []
-    texts = translations(report)
+    kept = kept_blocks(report.blocks, report.segments, report.spans)
+    texts = translations(report, kept)
     objects: dict[str, list[tuple[str, Any]]] = {}  # sheet name -> its drawing objects
 
     wanted: dict[str, dict[str, Any]] = {}  # sheet part -> cell -> its block
@@ -276,15 +280,17 @@ def _translated(report: Report, original: bytes) -> bytes:
                 continue
             if c.get("t") not in _TEXT_TYPES or c.find(_q("f")) is not None:
                 raise mismatch(report, APP)
+            found += 1
+            if block.id in kept:
+                continue  # no translation: it keeps its words (CGL-273)
             item = texts.get(block.id)
             text, marks = (clean_text(item.text), item.marks) if item else ("", [])
             base = _base_props(_string_items(c, shared))
             _write_cell(c, _inline(text, marks, base) if text else None)
             package.changed[part] = b""
-            found += 1
         if found != len(cells):
             raise mismatch(report, APP)
-    _match_cells(package, all_sheets.values(), cell_blocks, texts)
+    _match_cells(package, all_sheets.values(), cell_blocks, texts, kept)
     extra.write_printed()
     if strings:
         _empty_unused(package, strings, shared, sheets.values())
@@ -331,9 +337,11 @@ def _match_cells(
     sheets: Any,
     cell_blocks: dict[tuple[str, str], Block],
     texts: dict[str, TranslatedBlock],
+    kept: AbstractSet[str],
 ) -> None:
     """Each label a chart caches from a cell that was read, with that cell's words, takes the
-    cell's translation, or nothing when the cell was left empty (CGL-201)."""
+    cell's translation, nothing when the cell was left empty (CGL-201), or keeps its words when
+    the cell does (CGL-273)."""
     charts = {
         part
         for sheet in sheets
@@ -347,6 +355,8 @@ def _match_cells(
             for where in _label_cells(label.formula, label.level, label.index):
                 block = cell_blocks.get(where)
                 if block is not None and block.text == label.text:
+                    if block.id in kept:
+                        break
                     item = texts.get(block.id)
                     text = clean_text(item.text) if item is not None else ""
                     write_label(label.values, _LOOKS_ESCAPED.sub("_x005F_", text))

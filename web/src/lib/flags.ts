@@ -26,6 +26,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   translated_elsewhere: "Translated outside Coglossa",
   subtitle_too_long: "This subtitle may be too long to read",
   kept_in_word_file: "Some paragraphs keep their original words in the same Word file",
+  kept_in_same_file: "Some text keeps its original words in the same-file download",
 };
 
 /** One plain sentence on what each flag means, for the Help window (CGL-183). */
@@ -59,6 +60,8 @@ export const FLAG_MEANINGS: Record<FlagCode, string> = {
   subtitle_too_long: "The subtitle may be too long to read in the time it is on screen.",
   kept_in_word_file:
     "In the “Same file (Word)” download only, some paragraphs couldn't be replaced safely or were not fully translated, so they stay in the original language.",
+  kept_in_same_file:
+    "In the download of the file itself (PowerPoint, Excel or OpenDocument), some paragraphs or cells were not fully translated, so they stay in the original language.",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */

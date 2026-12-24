@@ -16,7 +16,8 @@ from lxml import etree
 
 from coglossa.export import docx_file
 from coglossa.export.docx import bilingual_docx
-from coglossa.export.docx_file import kept_blocks, translated_docx, word_file_notices
+from coglossa.export.docx_file import translated_docx
+from coglossa.export.kept import kept_blocks, kept_notices
 from coglossa.export.office import ExportError
 from coglossa.ingest import registry
 from coglossa.ingest.docx import read_with_pictures
@@ -33,7 +34,7 @@ from coglossa.schema import (
 )
 from coglossa.testing.pictures import BLUE, GREEN, PAGE_TEXTS, RED, solid
 from tests.conftest import BASE_CONFIG, build_config
-from tests.export.conftest import make_span, translated_report
+from tests.export.conftest import halved, make_span, translated_report
 from tests.ingest.docx_parts import (
     add_body,
     add_character_style,
@@ -516,7 +517,7 @@ def test_a_paragraph_that_cannot_be_written_back_keeps_its_original_words(tmp_pa
     before, after = (list(docx.Document(io.BytesIO(x)).element.body) for x in (original, data))
     assert etree.tostring(after[1]) == etree.tostring(before[1])
     assert [_words(after[n]) for n in (0, 2)] == ["[en] Avant", "[en] Après"]
-    [notice] = word_file_notices("docx", report.blocks, report.segments, report.spans)
+    [notice] = kept_notices("docx", report.blocks, report.segments, report.spans)
     assert notice.evidence == {"blocks": ["b2"]}
     assert f'"{report.blocks[1].text}"' in notice.explanation
 
@@ -588,7 +589,7 @@ def test_a_chain_of_merged_passages_keeps_every_paragraph_in_it(tmp_path):
     assert kept_blocks(report.blocks, report.segments, report.spans) == {"b1", "b2", "b3"}
     data = translated_docx(report, original)
     assert [t for t, _ in _read(data, tmp_path)] == ["Un.", "Deux. Et deux.", "Trois 7", "Four."]
-    [notice] = word_file_notices("docx", report.blocks, report.segments, report.spans)
+    [notice] = kept_notices("docx", report.blocks, report.segments, report.spans)
     assert notice.evidence == {"blocks": ["b1", "b2", "b3"]}
 
 
@@ -601,7 +602,7 @@ def test_a_file_uploaded_before_paragraphs_were_marked_downloads_the_same(tmp_pa
         for b in report.blocks
     ]
     older = report.model_copy(update={"blocks": blocks})
-    assert word_file_notices("docx", older.blocks, older.segments, older.spans) == []
+    assert kept_notices("docx", older.blocks, older.segments, older.spans) == []
     assert _parts(translated_docx(older, original)) == _parts(translated_docx(report, original))
 
 
@@ -612,7 +613,7 @@ def test_the_notice_names_ten_paragraphs_and_counts_the_rest(tmp_path):
         add_field_link(d.add_paragraph(f"Article {n} " + "long " * 20), "7", " PAGE ")
     add_field_link(d.sections[0].footer.paragraphs[0], "1", " PAGE ")
     report = _report_of(_bytes(d), tmp_path)
-    [notice] = word_file_notices("docx", report.blocks, report.segments, report.spans)
+    [notice] = kept_notices("docx", report.blocks, report.segments, report.spans)
     assert notice.code is FlagCode.KEPT_IN_WORD_FILE
     assert notice.explanation.startswith(
         "In the Same file (Word) download, 13 paragraphs keep their original words: "
@@ -621,14 +622,12 @@ def test_the_notice_names_ten_paragraphs_and_counts_the_rest(tmp_path):
     assert '"Article 9 ' in notice.explanation and '"Article 10 ' not in notice.explanation
     assert "; and 3 more. " in notice.explanation
     assert notice.explanation.endswith("The other downloads have their translation.")
-    [footer] = word_file_notices(
-        "docx", report.blocks[-1:], report.segments[-1:], report.spans[-1:]
-    )
+    [footer] = kept_notices("docx", report.blocks[-1:], report.segments[-1:], report.spans[-1:])
     assert footer.explanation.startswith(
         'In the Same file (Word) download, 1 paragraph keeps its original words: "1" (footer). '
     )
     assert footer.explanation.endswith("The other downloads have its translation.")
-    assert word_file_notices("odt", report.blocks, report.segments, report.spans) == []
+    assert kept_notices("html", report.blocks, report.segments, report.spans) == []
     whole = report.model_copy(update={"notices": [footer]})
     side = docx.Document(io.BytesIO(bilingual_docx(whole)))
     assert side.paragraphs[1].text == footer.explanation
@@ -925,6 +924,10 @@ def test_alt_text_is_translated_in_place_or_keeps_its_words(tmp_path):
 
     assert alt(report) == ["[en] Le chat", "[en] Un chat"]
     assert alt(_with_text(report, "Un chat", " ")) == ["[en] Le chat", "Un chat"]
+    partly = halved(report, "Un chat", "Un")  # not cut short (CGL-273)
+    assert alt(partly) == ["[en] Le chat", "Un chat"]
+    [notice] = kept_notices("docx", partly.blocks, partly.segments, partly.spans)
+    assert '"Un chat"' in notice.explanation
     # a run from before alt text was read (CGL-197)
     assert alt(_without_alt(report)) == ["Le chat", "Un chat"]
 
@@ -1131,13 +1134,13 @@ def test_a_paragraph_without_a_translation_keeps_its_words(tmp_path):
     assert [t for t, _ in _read(data, tmp_path)] == [
         *("[en] Un.", "Deux.", "Un carré vert", "[en] Trois.")
     ]
-    [notice] = word_file_notices("docx", blank.blocks, blank.segments, blank.spans)
+    [notice] = kept_notices("docx", blank.blocks, blank.segments, blank.spans)
     assert notice.explanation == (
         'In the Same file (Word) download, 1 paragraph keeps its original words: "Deux.". It has '
         "a part that was not translated. The other downloads have what was translated."
     )
     blank = _with_text(_with_text(report, "Deux.", ""), "Trois.", "")
-    [notice] = word_file_notices("docx", blank.blocks, blank.segments, blank.spans)
+    [notice] = kept_notices("docx", blank.blocks, blank.segments, blank.spans)
     assert notice.explanation == (
         "In the Same file (Word) download, 2 paragraphs and table cells keep their original "
         'words: "Deux."; "Trois." (table 1 row 1 col 1). Each holds something a translation '
@@ -1146,7 +1149,7 @@ def test_a_paragraph_without_a_translation_keeps_its_words(tmp_path):
         "downloads have what was translated."
     )
     only = _with_text(report, "Un carré vert", "")
-    assert word_file_notices("docx", only.blocks, only.segments, only.spans) == []
+    assert kept_notices("docx", only.blocks, only.segments, only.spans) == []
 
 
 def test_the_notice_calls_a_table_cell_a_table_cell(tmp_path):
@@ -1155,11 +1158,11 @@ def test_the_notice_calls_a_table_cell_a_table_cell(tmp_path):
     for n, cell in enumerate(table.rows[0].cells):
         add_field_link(cell.paragraphs[0], str(n), " PAGE ")
     report = _report_of(_bytes(d), tmp_path)
-    [both] = word_file_notices("docx", report.blocks, report.segments, report.spans)
+    [both] = kept_notices("docx", report.blocks, report.segments, report.spans)
     assert "2 table cells keep their original words: " in both.explanation
     assert "Each holds something" in both.explanation
     assert "or shares a sentence with one that does." in both.explanation
-    [one] = word_file_notices("docx", report.blocks[:1], report.segments[:1], report.spans[:1])
+    [one] = kept_notices("docx", report.blocks[:1], report.segments[:1], report.spans[:1])
     assert one.explanation == (
         'In the Same file (Word) download, 1 table cell keeps its original words: "0" (table 1 '
         "row 1 col 1). It holds something a translation can't be written around, such as a page "

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pytest
 from lxml import etree
 
+from coglossa.export.kept import kept_notices
 from coglossa.export.odf import translated_odf
 from coglossa.export.office import ExportError
 from coglossa.ingest import registry
@@ -881,3 +882,33 @@ def test_a_right_to_left_cell_styles_conditions_stay_after_its_properties(tmp_pa
         "CgC1": ["table-cell-properties", "paragraph-properties", "text-properties", "map"],
         "CgC2": ["paragraph-properties", "text-properties", "map"],
     }
+
+
+@pytest.mark.parametrize("fmt", ["odt", "ods", "odp"])
+def test_text_without_a_translation_keeps_its_words(tmp_path, fmt):
+    """CGL-273: a paragraph or a cell is not left empty, and nothing about it changes."""
+    original = BUILDERS[fmt](tmp_path).read_bytes()
+    report = _report_of(original, tmp_path, fmt, target_lang="ar")
+    n = next(
+        i
+        for i, b in enumerate(report.blocks)
+        if b.kind is (BlockKind.TABLE_CELL if fmt == "ods" else BlockKind.PARAGRAPH)
+    )
+    blank = report.spans[n].model_copy(update={"text": " "})
+    spans = [*report.spans[:n], blank, *report.spans[n + 1 :]]
+    report = report.model_copy(update={"spans": spans})
+    data = translated_odf(report, original, fmt)
+    before, after = _units(original, fmt)[1], _units(data, fmt)[1]
+    assert etree.tostring(after[n].element) == etree.tostring(before[n].element)
+    assert "[en] " in "".join(after[n + 1].element.itertext())
+    [notice] = kept_notices(fmt, report.blocks, report.segments, report.spans)
+    assert notice.code is FlagCode.KEPT_IN_SAME_FILE
+    assert notice.evidence == {"blocks": [report.blocks[n].id]}
+    name, kind = {
+        "odt": ("OpenDocument text", "paragraph"),
+        "ods": ("OpenDocument spreadsheet", "cell"),
+        "odp": ("OpenDocument presentation", "paragraph"),
+    }[fmt]
+    assert notice.explanation.startswith(
+        f"In the {name} download, 1 {kind} keeps its original words: "
+    )

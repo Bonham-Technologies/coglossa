@@ -141,7 +141,9 @@ async def export(
     (or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with
     its text translated, named `<name>.<language>.translated.docx`, in which a paragraph that
     can't be written back safely, or has a part that was not translated, keeps its original words
-    (the run's `kept_in_word_file` notice names them), while docx is a clean document made new."""
+    (the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In
+    pptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its
+    original words too (`kept_in_same_file`, CGL-273)."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}

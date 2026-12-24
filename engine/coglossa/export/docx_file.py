@@ -21,7 +21,7 @@ is read that way (CGL-267).
 A paragraph that can't be written back safely (`word_kept`: a field, a tracked change and the like),
 or with a passage that has no translation (CGL-267), keeps its original words, and so does every
 paragraph that shares a passage with one that does, however long the chain (`kept_blocks`), so no
-text is lost or said twice. The run's notices name them (`word_file_notices`).
+text is lost or said twice. The run's notices name them (`coglossa.export.kept`).
 
 Not translated here: charts, SmartArt, comments, equations and embedded objects, which ingest does
 not read; the text read in a picture (CGL-241); and the copy of a text box kept for older versions
@@ -30,8 +30,7 @@ of Word. Only the parts written to are saved again: every other part is copied a
 import io
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from collections.abc import Set as AbstractSet
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -44,6 +43,7 @@ from docx.oxml.ns import qn
 from docx.text.run import Run
 from lxml import etree
 
+from coglossa.export.kept import kept_blocks
 from coglossa.export.office import (
     ExportError,
     ZipPackage,
@@ -71,13 +71,9 @@ from coglossa.ingest.docx import (
 from coglossa.schema import (
     Block,
     BlockKind,
-    Flag,
-    FlagCode,
     InlineMark,
     MarkKind,
     Report,
-    Segment,
-    Span,
     kept_formatting,
 )
 from coglossa.segment.markup import (
@@ -92,8 +88,6 @@ from coglossa.segment.sentences import sentence_gap
 from coglossa.text import clean_text
 
 FORMAT, APP, EXTENSION = "docx", "Word", ".docx"
-LISTED = 10  # the paragraphs the notice names; it counts the rest
-_EXCERPT = 60  # the characters of a paragraph the notice shows
 _RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _HYPERLINK, _ID, _BIDI = qn("w:hyperlink"), qn("r:id"), qn("w:bidi")
 # What gives a run its text, as python-docx reads it
@@ -118,114 +112,6 @@ _AFTER_BIDI = tuple(
         *("outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"),
     )
 )
-
-
-# ------------------------------------------------------------- what keeps its original words
-
-
-def _covered(segments: Sequence[Segment], spans: Iterable[Span]) -> Iterable[tuple[Span, set[str]]]:
-    """Each passage with the ids of the blocks it covers."""
-    order = {seg.id: n for n, seg in enumerate(segments)}
-    for span in spans:
-        yield span, {seg.block_id for seg in segments[order[span.start] : order[span.end] + 1]}
-
-
-def _untranslated(
-    blocks: Iterable[Block], segments: Sequence[Segment], spans: Iterable[Span]
-) -> set[str]:
-    """The ids of the paragraphs and cells with a passage that has no translation (CGL-267). A
-    picture's title or description without one keeps its words by itself (`alt_translation`)."""
-    alone = {b.id for b in blocks if b.kind is BlockKind.ALT_TEXT or b.provenance.from_picture}
-    blank = (ids for span, ids in _covered(segments, spans) if not span.text.strip())
-    return set().union(*blank) - alone
-
-
-def kept_blocks(
-    blocks: Sequence[Block],
-    segments: Sequence[Segment],
-    spans: Sequence[Span],
-    unsafe: AbstractSet[str] = frozenset(),
-) -> set[str]:
-    """The ids of the blocks that keep their original words: those marked `word_kept`, those in
-    `unsafe`, those with a passage that has no translation, and every block that shares a passage
-    with one of them, and so on until none does. A picture's text (CGL-241) is no part of it: the
-    picture is not written to."""
-    pictures = {b.id for b in blocks if b.provenance.from_picture}
-    kept = {b.id for b in blocks if b.provenance.word_kept} | set(unsafe)
-    kept |= _untranslated(blocks, segments, spans)
-    if not kept:
-        return kept
-    shared: dict[str, list[set[str]]] = defaultdict(list)  # a block's passages over several
-    for _, covered in _covered(segments, spans):
-        covered -= pictures
-        if len(covered) > 1:
-            for block_id in covered:
-                shared[block_id].append(covered)
-    todo = list(kept)
-    while todo:
-        for covered in shared[todo.pop()]:
-            todo += covered - kept
-            kept |= covered
-    return kept
-
-
-def _named(block: Block) -> str:
-    text = " ".join(block.text.split())
-    text = text if len(text) <= _EXCERPT else f"{text[:_EXCERPT].rstrip()}…"
-    where = block.provenance.locator
-    return f'"{text}"' + (f" ({where})" if where else "")
-
-
-def _kind(kept: Sequence[Block]) -> str:
-    """What the kept blocks are called: paragraphs, table cells or both."""
-    cells = [b.kind is BlockKind.TABLE_CELL for b in kept]
-    if len(kept) == 1:
-        return "table cell" if cells[0] else "paragraph"
-    if any(cells):
-        return "table cells" if all(cells) else "paragraphs and table cells"
-    return "paragraphs"
-
-
-def word_file_notices(
-    fmt: str, blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
-) -> list[Flag]:
-    """A document notice naming the paragraphs and table cells the same-file Word download leaves
-    in the original language. None for a run of another format, when there are none, or for a file
-    read before they were marked, unless a passage has no translation."""
-    if fmt != FORMAT:
-        return []
-    ids = kept_blocks(blocks, segments, spans)
-    kept = [b for b in sorted(blocks, key=lambda b: b.provenance.index) if b.id in ids]
-    if not kept:
-        return []
-    one = len(kept) == 1
-    named = "; ".join(_named(b) for b in kept[:LISTED])
-    if len(kept) > LISTED:
-        named += f"; and {len(kept) - LISTED} more"
-    held = (
-        "holds something a translation can't be written around, such as a page number, a "
-        "cross-reference or a tracked change"
-    )
-    blank = "has a part that was not translated"
-    empty = bool(_untranslated(kept, segments, spans) & ids)
-    if one:
-        why = f"It {held if kept[0].provenance.word_kept else blank}."
-    elif empty:
-        why = f"Each {held}, {blank}, or shares a sentence with one like that."
-    else:
-        why = f"Each {held}, or shares a sentence with one that does."
-    others = "what was translated" if empty else ("its translation" if one else "their translation")
-    return [
-        Flag(
-            code=FlagCode.KEPT_IN_WORD_FILE,
-            explanation=(
-                f"In the Same file (Word) download, {len(kept)} {_kind(kept)} "
-                f"{'keeps its' if one else 'keep their'} original words: {named}. {why} "
-                f"The other downloads have {others}."
-            ),
-            evidence={"blocks": [b.id for b in kept]},
-        )
-    ]
 
 
 # --------------------------------------------------------------------------- the download
@@ -270,7 +156,7 @@ def translated_docx(report: Report, original: bytes) -> bytes:
     # also what this walk finds: a file read before paragraphs were marked has no `word_kept`
     unsafe = {b.id for i, b in zip(items, blocks, strict=True) if i.block.provenance.word_kept}
     kept = kept_blocks(report.blocks, report.segments, report.spans, unsafe)
-    texts, passages = translations(report), _passages(report)
+    texts, passages = translations(report, kept), _passages(report)
     try:
         writer = _Writer(reader, report.profile.target_lang)
         for item, block in zip(items, blocks, strict=True):

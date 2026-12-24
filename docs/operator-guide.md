@@ -861,6 +861,14 @@ left in the original language.
   comments and replies can use either the older or the modern comment format.
 - Excel's printed headers and footers keep formatting codes such as `&"font"` as well as
   page and date codes. Check the left, centre and right sections separately.
+- In PowerPoint, Excel and OpenDocument downloads, a paragraph or cell with a part that was not
+  translated keeps its original words instead of being left empty or cut short (CGL-273), as in
+  the same Word file. So do a comment, a picture description and chart or diagram text. So does every one that shares a sentence with it. The run page, the web
+  page download and `coglossa report` name the first ten and count the rest
+  (`kept_in_same_file`); the other downloads have what was translated.
+- Two lines of one paragraph or cell stay on two lines in the downloads (CGL-273), unless their
+  sentences were translated together. Plain text and Markdown files are the exception: there, a
+  line end inside a paragraph is read as a space, as before.
 - For Arabic, Hebrew and other right-to-left languages, Word, PowerPoint and OpenDocument
   downloads mark translated paragraphs with the target language and reading direction.
   OpenDocument does the same for translated spreadsheet cells. Neither OpenDocument nor
