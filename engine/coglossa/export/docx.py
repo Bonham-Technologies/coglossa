@@ -19,7 +19,8 @@ and each passage that cites one ends with the mark in superscript (where in the 
 source cited it is not recorded). Table cells without a recorded position, as in older runs and
 other formats, become paragraphs. Bold, italic, underlined, superscript and subscript words and
 links come back on the translated words where the passage kept them (CGL-108); a passage
-without them is one plain run, as before."""
+without them is one plain run, as before. Text in a right-to-left language is in paragraphs set
+right to left (CGL-274), the original's column of the bilingual document included."""
 
 import io
 import re
@@ -50,6 +51,16 @@ from coglossa.segment.markup import MarkKey, char_keys, link_target
 from coglossa.text import clean_text
 
 _W_P = qn("w:p")
+BIDI = qn("w:bidi")
+# What follows a paragraph's w:bidi in its settings, whose order is fixed
+_AFTER_BIDI = tuple(
+    f"w:{name}"
+    for name in (
+        *("adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents"),
+        *("suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap"),
+        *("outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"),
+    )
+)
 COMMENT_AUTHOR = "Coglossa"
 COMMENT_INITIALS = "CG"
 
@@ -65,6 +76,15 @@ def _new_document(report: Report) -> Any:
     document.core_properties.title = clean_text(export_basename(report))
     document.core_properties.language = report.profile.target_lang
     return document
+
+
+def set_bidi(p: Any, rtl: bool) -> None:
+    """The paragraph element `p`, which has no direction of its own, says it reads right to left
+    (CGL-274) or left to right. Word then counts "left" and "right" in its alignment and indents
+    from the side a line starts on: left, or no alignment, is the right-hand side of a
+    right-to-left paragraph."""
+    bidi = OxmlElement("w:bidi", attrs=None if rtl else {qn("w:val"): "0"})
+    p.get_or_add_pPr().insert_element_before(bidi, *_AFTER_BIDI)
 
 
 def _add_run(paragraph: Any, text: str, *, rtl: bool) -> Any:
@@ -140,6 +160,9 @@ def bilingual_docx(report: Report, *, comments: bool = True) -> bytes:
         cells[0].text = str(row.number)
         if row.label:  # CGL-197, CGL-201, CGL-202
             cells[1].paragraphs[0].add_run(f"{row.label}: ").italic = True
+        for cell, rtl in ((cells[1], source_rtl), (cells[2], target_rtl)):
+            if rtl:
+                set_bidi(cell.paragraphs[0]._p, rtl)
         _add_run(cells[1].paragraphs[0], row.source, rtl=source_rtl)
         run = _add_run(cells[2].paragraphs[0], row.span.text, rtl=target_rtl)
         if comments:
@@ -309,6 +332,8 @@ class _CleanDocument:
         else:
             container = self._region(region, locator)
         paragraph = self._paragraph(container, _style(kind, provenance.level))
+        if self.rtl:
+            set_bidi(paragraph._p, self.rtl)
         if kind is BlockKind.BREAK:
             paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             _add_run(paragraph, BREAK_MARKER, rtl=self.rtl)  # keeps the paragraph's direction

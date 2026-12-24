@@ -146,6 +146,37 @@ def test_right_to_left_targets_mark_their_runs():
     assert not any(r.font.rtl for r in _runs(_open(clean_docx(make_report()))))
 
 
+def _bidi(paragraph) -> bool:
+    return bool(paragraph._p.xpath("./w:pPr/w:bidi"))
+
+
+def test_right_to_left_targets_set_their_paragraphs(tmp_path):
+    """CGL-274: headings, list items, table cells, the page header and notes too; in the
+    side-by-side document only the translation's column."""
+    report = _translated(DocxIngestor().ingest(full_document(tmp_path / "f.docx")).blocks, "he")
+    document = _open(clean_docx(report))
+    cells = [p for t in document.tables for row in t.rows for c in row.cells for p in c.paragraphs]
+    header = document.sections[0].header.paragraphs
+    worded = [p for p in [*document.paragraphs, *cells, *header] if p.text]
+    assert len(worded) > 5 and all(map(_bidi, worded))
+    assert not any(p.alignment for p in worded)  # unset is the side a line starts on
+    first, *rows = _open(bilingual_docx(report)).tables[0].rows
+    assert [[_bidi(c.paragraphs[0]) for c in row.cells] for row in rows] == [
+        [False, False, True] for _ in rows
+    ]
+    assert not any(_bidi(c.paragraphs[0]) for c in first.cells)
+    assert not any(map(_bidi, _open(clean_docx(make_report())).paragraphs))
+
+
+def test_a_right_to_left_original_sets_its_own_column():
+    report = make_report()
+    report.profile.source_lang = "ar"
+    rows = _open(bilingual_docx(report)).tables[0].rows[1:]
+    assert [[_bidi(c.paragraphs[0]) for c in row.cells] for row in rows] == [
+        [False, True, False] for _ in rows
+    ]
+
+
 def _with_controls():
     flag = Flag(code=FlagCode.LOW_MEANING, explanation="Meaning\x0b drops\x01.")
     report = make_report(

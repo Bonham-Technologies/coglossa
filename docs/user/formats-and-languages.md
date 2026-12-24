@@ -64,14 +64,16 @@ translation.
 Bold, italic, underlined, superscript and subscript words and links come back on the translated
 words (or the passage is flagged `formatting_lost`). The rest of a paragraph's look, such as its
 font, size and colour, is that of its first words. Into a right-to-left language such as Arabic or
-Hebrew, the translated words are marked right to left, but each paragraph keeps the direction and
-alignment it had, and tables keep the order of their columns: set them right to left in Word where
-you need to. A paragraph set right to left is set left to right for a translation that is read
-that way. A footnote's or comment's mark, a picture or a page break stays at the sentence it was at:
-one in the middle of a sentence comes after that sentence's translation, or after the whole
-passage when several sentences were translated together. Several of them in one link, or in one
-piece of text as Word stores it, stay together at the place of the first. When sentences of two
-paragraphs were translated together, the translation is in the first and the second is left empty.
+Hebrew, each translated paragraph is set to run right to left, and its alignment changes sides with
+it: one on the left is now on the right, one on the right is on the left, and a centred one stays
+centred. Tables keep the order of their columns: change it in Word where you need to. A paragraph
+set right to left is set left to right, in the same way, for a translation that is read that way.
+The clean and side-by-side files set the direction of their paragraphs too. A footnote's or
+comment's mark, a picture or a page break stays at the sentence it was at: one in the middle of a
+sentence comes after that sentence's translation, or after the whole passage when several sentences
+were translated together. Several of them in one link, or in one piece of text as Word stores it,
+stay together at the place of the first. When sentences of two paragraphs were translated together,
+the translation is in the first and the second is left empty.
 
 A paragraph keeps its original words in this download when:
 
@@ -80,6 +82,9 @@ A paragraph keeps its original words in this download when:
   symbol or a link to a place in the file;
 - a part of it was not translated;
 - it shares a sentence with one of those.
+
+A table cell is kept as a whole: when one of its paragraphs can't be written back, all of them keep
+their original words.
 
 The translation's notices name the first ten of these paragraphs and count the rest, so you know
 what to translate by hand; the other downloads have what was translated of them. To have a

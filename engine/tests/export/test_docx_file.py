@@ -9,6 +9,7 @@ import docx
 import pytest
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
@@ -1176,7 +1177,7 @@ def _bidi(p) -> list[str | None]:
 
 def test_a_paragraph_set_right_to_left_is_set_left_to_right(tmp_path):
     """CGL-267: by itself, by its style, or by the file's defaults; one that is not stays as it
-    was, and so does every one for another right-to-left language."""
+    was. For another right-to-left language every one is right to left (CGL-274)."""
     d = docx.Document()
     bidi, off = "<w:bidi/>", '<w:bidi w:val="0"/>'
     style = d.styles.add_style("Droite", WD_STYLE_TYPE.PARAGRAPH)
@@ -1195,7 +1196,7 @@ def test_a_paragraph_set_right_to_left_is_set_left_to_right(tmp_path):
         settings = [[etree.QName(c).localname for c in p.pPr] for p in body.iter(qn("w:p"))]
         if lang == "en":  # in the order Word needs
             assert settings == [["jc"], ["pStyle", "bidi", "jc"], ["pStyle", "bidi"], []]
-    assert found == {"en": [[], ["0"], ["0"], []], "he": [[None], [], ["0"], []]}
+    assert found == {"en": [[], ["0"], ["0"], []], "he": [[None], [], [], [None]]}
 
     defaults = d.styles.element.find(qn("w:docDefaults")).find(qn("w:pPrDefault"))
     if defaults.find(qn("w:pPr")) is None:
@@ -1205,6 +1206,37 @@ def test_a_paragraph_set_right_to_left_is_set_left_to_right(tmp_path):
     data = translated_docx(_report_of(original, tmp_path), original)
     last = docx.Document(io.BytesIO(data)).paragraphs[-1]
     assert _bidi(last._p) == ["0"]
+
+
+def test_a_right_to_left_translation_sets_its_paragraphs(tmp_path):
+    """CGL-274: in the body, a table and a header. Alignment and indents stay as they were: Word
+    counts them from the side a line starts on, so left (or none) is now the right-hand side. A
+    paragraph that keeps its words keeps its direction."""
+    d = docx.Document()
+    settings = ("", '<w:jc w:val="left"/>', '<w:spacing w:after="0"/><w:jc w:val="right"/>')
+    paragraph = "<w:p><w:pPr>{}</w:pPr><w:r><w:t>Le chat</w:t></w:r></w:p>"
+    add_body(d, "".join(map(paragraph.format, settings)))
+    d.add_table(rows=1, cols=1).cell(0, 0).text = "Total"
+    d.sections[0].header.paragraphs[0].text = "En-tête"
+    add_field_link(d.add_paragraph("Page "), "7", " PAGE ")
+    original = _bytes(d)
+    report = _report_of(original, tmp_path, "ar")
+    out = docx.Document(io.BytesIO(translated_docx(report, original)))
+    *written, kept = out.paragraphs
+    assert [[etree.QName(c).localname for c in p._p.pPr] for p in written] == [
+        ["bidi"],
+        ["bidi", "jc"],
+        ["bidi", "spacing", "jc"],
+    ]
+    assert [p._p.pPr.jc_val for p in written] == [
+        None,
+        WD_ALIGN_PARAGRAPH.LEFT,
+        WD_ALIGN_PARAGRAPH.RIGHT,
+    ]
+    cell = out.tables[0].cell(0, 0).paragraphs[0]
+    for p in (*written, cell, out.sections[0].header.paragraphs[0]):
+        assert _bidi(p._p) == [None]
+    assert _bidi(kept._p) == []
 
 
 def test_a_link_made_with_a_field_keeps_its_tooltip_and_frame(tmp_path):
