@@ -891,9 +891,9 @@ is refused when the stored original is no longer the file that was translated.
 - Each translated paragraph is set the way its translation is read: right to left for Arabic,
   Hebrew and other right-to-left languages (CGL-274), left to right for the others (CGL-267). Its
   alignment changes sides with it, because Word counts left and right from the side a line starts
-  on: a left-aligned paragraph, or one with no alignment of its own, is now on the right, and a
-  right-aligned one on the left. Tables keep the order of their columns. The clean Word download
-  sets its paragraphs, and the side-by-side one each language's column, the same way.
+  on: once set right to left, a left-aligned paragraph, or one with no alignment set, is on the
+  right, and a right-aligned one on the left. Tables keep the order of their columns. The clean
+  Word download sets its paragraphs, and the side-by-side one each language's column, the same way.
 - A footnote's, endnote's or comment's mark, a picture or a page break stays at the sentence it
   was at: one in the middle of a sentence comes after that sentence's translation, or after the
   whole passage when several sentences were translated together. Several of them in one link, or
