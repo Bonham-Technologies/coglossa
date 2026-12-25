@@ -249,6 +249,35 @@ def test_line_breaks_come_back_as_they_were_written(tmp_path):
     assert body(translate(tmp_path, "<p>One", "Un\ndeux")) == "<p>Un<br/>deux"
 
 
+@pytest.mark.parametrize(
+    ("page", "said", "expected"),
+    [
+        # a link around a heading and a paragraph is not written again inside them
+        ('<a href="http://x.y" class=k><h3>One</h3><p>A <b>b</b>.</p></a>',
+         [("Un", {"Un": (LINK, "http://x.y")}),
+          ("Le b.", {"b": BOLD, "Le b.": (LINK, "http://x.y")})],
+         '<a href="http://x.y" class=k><h3>Un</h3><p>Le <b>b</b>.</p></a>'),
+        # the slash is part of the address
+        ("<p><a href=http://x.y/>One</a>", [("Un", {"Un": (LINK, "http://x.y/")})],
+         "<p><a href=http://x.y/>Un</a>"),
+        # formatting over two of a block's three sentences keeps its own tag in each
+        ("<p>A. <b class=k id=q>B. C.</b>", ["X.", ("Y.", {"Y.": BOLD}), ("Z.", {"Z.": BOLD})],
+         "<p>X. <b class=k id=q>Y.</b> <b class=k>Z.</b>"),
+        # a line break before all the words
+        ("<p><b><br>One</b><br class=x>two", ["Un\ndeux"], "<p><br>Un<br class=x>deux"),
+        # white space written as a reference is no code
+        ("<p>Run <code>&ensp;</code> now", ["Lancez"], "<p>Lancez<code>&ensp;</code>"),
+        # letters whose lower case is longer
+        ('<p>\u0130\u0130\u0130 <b class=k id="i">big</b> it',
+         [("Si X et Y", {"X": BOLD, "Y": BOLD})],
+         '<p>Si <b class=k id="i">X</b> et <b class=k>Y</b>'),
+        ("<xmp>a</xmp><p>One</p><title>t", ["a", "Un"], "<xmp>a</xmp><p>Un</p><title>t"),
+    ],
+)  # fmt: skip
+def test_the_page_around_the_words(tmp_path, page, said, expected):
+    assert body(translate(tmp_path, page, *said)) == expected
+
+
 # ---------------------------------------------------------------- what keeps its words
 
 
@@ -430,6 +459,21 @@ def test_a_character_the_encoding_cannot_hold_is_a_reference(tmp_path):
     page = '<html lang="fr"><meta charset="iso-8859-2"><p>\u0161</p>'.encode("iso-8859-2")
     data, report = as_is(tmp_path, page, change=lambda _: "\u732b")
     assert translated_html(report, data) == page.replace(b"\xb9", b"&#29483;")
+
+
+@pytest.mark.parametrize(
+    ("head", "written"),
+    [
+        ("", b"&#233;"),  # a browser guesses the encoding
+        ('<meta charset="iso-8859-1">', b"&#233;"),
+        ('<meta http-equiv=Content-Type content="text/html; charset=UTF-8">', "é".encode()),
+        ("<meta charset=utf-8>", "é".encode()),
+    ],
+)
+def test_a_page_of_plain_letters_reads_right_in_the_encoding_it_declares(tmp_path, head, written):
+    page = f'<html lang="fr">{head}<p>e</p>'
+    data, report = as_is(tmp_path, page, change=lambda _: "é")
+    assert translated_html(report, data) == data.replace(b"<p>e", b"<p>" + written)
 
 
 # -------------------------------------------------------------------------- refusals

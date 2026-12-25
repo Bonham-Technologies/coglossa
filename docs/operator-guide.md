@@ -948,9 +948,12 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
 - Not translated: the page's title and its descriptions for search engines, hints in form fields,
   buttons, lists of choices, text inside scripts and SVG drawings, and preformatted text (`<pre>`).
 - The scripts of the original are in the copy, so open it with the care you'd give the original.
-- A file that ends inside a tag, a quote or a comment, or one not written in the encoding it declares,
-  is translated as before, but this download is refused with a message that says why. So is one
-  whose stored original is no longer the file that was translated.
+- A letter the file's encoding can't hold is written as a character reference (`&#233;` for `é`),
+  which a browser shows as the letter. So are accented and non-Latin letters in a page that had none
+  and doesn't declare UTF-8.
+- A file that ends inside a tag, a quote or a comment, or one written neither in UTF-8 nor in the
+  encoding it declares, is translated as before, but this download is refused with a message that
+  says why. So is one whose stored original is no longer the file that was translated.
 - Web pages translated before this download existed can be downloaded this way too, but no notice
   names what is left for what it holds. Upload the file again to have it named.
 

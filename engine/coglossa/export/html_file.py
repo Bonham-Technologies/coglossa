@@ -58,6 +58,7 @@ _TAGS = {
     MarkKind.SUBSCRIPT: "sub",
 }
 _SPACES = re.compile(r"\s*")
+_ID = re.compile(r"[iI][dD]\s*=\s*\Z")
 _WORD = re.compile(r"[A-Za-z0-9_]")
 
 
@@ -107,7 +108,8 @@ def _match(source: HtmlSource, blocks: list[Block]) -> list[Place] | None:
     if found == expected:
         return source.places
     if [i for i in found if i[0] is not BlockKind.ALT_TEXT] == expected:
-        return [p for p in source.places if p.tag is None]
+        pairs = zip(source.items, source.places, strict=True)
+        return [p for (kind, _, _), p in pairs if kind is not BlockKind.ALT_TEXT]
     return None
 
 
@@ -185,7 +187,9 @@ class _Writer:
                 out += [text[at:start], quote, escape(values[name]), quote]
                 at = end
             elif name == "id" and again:
-                out.append(text[at : text.lower().rindex("id", at, start)].rstrip())
+                name_at = _ID.search(text, at, start)
+                assert name_at is not None
+                out.append(text[at : name_at.start()].rstrip())
                 at = end
         return "".join([*out, text[at : token.end]])
 
@@ -228,14 +232,17 @@ class _Writer:
         if page is not None:
             self._set(page, page=True)
             return ""
+        text = self.source.text
         first = next(
-            t for t in tokens if t.kind in ("start", "end") or t.kind == "text" and not t.blank
+            t
+            for t in tokens
+            if t.kind == "start" or t.kind == "text" and text[t.start : t.end].strip(" \t\n\r\f")
         )
         direction = ' dir="rtl"' if self.rtl else ""
         tag = f'<html lang="{escape(self.lang)}"{direction}>'
         self.pieces.append((first.start, first.start, tag))
         ended = any(t.kind == "end" and t.name == "html" for t in tokens)
-        return "" if ended else "</html>"
+        return "" if ended or self.source.ends_raw else "</html>"
 
 
 class _Text:
@@ -332,7 +339,8 @@ class _Text:
         keys = [k - self.layout.around for k in char_keys(len(text), passage.marks)]
         literals = self._literals(text, a, b)
         line = self.block.text.count("\n", 0, passage.start)
-        inside = [e for e in self.layout.elements if a <= e.a and e.b <= b]
+        # also one that holds words of the next passage, whose tags are then written for each
+        inside = [e for e in self.layout.elements if e.a < e.b and e.a < b and a < e.b]
         tags = _Formatting(self, passage.marks, inside)
         at = 0
         while at < len(text):

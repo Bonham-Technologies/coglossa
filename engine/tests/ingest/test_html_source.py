@@ -1,5 +1,7 @@
 """CGL-270: ingest marks the blocks that a translation can't be written into safely."""
 
+import time
+
 import pytest
 
 from coglossa.ingest.html import HtmlIngestor
@@ -50,3 +52,38 @@ def test_a_page_that_uses_the_markers_attribute_is_followed(tmp_path):
 def test_deep_nesting_is_read(tmp_path):
     page = "<p>a " + "<b>" * 3000 + "x" + "</b>" * 3000
     assert _ingest(tmp_path, page)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<p>a &#xE001;99999&#xE002; b</p>",  # what the markers are made of, as references
+        '<p>a<!-- x --!> <img alt="A cat"> --> z',  # a comment that ends in an odd way
+        "<p>Run <code>&ensp;</code> now",
+        "<p>\u0130 <b\u0130 lang=en>a</b\u0130>",
+    ],
+)
+def test_odd_pages_are_read_as_before(tmp_path, page):
+    source = HtmlSource(page.encode())
+    blocks = _ingest(tmp_path, page)
+    assert [(b.kind, b.text) for b in blocks] == [(kind, text) for kind, text, _ in source.items]
+
+
+def test_words_the_parser_reads_elsewhere_are_not_written_twice(tmp_path):
+    blocks = _ingest(tmp_path, "<p>a</p><template>b</body>c</template>d")
+    assert [b.text for b in blocks if b.provenance.word_kept] == ["cd"]
+
+
+def test_an_empty_element_is_closed_in_its_own_tag(tmp_path):
+    page = (
+        '<html><head><script src="x.js"/><title/></head><body><p>One <b>two</b></p></body></html>'
+    )
+    assert not any(b.provenance.word_kept for b in _ingest(tmp_path, page))
+
+
+@pytest.mark.parametrize("piece", ["<!-- x --!>", "<a href=http://x/>w<hr>", "<p>w ", "<b>w<hr>"])
+def test_long_pages_are_read_in_linear_time(piece):
+    """Quadratic work on any of these takes minutes, past the suite's patience."""
+    started = time.perf_counter()
+    HtmlSource((piece * 20_000).encode())
+    assert time.perf_counter() - started < 30
