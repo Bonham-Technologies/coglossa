@@ -605,6 +605,13 @@ def test_a_page_whose_long_tags_would_be_written_too_often_is_refused(tmp_path, 
         translated_html(report, data)
 
 
+def test_a_long_line_break_written_too_often_is_refused(tmp_path):
+    page = f"<p>One<br title='{'t' * 50_000}'>two</p>"
+    assert "a<br title=" in translate(tmp_path, page, "a\nb\nc")
+    with pytest.raises(ExportError, match="tags are too long"):
+        translate(tmp_path, page, "a\n" * 200 + "b")
+
+
 def test_a_long_link_over_a_few_sentences_is_written_for_each(tmp_path):
     address = "https://x.org/" + "t" * 2_000
     said = translate(tmp_path, f'<p>x <a href="{address}">One. Two. Three.</a></p>')

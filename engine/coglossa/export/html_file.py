@@ -176,10 +176,13 @@ class _Writer:
             values["dir"] = "rtl" if self.rtl else "ltr"
 
     def repeat(self, *tags: str) -> None:
-        """Counts tags written again: one long tag around many sentences is written for each."""
+        """Counts what is written again: one long tag around many sentences is written for each,
+        and a line break for each that the translation has over the original's."""
         self.room -= sum(map(len, tags))
         if self.room < 0:
-            raise SourceError("its tags are too long to write again for each sentence they hold")
+            raise SourceError(
+                "its tags are too long to be written as often as the translation needs"
+            )
 
     def tag(self, n: int, *, again: bool = False) -> str:
         """A start tag as it is written now: its new values in the quotes they had. One written
@@ -282,6 +285,7 @@ class _Text:
         self.lines = [n for n, c in enumerate(block.text) if c == "\n"]
         self.used: set[int] = set()  # the start tags written again
         self.breaks = self._breaks()
+        self.broken: set[int] = set()  # those written
 
     def _breaks(self) -> list[str]:
         """The original's line breaks, each as it is written: one or more <br> in a row, and the
@@ -369,7 +373,13 @@ class _Text:
 
     def _break(self, n: int) -> str:
         """The block's n-th line break; one the original doesn't have is written as its last."""
-        return self.breaks[min(n, len(self.breaks) - 1)] if self.breaks else "<br/>"
+        if not self.breaks:
+            return "<br/>"
+        n = min(n, len(self.breaks) - 1)
+        if n in self.broken:
+            self.writer.repeat(self.breaks[n])
+        self.broken.add(n)
+        return self.breaks[n]
 
     # ------------------------------------------------------------------ one passage
 

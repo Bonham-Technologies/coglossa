@@ -954,7 +954,7 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
 - A file that ends inside a tag, a quote or a comment, or one written neither in UTF-8 nor in the
   encoding it declares, is translated as before, but this download is refused with a message that
   says why. So is one whose stored original is no longer the file that was translated, and one with
-  very long tags (hundreds of thousands of characters) around many sentences.
+  very long tags that the translation would need many times over (more than a million characters).
 - Web pages translated before this download existed can be downloaded this way too, but no notice
   names what is left for what it holds. Upload the file again to have it named.
 
