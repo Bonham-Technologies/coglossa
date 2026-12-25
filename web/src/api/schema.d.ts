@@ -558,7 +558,11 @@ export interface paths {
          *     can't be written back safely, or has a part that was not translated, keeps its original words
          *     (the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In
          *     pptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its
-         *     original words too (`kept_in_same_file`, CGL-273).
+         *     original words too (`kept_in_same_file`, CGL-273). html-file (CGL-270) is for a run of an HTML
+         *     file (.html, .htm or .xhtml): the original with its text translated and everything else as it
+         *     was, named `<name>.<language>.translated.html` (or as uploaded), in which text that can't be
+         *     written back safely or was not all translated keeps its original words (`kept_in_same_file`),
+         *     while html is a web page made new.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1582,7 +1586,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file" | "html-file";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -4370,7 +4374,7 @@ export interface operations {
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file or docx-file of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file or html-file of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;

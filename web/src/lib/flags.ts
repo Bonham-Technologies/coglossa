@@ -61,7 +61,7 @@ export const FLAG_MEANINGS: Record<FlagCode, string> = {
   kept_in_word_file:
     "In the “Same file (Word)” download only, some paragraphs couldn't be replaced safely or were not fully translated, so they stay in the original language.",
   kept_in_same_file:
-    "In the download of the file itself (PowerPoint, Excel or OpenDocument), some paragraphs or cells were not fully translated, so they stay in the original language.",
+    "In the download of the file itself, some text couldn't be replaced safely or was not fully translated, so it stays as it was in the original file.",
 };
 
 /** A code a newer engine added falls back to a neutral title, never breaking the panel. */

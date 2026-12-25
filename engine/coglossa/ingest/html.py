@@ -15,7 +15,10 @@ CGL-197: an image's alt text (<img>, <area>, <input type="image">) is a block of
 the block the image sits in, so it never splits a sentence; not an empty alt, a decorative
 image (role="presentation" or "none"), a file name, or one marked not to translate. CGL-213: nor
 an image hidden from screen readers (aria-hidden="true" on it or on an element around it, which
-aria-hidden="false" inside cannot undo), whose alt text is never read out."""
+aria-hidden="false" inside cannot undo), whose alt text is never read out.
+
+CGL-270: a block the same-file download can't write a translation into safely is marked
+(`word_kept`), so the notice about it and the download can't disagree."""
 
 import re
 from pathlib import Path
@@ -34,9 +37,11 @@ from coglossa.ingest.base import (
     strip_nul,
     trim_blank_lines,
 )
-from coglossa.schema import BlockKind, InlineMark, KeepReason, MarkKind, SourceDocument
+from coglossa.schema import Block, BlockKind, InlineMark, KeepReason, MarkKind, SourceDocument
 from coglossa.segment.markup import MarkKey, link_target, marks_from_keys
 
+# What a run's document says its format is: a queued run has the file's extension
+HTML_FORMATS = frozenset({"html", "htm", "xhtml"})
 Item = tuple[BlockKind, str, str | None]
 _MARK_OF_TAG = {
     "b": MarkKind.BOLD,
@@ -48,7 +53,7 @@ _MARK_OF_TAG = {
     "sub": MarkKind.SUBSCRIPT,
 }
 
-_SKIP = frozenset(
+SKIP = frozenset(
     {
         "head",
         "script",
@@ -66,7 +71,7 @@ _SKIP = frozenset(
 )
 _IMAGES = frozenset({"img", "area", "input"})  # what may hold alt text (CGL-197)
 # <kbd> is not code: key names are localised ("Ctrl" is "Strg" in German), so it is translated
-_CODE_TAGS = frozenset({"code", "samp"})
+CODE_TAGS = frozenset({"code", "samp"})
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _KIND_OF_TAG = {
     **{h: BlockKind.HEADING for h in _HEADINGS},
@@ -74,7 +79,7 @@ _KIND_OF_TAG = {
     "td": BlockKind.TABLE_CELL,
     "th": BlockKind.TABLE_CELL,
 }
-_BLOCK_TAGS = _HEADINGS | {
+BLOCK_TAGS = _HEADINGS | {
     "html",
     "body",
     "p",
@@ -116,7 +121,7 @@ _BLOCK_TAGS = _HEADINGS | {
 _FOOTNOTE_TYPES = frozenset({"footnote", "endnote", "rearnote", "note"})
 _FOOTNOTE_ROLES = frozenset({"doc-footnote", "doc-endnote"})
 _NOTEREF_TYPES = frozenset({"noteref"})
-_LINE_BREAK = "\ue000"  # private-use char standing for <br> until whitespace is normalized
+LINE_BREAK = "\ue000"  # private-use char standing for <br> until whitespace is normalized
 _WHITESPACE = re.compile(r"\s+")
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
 
@@ -131,20 +136,20 @@ def _epub_types(el: Any) -> set[str]:
     return set((el.get("epub:type") or "").split())
 
 
-def _is_footnote(el: Any) -> bool:
+def is_footnote(el: Any) -> bool:
     return bool(_epub_types(el) & _FOOTNOTE_TYPES) or el.get("role") in _FOOTNOTE_ROLES
 
 
-def _is_noteref(el: Any) -> bool:
+def is_noteref(el: Any) -> bool:
     return bool(_epub_types(el) & _NOTEREF_TYPES) or el.get("role") == "doc-noteref"
 
 
 def _clean(text: str) -> str:
-    return strip_nul(text).replace(_LINE_BREAK, "")
+    return strip_nul(text).replace(LINE_BREAK, "")
 
 
 def _normalize(text: str) -> str:
-    lines = (_WHITESPACE.sub(" ", line).strip() for line in text.split(_LINE_BREAK))
+    lines = (_WHITESPACE.sub(" ", line).strip() for line in text.split(LINE_BREAK))
     return "\n".join(line for line in lines if line)
 
 
@@ -165,7 +170,7 @@ def _normalize_marked(pieces: list[Piece]) -> tuple[str, list[Attr]]:
     out: list[str] = []
     out_keys: list[Attr] = []
     start = 0
-    for line in text.split(_LINE_BREAK):
+    for line in text.split(LINE_BREAK):
         chars: list[str] = []
         line_keys: list[Attr] = []
         space: Attr | None = None
@@ -209,7 +214,7 @@ def _protection(text: str, protects: list[KeepReason | None]) -> Protection:
     return None, [t for t in literals if t]
 
 
-def _mark(el: Any, tag: str) -> MarkKey | None:
+def mark_of(el: Any, tag: str) -> MarkKey | None:
     kind = _MARK_OF_TAG.get(tag)
     if kind is not None:
         return kind, None
@@ -217,7 +222,7 @@ def _mark(el: Any, tag: str) -> MarkKey | None:
     return (MarkKind.LINK, href) if href is not None else None
 
 
-class _Collector:
+class Collector:
     def __init__(self, locator: str | None) -> None:
         self.locator = locator
         self.items: list[Item] = []
@@ -287,10 +292,10 @@ class _Collector:
 
     def walk(self, el: Any) -> None:
         tag = _tag(el)
-        if tag is None or tag in _SKIP or _is_noteref(el):
+        if tag is None or tag in SKIP or is_noteref(el):
             return  # the caller keeps the element's tail text
         if tag == "br":
-            self._text(_LINE_BREAK)
+            self._text(LINE_BREAK)
             return
         if tag == "hr":
             self.flush()
@@ -298,8 +303,8 @@ class _Collector:
             self.marks.append([])
             self.protect.append(NO_PROTECTION)
             return
-        footnote = _is_footnote(el)
-        block = footnote or tag in _BLOCK_TAGS
+        footnote = is_footnote(el)
+        block = footnote or tag in BLOCK_TAGS
         if block:
             self.flush()
             outer = self._kinds[-1]
@@ -310,7 +315,7 @@ class _Collector:
             self._kinds.append(kind)
         outer_keys, outer_code, outer_no = self._keys, self._code, self._no_translate
         outer_hidden = self._hidden
-        mark = _mark(el, tag)
+        mark = mark_of(el, tag)
         if mark is not None:
             self._keys = outer_keys | {mark}
         translate = el.get("translate")
@@ -322,12 +327,12 @@ class _Collector:
             self._hidden = True  # for the whole subtree: aria-hidden="false" does not undo it
         if tag in _IMAGES:
             self._image(el, tag)
-        if tag in _CODE_TAGS:
+        if tag in CODE_TAGS:
             self._code += 1
         if tag == "pre" and (translate or "").strip().lower() != "yes":
             self._keep_pre(el)
         elif tag == "pre":
-            self._text(_clean(el.text_content()).replace("\n", _LINE_BREAK))
+            self._text(_clean(el.text_content()).replace("\n", LINE_BREAK))
         else:
             if el.text:
                 self._text(_clean(el.text))
@@ -362,7 +367,7 @@ def collect_marked(
     root: Any, locator: str | None
 ) -> tuple[list[Item], list[list[InlineMark]], list[Protection]]:
     """The blocks under `root`, and each one's marks and protection."""
-    collector = _Collector(locator)
+    collector = Collector(locator)
     collector.walk(root)
     collector.flush()
     return collector.items, collector.marks, collector.protect
@@ -377,11 +382,29 @@ class HtmlIngestor:
     extensions = (".html", ".htm", ".xhtml")
 
     def ingest(self, path: Path) -> SourceDocument:
-        root = parse_html(path.read_bytes())
+        data = path.read_bytes()
+        root = parse_html(data)
         items, marks, protect = collect_marked(root, None) if root is not None else ([], [], [])
+        blocks = make_blocks(str(path), items, marks, protect)
+        _mark_kept(data, blocks)
         return SourceDocument(
             source_path=str(path),
             format=self.format,
             sha256=file_sha256(path),
-            blocks=make_blocks(str(path), items, marks, protect),
+            blocks=blocks,
         )
+
+
+def _mark_kept(data: bytes, blocks: list[Block]) -> None:
+    """Marks the blocks the same-file download can't write a translation into (CGL-270). A file
+    whose source can't be followed has none marked: that download refuses it."""
+    from coglossa.ingest.html_source import HtmlSource, SourceError  # it builds on this module
+
+    try:
+        source = HtmlSource(data)
+    except SourceError:
+        return
+    if [(b.kind, b.text) for b in blocks] != [(kind, text) for kind, text, _ in source.items]:
+        return
+    for block, place in zip(blocks, source.places, strict=True):
+        block.provenance.word_kept = not place.writable and block.provenance.keep is None

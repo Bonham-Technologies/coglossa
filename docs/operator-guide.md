@@ -919,6 +919,45 @@ is refused when the stored original is no longer the file that was translated.
   pictures. A text box also holds a copy for older versions of Word (2007 and earlier), which
   keeps its original words.
 
+### Web pages returned as the same file
+
+For a web page (`.html`, `.htm` or `.xhtml`) the Download menu offers "Same file (web page)" first
+(`GET /api/runs/{id}/exports/html-file`, CGL-270): a copy of the uploaded file in which only the
+translated text, the picture descriptions (`alt`) and the page's language and direction change.
+Everything else (styles, scripts, links, comments, the way the tags are written, the file's
+encoding) stays as it was. "Web page", lower in the menu, is still a new page made from the report.
+
+- Bold, italic, underline, superscript, subscript and links to web addresses come back on the
+  translated words where the passage kept them, with their original tags. Styling around a whole
+  sentence stays around it; styling around part of one (a `<span>`, for example) is dropped.
+- Code, and text marked `translate="no"`, goes back with its tags when the translation holds it as
+  often as the original does. If not, its words stay in the text without the tags.
+- A picture, a note's mark or a comment in the middle of a sentence comes after that sentence's
+  translation. When sentences of two paragraphs were translated together, the translation is in the
+  first and the second is left empty.
+- A paragraph keeps its original words when a translation can't safely be written into it: part of it
+  links to another page of the site (such as `href="prices.html"`) or to a place in the page, one of
+  its tags is not closed or is nested wrongly, or it holds an element Coglossa doesn't know. A link
+  around the whole of a paragraph, menu entry or cell is fine. So does a paragraph with a part that
+  was not translated, and every one that shares a sentence with one of those. The run page, the web
+  page download and `coglossa report` name the first ten and count the rest (`kept_in_same_file`);
+  the other downloads have what was translated.
+- The page's `lang` becomes the target language, and its `dir` is set for right-to-left ones. Text
+  that keeps its original words is under that language too. Check the layout of a page that changes
+  direction: its styles are not changed.
+- Not translated: the page's title and its descriptions for search engines, hints in form fields,
+  buttons, lists of choices, text inside scripts and SVG drawings, and preformatted text (`<pre>`).
+- The scripts of the original are in the copy, so open it with the care you'd give the original.
+- A letter the file's encoding can't hold is written as a character reference (`&#233;` for `é`),
+  which a browser shows as the letter. So are accented and non-Latin letters in a page that had none
+  and doesn't declare UTF-8.
+- A file that ends inside a tag, a quote or a comment, or one written neither in UTF-8 nor in the
+  encoding it declares, is translated as before, but this download is refused with a message that
+  says why. So is one whose stored original is no longer the file that was translated, and one with
+  very long tags that the translation would need many times over (more than a million characters).
+- Web pages translated before this download existed can be downloaded this way too, but no notice
+  names what is left for what it holds. Upload the file again to have it named.
+
 ### OpenDocument files (LibreOffice)
 
 Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,
