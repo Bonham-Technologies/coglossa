@@ -279,6 +279,7 @@ class _Text:
         self.writer, self.layout, self.passages = writer, layout, passages
         self.block = block
         self.solid = [n for n, c in enumerate(block.text) if not c.isspace()]
+        self.lines = [n for n, c in enumerate(block.text) if c == "\n"]
         self.used: set[int] = set()  # the start tags written again
         self.breaks = self._breaks()
 
@@ -298,6 +299,10 @@ class _Text:
     def _place(self, at: int) -> int:
         """How many of the block's characters but white space are before `at`."""
         return bisect_left(self.solid, at)
+
+    def _line(self, at: int) -> int:
+        """How many of the block's line breaks are before `at`."""
+        return bisect_left(self.lines, at)
 
     def write(self) -> str:
         elements = self.layout.elements
@@ -356,10 +361,10 @@ class _Text:
     def _gap(self, before: _Passage, passage: _Passage) -> str:
         """What separates two passages: the line breaks between their originals, or the space
         between two sentences of the target language."""
-        lines = self.block.text.count("\n", before.end, passage.start)
-        if not lines:
+        first = self._line(before.end)
+        lines = self._line(passage.start) - first
+        if lines <= 0:
             return sentence_gap(before.text, self.writer.lang)
-        first = self.block.text.count("\n", 0, before.end)
         return "".join(self._break(first + n) for n in range(lines))
 
     def _break(self, n: int) -> str:
@@ -374,7 +379,7 @@ class _Text:
         text = passage.text
         keys = [k - self.layout.around for k in char_keys(len(text), passage.marks)]
         literals = self._literals(text, [e for e in inside if a <= e.a and e.b <= b])
-        line = self.block.text.count("\n", 0, passage.start)
+        line = self._line(passage.start)
         tags = _Formatting(self, passage.marks, inside)
         at = 0
         while at < len(text):
@@ -405,7 +410,8 @@ class _Text:
     def _literals(self, text: str, elements: list[Element]) -> dict[int, Element]:
         """Where the code and the text not to translate of a passage go in its translation. A
         translation that doesn't hold a literal as often as the original gets it as plain text:
-        which of its words are the code can't be told."""
+        which of its words are the code can't be told. Each is looked for by itself: a passage is
+        never longer than the words of one chunk."""
         same: dict[str, list[Element]] = defaultdict(list)
         for element in elements:
             if element.literal:
