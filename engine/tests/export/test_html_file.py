@@ -594,3 +594,18 @@ def test_any_translation_reads_as_it_was_written(tmp_path, seed):
             for marks in (span.formatting.marks, after.provenance.marks)
         )
         assert all(a <= b for a, b in zip(wanted, found, strict=True))
+
+
+@pytest.mark.parametrize("tag", ['b title="{}"', 'a href="https://x.org/{}"'])
+def test_a_page_whose_long_tags_would_be_written_too_often_is_refused(tmp_path, tag):
+    """Each sentence in one long tag has the tag written again: 60 KB would make 80 MB."""
+    page = f"<p>x <{tag.format('t' * 40_000)}>{'Aa bb. ' * 2_000}</{tag[0]}></p>"
+    data, report = as_is(tmp_path, page)
+    with pytest.raises(ExportError, match="source.html.*tags are too long"):
+        translated_html(report, data)
+
+
+def test_a_long_link_over_a_few_sentences_is_written_for_each(tmp_path):
+    address = "https://x.org/" + "t" * 2_000
+    said = translate(tmp_path, f'<p>x <a href="{address}">One. Two. Three.</a></p>')
+    assert "One." in said and "Three." in said

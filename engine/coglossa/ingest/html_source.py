@@ -58,6 +58,13 @@ _WRAPPERS = frozenset(
 )
 # In a tag, only these count as white space: a no-break space is part of a value
 _S = r"[ \t\n\r\f]"
+# What a <head> can hold: a parser ends it at anything else
+_IN_HEAD = frozenset(
+    {
+        *("base", "basefont", "bgsound", "link", "meta", "noframes", "noscript", "script"),
+        *("style", "template", "title"),
+    }
+)
 _NAME = re.compile(r"[A-Za-z][^ \t\n\r\f/>]*")
 _ATTRIBUTE = re.compile(
     r"""[ \t\n\r\f/]*([^ \t\n\r\f/>][^ \t\n\r\f/>=]*)"""
@@ -192,13 +199,31 @@ class HtmlSource:
                     whole = token.pair is not None
                     bars += not whole or token.name in BLOCK_TAGS or token.name == "hr"
                     if token.kind == "start" and whole and _is_skipped(self, token):
-                        assert token.pair is not None
-                        stop = token.pair
+                        stop = self._skipped_to(n)
                 elif token.kind == "text" and not token.blank:
                     texts += bool(_solid(unescape(self.source(n, n))))
                 breaks += token.name == "br"
             counts.append(_Counts(bars, texts, breaks))
         return skipped, counts
+
+    def _skipped_to(self, n: int) -> int:
+        """The last token inside the skipped element that starts at `n`: its end tag, or for a
+        <head> that holds more than one can, the token before that."""
+        end = self.tokens[n].pair
+        assert end is not None
+        if self.tokens[n].name != "head":
+            return end
+        at = n + 1
+        while at < end:
+            token = self.tokens[at]
+            if token.kind == "text" and not token.blank:
+                return at - 1
+            if token.kind == "start":
+                if token.name not in _IN_HEAD:
+                    return at - 1
+                at = max(at, token.pair or at)
+            at += 1
+        return end
 
     def _says_utf8(self) -> bool:
         """Whether the first <meta> that names an encoding names UTF-8."""

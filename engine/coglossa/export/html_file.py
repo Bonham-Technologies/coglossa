@@ -58,6 +58,7 @@ _TAGS = {
     MarkKind.SUBSCRIPT: "sub",
 }
 _SPACES = re.compile(r"\s*")
+_REPEATED = 1_000_000  # characters of tags written again, over those of the page itself
 _ID = re.compile(r"[iI][dD]\s*=\s*\Z")
 _WORD = re.compile(r"[A-Za-z0-9_]")
 
@@ -90,9 +91,12 @@ def translated_html(report: Report, original: bytes) -> bytes:
     ]
     for _, place in writable:
         writer.settings(place)
-    for block, place in writable:
-        assert place.layout is not None
-        writer.block(place.layout, block, passages.get(block.id, []))
+    try:
+        for block, place in writable:
+            assert place.layout is not None
+            writer.block(place.layout, block, passages.get(block.id, []))
+    except SourceError as e:
+        raise ExportError(f"{name} could not be written back as {a_file(APP)}: {e}") from e
     return writer.save()
 
 
@@ -149,6 +153,7 @@ class _Writer:
         self.values: dict[int, dict[str, str]] = {}  # new attribute values, by start tag
         self.pieces: list[tuple[int, int, str]] = []  # (start, end, what goes there)
         self.written = False
+        self.room = len(source.text) + _REPEATED
 
     def alt(self, place: Place, text: str) -> None:
         assert place.tag is not None
@@ -169,6 +174,12 @@ class _Writer:
             values["lang"] = self.lang
         if said in ("ltr", "rtl") or page and self.rtl:
             values["dir"] = "rtl" if self.rtl else "ltr"
+
+    def repeat(self, *tags: str) -> None:
+        """Counts tags written again: one long tag around many sentences is written for each."""
+        self.room -= sum(map(len, tags))
+        if self.room < 0:
+            raise SourceError("its tags are too long to write again for each sentence they hold")
 
     def tag(self, n: int, *, again: bool = False) -> str:
         """A start tag as it is written now: its new values in the quotes they had. One written
@@ -461,10 +472,15 @@ class _Formatting:
         if not held:  # not formatted so in the original of this passage
             kind, href = key
             if kind is MarkKind.LINK:
-                return f'<a href="{escape(href or "")}">', "</a>"
+                link = f'<a href="{escape(href or "")}">'
+                self.text.writer.repeat(link)
+                return link, "</a>"
             return f"<{_TAGS[kind]}>", f"</{_TAGS[kind]}>"
         element = held[min(sum(end <= at for end in self.ends[key]), len(held) - 1)]
         writer = self.text.writer
-        tag = writer.tag(element.start, again=element.start in self.text.used)
+        again = element.start in self.text.used
+        tag, close = writer.tag(element.start, again=again), self.text._close(element)
+        if again:
+            writer.repeat(tag, close)
         self.text.used.add(element.start)
-        return tag, writer.source.source(element.end, element.end)
+        return tag, close

@@ -114,3 +114,13 @@ def test_deeply_nested_tags_are_read_and_kept(tmp_path, page):
 def test_a_reasonable_nesting_is_written_back(tmp_path):
     page = "<p>w " + "<span>" * 40 + "x" + "</span>" * 40 + " z</p>"
     assert not any(b.provenance.word_kept for b in _ingest(tmp_path, page))
+
+
+def test_words_in_a_head_that_a_parser_ends_early_are_written_back(tmp_path):
+    page = (
+        "<html><head><title>T</title><noscript><img src=x></noscript>"
+        "<h1>Hello</h1><p>One two.</p></head><body><p>x</p></body></html>"
+    )
+    blocks = _ingest(tmp_path, page)
+    assert [b.text for b in blocks] == ["Hello", "One two.", "x"]
+    assert not any(b.provenance.word_kept for b in blocks)
