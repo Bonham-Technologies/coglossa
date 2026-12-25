@@ -872,8 +872,9 @@ left in the original language.
   (`kept_in_same_file`); the other downloads have what was translated.
 - In JSON and RESX downloads, a string with a part that was not translated keeps its original text
   whole instead of losing that part (CGL-277), and the same notice names it. In the filled-in XLIFF
-  download a segment with no translation is not filled in. In SRT and WebVTT downloads only the
-  untranslated sentence keeps its original words, beside the translated ones.
+  download a segment with no translation keeps what the file had there, or its original words. In
+  SRT and WebVTT downloads only the untranslated sentence keeps its original words, beside the
+  translated ones.
 - Two lines of one paragraph or cell stay on two lines in the downloads (CGL-273), unless their
   sentences were translated together. Plain text and Markdown files are the exception: there, a
   line end inside a paragraph is read as a space, as before.
@@ -942,8 +943,9 @@ read: save them as `.odt`, `.ods` or `.odp` first.
 ### App text files (JSON and RESX)
 
 Coglossa reads an app's text files, JSON (`.json`) and .NET resource files (`.resx`, CGL-163),
-with the libraries it already ships. Each string is one passage of its own, never joined with
-the next, and the Download menu offers the file back in its own format
+with the libraries it already ships. Each string is translated on its own, never joined with
+the next (one of several sentences can be several passages), and the Download menu offers the
+file back in its own format
 (`GET /api/runs/{id}/exports/json-file` or `resx`; `exports/json` is still the report): the same
 file with only the strings' text changed, so keys, numbers, other resources and the file's
 structure are as they were. Placeholders such as `{0}`, `{name}`, `%s` and .NET's `{0,-10}`
