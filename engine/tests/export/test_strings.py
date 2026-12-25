@@ -11,6 +11,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from lxml import etree
 
+from coglossa.export.kept import kept_notices
 from coglossa.export.office import ExportError
 from coglossa.export.strings import translated_json, translated_resx
 from coglossa.ingest import registry
@@ -18,9 +19,9 @@ from coglossa.ingest.base import IngestError
 from coglossa.ingest.jsonfile import JsonIngestor
 from coglossa.ingest.strings import ends, translatable
 from coglossa.pipeline import RunOptions, run_document
-from coglossa.schema import Report
+from coglossa.schema import FlagCode, Report
 from tests._timing import assert_scales_linearly
-from tests.export.conftest import make_span, translated_report
+from tests.export.conftest import halved, make_span, translated_report
 from tests.ingest.test_strings import APP_JSON, RESX
 
 
@@ -345,3 +346,51 @@ def test_a_line_break_between_two_passages_of_a_string_stays(tmp_path, name, dat
     report = report.model_copy(update={"segments": segments, "spans": spans})
     got = write(report, data)
     assert got.replace(b"\r\n", b"\n") == data.replace(b"Un.", b"One.").replace(b"Deux.", b"Two.")
+
+
+def _notice(report):
+    [notice] = kept_notices(report.document.format, report.blocks, report.segments, report.spans)
+    assert notice.code is FlagCode.KEPT_IN_SAME_FILE
+    return notice
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "write", "where"),
+    [
+        ("fr.json", '{"a": " Un. Deux. ", "b": "Trois."}', translated_json, "value at /a"),
+        (
+            "S.resx",
+            '<root><data name="a"><value> Un. Deux. </value></data>'
+            '<data name="b"><value>Trois.</value></data></root>',
+            translated_resx,
+            "resource 'a'",
+        ),
+    ],
+)
+def test_a_string_with_an_untranslated_part_keeps_its_text_whole(
+    tmp_path, name, data, write, where
+):
+    """CGL-277: never cut short to the sentences that were translated, and the notice names it."""
+    fmt = name.split(".")[1]
+    report, _ = _report(tmp_path, name, data.encode(), fmt)
+    assert kept_notices(fmt, report.blocks, report.segments, report.spans) == []
+    report = halved(report, "Un. Deux.", "Un.")
+    got = write(report, data.encode()).decode()
+    assert got == data.replace("Trois.", "[en] Trois.")
+    assert _notice(report).explanation == (
+        f"In the App text file ({fmt.upper()}) download, 1 string keeps its original words: "
+        f'"Un. Deux." ({where}). It has a part that was not translated. '
+        "The other downloads have what was translated."
+    )
+
+
+def test_strings_with_no_translation_are_counted_in_the_notice(tmp_path):
+    data = json.dumps({f"k{n}": f"Mot {n}" for n in range(12)}).encode()
+    report, _ = _report(tmp_path, "fr.json", data, "json")
+    blank = [s.model_copy(update={"text": " "}) for s in report.spans]
+    report = report.model_copy(update={"spans": blank})
+    assert translated_json(report, data) == data
+    notice = _notice(report)
+    assert "12 strings keep their original words" in notice.explanation
+    assert "; and 2 more. Each has a part that was not translated." in notice.explanation
+    assert notice.evidence == {"blocks": [b.id for b in report.blocks]}

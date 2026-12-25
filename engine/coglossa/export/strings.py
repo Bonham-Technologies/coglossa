@@ -10,10 +10,11 @@ inside it the comments, CDATA sections, `xml:space`, other resources and the sch
 (an attribute's quotes, and the order of namespace declarations, may be written differently).
 The file is written in the original's encoding and line breaks.
 
-Each string keeps the spaces at its ends. A string none of whose text was translated keeps its
-original text: a value is never left empty. A passage may not join two strings (the translate
-stage holds each on its own); if one still does, the download is refused rather than written
-with a string's translation inside another's."""
+Each string keeps the spaces at its ends. A string with a part that was not translated keeps its
+original text whole (CGL-277): a value is never left empty or cut short, and the run's notices
+name it (`coglossa.export.kept`). A passage may not join two strings (the translate stage holds
+each on its own); if one still does, the download is refused rather than written with a string's
+translation inside another's."""
 
 import hashlib
 import json
@@ -23,6 +24,7 @@ from typing import Any
 
 from lxml import etree
 
+from coglossa.export.kept import kept_blocks
 from coglossa.export.office import ExportError, a_file, blocks_in_order, mismatch, translations
 from coglossa.export.rows import source_name
 from coglossa.ingest import jsonfile, resx
@@ -71,8 +73,9 @@ def _check(report: Report, original: bytes, fmt: str, app: str) -> str:
 
 def string_translations(report: Report, app: str) -> dict[str, str]:
     """Each translated string's text by block id, cleaned of characters no file can hold; a
-    string with no text left is not in it, so it keeps its original. A passage that joins two
-    strings is refused, naming the string it ran into."""
+    string with a passage that has no translation, or with no text left, is not in it, so it keeps
+    its original whole (CGL-277). A passage that joins two strings is refused, naming the string
+    it ran into."""
     block_of = {seg.id: seg.block_id for seg in report.segments}
     order = [seg.id for seg in report.segments]
     position = {sid: i for i, sid in enumerate(order)}
@@ -85,7 +88,8 @@ def string_translations(report: Report, app: str) -> dict[str, str]:
                 f"{source_name(report).name} could not be written back as {a_file(app)}: the "
                 f"translation of {locators[joined]} was joined with the string before it"
             )
-    cleaned = {block_id: clean_text(t.text) for block_id, t in translations(report).items()}
+    kept = kept_blocks(report.blocks, report.segments, report.spans)
+    cleaned = {i: clean_text(t.text) for i, t in translations(report, kept).items()}
     return {block_id: text for block_id, text in cleaned.items() if text.strip()}
 
 
@@ -117,7 +121,7 @@ def translated_json(report: Report, original: bytes) -> bytes:
     pos = 0
     for s, block in zip(found, blocks, strict=True):
         if block.id not in texts:
-            continue  # nothing of it was translated: it keeps its text
+            continue  # not all of it was translated: it keeps its text
         new = _in_place(s.text, texts[block.id])
         out += [text[pos : s.start], json.dumps(new, ensure_ascii=False)]
         pos = s.end
