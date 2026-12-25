@@ -343,8 +343,10 @@ many chunk jobs it has in flight.
 `coglossa doctor` checks an installation end to end: the config, prompts, language tiers, each
 backend and model (reachable, a test completion, structured output, context window), the scorer,
 the database (reachable and migrated) and the storage path. Each problem comes with a fix.
-`--no-probe` skips the context-window probe; `--json` prints the result as JSON. The exit code is
-`0` when nothing failed and `1` otherwise.
+The context-window probe hides a code at the start, middle and end of a long prompt and asks for
+them back, so a server that cuts long prompts without saying so fails the check. `--no-probe` skips
+the probe; `--json` prints the result as JSON. The exit code is `0` when nothing failed and `1`
+otherwise.
 
 Config sections:
 

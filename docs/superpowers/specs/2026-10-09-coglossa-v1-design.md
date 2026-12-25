@@ -344,7 +344,7 @@ created → ingesting → profiling → building_guide → [awaiting_guide_appro
 Available as a CLI command and on the UI's System page. It checks:
 
 - config validity and the role constraints
-- for each backend: reachable; models listed by `/v1/models`; a test completion succeeds; schema-constrained output works when declared; the declared context window is plausible (a probe prompt)
+- for each backend: reachable; models listed by `/v1/models`; a test completion succeeds; schema-constrained output works when declared; the declared context window is plausible (a long probe prompt whose start, middle and end the model must have seen)
 - scorer health and which models are loaded
 - database connectivity and migration state
 - that the storage location is writable.
