@@ -87,3 +87,30 @@ def test_long_pages_are_read_in_linear_time(piece):
     started = time.perf_counter()
     HtmlSource((piece * 20_000).encode())
     assert time.perf_counter() - started < 30
+
+
+def test_ends_that_belong_far_back_are_read_in_linear_time():
+    """Each block would be read from its last link's start, over all the links between (CGL-270)."""
+    started = time.perf_counter()
+    HtmlSource(("<a>" * 20_000 + "a</a>b<hr>" * 20_000).encode())
+    assert time.perf_counter() - started < 30
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<p>w " + "<a>" * 5_000 + "x" + "</a>" * 5_000 + " z</p>",
+        "<a>" * 5_000 + "a</a>b<br>" * 5_000,
+        "<p>w " + "<code><i>" * 100 + "x" + "</i></code>" * 100 + " z</p>",
+    ],
+)
+def test_deeply_nested_tags_are_read_and_kept(tmp_path, page):
+    path = tmp_path / "deep.html"
+    path.write_text(page)
+    read = HtmlIngestor().ingest(path).blocks
+    assert read and all(b.provenance.word_kept for b in read)
+
+
+def test_a_reasonable_nesting_is_written_back(tmp_path):
+    page = "<p>w " + "<span>" * 40 + "x" + "</span>" * 40 + " z</p>"
+    assert not any(b.provenance.word_kept for b in _ingest(tmp_path, page))

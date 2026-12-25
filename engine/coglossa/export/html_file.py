@@ -245,6 +245,20 @@ class _Writer:
         return "" if ended or self.source.ends_raw else "</html>"
 
 
+def _touching(elements: list[Element], spans: list[tuple[int, int]]) -> list[list[Element]]:
+    """The elements that share words with each span, both in the order they start."""
+    out = []
+    near: list[Element] = []
+    n = 0
+    for a, b in spans:
+        while n < len(elements) and elements[n].a < b:
+            near.append(elements[n])
+            n += 1
+        near = [e for e in near if a < e.b]
+        out.append([e for e in near if e.a < b])
+    return out
+
+
 class _Text:
     """A block's words written anew: its passages' translations, with what the words held."""
 
@@ -278,17 +292,27 @@ class _Text:
         elements = self.layout.elements
         wrappers = [e for e in elements if e.key is None and not e.literal]
         spans = [(self._place(p.start), self._place(p.end)) for p in self.passages]
-        around = [[e for e in wrappers if e.a <= a and b <= e.b] for a, b in spans]
+        around = [
+            [e for e in near if e.a <= a and b <= e.b]
+            for (a, b), near in zip(spans, _touching(wrappers, spans), strict=True)
+        ]
         self.used |= {e.start for held in around for e in held}
-        texts = [self._passage(p, *at) for p, at in zip(self.passages, spans, strict=True)]
+        # also one that holds words of the next passage, whose tags are then written for each
+        inside = _touching([e for e in elements if e.a < e.b], spans)
+        texts = [
+            self._passage(p, *at, near)
+            for p, at, near in zip(self.passages, spans, inside, strict=True)
+        ]
         things = [
             *((at, first, self.writer.copy(first, last)) for at, first, last in self.layout.things),
             *((e.a, e.start, self._anchor(e)) for e in elements if self._named(e)),
         ]
         things.sort(key=lambda t: t[:2])
+        where = [at for at, _, _ in things]
 
         def held(low: int, high: int) -> str:
-            return "".join(text for at, _, text in things if low < at <= high)
+            some = things[bisect_right(where, low) : bisect_right(where, high)]
+            return "".join(text for _, _, text in some)
 
         starts = [a for a, _ in spans]
         out = [held(-1, starts[0] if starts else len(self.solid))]
@@ -333,14 +357,13 @@ class _Text:
 
     # ------------------------------------------------------------------ one passage
 
-    def _passage(self, passage: _Passage, a: int, b: int) -> str:
-        """A passage's translation with its formatting, code and line breaks."""
+    def _passage(self, passage: _Passage, a: int, b: int, inside: list[Element]) -> str:
+        """A passage's translation with its formatting, code and line breaks. `inside`: the
+        elements that hold words of it."""
         text = passage.text
         keys = [k - self.layout.around for k in char_keys(len(text), passage.marks)]
-        literals = self._literals(text, a, b)
+        literals = self._literals(text, [e for e in inside if a <= e.a and e.b <= b])
         line = self.block.text.count("\n", 0, passage.start)
-        # also one that holds words of the next passage, whose tags are then written for each
-        inside = [e for e in self.layout.elements if e.a < e.b and e.a < b and a < e.b]
         tags = _Formatting(self, passage.marks, inside)
         at = 0
         while at < len(text):
@@ -368,13 +391,13 @@ class _Text:
     def _words(self, element: Element) -> str:
         return self.block.text[self.solid[element.a] : self.solid[element.b - 1] + 1]
 
-    def _literals(self, text: str, a: int, b: int) -> dict[int, Element]:
+    def _literals(self, text: str, elements: list[Element]) -> dict[int, Element]:
         """Where the code and the text not to translate of a passage go in its translation. A
         translation that doesn't hold a literal as often as the original gets it as plain text:
         which of its words are the code can't be told."""
         same: dict[str, list[Element]] = defaultdict(list)
-        for element in self.layout.elements:
-            if element.literal and a <= element.a and element.b <= b:
+        for element in elements:
+            if element.literal:
                 same[self._words(element)].append(element)
         out: dict[int, Element] = {}
         taken: list[tuple[int, int]] = []

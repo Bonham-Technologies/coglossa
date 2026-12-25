@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from html import unescape
 from itertools import count
-from typing import Any
+from typing import Any, NamedTuple
 
 import lxml.html
 from lxml import etree
@@ -76,6 +76,7 @@ _PRIVATE = range(0xE001, 0xF8FF)
 _UTF8 = re.compile(r"\s*utf-?8\s*", re.IGNORECASE)
 _CHARSET = re.compile(r"""charset\s*=\s*["']?([^\s;"']+)""", re.IGNORECASE)
 _FORMATS = 64  # more formats around one text than this are tags that were never closed
+_DEEP = 64  # and so are more inline elements inside each other than this
 
 
 class SourceError(ValueError):
@@ -96,6 +97,12 @@ class Token:
     block: int | None = None  # a start tag's nearest block element: itself, or one it is inside
     blank: bool = False  # text that is only white space
     closed: bool = False  # a tag that ends in "/>"
+
+
+class _Counts(NamedTuple):
+    bars: int  # tags that no run of a block's words can have in it
+    texts: int  # texts with words
+    breaks: int  # <br>
 
 
 @dataclass(frozen=True)
@@ -145,6 +152,7 @@ class HtmlSource:
             # any encoding could be meant, so other letters are written as character references
             self.encoding = "ascii"
         self.formats = self._formats()
+        self.skipped, self.counts = self._count()
         self.items: list[Item] = []
         self.places: list[Place] = []
         self._read()
@@ -169,6 +177,28 @@ class HtmlSource:
                 keys = keys | {key} if len(keys) < _FORMATS else None
             out[n] = keys
         return out
+
+    def _count(self) -> tuple[list[bool], list[_Counts]]:
+        """Which tokens are inside an element that ingest skips, and how many of what
+        `_Reader` looks for are before each token and after the last, but for those."""
+        skipped: list[bool] = []
+        counts = [_Counts(0, 0, 0)]
+        stop = -1  # the end of the skipped element being read
+        for n, token in enumerate(self.tokens):
+            skipped.append(n <= stop)
+            bars, texts, breaks = counts[-1]
+            if n > stop:
+                if token.kind in ("start", "end"):
+                    whole = token.pair is not None
+                    bars += not whole or token.name in BLOCK_TAGS or token.name == "hr"
+                    if token.kind == "start" and whole and _is_skipped(self, token):
+                        assert token.pair is not None
+                        stop = token.pair
+                elif token.kind == "text" and not token.blank:
+                    texts += bool(_solid(unescape(self.source(n, n))))
+                breaks += token.name == "br"
+            counts.append(_Counts(bars, texts, breaks))
+        return skipped, counts
 
     def _says_utf8(self) -> bool:
         """Whether the first <meta> that names an encoding names UTF-8."""
@@ -480,6 +510,10 @@ class _Attributes:
         return "notranslate" in (self.get("class") or "").split()
 
 
+def _is_skipped(source: HtmlSource, token: Token) -> bool:
+    return token.name in SKIP or is_noteref(_Attributes(source, token))
+
+
 def _layout(source: HtmlSource, words: list[_Words], shared: frozenset[MarkKey]) -> Layout | None:
     try:
         return _Reader(source, words).layout(shared)
@@ -498,7 +532,9 @@ class _Reader:
             raise _Unsafe
         worded = [n for n, count in words if n is not None and count]
         self.first, self.last = worded[0], worded[-1]
+        self.texts = len(worded)
         self.count = 0  # the characters read so far
+        self.depth = 0  # how many elements the token being read is inside
         self.elements: list[Element] = []
         self.things: list[tuple[int, int, int]] = []
         self.breaks: list[tuple[int, int]] = []
@@ -519,34 +555,43 @@ class _Reader:
         return Layout(self.first, self.last, self.elements, self.things, self.breaks, around)
 
     def _pair_up(self) -> None:
-        """Widens the run until every tag in it has its other half there."""
+        """Widens the run until every tag in it has its other half there. What is added holds no
+        words, so no token is read for more than the two blocks beside it."""
+        if self.source.skipped[self.first] or self.source.skipped[self.last]:
+            raise _Unsafe  # the parser read words that ingest skips
+        if self._counted(self.first, self.last) != (0, self.texts):
+            raise _Unsafe  # another block's words
         todo = [(self.first, self.last)]
         while todo:
             for n in self._over(*todo.pop()):
-                token = self.tokens[n]
-                if token.kind not in ("start", "end"):
+                pair = self.tokens[n].pair
+                if pair is None:
                     continue
-                if token.pair is None or token.name in BLOCK_TAGS or token.name == "hr":
+                if pair < self.first:
+                    added = (pair, self.first - 1)
+                    self.first = pair
+                elif pair > self.last:
+                    added = (self.last + 1, pair)
+                    self.last = pair
+                else:
+                    continue
+                if self._counted(*added) != (0, 0):
                     raise _Unsafe
-                if token.pair < self.first:
-                    todo.append((token.pair, self.first - 1))
-                    self.first = token.pair
-                elif token.pair > self.last:
-                    todo.append((self.last + 1, token.pair))
-                    self.last = token.pair
+                todo.append(added)
+
+    def _counted(self, first: int, last: int) -> tuple[int, int]:
+        """How many tags that can't be there and how many texts with words a run holds."""
+        before, after = self.source.counts[first], self.source.counts[last + 1]
+        return after.bars - before.bars, after.texts - before.texts
 
     def _over(self, first: int, last: int) -> Iterator[int]:
         """The tokens from `first` to `last`, but for those inside an element ingest skips."""
         n = first
         while n <= last:
             yield n
-            token = self.tokens[n]
-            if token.kind == "start" and token.pair is not None and self._skipped(token):
-                n = token.pair
             n += 1
-
-    def _skipped(self, token: Token) -> bool:
-        return token.name in SKIP or is_noteref(_Attributes(self.source, token))
+            while n <= last and self.source.skipped[n]:
+                n += 1
 
     def _around(self, shared: frozenset[MarkKey]) -> frozenset[MarkKey]:
         """Which of `shared` are the formatting of elements the whole run is inside, block
@@ -590,13 +635,8 @@ class _Reader:
         """Whether nothing in an element was read as a word or a line break."""
         if token.kind != "start" or token.pair is None:
             return False
-        if self._skipped(token):
-            return True
-        return all(
-            (t := self.tokens[i]).name != "br"
-            and (t.kind != "text" or t.blank or self.words.get(i) == 0)
-            for i in self._over(n + 1, token.pair - 1)
-        )
+        before, after = self.source.counts[n + 1], self.source.counts[token.pair]
+        return before[1:] == after[1:]
 
     def _element(self, n: int, token: Token, inner: set[MarkKey] | None) -> None:
         attributes = _Attributes(self.source, token)
@@ -607,15 +647,20 @@ class _Reader:
         if is_footnote(attributes) or not (known or literal) or linked and key is None:
             raise _Unsafe
         assert token.pair is not None
-        begin = self.count
+        begin, breaks = self.count, len(self.breaks)
+        self.depth += 1
+        if self.depth > _DEEP:
+            raise _Unsafe
         if inner is not None:
             if key is not None:
                 inner.add(key)
             self._read(n + 1, token.pair - 1, inner)
+            self.depth -= 1
             return
         held = set() if key is None else {key}
         self._read(n + 1, token.pair - 1, held if literal else None)
-        if literal and any(n < br and at in (begin, self.count) for at, br in self.breaks):
+        self.depth -= 1
+        if literal and any(at in (begin, self.count) for at, _ in self.breaks[breaks:]):
             raise _Unsafe  # a line break before or after the code would move with it
         self.elements.append(
             Element(n, token.pair, begin, self.count, key, literal, frozenset(held))
