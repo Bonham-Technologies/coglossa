@@ -1,0 +1,545 @@
+"""An HTML file's source text and where each of its blocks is written in it (CGL-270), so the
+same-file download (`coglossa.export.html_file`) can put a translation in place of a block's words
+and leave every other character of the file as it was.
+
+lxml keeps no source positions and would rewrite the quotes, entities and implied tags of a page
+it saved, so the source is split into tokens here, and a marked copy of it, with a numbered
+attribute on each start tag and a numbered marker in each text, goes through ingest's own parse and
+walk (`coglossa.ingest.html`). Each block then knows the texts its words are in, and each alt text
+its tag. The marked copy has to read as the same blocks as the file; if it doesn't, nothing is
+written (`SourceError` here, or the download's own check against the run).
+
+A block's place is the smallest run of tokens that holds all its words and in which every tag has
+its other half. A translation can be written there only when the run holds nothing but the
+block's words and inline markup whose loss or move does no harm (`_layout`); a block without such
+a place keeps its original words."""
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from html import unescape
+from typing import Any
+
+import lxml.html
+from lxml import etree
+
+from coglossa.ingest.base import strip_nul
+from coglossa.ingest.html import (
+    BLOCK_TAGS,
+    CODE_TAGS,
+    LINE_BREAK,
+    SKIP,
+    Collector,
+    Item,
+    is_footnote,
+    is_noteref,
+    mark_of,
+)
+from coglossa.schema import BlockKind
+from coglossa.segment.markup import MarkKey
+
+_VOID = frozenset(
+    {
+        *("area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img"),
+        *("input", "keygen", "link", "meta", "param", "source", "track", "wbr"),
+    }
+)
+# Elements whose content is text, not tags
+_RAW = frozenset(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes"])
+# Inline elements that say how words look or what they are: one around part of a passage is
+# dropped, as the same-file Word download drops a font that changes in the middle of a sentence
+_WRAPPERS = frozenset(
+    {
+        *("span", "font", "small", "big", "abbr", "acronym", "cite", "dfn", "mark", "kbd"),
+        *("var", "time", "data", "tt", "bdi", "nobr"),
+    }
+)
+_NAME = re.compile(r"[A-Za-z][^\s/>]*")
+_ATTRIBUTE = re.compile(
+    r"""[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?"""
+)
+_OPEN_QUOTE = re.compile(r"""\s*=\s*["']""")
+_TAG_END = re.compile(r"[\s/]*>")
+# White space as ingest sees it, as it is or as a character reference
+_SPACE = r"(?:\s|&nbsp;|&#160;|&#[xX][aA]0;)"
+_SPACES = re.compile(f"{_SPACE}*")
+_LAST_SPACE = re.compile(f"{_SPACE}\\Z")
+_PRIVATE = range(0xE001, 0xF8FF)
+
+
+class SourceError(ValueError):
+    """The file's source can't be followed, so nothing can be written back into it."""
+
+
+@dataclass
+class Token:
+    """A piece of the source: text; a start or end tag; or a comment, doctype or the like."""
+
+    kind: str  # "text", "start", "end" or "other"
+    start: int
+    end: int
+    name: str = ""  # a tag's, in lower case
+    attrs: dict[str, tuple[int, int] | None] = field(default_factory=dict)  # where its values are
+    pair: int | None = None  # a tag's other half; a void or self-closed element's is itself
+    parent: int | None = None  # the start tag it is inside
+    blank: bool = False  # text that is only white space
+
+
+@dataclass(frozen=True)
+class Element:
+    """An inline element around some of a block's words: which ones, counted in characters
+    that are not white space, and what it is."""
+
+    start: int  # its start tag
+    end: int  # its end tag
+    a: int
+    b: int
+    key: MarkKey | None = None  # formatting a passage records
+    literal: bool = False  # code, or marked not to translate
+    inner: frozenset[MarkKey] = frozenset()  # the formatting a literal's own tags give
+
+
+@dataclass(frozen=True)
+class Layout:
+    """What the tokens a block's words are in hold, each thing with the count of the block's
+    characters (but for white space) before it."""
+
+    first: int
+    last: int
+    elements: list[Element]  # in the order they open
+    things: list[tuple[int, int, int]]  # (characters before, first token, last token)
+    breaks: list[tuple[int, int]]  # (characters before, a <br>)
+    around: frozenset[MarkKey]  # the formatting of the elements all of it is inside
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a block is: an alt text's tag, or the texts its words are in."""
+
+    tag: int | None = None
+    layout: Layout | None = None
+    settings: frozenset[int] = frozenset()  # the tags around it that say a language or direction
+    writable: bool = True  # False: a translation can't be written there safely
+
+
+class HtmlSource:
+    """`data` split into tokens, with the blocks ingest reads from it and the place of each."""
+
+    def __init__(self, data: bytes) -> None:
+        self.text, self.encoding = _decode(data)
+        self.tokens = _tokens(self.text)
+        self.items: list[Item] = []
+        self.places: list[Place] = []
+        self._read()
+
+    def value(self, token: Token, name: str) -> str | None:
+        """A tag's attribute as it is written, without its quotes."""
+        if name not in token.attrs:
+            return None
+        where = token.attrs[name]
+        value = "" if where is None else self.text[slice(*where)]
+        return value[1:-1] if value[:1] in ("'", '"') else value
+
+    def source(self, first: int, last: int) -> str:
+        return self.text[self.tokens[first].start : self.tokens[last].end]
+
+    def edges(self, layout: Layout) -> tuple[int, int]:
+        """Where a block's words start and end in the source, without the space around them."""
+        first, last = self.tokens[layout.first], self.tokens[layout.last]
+        start, end = first.start, last.end
+        if first.kind == "text":
+            start = _SPACES.match(self.text, start, first.end).end()  # type: ignore[union-attr]
+        if last.kind == "text":
+            while space := _LAST_SPACE.search(self.text, max(last.start, end - 6), end):
+                end = space.start()
+        return start, end
+
+    def _read(self) -> None:
+        low, high = _unused(self.text)
+        attribute = "data-place"
+        while attribute in self.text.lower():
+            attribute += "x"
+        marked: list[str] = []
+        for n, token in enumerate(self.tokens):
+            piece = self.text[token.start : token.end]
+            if token.kind == "start":
+                at = 1 + len(token.name)
+                piece = f'{piece[:at]} {attribute}="{n}"{piece[at:]}'
+            elif token.kind == "text" and not token.blank:
+                at = len(piece) - len(piece.lstrip())
+                piece = f"{piece[:at]}{low}{n}{high}{piece[at:]}"
+            elif piece.lower().startswith("<?xml"):
+                piece = ""  # lxml refuses one in a string
+            marked.append(piece)
+        source = "".join(marked)
+        if not source.strip():
+            return
+        try:
+            root = lxml.html.document_fromstring(source)
+        except etree.ParserError:  # only comments or white space
+            return
+        walk = _Places(self, attribute, re.compile(f"{low}(\\d+){high}"))
+        walk.walk(root)
+        walk.flush()
+        self.items = walk.items
+        for n, (kind, _, _) in enumerate(walk.items):
+            settings = walk.settings.get(n, frozenset())
+            words = walk.words.get(n)
+            if n in walk.tags:
+                self.places.append(Place(tag=walk.tags[n], settings=settings))
+            elif kind is BlockKind.BREAK or words is None:  # a rule, or a <pre> left as written
+                self.places.append(Place())
+            else:
+                layout = _layout(self, words, walk.shared[n])
+                self.places.append(Place(None, layout, settings, layout is not None))
+
+
+def _decode(data: bytes) -> tuple[str, str]:
+    """The file's text and the encoding that gives the same bytes back, read as `parse_html`
+    reads it: UTF-8, else what the file declares."""
+    encoding = "utf-8"
+    try:
+        text = data.decode(encoding)
+    except UnicodeDecodeError:
+        try:
+            root = lxml.html.document_fromstring(data)
+            encoding = root.getroottree().docinfo.encoding or "iso-8859-1"
+            text = data.decode(encoding)
+            same = text.encode(encoding) == data
+        except (etree.ParserError, LookupError, UnicodeError) as e:
+            raise SourceError("the encoding of the file can't be told") from e
+        if not same:
+            raise SourceError("the file is not written in the encoding it declares") from None
+    return text, encoding
+
+
+def _unused(text: str) -> tuple[str, str]:
+    """Two private-use characters the file doesn't hold."""
+    held = set(text)
+    free = (c for c in map(chr, _PRIVATE) if c not in held)
+    low, high = next(free, None), next(free, None)
+    if low is None or high is None:
+        raise SourceError("the file uses every private-use character")
+    return low, high
+
+
+def _tokens(text: str) -> list[Token]:
+    out: list[Token] = []
+    at = begin = 1 if text.startswith("\ufeff") else 0
+
+    def words(end: int) -> None:
+        if begin < end:
+            blank = _SPACES.fullmatch(text, begin, end) is not None
+            out.append(Token("text", begin, end, blank=blank))
+
+    while (at := text.find("<", at)) >= 0:
+        token = _tag(text, at)
+        if token is None:  # a "<" in the text
+            at += 1
+            continue
+        words(at)
+        out.append(token)
+        at = begin = token.end
+        if token.kind == "start" and token.name in _RAW:
+            close = re.compile(rf"</{re.escape(token.name)}(?=[\s/>])", re.IGNORECASE)
+            end = close.search(text, at)
+            stop = end.start() if end else len(text)
+            if at < stop:
+                out.append(Token("other", at, stop))
+            at = begin = stop
+    words(len(text))
+    _pair(text, out)
+    return out
+
+
+def _tag(text: str, at: int) -> Token | None:
+    """The tag, comment or the like that starts at the "<" at `at`, or None if it starts none."""
+    if text.startswith("<!--", at):
+        # as a browser reads them, "<!-->" and "<!--->" are whole comments
+        end = text.find("-->", at + 2)
+        return Token("other", at, _after(end, 3))
+    closing = text.startswith("</", at)
+    name = _NAME.match(text, at + 1 + closing)
+    if name is None:
+        if closing or text.startswith(("<!", "<?"), at):
+            return Token("other", at, _after(text.find(">", at), 1))
+        return None
+    token = Token("end" if closing else "start", at, at, name[0].lower())
+    at = name.end()
+    while (end := _TAG_END.match(text, at)) is None:
+        attribute = _ATTRIBUTE.match(text, at)
+        if attribute is None:
+            raise SourceError("a tag is not closed")
+        at = attribute.end()
+        if attribute[2] is None and _OPEN_QUOTE.match(text, at):
+            raise SourceError("a quote is not closed")
+        # the first of two attributes with one name counts
+        token.attrs.setdefault(attribute[1].lower(), attribute.span(2) if attribute[2] else None)
+    token.end = end.end()
+    return token
+
+
+def _after(found: int, length: int) -> int:
+    if found < 0:
+        raise SourceError("a comment is not closed")
+    return found + length
+
+
+def _pair(text: str, tokens: list[Token]) -> None:
+    """Gives each tag its other half and each token the element it is in. An element whose end
+    tag is missing or comes after its parent's has no pair."""
+    inside: list[int] = []
+    held: dict[str, int] = {}  # how many open elements have each name
+    for n, token in enumerate(tokens):
+        if token.kind == "end" and held.get(token.name):
+            while True:
+                opened = inside.pop()
+                name = tokens[opened].name
+                held[name] -= 1
+                if name == token.name:
+                    break
+            token.pair, tokens[opened].pair = opened, n
+        token.parent = inside[-1] if inside else None
+        if token.kind != "start":
+            continue
+        if token.name in _VOID or text.endswith("/>", token.start, token.end):
+            token.pair = n
+        else:
+            inside.append(n)
+            held[token.name] = held.get(token.name, 0) + 1
+
+
+_Words = tuple[int | None, int]
+
+
+def _solid(text: str) -> str:
+    """`text` without white space, and what ingest leaves out."""
+    return "".join(strip_nul(text).replace(LINE_BREAK, "").split())
+
+
+class _Places(Collector):
+    """Ingest's walk over the marked copy: the same blocks, and where each is in the source."""
+
+    def __init__(self, source: HtmlSource, attribute: str, marker: re.Pattern[str]) -> None:
+        super().__init__(None)
+        self.source, self.attribute, self.marker = source, attribute, marker
+        # each item's words: (text token, how many characters that are not white space); the
+        # token is None for words the source doesn't have where the walk found them
+        self.words: dict[int, list[_Words]] = {}
+        self.tags: dict[int, int] = {}  # each alt text's tag
+        self.settings: dict[int, frozenset[int]] = {}
+        self.shared: dict[int, frozenset[MarkKey]] = {}  # the formatting all of an item has
+        self._words: list[_Words] = []
+        self._shared: list[frozenset[MarkKey]] = []
+        self._images: list[tuple[int, frozenset[int]]] = []
+        self._around: list[int] = []  # the tags with a language or a direction being read
+        self._said: set[int] = set()  # those around the words of the block being read
+
+    def _text(self, text: str) -> None:
+        pieces = self.marker.split(text)
+        if len(pieces) > 1 or _solid(text):
+            self._shared.append(self._keys)
+        if solid := _solid(pieces[0]):
+            self._words.append((None, len(solid)))
+        for n, piece in zip(pieces[1::2], pieces[2::2], strict=True):
+            solid = _solid(piece)
+            # what the parser reads as text the tokens may not, and the reverse
+            same = solid == _solid(unescape(self.source.source(int(n), int(n))))
+            self._words.append((int(n) if same else None, len(solid)))
+        self._said.update(self._around)
+        super()._text(pieces[0] + "".join(pieces[2::2]))
+
+    def _image(self, el: Any, tag: str) -> None:
+        before = len(self._alt)
+        super()._image(el, tag)
+        if len(self._alt) > before:
+            self._images.append((int(el.get(self.attribute)), frozenset(self._around)))
+
+    def _keep_pre(self, el: Any) -> None:
+        before = len(self.items)
+        super()._keep_pre(el)
+        for n in range(before, len(self.items)):
+            kind, text, locator = self.items[n]
+            self.items[n] = (kind, self.marker.sub("", text), locator)
+
+    def _flush_text(self) -> None:
+        n = len(self.items)
+        super()._flush_text()
+        if len(self.items) > n:
+            self.words[n], self.settings[n] = self._words, frozenset(self._said)
+            self.shared[n] = frozenset.intersection(*self._shared)
+        self._words, self._said, self._shared = [], set(), []
+
+    def flush(self) -> None:
+        super().flush()
+        for n, (tag, around) in enumerate(self._images, len(self.items) - len(self._images)):
+            self.tags[n], self.settings[n] = tag, around
+        self._images = []
+
+    def walk(self, el: Any) -> None:
+        says = isinstance(el.tag, str) and any(el.get(a) for a in ("lang", "xml:lang", "dir"))
+        n = el.get(self.attribute) if says else None
+        if n is None:
+            super().walk(el)
+            return
+        self._around.append(int(n))
+        super().walk(el)
+        self._around.pop()
+
+
+class _Unsafe(Exception):
+    """A translation can't be written where the block is."""
+
+
+class _Attributes:
+    """A start tag's attributes, as ingest's questions ask an element for them."""
+
+    def __init__(self, source: HtmlSource, token: Token) -> None:
+        self.source, self.token = source, token
+
+    def get(self, name: str) -> str | None:
+        value = self.source.value(self.token, name)
+        return None if value is None else unescape(value)
+
+    @property
+    def literal(self) -> bool:
+        said = self.get("translate")
+        if self.token.name in CODE_TAGS:
+            return True
+        if said is not None:
+            return said.strip().lower() == "no"
+        return "notranslate" in (self.get("class") or "").split()
+
+
+def _layout(source: HtmlSource, words: list[_Words], shared: frozenset[MarkKey]) -> Layout | None:
+    try:
+        return _Reader(source, words).layout(shared)
+    except _Unsafe:
+        return None
+
+
+class _Reader:
+    """Finds what the tokens that hold a block's words also hold, or that a translation can't
+    be written there (`_Unsafe`)."""
+
+    def __init__(self, source: HtmlSource, words: list[_Words]) -> None:
+        self.source, self.tokens = source, source.tokens
+        self.words = {n: count for n, count in words if n is not None}
+        if len(self.words) < len(words):
+            raise _Unsafe
+        worded = [n for n, count in words if n is not None and count]
+        self.first, self.last = worded[0], worded[-1]
+        self.count = 0  # the characters read so far
+        self.elements: list[Element] = []
+        self.things: list[tuple[int, int, int]] = []
+        self.breaks: list[tuple[int, int]] = []
+
+    def layout(self, shared: frozenset[MarkKey]) -> Layout:
+        """`shared`: the formatting that ingest found on all the words. A tag around them may have
+        ended before them, as a link does when another starts in it."""
+        self._pair_up()
+        around = shared & self._around()
+        self._read(self.first, self.last)
+        self.elements.sort(key=lambda e: e.start)
+        return Layout(
+            self.first, self.last, self.elements, self.things, self.breaks, around & shared
+        )
+
+    def _pair_up(self) -> None:
+        """Widens the run until every tag in it has its other half there."""
+        todo = [(self.first, self.last)]
+        while todo:
+            for n in self._over(*todo.pop()):
+                token = self.tokens[n]
+                if token.kind not in ("start", "end"):
+                    continue
+                if token.pair is None or token.name in BLOCK_TAGS or token.name == "hr":
+                    raise _Unsafe
+                if token.pair < self.first:
+                    todo.append((token.pair, self.first - 1))
+                    self.first = token.pair
+                elif token.pair > self.last:
+                    todo.append((self.last + 1, token.pair))
+                    self.last = token.pair
+
+    def _over(self, first: int, last: int) -> Iterator[int]:
+        """The tokens from `first` to `last`, but for those inside an element ingest skips."""
+        n = first
+        while n <= last:
+            yield n
+            token = self.tokens[n]
+            if token.kind == "start" and token.pair is not None and self._skipped(token):
+                n = token.pair
+            n += 1
+
+    def _skipped(self, token: Token) -> bool:
+        return token.name in SKIP or is_noteref(_Attributes(self.source, token))
+
+    def _around(self) -> frozenset[MarkKey]:
+        """The formatting of the inline elements the whole run is inside."""
+        keys = set()
+        n = self.tokens[self.first].parent
+        while n is not None and self.tokens[n].name not in BLOCK_TAGS:
+            token = self.tokens[n]
+            keys.add(mark_of(_Attributes(self.source, token), token.name))
+            n = token.parent
+        if n is not None and self.tokens[n].name == "pre":  # its spacing would be lost
+            raise _Unsafe
+        return frozenset(k for k in keys if k is not None)
+
+    def _read(self, first: int, last: int, inner: set[MarkKey] | None = None) -> None:
+        """Reads the run, or, with `inner`, what is inside a literal."""
+        n = first
+        while n <= last:
+            token = self.tokens[n]
+            if token.kind == "text":
+                if n not in self.words and not token.blank:
+                    raise _Unsafe  # another block's words
+                self.count += self.words.get(n, 0)
+            elif token.name == "br":
+                self.breaks.append((self.count, n))
+            elif token.kind == "other" or token.pair == n or self._wordless(n, token):
+                if inner is not None:
+                    raise _Unsafe  # a thing inside code has no place of its own
+                end = n if token.pair is None else token.pair
+                self.things.append((self.count, n, end))
+                n = end
+            elif token.kind == "start":
+                self._element(n, token, inner)
+                assert token.pair is not None
+                n = token.pair
+            n += 1
+
+    def _wordless(self, n: int, token: Token) -> bool:
+        """Whether nothing in an element was read as a word or a line break."""
+        if token.kind != "start" or token.pair is None:
+            return False
+        if self._skipped(token):
+            return True
+        return all(
+            (t := self.tokens[i]).name != "br" and (t.kind != "text" or t.blank)
+            for i in self._over(n + 1, token.pair - 1)
+        )
+
+    def _element(self, n: int, token: Token, inner: set[MarkKey] | None) -> None:
+        attributes = _Attributes(self.source, token)
+        key = mark_of(attributes, token.name)
+        literal = attributes.literal
+        linked = token.name == "a" and attributes.get("href") is not None
+        known = key is not None or token.name in _WRAPPERS or token.name == "a" and not linked
+        if is_footnote(attributes) or not (known or literal) or linked and key is None:
+            raise _Unsafe
+        assert token.pair is not None
+        begin = self.count
+        if inner is not None:
+            if key is not None:
+                inner.add(key)
+            self._read(n + 1, token.pair - 1, inner)
+            return
+        held = set() if key is None else {key}
+        self._read(n + 1, token.pair - 1, held if literal else None)
+        if literal and any(n < br and at in (begin, self.count) for at, br in self.breaks):
+            raise _Unsafe  # a line break before or after the code would move with it
+        self.elements.append(
+            Element(n, token.pair, begin, self.count, key, literal, frozenset(held))
+        )

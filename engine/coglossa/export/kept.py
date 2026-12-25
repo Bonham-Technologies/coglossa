@@ -1,24 +1,33 @@
 """What keeps its original words in a same-file download, and the notice that names it (CGL-240,
-CGL-267, CGL-273).
+CGL-267, CGL-270, CGL-273).
 
 A paragraph or cell with a passage that has no translation keeps its words, rather than being
-left empty; so does a Word paragraph a translation can't be written back into safely
-(`word_kept`), and every one that shares a passage with one of those, however long the chain, so
-no text is lost or said twice. One whose sentences were all translated in an earlier one's
-passage is still left empty: its translation is there."""
+left empty; so does a Word or web page paragraph a translation can't be written back into
+safely (`word_kept`), and every one that shares a passage with one of those, however long the
+chain, so no text is lost or said twice. One whose sentences were all translated in an earlier
+one's passage is still left empty: its translation is there."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 
+from coglossa.ingest.html import HTML_FORMATS
 from coglossa.schema import Block, BlockKind, Flag, FlagCode, Segment, Span
 
 LISTED = 10  # the paragraphs the notice names; it counts the rest
 _EXCERPT = 60  # the characters of a paragraph the notice shows
 _WORD = "docx"
+# What a translation can't be written around, in the formats whose reading marks it (`word_kept`)
+_HOLDS = {
+    _WORD: "a page number, a cross-reference or a tracked change",
+    **dict.fromkeys(  # CGL-270
+        HTML_FORMATS, "a link to another place in the site or a tag that is not closed"
+    ),
+}
 # Each format's download, as the Download menu names it (web/src/set/SetHeader.tsx)
 _DOWNLOADS = {
     _WORD: "Same file (Word)",
+    **dict.fromkeys(HTML_FORMATS, "Same file (web page)"),
     "pptx": "PowerPoint file",
     "xlsx": "Excel file",
     "odt": "OpenDocument text",
@@ -111,7 +120,7 @@ def kept_notices(
 ) -> list[Flag]:
     """A document notice naming the paragraphs and table cells a run's same-file download leaves
     in the original language. None for a format without such a download, when there are none, or,
-    in a Word file read before they were marked, for those a translation can't be written into."""
+    in a file read before they were marked, for those a translation can't be written into."""
     if fmt not in KEPT_FORMATS:
         return []
     ids = kept_blocks(blocks, segments, spans)
@@ -122,15 +131,12 @@ def kept_notices(
     named = "; ".join(_named(b) for b in kept[:LISTED])
     if len(kept) > LISTED:
         named += f"; and {len(kept) - LISTED} more"
-    held = (
-        "holds something a translation can't be written around, such as a page number, a "
-        "cross-reference or a tracked change"
-    )
+    held = f"holds something a translation can't be written around, such as {_HOLDS.get(fmt, '')}"
     blank = "has a part that was not translated"
     empty = bool(_untranslated(kept, segments, spans) & ids)
     if one:
         why = f"It {held if kept[0].provenance.word_kept else blank}."
-    elif fmt != _WORD:
+    elif fmt not in _HOLDS:
         why = f"Each {blank}, or shares a sentence with one that does."
     elif empty:
         why = f"Each {held}, {blank}, or shares a sentence with one like that."
