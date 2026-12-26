@@ -23,6 +23,7 @@ export const FLAG_CODES: FlagCode[] = [
   "read_from_picture",
   "transcribed_from_audio",
   "translated_elsewhere",
+  "pair_may_not_match",
   "subtitle_too_long",
   "kept_in_word_file",
   "kept_in_same_file",

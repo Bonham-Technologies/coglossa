@@ -31,9 +31,16 @@ from coglossa.export.kept import kept_notices
 from coglossa.export.subtitles import subtitle_notices
 from coglossa.ingest.audio import AudioNeedsSpeechModelError, is_audio
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pairs import PAIRS_FORMAT, check_pairs, made_elsewhere
+from coglossa.ingest.pairs import (
+    ELSEWHERE_FORMATS,
+    PAIRS_FORMAT,
+    TWO_FILES_FORMAT,
+    check_pairs,
+    made_elsewhere,
+)
 from coglossa.ingest.pictures import is_picture
 from coglossa.ingest.registry import check_extension, check_supported
+from coglossa.ingest.two_files import ARCHIVE_NAME, check_two_files_name, pack, pairing
 from coglossa.ingest.xliff import FORMATS as XLIFF_FORMATS
 from coglossa.ingest.xliff import is_xliff, is_xliff_format
 from coglossa.ingest.xliff import languages as xliff_languages
@@ -46,6 +53,8 @@ from coglossa.schema import (
     DocumentInfo,
     DocumentProfile,
     Guide,
+    Pairing,
+    PairingCounts,
     PipelineProfile,
     Reliability,
     Report,
@@ -443,6 +452,54 @@ async def submit_pairs(
     return run_ids[0]
 
 
+async def submit_two_files(
+    db: Database,
+    storage: Storage,
+    queue: JobQueue,
+    cfg: CoglossaConfig,
+    prompts: PromptLibrary,
+    original: tuple[str, bytes],
+    translation: tuple[str, bytes],
+    *,
+    project: uuid.UUID,
+    source_lang: str,
+    target_lang: str,
+) -> uuid.UUID:
+    """CGL-285: store an original and its translation made elsewhere, two files (name, content),
+    and queue a run that matches their passages and checks the pairs, as `submit_pairs` does
+    those of one file. The document has the original's name."""
+    if same_language(source_lang, target_lang):
+        raise InvalidRequestError(
+            f"the original and the translation can't both be in {target_lang}; choose the "
+            "language of each"
+        )
+    files = [(_upload_name(name, data), data) for name, data in (original, translation)]
+    pictures = _reads_pictures(cfg, [(source_lang, target_lang)])
+    for name, _ in files:
+        check_two_files_name(name)
+        check_extension(name, pictures=pictures)
+    opts = RunOptions(
+        target_lang=target_lang,
+        source_lang=source_lang,
+        checkpoint=False,
+        use_project_guide=True,
+    )
+    run_ids = await _store_and_queue(
+        db,
+        storage,
+        queue,
+        cfg,
+        prompts,
+        files[0][0],
+        await asyncio.to_thread(pack, *files),
+        opts,
+        project=project,
+        fmt=TWO_FILES_FORMAT,
+        stored_as=ARCHIVE_NAME,
+    )
+    return run_ids[0]
+
+
 async def _store_and_queue(
     db: Database,
     storage: Storage,
@@ -457,10 +514,12 @@ async def _store_and_queue(
     fmt: str,
     all_languages: bool = False,
     replaces: uuid.UUID | None = None,
+    stored_as: str | None = None,
     instructions: str | None = None,
 ) -> list[uuid.UUID]:
     """The runs of the stored file: the one `opts` asks for first, or, for a new version of the
-    document `replaces` (CGL-244, no `opts`), one per language of that document."""
+    document `replaces` (CGL-244, no `opts`), one per language of that document. `stored_as`:
+    the stored file's name when `data` is not the file `name` itself (CGL-285)."""
     document_id = uuid.uuid4()
     stored_dir: str | None = None
     committing = False
@@ -471,7 +530,7 @@ async def _store_and_queue(
             else:
                 row = await runs.get_or_create_project(s, project)
             stored_dir = f"projects/{row.id}/documents/{document_id}/"
-            key = stored_dir + safe_filename(name)
+            key = stored_dir + (stored_as or safe_filename(name))
             # storage is blocking I/O (a bucket upload): off the event loop, and waited for
             # even when cancelled, so the clean-up below runs after the file has landed
             await _to_the_end(storage.put, key, data)
@@ -631,8 +690,10 @@ async def _check_again(s: AsyncSession, doc: Document, opts: RunOptions) -> RunO
     first = await s.scalar(
         select(Run).where(Run.document_id == doc.id).order_by(Run.created_at, Run.id).limit(1)
     )
-    if first is None:  # pragma: no cover - a document is stored with its first run
-        raise InvalidRequestError(f"{doc.filename} has no languages to check it in")
+    if first is None:  # its runs are gone and its passages are not: the languages asked for
+        if opts.source_lang is None:
+            raise InvalidRequestError(f"choose the language of the original of {doc.filename}")
+        return dataclasses.replace(opts, checkpoint=False, use_project_guide=True)
     if runs.language_key(first.target_lang) != runs.language_key(opts.target_lang):
         raise InvalidRequestError(
             f"{doc.filename} holds a translation into {first.target_lang} made outside "
@@ -673,7 +734,7 @@ async def add_language(
                 .where(
                     Document.project_id == project_id,
                     # in their own language only (CGL-145, CGL-195)
-                    Document.format.not_in((PAIRS_FORMAT, *XLIFF_FORMATS)),
+                    Document.format.not_in((*ELSEWHERE_FORMATS, *XLIFF_FORMATS)),
                     # the newest version of each file only (CGL-244)
                     Document.id.not_in(runs.replaced_documents()),
                 )
@@ -894,6 +955,26 @@ def ingest_notices(rows: list[StageResult]) -> list[str]:
     return []
 
 
+def ingest_pairing(row: StageResult | None) -> PairingCounts | None:
+    """How a run's original and translation, two files, were matched (CGL-285), as its ingest
+    counted them; None for any other run. Its floor is the one the run's flags, report and
+    downloads go by, whatever the settings say later."""
+    found = row.output.get("pairing") if row is not None and row.output else None
+    return PairingCounts.model_validate(found) if found else None
+
+
+async def run_pairing(db: Database, run_id: uuid.UUID) -> Pairing:
+    """How a run's original and translation, two files, were matched, with the passages that
+    have no counterpart (CGL-285)."""
+    async with db.session() as s:
+        run = await runs.get_run(s, run_id)
+        counts = ingest_pairing(await runs.get_stage(s, run_id, "ingest"))
+        if counts is None:
+            raise runs.NotFoundError(f"run {run_id} compares no two files, or hasn't matched them")
+        blocks, _ = await runs.load_source(s, run.document_id)
+    return pairing(blocks, counts)
+
+
 def run_instructions(rows: list[StageResult]) -> str:
     """The instructions for the translators the run ran with (CGL-284): its own copy, made before
     its first passage was translated. "" when there were none, and for a run from before them."""
@@ -945,6 +1026,7 @@ async def build_report(
         None,
     )
     elsewhere = made_elsewhere(doc.format)
+    counts = ingest_pairing(next((r for r in rows if r.stage == "ingest"), None))
     profile = DocumentProfile.model_validate(run.profile)
     tier = Reliability(run.language_tier)
     snapshot = CoglossaConfig.model_validate(run.config_snapshot)
@@ -969,6 +1051,7 @@ async def build_report(
         revisions=revisions,
         language_tier=tier,
         translated_elsewhere=elsewhere,
+        pairing=pairing(blocks, counts) if counts is not None else None,
         notices=[
             *document_notices(
                 tier,
@@ -978,6 +1061,7 @@ async def build_report(
                 unread=ingest_notices(rows),
                 elsewhere=elsewhere,
                 some_elsewhere=not elsewhere and holds_given(blocks),  # CGL-203
+                pairing=counts,
             ),
             *subtitle_notices(doc.format, blocks, segments, stored.spans),
             *kept_notices(doc.format, blocks, segments, stored.spans),

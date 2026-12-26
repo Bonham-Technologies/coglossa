@@ -5,7 +5,7 @@ import { useProjectGuide } from "../api/guide";
 import { useRun } from "../api/runs";
 import { useSetBusy, useSetDocuments, useTranslateAgain } from "../api/sets";
 import { useMe } from "../api/system";
-import type { Me, ProjectInfo } from "../api/types";
+import type { Me, ProjectInfo, RunDetail } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Menu } from "../components/Menu";
 import { RenameDialog } from "../components/SetDialogs";
@@ -70,11 +70,23 @@ function ownFormat(filename: string): OwnFormat | null {
   return null;
 }
 
+/** CGL-285: why a check of two files has no translation memory to give, or null when it has. */
+function noSurePairs(pairing: RunDetail["pairing"]): string | null {
+  if (!pairing) return null;
+  if (pairing.paired_by === "position") {
+    return "Not available: the passages were matched by their place in the two files, not by what they say";
+  }
+  return pairing.below_floor === pairing.pairs
+    ? "Not available: no translation surely matches its original"
+    : null;
+}
+
 /** Spec §5.1: shown once the file has a finished translation. */
 export function DownloadMenu({ runId }: { runId: string }) {
   const run = useRun(runId);
   const formatsId = useId();
   const uncheckedId = useId();
+  const unsureId = useId();
   const [importing, setImporting] = useState(false);
   if (!run.data?.report_available || run.data.run.state === "sweeping") return null;
   // CGL-145: a file of pairs checked here (say pairs.xlsx) is not translated in place, so it
@@ -83,6 +95,7 @@ export function DownloadMenu({ runId }: { runId: string }) {
   // CGL-121: with nothing checked the memory would have no passages. A run detail without the
   // count (an older server) offers it as before.
   const unchecked = run.data.stats.approved_spans === 0;
+  const unsure = noSurePairs(run.data.pairing);
   return (
     <>
       <Menu
@@ -123,10 +136,26 @@ export function DownloadMenu({ runId }: { runId: string }) {
               <a role="menuitem" href={exportUrl(runId, "json")} download onClick={close}>
                 Data file (JSON)
               </a>
-              <a role="menuitem" href={exportUrl(runId, "tmx")} download onClick={close}>
-                Translation memory (TMX)
-              </a>
-              {unchecked ? (
+              {unsure !== null ? (
+                <>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    aria-disabled="true"
+                    aria-describedby={unsureId}
+                  >
+                    Translation memory (TMX)
+                  </button>
+                  <p id={unsureId} role="none" className="menu-note">
+                    {unsure}
+                  </p>
+                </>
+              ) : (
+                <a role="menuitem" href={exportUrl(runId, "tmx")} download onClick={close}>
+                  Translation memory (TMX)
+                </a>
+              )}
+              {unsure !== null ? null : unchecked ? (
                 <>
                   {/* A button, dimmed like the other unavailable items; aria-disabled, not
                       disabled, so it stays focusable and its reason is read */}

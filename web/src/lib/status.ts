@@ -166,7 +166,9 @@ export function bannerFor(detail: RunDetail, targetName: string): Banner {
   if (unreadableFile(detail)) {
     return {
       tone: "bad",
-      text: "This file couldn't be read, so none of it was translated.",
+      text: run.translated_elsewhere
+        ? "This translation couldn't be checked." // the reason follows (CGL-285)
+        : "This file couldn't be read, so none of it was translated.",
       action: "add",
       careful: null,
     };
@@ -212,6 +214,21 @@ export function bannerFor(detail: RunDetail, targetName: string): Banner {
       tone: "neutral",
       text: `Ready. Some checking didn't finish on ${plural(unfinished, "passage")}; they're marked.`,
       action: progress.retryable ? "retry" : null,
+      careful,
+    };
+  }
+  // CGL-285: a passage missing from a translation is never "looks good", though no flag says so
+  const unmatched =
+    (detail.pairing?.no_translation_found ?? 0) + (detail.pairing?.not_in_the_original ?? 0);
+  if (unmatched > 0) {
+    const parts = [
+      `Ready. ${plural(unmatched, "passage")} ${unmatched === 1 ? "is" : "are"} in only one of the two files, listed below.`,
+    ];
+    if (stats.open_flags > 0) parts.push(worthALook(stats.open_flags));
+    return {
+      tone: "neutral",
+      text: parts.join(" "),
+      action: stats.open_flags > 0 ? "next" : null,
       careful,
     };
   }

@@ -8,6 +8,7 @@ import {
   documentRun,
   documentSummary,
   guideView,
+  pairingCounts,
   project,
   reviewSpans,
   runDetail,
@@ -159,6 +160,40 @@ it("offers no Excel file for a sheet of pairs checked here (CGL-145)", async () 
   const menu = screen.getByRole("menu", { name: "Download" });
   expect(within(menu).queryByRole("menuitem", { name: "Excel file" })).toBeNull();
   expect(within(menu).getAllByRole("menuitem")[0]).toHaveTextContent("Word document");
+});
+
+it.each([
+  [{ paired_by: "position" as const }, /matched by their place in the two files/],
+  [{ pairs: 3, below_floor: 3 }, /no translation surely matches its original/],
+])("offers no memory of two files without a sure pair (CGL-285): %o", async (patch, reason) => {
+  let sure = false;
+  server.use(
+    http.get("*/api/runs/r-9", () =>
+      HttpResponse.json({
+        ...complete("r-9"),
+        pairing: sure ? pairingCounts : { ...pairingCounts, ...patch },
+      }),
+    ),
+  );
+  const view = renderAt(<DownloadMenu runId="r-9" />);
+  await view.user.click(await screen.findByRole("button", { name: "Download" }));
+  const menu = screen.getByRole("menu", { name: "Download" });
+  const item = within(menu).getByRole("menuitem", { name: "Translation memory (TMX)" });
+  expect(item).toHaveAttribute("aria-disabled", "true");
+  expect(item).toHaveAccessibleDescription(reason);
+  expect(
+    within(menu).queryByRole("menuitem", { name: /only passages a person checked/ }),
+  ).toBeNull();
+  expectAllowedMenuChildren(menu);
+  view.unmount();
+
+  sure = true;
+  const again = renderAt(<DownloadMenu runId="r-9" />);
+  await again.user.click(await screen.findByRole("button", { name: "Download" }));
+  expect(screen.getByRole("menuitem", { name: "Translation memory (TMX)" })).toHaveAttribute(
+    "href",
+    "/api/runs/r-9/exports/tmx",
+  );
 });
 
 it("won't offer the checked-passages memory before a passage is checked (CGL-121)", async () => {

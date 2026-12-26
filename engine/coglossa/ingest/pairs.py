@@ -57,6 +57,9 @@ from coglossa.schema import Block, BlockKind, Provenance, SourceDocument
 from coglossa.text import clean_text
 
 PAIRS_FORMAT = "pairs"  # the document format of a file of pairs
+TWO_FILES_FORMAT = "two_files"  # an original and its translation, uploaded as two files (CGL-285)
+# the formats that hold a translation made outside Coglossa, in its own two languages only
+ELSEWHERE_FORMATS = (PAIRS_FORMAT, TWO_FILES_FORMAT)
 PAIR_EXTENSIONS = (".tmx", ".csv", ".xlsx")
 _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 _CODES = frozenset({"bpt", "ept", "ph", "it", "ut"})  # TMX inline codes: never text
@@ -86,7 +89,7 @@ class _SheetError(PairsError):
 
 def made_elsewhere(fmt: str) -> bool:
     """Whether a document of this format holds a translation made outside Coglossa."""
-    return fmt == PAIRS_FORMAT
+    return fmt in ELSEWHERE_FORMATS
 
 
 def is_pairs_file(name: str) -> bool:

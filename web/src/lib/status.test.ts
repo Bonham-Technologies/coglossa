@@ -1,4 +1,4 @@
-import { progress, project, runDetail } from "../test/fixtures";
+import { pairingCounts, progress, project, runDetail } from "../test/fixtures";
 import type { RunDetail } from "../api/types";
 import {
   bannerFor,
@@ -160,6 +160,36 @@ it("tells a file that can't be read from a failure a retry can fix (CGL-170)", (
     text: "This translation couldn't finish. Something went wrong while translating.",
     action: "retry",
   });
+});
+
+it("says a translation made elsewhere couldn't be checked, not translated (CGL-285)", () => {
+  const refused = finished(
+    { state: "failed", translated_elsewhere: true },
+    {},
+    { problems: [{ stage: "ingest", text: "x" }] },
+  );
+  expect(bannerFor(refused, "Spanish")).toMatchObject({
+    text: "This translation couldn't be checked.",
+    action: "add",
+  });
+});
+
+it("never says a check of two files looks good when a passage is in only one (CGL-285)", () => {
+  const all = { ...pairingCounts, no_translation_found: 0, not_in_the_original: 0 };
+  const some = (patch: Partial<typeof all>, open_flags = 0) =>
+    bannerFor(finished({}, { open_flags }, { pairing: { ...all, ...patch } }), "Spanish");
+  expect(some({ no_translation_found: 1 })).toEqual({
+    tone: "neutral",
+    text: "Ready. 1 passage is in only one of the two files, listed below.",
+    action: null,
+    careful: null,
+  });
+  expect(some({ no_translation_found: 2, not_in_the_original: 1 }, 2)).toMatchObject({
+    tone: "neutral",
+    text: "Ready. 3 passages are in only one of the two files, listed below. 2 are worth a quick look before you download.",
+    action: "next",
+  });
+  expect(some({})).toMatchObject({ tone: "ok" });
 });
 
 it("chooses the banner for each outcome", () => {

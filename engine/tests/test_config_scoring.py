@@ -1,7 +1,13 @@
 import pytest
 import yaml
 
-from coglossa.config import ConfigError, ScoringConfig, load_config, validate_config
+from coglossa.config import (
+    ConfigError,
+    ScoringConfig,
+    config_hash,
+    load_config,
+    validate_config,
+)
 from coglossa.schema import ErrorSeverity
 from tests.conftest import BASE_CONFIG
 
@@ -123,3 +129,16 @@ def test_null_scoring_and_scorer_sections_mean_defaults(tmp_path):
     cfg, _ = load_config(_write(tmp_path, data))
     assert cfg.scorer is None
     assert cfg.scoring == ScoringConfig()
+
+
+def test_the_alignment_floor_is_left_out_of_the_hash_until_it_is_set(make_config):
+    default = make_config()
+    assert default.scoring.alignment_floor == 0.5
+    assert "alignment_floor" not in default.model_dump(mode="json")["scoring"]
+    assert config_hash(make_config(scoring={"alignment_floor": 0.5})) == config_hash(default)
+    stricter = make_config(scoring={"alignment_floor": 0.7})
+    assert config_hash(stricter) != config_hash(default)
+    assert ScoringConfig.model_validate(stricter.scoring.model_dump()).alignment_floor == 0.7
+    for wrong in (-0.1, 1.1):
+        with pytest.raises(ValueError, match="alignment_floor"):
+            make_config(scoring={"alignment_floor": wrong})

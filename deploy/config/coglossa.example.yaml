@@ -46,6 +46,7 @@ storage:
 # scoring:
 #   thresholds: { meaning: { A: 86, B: 84, C: 70 }, style: 100 }   # calibrated defaults
 #   language_tiers_file: tiers.yaml      # config/tiers.yaml (install.sh creates it); edit it
+#   alignment_floor: 0.5                 # checking two files: pairs less alike are only flagged
 # worker:
 #   concurrency: 8                       # chunks translated at the same time
 #   scorer_wait_s: 900                   # at start, wait this long for the scorer to load its

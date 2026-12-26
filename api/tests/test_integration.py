@@ -656,3 +656,80 @@ async def test_a_web_page_comes_back_as_the_same_file(db, tmp_path, monkeypatch,
                 "only a translation of an HTML file can be downloaded as one"
             )
     assert got.text == WEB_PAGE.replace('lang="fr"', 'lang="en"').replace("Le chat", "[en] Le chat")
+
+
+async def test_check_two_files_over_http(db, tmp_path, monkeypatch, pg_url):
+    """CGL-285: two Word files, the translation without one paragraph: the pairs are checked, the
+    paragraph is listed, no translator or reviewer is asked, and the memory download goes back in
+    through "Add past translations"."""
+
+    def word(*paragraphs):
+        document = docx.Document()
+        for text in paragraphs:
+            document.add_paragraph(text)
+        out = io.BytesIO()
+        document.save(out)
+        return out.getvalue()
+
+    # the fake scorer compares spelling, so the two sides share names
+    original = [
+        "Marie Dupont habite Montmartre",
+        "Kowalski arrive de Varsovie",
+        "Le Titanic quitte Southampton",
+        "Beethoven compose Fidelio",
+    ]
+    translation = [
+        "Marie Dupont lives in Montmartre",
+        "Kowalski arrives from Varsovie",
+        "Beethoven composes Fidelio",
+    ]
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post(
+                    "/api/projects",
+                    json={"name": "checks", "target_lang": "en", "source_lang": "fr"},
+                )
+            ).json()
+            uploaded = await client.post(
+                f"/api/projects/{project['id']}/checks",
+                files={
+                    "file": ("original.docx", word(*original), DOCX),
+                    "translation": ("translation.docx", word(*translation), DOCX),
+                },
+            )
+            assert uploaded.status_code == 202, uploaded.text
+            run_id = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+
+            detail = (await client.get(f"/api/runs/{run_id}")).json()
+            assert detail["run"]["state"] == "complete", detail
+            counts = detail["pairing"]
+            assert (counts["paired_by"], counts["pairs"], counts["below_floor"]) == (
+                "meaning",
+                3,
+                0,
+            )
+            pairing = (await client.get(f"/api/runs/{run_id}/pairing")).json()
+            assert pairing["missing"] == [{"side": "original", "number": 3, "text": original[2]}]
+            assert pairing["added"] == []
+            spans = (await client.get(f"/api/runs/{run_id}/spans")).json()["spans"]
+            assert [s["text"] for s in spans] == translation
+            report = (await client.get(f"/api/runs/{run_id}/exports/json")).json()
+            roles = {c["role"] for c in report["llm_calls"]}
+            assert {"judge", "roundtrip"} <= roles  # each pair is judged and translated back
+            assert not {r for r in roles if "translator" in r or "reviewer" in r}
+
+            memory = await client.get(f"/api/runs/{run_id}/exports/tmx")
+            assert memory.status_code == 200
+            added = await client.post(
+                f"/api/projects/{project['id']}/memory",
+                files={"file": ("original.en.tmx", memory.content, "application/x-tmx+xml")},
+                data={"source_lang": "fr", "target_lang": "en"},
+            )
+            assert added.status_code == 200, added.text
+            assert added.json()["added"] == 3

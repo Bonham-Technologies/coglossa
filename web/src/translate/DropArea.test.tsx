@@ -10,6 +10,8 @@ import {
   fileKinds,
   fileProblem,
   sizeText,
+  TWO_FILES_ACCEPTED,
+  TWO_FILES_KINDS,
 } from "./DropArea";
 
 function Harness({ maxMb = 4, active = true }: { maxMb?: number | null; active?: boolean }) {
@@ -261,4 +263,39 @@ it("takes only files of translations to check when asked to (CGL-145)", () => {
     ".tmx,.csv,.xlsx",
   );
   expect(screen.getByText(/notes\.txt isn't a file type Coglossa reads \(TMX/)).toBeInTheDocument();
+});
+
+it("takes one file at a time when it is for one file, a new one replacing it (CGL-285)", async () => {
+  function One() {
+    const [files, setFiles] = useState<File[]>([]);
+    const single = { prompt: "Drop the original here", listLabel: "The original" };
+    return <DropArea files={files} onFiles={setFiles} maxMb={4} single={single} />;
+  }
+  const user = userEvent.setup();
+  render(<One />);
+  const input = screen.getByLabelText("Choose files");
+  expect(input).not.toHaveAttribute("multiple");
+  expect(screen.getByText(/up to 4 MB for both files/)).toBeInTheDocument();
+  await user.upload(input, new File(["a"], "one.docx"));
+  const chips = screen.getByRole("list", { name: "The original" });
+  expect(chips).toHaveTextContent("one.docx");
+  fireEvent.drop(screen.getByText("Drop the original here").closest("label")!, {
+    dataTransfer: { files: [new File(["b"], "two.docx"), new File(["c"], "three.docx")] },
+  });
+  expect(within(chips).getAllByRole("listitem")).toHaveLength(1);
+  expect(chips).toHaveTextContent("two.docx");
+});
+
+it("names what it takes of an original and its translation, pictures too when they are read", () => {
+  expect(fileKinds(false, false, TWO_FILES_KINDS)).toBe(TWO_FILES_KINDS);
+  expect(fileKinds(true, false, TWO_FILES_KINDS)).toMatch(
+    /subtitles \(SRT, VTT\), app text files \(JSON, RESX\) or pictures of text \(PNG, JPEG, TIFF\)$/,
+  );
+  const problem = (name: string, pictures = false) =>
+    fileProblem(new File(["x"], name), 4, TWO_FILES_ACCEPTED, TWO_FILES_KINDS, pictures);
+  expect(problem("a.docx")).toBeNull();
+  expect(problem("a.png", true)).toBeNull();
+  for (const name of ["a.png", "a.xliff", "a.tmx", "a.mp3"]) {
+    expect(problem(name)).toBe(`${name} isn't a file type Coglossa reads (${TWO_FILES_KINDS}).`);
+  }
 });

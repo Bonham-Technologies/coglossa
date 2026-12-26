@@ -16,6 +16,7 @@ import type { RunDetail } from "./types";
 export const runKeys = {
   one: (runId: string) => ["runs", runId] as const,
   guide: (runId: string) => ["runs", runId, "guide"] as const,
+  pairing: (runId: string) => ["runs", runId, "pairing"] as const,
   spans: (runId: string) => ["runs", runId, "spans"] as const,
   pages: (runId: string) => ["runs", runId, "spans", "page"] as const,
   span: (runId: string, spanId: string) => ["runs", runId, "spans", spanId] as const,
@@ -63,6 +64,15 @@ function useRunQuery(runId: string, streamFailed: boolean) {
       unwrap(client.GET("/api/runs/{run_id}", { params: { path: { run_id: runId } } })),
     refetchInterval: (query) =>
       pollInterval(query.state.data, liveUpdatesAvailable() && !streamFailed, query.state.error),
+  });
+}
+
+/** CGL-285: the passages of an original or its translation, two files, with no counterpart. */
+export function usePairing(runId: string) {
+  return useQuery({
+    queryKey: runKeys.pairing(runId),
+    queryFn: () =>
+      unwrap(client.GET("/api/runs/{run_id}/pairing", { params: { path: { run_id: runId } } })),
   });
 }
 

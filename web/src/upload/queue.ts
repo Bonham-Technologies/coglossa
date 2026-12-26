@@ -11,6 +11,8 @@ export type UploadOptions = {
   pipeline_profile: PipelineProfile | null;
   /** CGL-145: the file is a translation made elsewhere, to check rather than translate. */
   check?: boolean;
+  /** CGL-285: with `check`, the file is the original alone, and this is its translation. */
+  translation?: File;
   /** CGL-284: the set's instructions for the translators from here on; left out, it keeps its own. */
   instructions?: string;
 };
@@ -85,10 +87,11 @@ async function drain(): Promise<void> {
       const entry = next;
       update(entry, { status: "uploading" });
       try {
-        const { check, ...options } = entry.options;
+        const { check, translation, ...options } = entry.options;
         const run = check
           ? await checkTranslation(entry.projectId, {
               file: entry.file,
+              translation,
               source_lang: options.source_lang ?? "",
               target_lang: options.target_lang,
             })

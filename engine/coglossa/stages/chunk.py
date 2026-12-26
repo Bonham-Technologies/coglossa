@@ -288,13 +288,14 @@ KEPT_FROM = "original"  # a passage left as written comes from the original (CGL
 
 def settled_segments(ci: ChunkInput) -> set[str]:
     """The chunk's segments whose passage is known without a model: left as written (CGL-111),
-    or kept from an earlier version of the file (CGL-244)."""
+    kept from an earlier version of the file (CGL-244), or paired with a translation that may
+    not be its own (CGL-285)."""
     at = {s.id: k for k, s in enumerate(ci.segments)}
     settled = {s.id for s in ci.segments if s.id in ci.keep.kept}
     for p in ci.carried:
         if p.start in at:
             settled.update(s.id for s in ci.segments[at[p.start] : at[p.end] + 1])
-    return settled
+    return settled | {s.id for s in ci.segments if s.id in ci.unlikely}
 
 
 def translated_part(ci: ChunkInput) -> ChunkInput:
@@ -325,6 +326,7 @@ def translated_part(ci: ChunkInput) -> ChunkInput:
         context_after=after,
         gaps=ci.gaps | after_settled,
         carried=(),
+        unlikely={},
     )
 
 
@@ -373,13 +375,34 @@ def carried_span(ci: ChunkInput, p: CarriedPassage) -> Span:
     )
 
 
+def unlikely_span(ci: ChunkInput, segment: Segment) -> Span:
+    """A pair of two files whose sides may not belong together (CGL-285): shown with its flag,
+    unscored and with no model call, as a score would say nothing about the translation. One read
+    from a picture says that too, as a misreading may be why the two differ."""
+    text, flag = ci.unlikely[segment.id]
+    pictured = [picture_flag()] if segment.id in ci.pictured else []
+    return Span(
+        id=f"{ci.chunk.id}.0",
+        chunk_id=ci.chunk.id,
+        start=segment.id,
+        end=segment.id,
+        text=text,
+        agreement=Agreement.UNKNOWN,
+        chosen_from=ELSEWHERE,
+        score=unscored(),
+        flags=[flag, *pictured],
+    )
+
+
 def with_kept(ci: ChunkInput, outcome: ChunkOutcome) -> ChunkOutcome:
-    """`outcome` of the translated part of `ci`, with the passages left as written and those kept
-    from an earlier version in reading order among its passages."""
+    """`outcome` of the translated part of `ci`, with the passages left as written, those kept
+    from an earlier version and the pairs that may not match in reading order among its
+    passages."""
     positions = {s.id: k for k, s in enumerate(ci.segments)}
     pairs = list(zip(outcome.spans, outcome.proposed_terms, strict=True))
     pairs += [(kept_span(ci, s), []) for s in ci.segments if s.id in ci.keep.kept]
     pairs += [(carried_span(ci, p), []) for p in ci.carried]
+    pairs += [(unlikely_span(ci, s), []) for s in ci.segments if s.id in ci.unlikely]
     pairs.sort(key=lambda pair: positions[pair[0].start])
     return outcome.model_copy(
         update={

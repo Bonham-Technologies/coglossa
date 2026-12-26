@@ -2,6 +2,7 @@
 with no translator or reviewer, so no candidates and no agreement signal. CGL-203: so is a
 translation a translation tool's XLIFF file holds, beside units left as written."""
 
+import dataclasses
 import json
 
 import pytest
@@ -11,6 +12,7 @@ from coglossa.schema import (
     BlockKind,
     Chunk,
     DocumentProfile,
+    Flag,
     FlagCode,
     Genre,
     Guide,
@@ -19,6 +21,7 @@ from coglossa.schema import (
     Provenance,
     Reliability,
 )
+from coglossa.stages.chunk import engine_error_outcome
 from coglossa.stages.context import StageContext
 from coglossa.stages.elsewhere import ELSEWHERE, check_chunk, given_translations, to_translate
 from coglossa.stages.translate import build_chunk_inputs
@@ -161,6 +164,83 @@ async def test_a_chunk_of_kept_and_given_units_gives_each_its_own_passage(
     assert outcome.proposed_terms == [[], [], []]
     sent = " ".join(m.content for r in fake_backend.requests for m in r.messages)
     assert "Le chat dort" not in sent and "The cat sleeps" not in sent
+
+
+def _with_unlikely(ci, segment_id, text):
+    flag = Flag(code=FlagCode.PAIR_MAY_NOT_MATCH, explanation="x")
+    return dataclasses.replace(ci, unlikely={segment_id: (text, flag)})
+
+
+async def test_a_pair_that_may_not_match_sits_among_the_checked_ones(
+    scored_config, make_runner, fake_backend
+):
+    """CGL-285: no model and no scorer sees it, and it keeps its place, its text and its flag."""
+    blocks, ci = _xliff_ci(
+        ("Il pleut.", "It rains.", None),
+        ("Le chat dort.", "The bank is shut.", None),
+        ("Demain, le soleil.", "Tomorrow, sun.", None),
+    )
+    scorer = FakeScorer()
+    outcome = await check_chunk(
+        StageContext(cfg=scored_config, runner=make_runner(scored_config), target_lang="en"),
+        scorer,
+        PROFILE,
+        GUIDE,
+        _with_unlikely(ci, "s2", "The bank is shut."),
+        given_translations(blocks, ci.segments),
+        tier=Reliability.A,
+        diverse=True,
+    )
+    assert [(s.id, s.start, s.text, s.chosen_from) for s in outcome.spans] == [
+        ("c1.1", "s1", "It rains.", ELSEWHERE),
+        ("c1.2", "s2", "The bank is shut.", ELSEWHERE),
+        ("c1.3", "s3", "Tomorrow, sun.", ELSEWHERE),
+    ]
+    assert [s.score.meaning is not None for s in outcome.spans] == [True, False, True]
+    assert [f.code for f in outcome.spans[1].flags] == [FlagCode.PAIR_MAY_NOT_MATCH]
+    sent = " ".join(m.content for r in fake_backend.requests for m in r.messages)
+    assert "Le chat dort" not in sent and "The bank is shut" not in sent
+    assert "The bank is shut." not in str([scorer.qe_calls, scorer.similarity_calls])
+
+
+async def test_a_pair_that_may_not_match_still_says_it_was_read_from_a_picture(
+    scored_config, make_runner
+):
+    """CGL-285: a misread picture is a likely reason for the poor match, so the note stays."""
+    blocks, ci = _xliff_ci(
+        ("Il pleut.", "It rains.", None), ("Le chat dort.", "The bank is shut.", None)
+    )
+    ci = dataclasses.replace(ci, pictured=frozenset({"s1", "s2"}))
+    outcome = await check_chunk(
+        StageContext(cfg=scored_config, runner=make_runner(scored_config), target_lang="en"),
+        FakeScorer(),
+        PROFILE,
+        GUIDE,
+        _with_unlikely(ci, "s2", "The bank is shut."),
+        given_translations(blocks, ci.segments),
+        tier=Reliability.A,
+        diverse=True,
+    )
+    assert [[f.code for f in s.flags] for s in outcome.spans] == [
+        [FlagCode.READ_FROM_PICTURE],
+        [FlagCode.PAIR_MAY_NOT_MATCH, FlagCode.READ_FROM_PICTURE],
+    ]
+
+
+def test_a_chunk_that_failed_still_shows_the_pair_that_may_not_match():
+    """CGL-285: the failure is the checked pairs', whose translations stay too."""
+    blocks, ci = _xliff_ci(
+        ("Il pleut.", "It rains.", None), ("Le chat dort.", "The bank is shut.", None)
+    )
+    outcome = engine_error_outcome(
+        _with_unlikely(ci, "s2", "The bank is shut."),
+        "the judge broke",
+        given=given_translations(blocks, ci.segments),
+    )
+    assert [(s.text, [f.code for f in s.flags]) for s in outcome.spans] == [
+        ("It rains.", [FlagCode.ENGINE_ERROR]),
+        ("The bank is shut.", [FlagCode.PAIR_MAY_NOT_MATCH]),
+    ]
 
 
 async def test_a_chunk_of_kept_units_only_calls_no_model(scored_config, make_runner, fake_backend):

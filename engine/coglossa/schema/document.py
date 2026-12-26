@@ -83,6 +83,26 @@ class TableCellPosition(BaseModel):
     parent: "TableCellPosition | None" = None  # the cell a nested table sits in
 
 
+class PairedBy(StrEnum):
+    """How an original and its translation, uploaded as two files, were matched (CGL-285)."""
+
+    MEANING = "meaning"  # the scorer compared what the passages say
+    POSITION = "position"  # both files have the same structure, and no scorer could compare them
+
+
+class UnmatchedSide(StrEnum):
+    ORIGINAL = "original"  # an original passage with no translation found
+    TRANSLATION = "translation"  # a translated passage that is not in the original
+
+
+class Unmatched(BaseModel):
+    """A passage of one of two files that has no counterpart in the other (CGL-285)."""
+
+    side: UnmatchedSide
+    number: int  # its place among the passages of its own file, from 1
+    text: str
+
+
 class Provenance(BaseModel):
     source_path: str
     index: int  # ordinal of the block within the source file
@@ -129,6 +149,14 @@ class Provenance(BaseModel):
     # words; CGL-270: the same for a block of an HTML file. Left out of dumps when false, so other
     # blocks are stored as before
     word_kept: bool = Field(False, exclude_if=lambda v: not v)
+    # CGL-285: a pair made from two files, the original and its translation: how it was matched,
+    # how similar its two sides are (the scorer's cosine; None when matched by position), and the
+    # passages of either file with no counterpart that come right after it (the first pair has
+    # those before it too). Kept with the block, so they last as long as the document, and left
+    # out of dumps when there are none.
+    paired_by: PairedBy | None = Field(None, exclude_if=lambda v: v is None)
+    similarity: float | None = Field(None, exclude_if=lambda v: v is None)
+    unmatched: list[Unmatched] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class Block(BaseModel):
