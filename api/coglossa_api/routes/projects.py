@@ -139,10 +139,13 @@ async def upload(
     checkpoint: Annotated[bool | None, Form()] = None,
     use_project_guide: Annotated[bool, Form()] = False,
     all_languages: Annotated[bool, Form()] = False,
+    instructions: Annotated[str | None, Form()] = None,
 ) -> RunSummary:
     """Upload a document and queue a run. Form fields left out take the project's defaults.
     `all_languages`: also start the file in every other language of the set (CGL-24); the run
-    returned is the one in `target_lang`."""
+    returned is the one in `target_lang`. `instructions` (CGL-284): the set's instructions for the
+    translators from here on, in that language only, at most 2,000 characters; left out or blank,
+    the set's stay as they are."""
     project = await catalog.get_project(ctx.db, project_id)
     opts = run_options(
         project,
@@ -164,6 +167,7 @@ async def upload(
         opts,
         project=project_id,
         all_languages=all_languages,
+        instructions=instructions,
     )
     return (await catalog.run_detail(ctx.db, run_id)).run
 

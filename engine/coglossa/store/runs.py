@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
-from sqlalchemy import Select, String, Table, delete, func, literal, or_, select, update
+from sqlalchemy import Select, String, Table, and_, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -39,6 +39,7 @@ CARRIED = "carried"  # the stage row of the passages kept from an earlier versio
 UNREADABLE = "unreadable"  # a failed stage's output: its file can't be read (CGL-170)
 DRAFT, APPROVED = "draft", "approved"
 ENGINE, USER = "engine", "user"
+INSTRUCTIONS = "instructions"  # the key in guide_version.content, and the run-level stage (CGL-284)
 _BATCH = 1000
 
 
@@ -320,6 +321,17 @@ def usable_guide_version() -> ColumnElement[bool]:
     return or_(GuideVersion.status == APPROVED, Run.state.not_in(UNUSABLE_DRAFT_STATES))
 
 
+def only_instructions() -> ColumnElement[bool]:
+    """CGL-284: the versions add_instructions writes, which hold a set's instructions for the
+    translators and no guide: a person's draft that is no run's. usable_guide_version is never
+    true of one, so it is never the project guide, and nothing shows it as a version of it."""
+    return and_(
+        GuideVersion.status == DRAFT,
+        GuideVersion.author == USER,
+        GuideVersion.source_run_id.is_(None),
+    )
+
+
 async def prior_guide(
     s: AsyncSession, project_id: uuid.UUID, target_lang: str
 ) -> GuideVersion | None:
@@ -366,26 +378,58 @@ async def add_guide_version(
     author: Literal["engine", "user"],
     source_run_id: uuid.UUID | None = None,
     built_from_version: int | None = None,
+    instructions: str | None = None,
 ) -> GuideVersion:
+    """`instructions` (CGL-284): the set's instructions for the translators from here on, tidied
+    (text.tidy_instructions); None: the newest version's, copied as they are, "": none. They are
+    kept beside the guide, in a key Guide does not have, so no guide a model writes, a person
+    edits or a request shows holds them. Lock order: a run, then the project."""
     await s.execute(select(Project.id).where(Project.id == project_id).with_for_update())
-    current = await s.scalar(
-        select(func.max(GuideVersion.version)).where(
-            GuideVersion.project_id == project_id, GuideVersion.target_lang == target_lang
-        )
-    )
+    current = await latest_guide(s, project_id, target_lang, approved_only=False)
+    if instructions is None:
+        instructions = instructions_of(current)
+    content = guide.model_dump(mode="json")
+    if instructions:
+        content[INSTRUCTIONS] = instructions
     row = GuideVersion(
         project_id=project_id,
         target_lang=target_lang,
-        version=(current or 0) + 1,
+        version=(current.version if current is not None else 0) + 1,
         status=status,
         author=author,
         source_run_id=source_run_id,
         built_from_version=built_from_version,
-        content=guide.model_dump(mode="json"),
+        content=content,
     )
     s.add(row)
     await s.flush()
     return row
+
+
+def instructions_of(version: GuideVersion | None) -> str:
+    return str(version.content.get(INSTRUCTIONS) or "") if version is not None else ""
+
+
+async def current_instructions(s: AsyncSession, project_id: uuid.UUID, target_lang: str) -> str:
+    """The set's instructions for the translators in one language (CGL-284): those on its newest
+    guide version, whatever its status, so no run's failure or cancellation takes them away."""
+    return instructions_of(await latest_guide(s, project_id, target_lang, approved_only=False))
+
+
+async def add_instructions(
+    s: AsyncSession, project_id: uuid.UUID, instructions: str, *, target_lang: str
+) -> GuideVersion:
+    """New instructions for the translators and nothing else: a version only_instructions tells
+    apart, with an empty guide."""
+    return await add_guide_version(
+        s,
+        project_id,
+        Guide(summary="", style_guide=""),
+        target_lang=target_lang,
+        status=DRAFT,
+        author=USER,
+        instructions=instructions,
+    )
 
 
 async def create_run(

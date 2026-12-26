@@ -55,6 +55,8 @@ class Report(BaseModel):
     document: DocumentInfo
     profile: DocumentProfile
     guide: Guide
+    # CGL-284: the instructions for the translators the run ran with, as people wrote them
+    instructions: str = ""
     guide_proposals: list[GlossaryEntry] = Field(default_factory=list)
     blocks: list[Block]
     segments: list[Segment]

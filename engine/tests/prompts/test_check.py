@@ -115,7 +115,7 @@ def test_the_refine_prompt_is_checked_and_named_only_when_refine_is_on(make_conf
     validate_prompts(off, Recording())
     assert "refine" not in rendered
     validate_prompts(on, Recording())
-    assert rendered.count("refine") == 1
+    assert rendered.count("refine") == 2  # with instructions and without (CGL-284)
 
 
 def _plain_seat(tmp_path, body):
@@ -160,3 +160,26 @@ def test_a_plain_template_with_a_syntax_error_is_unusable(tmp_path):
     cfg = _plain_seat(tmp_path, "{% if terms %}")
     with pytest.raises(ConfigError, match="prompt 'mine' is unusable: Unexpected end"):
         validate_prompts(cfg, PromptLibrary(cfg.prompts_dir))
+
+
+@pytest.mark.parametrize("body", ["{% if instructions %}{{ x }}{% endif %}", "{{ x }}"])
+@pytest.mark.parametrize("prompt_id", ["contextual", "reconcile", "refine"])
+def test_the_prompts_that_choose_wording_render_with_and_without_instructions(
+    prompt_id, body, make_config, tmp_path
+):
+    """CGL-284: a template broken only when a set has instructions is found before a run."""
+    cfg = make_config(profiles={"refine": {"short": True}})
+    (tmp_path / prompt_id).mkdir()
+    template = tmp_path / prompt_id / "v1.j2"
+    template.write_text(body, encoding="utf-8")
+    with pytest.raises(ConfigError, match=f"prompt '{prompt_id}' is unusable.*'x' is undefined"):
+        validate_prompts(cfg, PromptLibrary(tmp_path))
+    template.write_text("A customer's own, without them.", encoding="utf-8")
+    validate_prompts(cfg, PromptLibrary(tmp_path))
+
+
+def test_the_literal_prompt_has_no_instructions_to_use(make_config, tmp_path):
+    (tmp_path / "literal").mkdir()
+    (tmp_path / "literal" / "v1.j2").write_text("{{ instructions }}", encoding="utf-8")
+    with pytest.raises(ConfigError, match="prompt 'literal' is unusable"):
+        validate_prompts(make_config(), PromptLibrary(tmp_path))

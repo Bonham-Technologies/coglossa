@@ -223,9 +223,11 @@ def test_a_pipeline_that_never_refines_keeps_the_hash_it_had_before_refine():
     # CGL-159: the value before the refine prompt and settings existed, so bench results made
     # then are not redone. CGL-162 changed it on purpose: the translators', reviewer's, judge's,
     # sweep's, profile's and guide's prompts gained a version, so every pipeline translates again
-    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
+    # CGL-284 did too: the hash covers a prompt's text, and the contextual and reviewer prompts
+    # gained the instructions, though without any they render as before
+    assert output_hash(base(), PIPELINE) == "f67220360bcacec3"
     off = variant(["profiles", "refine"], {"short": False, "standard": False})
-    assert output_hash(off, PIPELINE) == "225f7fd11aaa81bf"
+    assert output_hash(off, PIPELINE) == "f67220360bcacec3"
 
 
 def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):
@@ -244,7 +246,7 @@ def test_an_ocr_role_changes_the_pipeline_hash_and_its_prompt_counts(tmp_path):
 def test_an_ocr_role_adds_the_ocr_picture_prompt_to_the_pipeline_hash(tmp_path):
     # CGL-241: without the role the prompt for pictures inside documents is left out, so a
     # pipeline keeps the hash above; with it, an edit to that prompt counts
-    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
+    assert output_hash(base(), PIPELINE) == "f67220360bcacec3"
     prompts = write_prompts(tmp_path / "a", ocr_picture="one")
     edited = variant(["prompts_dir"], str(prompts))
     assert output_hash(edited, PIPELINE) == output_hash(base(), PIPELINE)
@@ -283,7 +285,7 @@ def test_a_translategemma_seat_puts_its_prompt_in_the_pipeline_hash(tmp_path):
 
 def test_a_pipeline_without_a_memory_keeps_its_hash_and_one_with_it_counts_its_file(tmp_path):
     # CGL-92: the memory prompt is left out without a memory (the hash above stays)
-    assert output_hash(base(), PIPELINE) == "225f7fd11aaa81bf"
+    assert output_hash(base(), PIPELINE) == "f67220360bcacec3"
     tmx = tmp_path / "memory.tmx"
     tmx.write_text("<tmx/>", encoding="utf-8")
     with_memory = PIPELINE.model_copy(update={"memory": tmx})

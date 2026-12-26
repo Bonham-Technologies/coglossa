@@ -229,6 +229,7 @@ export function SetPage() {
       <GuidePanel
         projectId={p.id}
         targetLang={lang}
+        instructions={p.languages.find((l) => l.target_lang === lang)?.instructions}
         mode={guide}
         runId={picked?.run?.id}
         onClose={() => setGuide(null)}

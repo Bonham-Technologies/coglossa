@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, StrictUndefined, meta
 
 from coglossa.languages import label
 
@@ -62,6 +62,12 @@ class PromptLibrary:
             for k, v in variables.items()
         }
         return RenderedPrompt(prompt_id, version, template.render(**shown).strip())
+
+    def variables(self, prompt_id: str) -> set[str]:
+        """The names of the variables the prompt's template uses."""
+        _, path = self.resolve(prompt_id)
+        source = path.read_text(encoding="utf-8")
+        return meta.find_undeclared_variables(self._env.parse(source))
 
     def versions(self, prompt_ids: list[str]) -> dict[str, int]:
         return {pid: self.resolve(pid)[0] for pid in prompt_ids}

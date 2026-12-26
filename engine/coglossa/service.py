@@ -63,7 +63,7 @@ from coglossa.storage import Storage, StorageError, display_name, safe_filename
 from coglossa.store import outputs, runs, versions
 from coglossa.store.db import Database
 from coglossa.store.models import Document, GuideVersion, Project, Run, StageResult, utcnow
-from coglossa.text import clean_guide
+from coglossa.text import clean_guide, tidy_instructions
 
 log = logging.getLogger("coglossa.service")
 
@@ -123,6 +123,23 @@ def check_avoid(guide: Guide) -> None:
     """CGL-147: a translation a guide entry says to avoid can't also be one it accepts."""
     if (problem := avoid_problem(guide)) is not None:
         raise InvalidRequestError(problem)
+
+
+MAX_INSTRUCTIONS = 2_000
+
+
+def check_instructions(text: str | None) -> str | None:
+    """CGL-284: a set's instructions for the translators as they are kept, from what a person
+    sent; None: none were sent, so the set's stay. More than MAX_INSTRUCTIONS are refused."""
+    if text is None:
+        return None
+    text = tidy_instructions(text)
+    if len(text) > MAX_INSTRUCTIONS:
+        raise InvalidRequestError(
+            "The instructions for the translators are too long: keep them to "
+            f"{MAX_INSTRUCTIONS:,} characters or fewer."
+        )
+    return text
 
 
 # CGL-145: the sweep rewrites passages to follow the guide; a translation made elsewhere is
@@ -215,11 +232,15 @@ async def submit_bytes(
     *,
     project: str | uuid.UUID,
     all_languages: bool = False,
+    instructions: str | None = None,
 ) -> uuid.UUID:
     """Store an uploaded document and queue a run for it. `project` is a name (created if
     missing, as the CLI does) or the id of an existing project. `all_languages`: also a run in
     every other language of the set (CGL-24), decided under the project lock so a language
-    being added meanwhile is not missed; the run returned is the one in `opts.target_lang`."""
+    being added meanwhile is not missed; the run returned is the one in `opts.target_lang`.
+    `instructions` (CGL-284): the set's instructions for the translators from here on, in that
+    language only; None or blank leaves the set's."""
+    instructions = check_instructions(instructions)
     name = _upload_name(filename, data)
     # CGL-214: with the set's languages, any one that reads pictures reads it for them all;
     # they are known under the project lock, where _store_and_queue checks again. Recordings
@@ -246,6 +267,7 @@ async def submit_bytes(
         project=project,
         all_languages=all_languages,
         fmt=Path(name).suffix.lower().lstrip("."),
+        instructions=instructions,
     )
     return run_ids[0]
 
@@ -435,6 +457,7 @@ async def _store_and_queue(
     fmt: str,
     all_languages: bool = False,
     replaces: uuid.UUID | None = None,
+    instructions: str | None = None,
 ) -> list[uuid.UUID]:
     """The runs of the stored file: the one `opts` asks for first, or, for a new version of the
     document `replaces` (CGL-244, no `opts`), one per language of that document."""
@@ -489,6 +512,10 @@ async def _store_and_queue(
                 version=version,
             )
             run_ids = [await _new_run(s, doc.id, cfg, prompts, o) for o in options]
+            if instructions:  # CGL-284: with the file or not at all, in its own language
+                lang = options[0].target_lang
+                if instructions != await runs.current_instructions(s, row.id, lang):
+                    await runs.add_instructions(s, row.id, instructions, target_lang=lang)
             committing = True  # the commit follows: from here the run may exist
     except BaseException:
         if stored_dir is None:
@@ -681,6 +708,7 @@ async def approve_guide(
     guide: Guide | None = None,
     *,
     base_version: int | None = None,
+    instructions: str | None = None,
 ) -> int:
     """Approve the guide of a run waiting at the checkpoint: `guide` (an edit) or the draft.
     `base_version` is the version the edit started from: the run's draft (the default), or the
@@ -688,7 +716,9 @@ async def approve_guide(
     base refuses the approval, as a stale save is refused. Another run's unapproved draft does
     not: while nothing is approved it is the project guide, and approving this run's guide
     supersedes it. Any other `base_version` is refused. The draft as generated is always based
-    on itself, so `base_version` needs a `guide`."""
+    on itself, so `base_version` needs a `guide`. `instructions` (CGL-284), with or without a
+    `guide`: the set's instructions for the translators from here on; None keeps them."""
+    instructions = check_instructions(instructions)
     if guide is None and base_version is not None:
         raise InvalidRequestError(
             "base_version is only used with an edited guide; send the guide you approve"
@@ -730,6 +760,7 @@ async def approve_guide(
             status=runs.APPROVED,
             author=runs.ENGINE if content == generated else runs.USER,
             source_run_id=run.id,
+            instructions=instructions,
         )
         run.guide_version_id = version.id
         run.state = RunState.TRANSLATING
@@ -863,6 +894,13 @@ def ingest_notices(rows: list[StageResult]) -> list[str]:
     return []
 
 
+def run_instructions(rows: list[StageResult]) -> str:
+    """The instructions for the translators the run ran with (CGL-284): its own copy, made before
+    its first passage was translated. "" when there were none, and for a run from before them."""
+    output = next((r.output for r in rows if r.stage == runs.INSTRUCTIONS), None)
+    return str((output or {}).get("text") or "")
+
+
 async def original_file(db: Database, storage: Storage, run_id: uuid.UUID) -> bytes:
     """The file a run translated, as it was uploaded (CGL-110: the PowerPoint and Excel
     downloads write the translation back into a copy of it)."""
@@ -921,6 +959,7 @@ async def build_report(
         document=DocumentInfo(source_path=doc.filename, format=doc.format, sha256=doc.sha256),
         profile=profile,
         guide=guide,
+        instructions=run_instructions(rows),
         guide_proposals=resolve_proposals(guide, stored.proposed_terms),
         blocks=blocks,
         segments=segments,
