@@ -5,6 +5,7 @@ import io
 import random
 import re
 import time
+import weakref
 import zipfile
 
 import pytest
@@ -13,6 +14,7 @@ from lxml import etree
 from coglossa.export.epub_file import translated_epub
 from coglossa.export.kept import kept_notices
 from coglossa.export.office import ExportError
+from coglossa.ingest import html_source
 from coglossa.ingest.epub import EpubIngestor
 from coglossa.schema import BlockKind, Report, Segment
 from tests.export.conftest import translated_report
@@ -252,6 +254,43 @@ def test_markup_that_ends_where_xml_ends_it_is_no_reason_to_keep_a_chapter(tmp_p
     source = page(body, head=STYLE).replace("html>", f"html PUBLIC {dtd}>", 1)
     now = upper(tmp_path, {"a.xhtml": source})
     assert now["a.xhtml"] == source.replace("One.", "ONE.")
+
+
+@pytest.mark.parametrize("comment", ["<!--> x -->", "<!---> x -->"])
+def test_a_comment_that_xml_ends_later_keeps_its_chapter_only(tmp_path, comment):
+    """An HTML parser ends it at its first ">", so its words would be translated inside it, and
+    the whole book refused."""
+    odd = page(f"<p>Un. {comment}Deux.</p>")
+    out = upper(tmp_path, {"a.xhtml": odd, "b.xhtml": page("<p>Trois.</p>")})
+    assert out["a.xhtml"] == odd
+    assert "<p>TROIS.</p>" in out["b.xhtml"]
+
+
+def test_a_chapter_with_too_many_tags_keeps_its_words(tmp_path, monkeypatch):
+    """Following a source takes far more memory than its size, and a small book can unpack to
+    millions of tags."""
+    monkeypatch.setattr(html_source, "_MOST_TAGS", 50)
+    full = page("<p>Un.</p>" + "<b/>" * 50)
+    out = upper(tmp_path, {"a.xhtml": full, "b.xhtml": page("<p>Deux.</p>" + "<b/>" * 10)})
+    assert out["a.xhtml"] == full
+    assert "<p>DEUX.</p>" in out["b.xhtml"]
+
+
+def test_the_sources_of_all_chapters_are_not_held_at_once(tmp_path, monkeypatch):
+    book = make_book({f"c{n}.xhtml": page(f"<p>Un {n}.</p>") for n in range(8)})
+    report = as_is(tmp_path, book, change=str.upper)
+    alive, most = weakref.WeakSet(), []
+
+    class Watched(html_source.HtmlSource):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            alive.add(self)
+            most.append(len(alive))
+
+    monkeypatch.setattr("coglossa.ingest.epub.HtmlSource", Watched)
+    out = parts(translated_epub(report, book))
+    assert all(f"<p>UN {n}.</p>".encode() in out[f"OEBPS/c{n}.xhtml"] for n in range(8))
+    assert max(most) <= 2
 
 
 def test_a_chapter_that_is_there_twice_keeps_its_words(tmp_path):

@@ -34,8 +34,8 @@ from coglossa.export.office import (
 )
 from coglossa.export.rows import is_rtl, source_name
 from coglossa.ingest.base import error_reason
-from coglossa.ingest.epub import package_path, parse_xml, read_chapters
-from coglossa.ingest.html_source import HtmlSource, SourceError
+from coglossa.ingest.epub import Chapter, package_path, parse_xml, read_chapters
+from coglossa.ingest.html_source import SourceError
 from coglossa.schema import Report
 
 APP = "EPUB"
@@ -70,7 +70,8 @@ def _translated(report: Report, original: bytes) -> bytes:
     blocks = blocks_in_order(report)
     package = _open(original)
     placed: Placed = []
-    pages: list[tuple[str, bytes, HtmlSource, Placed]] = []
+    pages: list[tuple[Chapter, Placed]] = []
+    length = 0
     for chapter in read_chapters(package.zip):
         source, places = chapter.places()
         rest = blocks[len(placed) : len(placed) + len(places)]
@@ -79,17 +80,21 @@ def _translated(report: Report, original: bytes) -> bytes:
             raise mismatch(report, APP)
         placed += found
         if source is not None:
-            pages.append((chapter.name, chapter.data, source, found))
+            pages.append((chapter, found))
+            length += len(source.text)
     if len(placed) < len(blocks):
         raise mismatch(report, APP)
-    translation = Translation(report, placed, sum(len(p[2].text) for p in pages))
-    for name, data, source, found in pages:
+    translation = Translation(report, placed, length)
+    for chapter, found in pages:
+        # read again: the sources of all chapters at once can take gigabytes
+        source, _ = chapter.places()
+        assert source is not None
         page = translation.page(source, found)
         if page is None:
             continue
-        if _is_xml(data) and not _is_xml(page):
-            raise SourceError(f"{name} would no longer be valid XHTML")
-        package.changed[name] = page
+        if _is_xml(chapter.data) and not _is_xml(page):
+            raise SourceError(f"{chapter.name} would no longer be valid XHTML")
+        package.changed[chapter.name] = page
     if not package.changed:
         return original
     name = package_path(package.zip)

@@ -973,8 +973,8 @@ formatting, code, pictures, notes, scripts and kept paragraphs holds here too. I
   books) is fine, and so is a link around a whole entry of a contents page.
 - A whole chapter keeps its original words when it can't be changed safely: it is not
   written in UTF-8, or says it isn't, it ends inside a tag or a comment, it holds a CDATA
-  section or declarations of its own, or the book's reading order has it more than once. The other
-  chapters are translated.
+  section or declarations of its own, it has more than 250,000 tags, or the book's reading order has
+  it more than once. The other chapters are translated.
 - The book's language (the first `dc:language` of its package file) becomes the target language, or
   is added. For a right-to-left language the pages turn the other way
   (`page-progression-direction`): where the book already says a direction, and in EPUB 3 books also

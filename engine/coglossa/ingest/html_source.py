@@ -15,9 +15,9 @@ block's words and inline markup whose loss or move does no harm (`_layout`); a b
 a place keeps its original words.
 
 CGL-281: a chapter of an EPUB book is read the same way, as XML: an XML reader ends a CDATA section,
-an instruction or a DOCTYPE with declarations inside elsewhere than ingest's HTML parser does, so a
-chapter with one is not followed, nor is one whose declaration names another encoding than UTF-8,
-which ingest doesn't read it in."""
+a comment that starts "<!-->", an instruction or a DOCTYPE with declarations inside elsewhere than
+ingest's HTML parser does, so a chapter with one is not followed. Nor is one whose declaration names
+another encoding than UTF-8, which ingest doesn't read it in, or one with too many tags."""
 
 import re
 import string
@@ -88,6 +88,10 @@ _PRIVATE = range(0xE001, 0xF8FF)
 _UTF8 = re.compile(r"\s*utf-?8\s*", re.IGNORECASE)
 _CHARSET = re.compile(r"""charset\s*=\s*["']?([^\s;"']+)""", re.IGNORECASE)
 _XML_ENCODING = re.compile(r"""\ufeff?\s*<\?xml\s[^>]*?\sencoding\s*=\s*["']([^"'>]*)""")
+_XML_DIFFERS = "it holds text that an XML reader reads differently"
+# More tags than any real chapter has. Each takes over a kilobyte to follow, and a book of a few
+# kilobytes can unpack to millions of them (CGL-281)
+_MOST_TAGS = 250_000
 _FORMATS = 64  # more formats around one text than this are tags that were never closed
 _DEEP = 64  # and so are more inline elements inside each other than this
 
@@ -162,6 +166,8 @@ class HtmlSource:
     def __init__(self, data: bytes, *, xml: bool = False) -> None:
         self.xml = xml
         self.text, self.encoding = _decode(data)
+        if xml and self.text.count("<") > _MOST_TAGS:
+            raise SourceError("it has too many tags")
         self.tokens = _tokens(self.text, xml)
         declared = _XML_ENCODING.match(self.text) if xml else None
         if data.isascii():
@@ -389,6 +395,8 @@ def _tag(text: str, at: int, xml: bool) -> Token | None:
             end = _COMMENT_END.search(text, at + 4)
         if end is None:
             raise SourceError("a comment is not closed")
+        if xml and text.find("-->", at + 4) != end.end() - 3:
+            raise SourceError(_XML_DIFFERS)
         return Token("other", at, end.end())
     closing = text.startswith("</", at)
     name = _NAME.match(text, at + 1 + closing)
@@ -398,7 +406,7 @@ def _tag(text: str, at: int, xml: bool) -> Token | None:
             if end_at < 0:
                 raise SourceError("a comment is not closed")
             if xml and _ends_elsewhere(text[at : end_at + 1]):
-                raise SourceError("it holds text that an XML reader reads differently")
+                raise SourceError(_XML_DIFFERS)
             return Token("other", at, end_at + 1)
         return None
     token = Token("end" if closing else "start", at, at, name[0].translate(_LOWER))
