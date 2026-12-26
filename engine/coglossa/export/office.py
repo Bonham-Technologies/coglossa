@@ -18,8 +18,8 @@ from coglossa.text import clean_text
 
 
 def a_file(app: str) -> str:
-    """ "a PowerPoint file", "an Excel file" """
-    return f"{'an' if app[0] in 'AEIOU' else 'a'} {app} file"
+    """ "a PowerPoint file", "an Excel file", "an HTML file" """
+    return f"{'an' if app[0] in 'AEIOU' or app == 'HTML' else 'a'} {app} file"
 
 
 class ExportError(ValueError):
@@ -29,17 +29,24 @@ class ExportError(ValueError):
 def check_original(
     report: Report, original: bytes, fmt: str, app: str, ext: str, editor: str | None = None
 ) -> None:
-    """Refuse a run of another format, and a file that is not the one the run translated."""
+    """Refuse what `check_unchanged` refuses, and a file that is not a package of the format."""
+    check_unchanged(report, original, {fmt}, app)
     name = source_name(report).name
-    if report.document.format != fmt:
-        raise ExportError(f"only a translation of {a_file(app)} can be downloaded as one")
-    if hashlib.sha256(original).hexdigest() != report.document.sha256:
-        raise ExportError(f"the stored copy of {name} is not the file that was translated")
     try:
         is_zip = zipfile.is_zipfile(io.BytesIO(original))
         check_office_zip(name, original[:8], is_zip, app, ext, editor)
     except IngestError as e:
         raise ExportError(str(e)) from e
+
+
+def check_unchanged(report: Report, original: bytes, formats: AbstractSet[str], app: str) -> None:
+    """Refuse a run of a format not in `formats`, and a file that is not the one the run
+    translated."""
+    if report.document.format not in formats:
+        raise ExportError(f"only a translation of {a_file(app)} can be downloaded as one")
+    if hashlib.sha256(original).hexdigest() != report.document.sha256:
+        name = source_name(report).name
+        raise ExportError(f"the stored copy of {name} is not the file that was translated")
 
 
 def blocks_in_order(report: Report) -> list[Block]:

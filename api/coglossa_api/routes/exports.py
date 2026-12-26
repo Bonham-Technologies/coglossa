@@ -4,9 +4,9 @@ with flags as comments, the report as a JSON download, (CGL-89) a TMX translatio
 presentation file and (CGL-240) a Word file translated in place, for a run of one, and
 (CGL-131) an SRT or WebVTT subtitle file with its cues translated and their times unchanged, and
 (CGL-90) an XLIFF 2 file for a translator's CAT tool, whose edits come back as user revisions, and
-(CGL-163) a JSON or RESX string file with each string translated in place. All of them show the
-current revisions, except a TMX limited to the passages a person checked, which holds the text
-the person approved."""
+(CGL-163) a JSON or RESX string file with each string translated in place, and (CGL-270) a web
+page with its text translated in place. All of them show the current revisions, except a TMX
+limited to the passages a person checked, which holds the text the person approved."""
 
 import asyncio
 import re
@@ -18,15 +18,17 @@ from coglossa import review, service
 from coglossa.export.docx import bilingual_docx, clean_docx
 from coglossa.export.docx_file import translated_docx
 from coglossa.export.html import render_html
+from coglossa.export.html_file import translated_html
 from coglossa.export.odf import translated_odf
 from coglossa.export.pptx import translated_pptx
-from coglossa.export.rows import export_basename
+from coglossa.export.rows import export_basename, source_name
 from coglossa.export.strings import translated_json, translated_resx
 from coglossa.export.subtitles import translated_subtitles
 from coglossa.export.tmx import tmx_bytes
 from coglossa.export.xliff import MAX_XLIFF_MB, read_xliff, xliff_bytes
 from coglossa.export.xliff_file import translated_xliff
 from coglossa.export.xlsx import translated_xlsx
+from coglossa.ingest.html import HTML_FORMATS
 from coglossa.ingest.xliff import is_xliff_format
 from coglossa.schema import Report
 from coglossa.schema.views import XliffImport
@@ -75,6 +77,8 @@ class ExportKind(StrEnum):
     XLIFF_FILE = "xliff-file"
     # CGL-240: a Word file translated in place; "docx" is the clean document made new
     DOCX_FILE = "docx-file"
+    # CGL-270: a web page translated in place; "html" is the web page made new from the report
+    HTML_FILE = "html-file"
 
 
 _ODF_TYPES = {ExportKind.ODT: ODT, ExportKind.ODS: ODS, ExportKind.ODP: ODP}
@@ -114,8 +118,9 @@ async def get_report(run_id: uuid.UUID, ctx: Ctx) -> Report:
         },
         422: {
             "model": ErrorBody,
-            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file or "
-            "docx-file of a run of another format, or a file that can't be written back.",
+            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, "
+            "docx-file or html-file of a run of another format, or a file that can't be written "
+            "back.",
         },
     },
 )
@@ -143,7 +148,11 @@ async def export(
     can't be written back safely, or has a part that was not translated, keeps its original words
     (the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In
     pptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its
-    original words too (`kept_in_same_file`, CGL-273)."""
+    original words too (`kept_in_same_file`, CGL-273). html-file (CGL-270) is for a run of an HTML
+    file (.html, .htm or .xhtml): the original with its text translated and everything else as it
+    was, named `<name>.<language>.translated.html` (or as uploaded), in which text that can't be
+    written back safely or was not all translated keeps its original words (`kept_in_same_file`),
+    while html is a web page made new."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
@@ -193,6 +202,15 @@ async def export(
         original = await service.original_file(ctx.db, ctx.storage, run_id) if same else b""
         body = await asyncio.to_thread(translated_docx, report, original)
         filename, media_type = f"{base}.translated.docx", DOCX
+    elif kind is ExportKind.HTML_FILE:
+        same = report.document.format in HTML_FORMATS
+        original = await service.original_file(ctx.db, ctx.storage, run_id) if same else b""
+        body = await asyncio.to_thread(translated_html, report, original)
+        filename, media_type = f"{base}.translated{source_name(report).suffix}", "text/html"
+        # set here, or "; charset=utf-8" is added: the file may be in another encoding
+        headers["Content-Type"] = media_type
+        # keeps the file's own scripts from running if it is opened from this address
+        headers["Content-Security-Policy"] = EXPORT_CSP
     elif kind is ExportKind.XLIFF_FILE:
         fmt = report.document.format
         same = is_xliff_format(fmt)

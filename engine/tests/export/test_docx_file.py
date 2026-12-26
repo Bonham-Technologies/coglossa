@@ -628,7 +628,7 @@ def test_the_notice_names_ten_paragraphs_and_counts_the_rest(tmp_path):
         'In the Same file (Word) download, 1 paragraph keeps its original words: "1" (footer). '
     )
     assert footer.explanation.endswith("The other downloads have its translation.")
-    assert kept_notices("html", report.blocks, report.segments, report.spans) == []
+    assert kept_notices("epub", report.blocks, report.segments, report.spans) == []
     whole = report.model_copy(update={"notices": [footer]})
     side = docx.Document(io.BytesIO(bilingual_docx(whole)))
     assert side.paragraphs[1].text == footer.explanation
