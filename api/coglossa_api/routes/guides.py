@@ -116,8 +116,9 @@ async def save_guide(
     project_id: uuid.UUID, body: SaveGuide, ctx: Ctx, target_lang: LanguageQuery = None
 ) -> GuideView:
     """A person's edit of one language's set guide (`target_lang`, else the set's first).
-    `instructions` sent with an empty guide for a set without one are saved alone: the answer is
-    then a draft, and the set still has no guide."""
+    Changed `instructions` sent with the guide as it is add no version of it: the answer is the
+    current guide. Sent with an empty guide for a set without one, they are saved alone too: the
+    answer is then a draft, and the set still has no guide."""
     return await catalog.save_project_guide(
         ctx.db,
         project_id,

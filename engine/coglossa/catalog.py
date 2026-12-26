@@ -673,8 +673,9 @@ async def save_project_guide(
     """A person's edit of the project guide: a new approved version. `base_version` is the
     version the edit started from; a newer save in between refuses this one. `instructions`
     (CGL-284): the set's instructions for the translators in that language from here on; None
-    keeps them. Sent with an empty guide for a set without one, they are saved alone: the view
-    is then a draft, which is not the set's guide."""
+    keeps them. Changed ones sent with the guide as it is are saved alone, so they make no
+    waiting approval or open editor stale: the view is then the current guide. So are any sent
+    with an empty guide for a set without one: that view is a draft, not the set's guide."""
     guide = clean_guide(guide)
     service.check_avoid(guide)
     instructions = service.check_instructions(instructions)
@@ -686,6 +687,14 @@ async def save_project_guide(
             return guide_view(
                 await runs.add_instructions(s, project_id, instructions, target_lang=lang)
             )
+        if (
+            instructions is not None
+            and latest is not None
+            and guide == _guide_of(latest)
+            and instructions != await runs.current_instructions(s, project_id, lang)
+        ):
+            await runs.add_instructions(s, project_id, instructions, target_lang=lang)
+            return guide_view(latest)
         row = await runs.add_guide_version(
             s,
             project_id,

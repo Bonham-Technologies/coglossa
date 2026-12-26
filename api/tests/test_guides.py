@@ -375,8 +375,11 @@ async def test_instructions_are_saved_with_the_set_guide(api, db):
     assert await save(2) == WORDS  # left out or null: as they were
     assert await save(3, instructions=None) == WORDS
     assert await save(4, instructions="") == ""
+    # changed with the guide as it is, they add no version of it: the base is still the same
+    assert await save(4, instructions=WORDS) == WORDS
+    versions = (await api.client.get(f"{base}/versions")).json()
+    assert [v["version"] for v in versions] == [4, 3, 2, 1]
     # another language of the set has its own, and starts with none
-    await save(5, instructions=WORDS)
     await api.client.post(
         f"/api/projects/{seeded.project_id}/languages", json={"target_lang": "es"}
     )

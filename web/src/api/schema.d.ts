@@ -196,8 +196,9 @@ export interface paths {
         /**
          * Save Guide
          * @description A person's edit of one language's set guide (`target_lang`, else the set's first).
-         *     `instructions` sent with an empty guide for a set without one are saved alone: the answer is
-         *     then a draft, and the set still has no guide.
+         *     Changed `instructions` sent with the guide as it is add no version of it: the answer is the
+         *     current guide. Sent with an empty guide for a set without one, they are saved alone too: the
+         *     answer is then a draft, and the set still has no guide.
          */
         put: operations["save_guide_api_projects__project_id__guide_put"];
         post?: never;

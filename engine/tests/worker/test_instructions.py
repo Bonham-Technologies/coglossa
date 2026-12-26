@@ -327,12 +327,15 @@ async def test_saving_the_guide_keeps_replaces_or_clears_them(services):
     await upload(services, instructions=WORDS)
     await drain(services)
     project_id, base = await set_id(services), 2
-    for sent, kept in ((None, WORDS), (" Formal.\r\nShort. ", "Formal.\nShort."), ("", "")):
+    for n, (sent, kept) in enumerate(
+        ((None, WORDS), (" Formal.\r\nShort. ", "Formal.\nShort."), ("", ""))
+    ):
+        guide = LOCKED.model_copy(update={"summary": f"A cat, {n}."})
         view = await catalog.save_project_guide(
-            services.db, project_id, LOCKED, base_version=base, instructions=sent
+            services.db, project_id, guide, base_version=base, instructions=sent
         )
         base += 1
-        assert (view.info.version, view.guide) == (base, LOCKED)
+        assert (view.info.version, view.guide) == (base, guide)
         assert await shown(services) == {"en": kept}
     assert "instructions" not in (await rows(services))[-1].content
 
@@ -398,6 +401,39 @@ async def test_an_approval_is_not_made_stale_by_them_and_can_carry_them(
     await drain(services)
     assert (await service.build_report(services.db, second)).instructions == "Formal."
     assert await current(services) == "Formal."
+
+
+async def test_changed_with_the_guide_as_it_is_they_make_nobodys_work_stale(services):
+    """A save that changes nothing else adds no version of the guide: a waiting file can still be
+    approved, and the guide someone else has open can still be saved."""
+    await upload(services)
+    await drain(services)
+    project_id = await set_id(services)
+    # an engine's draft stays one: nobody approved it
+    draft = await catalog.project_guide(services.db, project_id, target_lang="en")
+    same = await catalog.save_project_guide(
+        services.db, project_id, draft.guide, base_version=1, instructions="Short."
+    )
+    assert same == draft and draft.info.status == runs.DRAFT
+    saved = await catalog.save_project_guide(services.db, project_id, LOCKED, base_version=1)
+    waiting = await upload(services, "Il neige.", "b.txt", checkpoint=True)
+    await drain(services)
+    base = saved.info.version
+    told = await catalog.save_project_guide(
+        services.db, project_id, LOCKED, base_version=base, instructions=WORDS
+    )
+    assert told == saved and await shown(services) == {"en": WORDS}
+    await service.approve_guide(services.db, services.queue, waiting)
+    await drain(services)
+    assert (await service.build_report(services.db, waiting)).instructions == WORDS
+    # sent again as they are, the save is one of the guide, as it always was
+    async with services.db.session() as s:
+        base = (await runs.prior_guide(s, project_id, "en")).version
+    view = await catalog.project_guide(services.db, project_id, target_lang="en")
+    again = await catalog.save_project_guide(
+        services.db, project_id, view.guide, base_version=base, instructions=WORDS
+    )
+    assert again.info.version == base + 1
 
 
 async def test_an_approval_without_a_guide_can_carry_them(services):
