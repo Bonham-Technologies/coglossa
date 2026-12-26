@@ -4,6 +4,8 @@ wrong. Every check reports pass, warn or fail with a plain-language fix."""
 import asyncio
 import io
 import json
+import random
+import re
 import wave
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -523,7 +525,9 @@ async def _model(
     ):
         parts.append(await _structured(label, key, model, model_id, backend))
     if probe and unchecked != SPEECH_ONLY:  # a speech model has no chat to fill
-        parts.append(await _context(label, key, model, model_id, backend))
+        parts.append(
+            await _context(label, key, model, model_id, backend, instructed=unchecked is None)
+        )
     worst = max(parts, key=lambda c: _ORDER[c.status])
     fix = next((c.fix for c in parts if c.status is not CheckStatus.PASS), "")
     return _check(label, worst.status, "; ".join(c.message for c in parts), fix)
@@ -770,27 +774,77 @@ async def _speech_model(
     )
 
 
+# CGL-278: the context probe hides a code at the start, middle and end of a long prompt and asks
+# for all three back. A server that quietly drops part of the prompt loses the codes in it.
+_PROBE_ASK = (
+    "This message has three 6-digit codes: one at its start, one in its middle and one at its "
+    "end. The rest is filler. Reply with every code you can see and nothing else."
+)
+_PROBE_OVERHEAD = 200  # about what the instructions and codes take, in tokens
+_PROBE_REPLY = 2048  # the most a reply may take: a model that reasons first needs room to
+
+
+def _probe_reply_tokens(model: ModelConfig, prompt: int) -> int:
+    """Half of what the prompt leaves of the window, so that a server which counts the prompt
+    and the reply together doesn't refuse them, and no more than the model may write."""
+    room = min(_PROBE_REPLY, (model.context_window - prompt) // 2)
+    return min(room, model.max_output_tokens or room)
+
+
 async def _context(
-    label: str, key: str, model: ModelConfig, model_id: str, backend: Backend
+    label: str,
+    key: str,
+    model: ModelConfig,
+    model_id: str,
+    backend: Backend,
+    *,
+    instructed: bool = True,
 ) -> DoctorCheck:
+    """`instructed`: a role relies on the model to follow instructions. One that only translates
+    plain text or reads pictures may leave a code out for its own reasons, so a missing code
+    is a warning, not proof of a cut."""
     n = int(model.context_window * 0.9)
+    filler = "a " * ((n - _PROBE_OVERHEAD) // 2)
+    places = ("start", "middle", "end")
+    codes = dict(
+        zip(places, map(str, random.sample(range(100_000, 1_000_000), len(places))), strict=True)
+    )
+    payload = {
+        "task": "probe",
+        "start": codes["start"],
+        "filler": filler,
+        "middle": codes["middle"],
+        "more_filler": filler,
+        "end": codes["end"],
+        "question": _PROBE_ASK,  # again: a cut that loses the start loses the system message too
+    }
     request = ChatRequest(
         model=model_id,
         messages=[
-            ChatMessage(role="system", content="Reply with OK."),
-            ChatMessage(role="user", content=render_input({"task": "probe", "filler": "a " * n})),
+            ChatMessage(role="system", content=_PROBE_ASK),
+            ChatMessage(role="user", content=render_input(payload)),
         ],
         schema_name="Ping",
         json_schema=PING_SCHEMA,
         structured_output=StructuredOutput.NONE,
         temperature=0,
-        max_tokens=1,
+        max_tokens=_probe_reply_tokens(model, n),
         extra_body=model.extra_body,
     )
+    by_hand = (
+        f"check in the server's settings that it reads {model.context_window} tokens for "
+        f"models.{key}"
+    )
     try:
-        await backend.chat(request)
+        reply = await backend.chat(request)
     except OutputTruncatedError:
-        pass  # max_tokens=1: the prompt was accepted
+        return _check(
+            label,
+            CheckStatus.WARN,
+            f"context probe inconclusive: the server accepted a prompt of about {n} tokens, but "
+            "the answer was cut off before it showed how much of it the model read",
+            by_hand,
+        )
     except ContextOverflowError:
         return _check(
             label,
@@ -800,8 +854,38 @@ async def _context(
             f"lower models.{key}.context_window",
         )
     except BackendError as e:
-        return _check(label, CheckStatus.WARN, f"context probe inconclusive: {e}")
-    return _check(label, CheckStatus.PASS, f"accepted a prompt of about {n} tokens")
+        return _check(label, CheckStatus.WARN, f"context probe inconclusive: {e}", by_hand)
+    said = re.sub(r"[\s,._-]", "", reply.content)  # "482,913" is the code 482913
+    missing = [place for place in places if codes[place] not in said]
+    if len(missing) == len(places):
+        return _check(
+            label,
+            CheckStatus.WARN,
+            f"context probe inconclusive: the server accepted a prompt of about {n} tokens, but "
+            "the answer had none of the codes hidden in it, so it doesn't show how much of it "
+            "the model read",
+            by_hand,
+        )
+    if missing and not instructed:
+        return _check(
+            label,
+            CheckStatus.WARN,
+            f"context probe inconclusive: the server accepted a prompt of about {n} tokens, but "
+            f"the answer left out the code at its {_and(missing)}: the server may cut long "
+            "prompts, or the model may not follow instructions",
+            by_hand,
+        )
+    if missing:
+        return _check(
+            label,
+            CheckStatus.FAIL,
+            f"the server accepted a prompt of about {n} tokens, but the model did not see its "
+            f"{_and(missing)}, so the server seems to cut long prompts without saying so",
+            f"set the server's own context length to at least {model.context_window} tokens "
+            f"(for Ollama, OLLAMA_CONTEXT_LENGTH), or lower models.{key}.context_window to "
+            "what it reads",
+        )
+    return _check(label, CheckStatus.PASS, f"read a prompt of about {n} tokens to its end")
 
 
 async def _scorer(cfg: CoglossaConfig) -> DoctorCheck:
