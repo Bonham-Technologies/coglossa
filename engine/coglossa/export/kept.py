@@ -23,11 +23,16 @@ _HOLDS = {
     **dict.fromkeys(  # CGL-270
         HTML_FORMATS, "a link to another place in the site or a tag that is not closed"
     ),
+    "epub": (  # CGL-281: also a whole chapter, for its encoding or because it is there twice
+        "a link to another place in the book or a tag that is not closed, or is in a chapter that "
+        "can't be changed safely"
+    ),
 }
 # Each format's download, as the Download menu names it (web/src/set/SetHeader.tsx)
 _DOWNLOADS = {
     _WORD: "Same file (Word)",
     **dict.fromkeys(HTML_FORMATS, "Same file (web page)"),
+    "epub": "EPUB book",
     "pptx": "PowerPoint file",
     "xlsx": "Excel file",
     "odt": "OpenDocument text",

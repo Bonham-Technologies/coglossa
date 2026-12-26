@@ -573,7 +573,9 @@ export interface paths {
          *     file (.html, .htm or .xhtml): the original with its text translated and everything else as it
          *     was, named `<name>.<language>.translated.html` (or as uploaded), in which text that can't be
          *     written back safely or was not all translated keeps its original words (`kept_in_same_file`),
-         *     while html is a web page made new.
+         *     while html is a web page made new. epub (CGL-281) is for a run of an EPUB book: the original
+         *     with the text of its chapters and its language changed, keeping original words as html-file
+         *     does, and those of a whole chapter that can't be changed safely.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -1628,7 +1630,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file" | "html-file";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file" | "html-file" | "epub";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -4523,6 +4525,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/epub+zip": unknown;
                     "application/json": unknown;
                     "application/vnd.oasis.opendocument.presentation": unknown;
                     "application/vnd.oasis.opendocument.spreadsheet": unknown;
@@ -4538,7 +4541,7 @@ export interface operations {
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file or html-file of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file, html-file or epub of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -21,6 +21,7 @@ from coglossa_api.app import create_app
 from coglossa_api.headers import EXPORT_CSP
 from coglossa_api.routes.exports import (
     DOCX,
+    EPUB,
     ODP,
     ODS,
     ODT,
@@ -656,6 +657,92 @@ async def test_a_web_page_comes_back_as_the_same_file(db, tmp_path, monkeypatch,
                 "only a translation of an HTML file can be downloaded as one"
             )
     assert got.text == WEB_PAGE.replace('lang="fr"', 'lang="en"').replace("Le chat", "[en] Le chat")
+
+
+def _book(chapters: dict[str, str], language: str) -> bytes:
+    items = "".join(
+        f'<item id="{n}" href="{n}.xhtml" media-type="application/xhtml+xml"/>' for n in chapters
+    )
+    refs = "".join(f'<itemref idref="{n}"/>' for n in chapters)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            '<rootfile full-path="book.opf"/></rootfiles></container>',
+        )
+        z.writestr(
+            "book.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Le livre</dc:title>'
+            f"<dc:language>{language}</dc:language></metadata><manifest>{items}</manifest>"
+            f"<spine>{refs}</spine></package>",
+        )
+        for name, body in chapters.items():
+            z.writestr(
+                f"{name}.xhtml",
+                f'<html xmlns="http://www.w3.org/1999/xhtml" lang="{language}" '
+                f'xml:lang="{language}"><head><title>T</title></head><body>{body}</body></html>',
+            )
+    return out.getvalue()
+
+
+async def test_a_book_comes_back_as_the_same_file(db, tmp_path, monkeypatch, pg_url):
+    """CGL-281: an .epub is uploaded, translated and downloaded as the same book, only the text of
+    its chapters and its language changed; the run page names what keeps its original words there,
+    and a run of another format has no such download."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    note = '<p>Voir <a href="un.xhtml">la page</a> ici.</p>'
+    book = _book({"un": "<h1>Le chat <b>noir</b></h1>", "deux": f"<p>Il pleut.</p>{note}"}, "fr")
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post(
+                    "/api/projects",
+                    json={"name": "book", "target_lang": "en", "source_lang": "fr"},
+                )
+            ).json()
+            runs = {}
+            for name, content in (("Roman.EPUB", book), ("notes.txt", b"Le chat.")):
+                uploaded = await client.post(
+                    f"/api/projects/{project['id']}/runs", files={"file": (name, content)}
+                )
+                assert uploaded.status_code == 202, uploaded.text
+                runs[name] = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+
+            got = await client.get(f"/api/runs/{runs['Roman.EPUB']}/exports/epub")
+            assert got.status_code == 200, got.text
+            assert got.headers["content-type"] == EPUB
+            assert got.headers["content-disposition"] == content_disposition("Roman.en.epub")
+            detail = (await client.get(f"/api/runs/{runs['Roman.EPUB']}")).json()
+            [kept] = [n for n in detail["notices"] if n["code"] == "kept_in_same_file"]
+            assert kept["explanation"].startswith(
+                "In the EPUB book download, 1 paragraph keeps its original words: "
+                '"Voir la page ici." (deux.xhtml). It holds something'
+            )
+            page = (await client.get(f"/api/runs/{runs['Roman.EPUB']}/exports/html")).text
+            assert "In the EPUB book download, 1 paragraph keeps" in page
+
+            refused = await client.get(f"/api/runs/{runs['notes.txt']}/exports/epub")
+            assert refused.status_code == 422
+            assert refused.json()["detail"] == (
+                "only a translation of an EPUB file can be downloaded as one"
+            )
+    expected = _book(
+        {"un": "<h1>[en] Le chat <b>noir</b></h1>", "deux": f"<p>[en] Il pleut.</p>{note}"}, "en"
+    )
+    with (
+        zipfile.ZipFile(io.BytesIO(got.content)) as a,
+        zipfile.ZipFile(io.BytesIO(expected)) as b,
+    ):
+        assert a.namelist() == b.namelist()
+        for name in a.namelist():
+            assert a.read(name).decode() == b.read(name).decode()
 
 
 async def test_check_two_files_over_http(db, tmp_path, monkeypatch, pg_url):

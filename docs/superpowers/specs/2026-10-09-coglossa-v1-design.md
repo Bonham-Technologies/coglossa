@@ -275,6 +275,7 @@ Flag codes:
 - `kept_in_word_file` (CGL-240): a document notice for a Word run, naming the paragraphs the "Same file (Word)" download leaves in the original language because a translation can't be written back into them safely (a field, a tracked change) or a passage in them has no translation, and those that share a passage with one
 - `kept_in_same_file` (CGL-273): the same notice for a PowerPoint, Excel or OpenDocument run, naming the paragraphs and cells its same-file download leaves in the original language because a passage in them has no translation, and those that share a passage with one; since CGL-270 also for a run of an HTML file, whose text can also stay because a translation can't be written back into it safely (a link to another page of the site, a tag that is not closed)
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
+- `kept_in_same_file` for an EPUB book (CGL-281): the same notice as for an HTML file, where a whole chapter can also stay (its source can't be followed, or it is in the reading order twice)
 
 ### 6.3 Aggregation (v1)
 
