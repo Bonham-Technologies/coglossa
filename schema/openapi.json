@@ -185,6 +185,19 @@
               }
             ],
             "title": "Target Lang"
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translation"
           }
         },
         "required": [
@@ -1324,7 +1337,8 @@
           "subtitle_too_long",
           "not_a_translation",
           "kept_in_word_file",
-          "kept_in_same_file"
+          "kept_in_same_file",
+          "pair_may_not_match"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -2596,6 +2610,121 @@
         "title": "MemoryRemoveResult",
         "type": "object"
       },
+      "PairedBy": {
+        "description": "How an original and its translation, uploaded as two files, were matched (CGL-285).",
+        "enum": [
+          "meaning",
+          "position"
+        ],
+        "title": "PairedBy",
+        "type": "string"
+      },
+      "Pairing": {
+        "description": "The same with the passages that have no match, in their files' order: the first 200 of\neach, long ones shortened.",
+        "properties": {
+          "added": {
+            "description": "Of the translation: not in the original.",
+            "items": {
+              "$ref": "#/components/schemas/Unmatched"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "below_floor": {
+            "description": "Of the pairs, those less similar than the floor.",
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "floor": {
+            "description": "Pairs less similar than this are flagged, not scored.",
+            "title": "Floor",
+            "type": "number"
+          },
+          "missing": {
+            "description": "Of the original: no translation found.",
+            "items": {
+              "$ref": "#/components/schemas/Unmatched"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "no_translation_found": {
+            "description": "Passages of the original with no match in the translation.",
+            "title": "No Translation Found",
+            "type": "integer"
+          },
+          "not_in_the_original": {
+            "description": "Passages of the translation with no match in the original.",
+            "title": "Not In The Original",
+            "type": "integer"
+          },
+          "paired_by": {
+            "$ref": "#/components/schemas/PairedBy",
+            "description": "meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them."
+          },
+          "pairs": {
+            "description": "Without text left as written, such as code, in both files.",
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "paired_by",
+          "floor",
+          "pairs",
+          "below_floor",
+          "no_translation_found",
+          "not_in_the_original",
+          "missing",
+          "added"
+        ],
+        "title": "Pairing",
+        "type": "object"
+      },
+      "PairingCounts": {
+        "description": "How the passages of an original and its translation, uploaded as two files, were matched\n(CGL-285).",
+        "properties": {
+          "below_floor": {
+            "description": "Of the pairs, those less similar than the floor.",
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "floor": {
+            "description": "Pairs less similar than this are flagged, not scored.",
+            "title": "Floor",
+            "type": "number"
+          },
+          "no_translation_found": {
+            "description": "Passages of the original with no match in the translation.",
+            "title": "No Translation Found",
+            "type": "integer"
+          },
+          "not_in_the_original": {
+            "description": "Passages of the translation with no match in the original.",
+            "title": "Not In The Original",
+            "type": "integer"
+          },
+          "paired_by": {
+            "$ref": "#/components/schemas/PairedBy",
+            "description": "meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them."
+          },
+          "pairs": {
+            "description": "Without text left as written, such as code, in both files.",
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "paired_by",
+          "floor",
+          "pairs",
+          "below_floor",
+          "no_translation_found",
+          "not_in_the_original"
+        ],
+        "title": "PairingCounts",
+        "type": "object"
+      },
       "PipelineProfile": {
         "enum": [
           "short",
@@ -2867,6 +2996,16 @@
             ],
             "title": "Page"
           },
+          "paired_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PairedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "region": {
             "anyOf": [
               {
@@ -2882,6 +3021,17 @@
             "title": "Separate",
             "type": "boolean"
           },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
           "source_path": {
             "title": "Source Path",
             "type": "string"
@@ -2896,6 +3046,13 @@
               }
             ],
             "title": "Translation"
+          },
+          "unmatched": {
+            "items": {
+              "$ref": "#/components/schemas/Unmatched"
+            },
+            "title": "Unmatched",
+            "type": "array"
           },
           "word_kept": {
             "default": false,
@@ -3060,6 +3217,16 @@
             },
             "title": "Notices",
             "type": "array"
+          },
+          "pairing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pairing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "profile": {
             "$ref": "#/components/schemas/DocumentProfile"
@@ -3444,6 +3611,16 @@
             },
             "title": "Notices",
             "type": "array"
+          },
+          "pairing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PairingCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "problems": {
             "items": {
@@ -4702,6 +4879,37 @@
         "title": "TierTable",
         "type": "object"
       },
+      "Unmatched": {
+        "description": "A passage of one of two files that has no counterpart in the other (CGL-285).",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "side": {
+            "$ref": "#/components/schemas/UnmatchedSide"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "side",
+          "number",
+          "text"
+        ],
+        "title": "Unmatched",
+        "type": "object"
+      },
+      "UnmatchedSide": {
+        "enum": [
+          "original",
+          "translation"
+        ],
+        "title": "UnmatchedSide",
+        "type": "string"
+      },
       "UpdateProject": {
         "description": "Rename a set and/or (admins) move it to another team; at least one field.",
         "properties": {
@@ -5386,7 +5594,7 @@
     },
     "/api/projects/{project_id}/checks": {
       "post": {
-        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.",
+        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.\n\nWith `translation` (CGL-285), `file` is the original alone and `translation` its translation,\neach a file Coglossa reads (not a recording): the run matches their passages by meaning, in\norder, and checks the pairs. `GET /runs/{run_id}/pairing` lists the passages of either file\nwith no counterpart. Without a scorer that can compare meanings, only two files with the same\nlayout are matched, and any others fail with the reason.",
         "operationId": "check_translation_api_projects__project_id__checks_post",
         "parameters": [
           {
@@ -5439,7 +5647,7 @@
                 }
               }
             },
-            "description": "The file is larger than the upload limit."
+            "description": "The file, or the two files together, are larger than the upload limit."
           },
           "422": {
             "content": {
@@ -5449,7 +5657,7 @@
                 }
               }
             },
-            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages."
+            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages. With `translation`: a file that can't be read or compared."
           }
         },
         "summary": "Check Translation",
@@ -7288,6 +7496,60 @@
         "summary": "Import Xliff",
         "tags": [
           "exports"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/pairing": {
+      "get": {
+        "description": "How the original and the translation of a check of two files were matched (CGL-285), and\nthe passages of each that have no counterpart in the other: the first 200 of each, with how\nmany there are in all. 404 until the files are matched.",
+        "operationId": "get_pairing_api_runs__run_id__pairing_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pairing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such run, or not of two files."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Pairing",
+        "tags": [
+          "runs"
         ]
       }
     },

@@ -676,6 +676,10 @@ class ScoringConfig(_Strict):
     # Longer inputs are not sent (MetricX reads 1536 tokens, LaBSE 256); their signal stays null.
     qe_max_chars: int = Field(1500, ge=1)  # source + hypothesis + reference of one QE item
     sim_max_chars: int = Field(800, ge=1)  # each side of one similarity pair
+    # CGL-285: a pair of an original and its translation, uploaded as two files, less similar
+    # than this (LaBSE cosine) is flagged and not scored. Left out of the config, and so of its
+    # hash, at the default.
+    alignment_floor: float = Field(0.5, ge=0, le=1, exclude_if=lambda v: v == 0.5)
 
     @field_validator("weights_by_tier")
     @classmethod

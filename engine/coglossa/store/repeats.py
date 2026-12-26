@@ -111,13 +111,22 @@ async def load(s: AsyncSession, found: list[Member]) -> SetPassages:
         .order_by(FlagRow.id)
     ):
         flags[flag.span_id].append(flag)
+    # a pair of two files that may not match says nothing about how its original is translated
+    # (CGL-285)
+    unlikely = set(
+        await s.scalars(
+            select(FlagRow.span_id)
+            .join(SpanRow, SpanRow.id == FlagRow.span_id)
+            .where(SpanRow.run_id.in_(run_ids), FlagRow.code == FlagCode.PAIR_MAY_NOT_MATCH.value)
+        )
+    )
     passages: list[Passage] = []
     numbers: dict[uuid.UUID, int] = defaultdict(int)
     order = {m.run_id: n for n, m in enumerate(found)}
     for span_id, run_id, start, end, kept in sorted(spans, key=lambda row: order[row[1]]):
         numbers[run_id] += 1
         member = by_run[run_id]
-        if kept is not None:
+        if kept is not None or span_id in unlikely:
             continue
         source = segments[member.document_id]
         passages.append(

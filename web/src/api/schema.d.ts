@@ -156,6 +156,12 @@ export interface paths {
          *     back-translation, scorer and exact checks a translated passage gets, and the run is marked
          *     `translated_elsewhere`. Languages left out take the project's defaults; the original's
          *     language is required.
+         *
+         *     With `translation` (CGL-285), `file` is the original alone and `translation` its translation,
+         *     each a file Coglossa reads (not a recording): the run matches their passages by meaning, in
+         *     order, and checks the pairs. `GET /runs/{run_id}/pairing` lists the passages of either file
+         *     with no counterpart. Without a scorer that can compare meanings, only two files with the same
+         *     layout are matched, and any others fail with the reason.
          */
         post: operations["check_translation_api_projects__project_id__checks_post"];
         delete?: never;
@@ -701,6 +707,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/pairing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pairing
+         * @description How the original and the translation of a check of two files were matched (CGL-285), and
+         *     the passages of each that have no counterpart in the other: the first 200 of each, with how
+         *     many there are in all. 404 until the files are matched.
+         */
+        get: operations["get_pairing_api_runs__run_id__pairing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/progress": {
         parameters: {
             query?: never;
@@ -1136,6 +1164,8 @@ export interface components {
             source_lang?: string | null;
             /** Target Lang */
             target_lang?: string | null;
+            /** Translation */
+            translation?: string | null;
         };
         /** Body_import_glossary_api_projects__project_id__guide_import_post */
         Body_import_glossary_api_projects__project_id__guide_import_post: {
@@ -1605,7 +1635,7 @@ export interface components {
          * FlagCode
          * @enum {string}
          */
-        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation" | "kept_in_word_file" | "kept_in_same_file";
+        FlagCode: "low_meaning" | "style_drift" | "agent_disagreement" | "terminology_violation" | "possible_omission" | "cultural_or_wordplay" | "engine_error" | "low_reliability_language" | "unscored" | "number_mismatch" | "untranslated" | "unread_content" | "formatting_lost" | "literal_mismatch" | "empty_cues" | "inconsistent_repeat" | "subtitles_as_utf8" | "read_from_picture" | "transcribed_from_audio" | "translated_elsewhere" | "avoided_term" | "subtitle_too_long" | "not_a_translation" | "kept_in_word_file" | "kept_in_same_file" | "pair_may_not_match";
         /**
          * FlagReviewFigures
          * @description What became of one kind of flag.
@@ -2254,6 +2284,90 @@ export interface components {
             target_lang: string;
         };
         /**
+         * PairedBy
+         * @description How an original and its translation, uploaded as two files, were matched (CGL-285).
+         * @enum {string}
+         */
+        PairedBy: "meaning" | "position";
+        /**
+         * Pairing
+         * @description The same with the passages that have no match, in their files' order: the first 200 of
+         *     each, long ones shortened.
+         */
+        Pairing: {
+            /**
+             * Added
+             * @description Of the translation: not in the original.
+             */
+            added: components["schemas"]["Unmatched"][];
+            /**
+             * Below Floor
+             * @description Of the pairs, those less similar than the floor.
+             */
+            below_floor: number;
+            /**
+             * Floor
+             * @description Pairs less similar than this are flagged, not scored.
+             */
+            floor: number;
+            /**
+             * Missing
+             * @description Of the original: no translation found.
+             */
+            missing: components["schemas"]["Unmatched"][];
+            /**
+             * No Translation Found
+             * @description Passages of the original with no match in the translation.
+             */
+            no_translation_found: number;
+            /**
+             * Not In The Original
+             * @description Passages of the translation with no match in the original.
+             */
+            not_in_the_original: number;
+            /** @description meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them. */
+            paired_by: components["schemas"]["PairedBy"];
+            /**
+             * Pairs
+             * @description Without text left as written, such as code, in both files.
+             */
+            pairs: number;
+        };
+        /**
+         * PairingCounts
+         * @description How the passages of an original and its translation, uploaded as two files, were matched
+         *     (CGL-285).
+         */
+        PairingCounts: {
+            /**
+             * Below Floor
+             * @description Of the pairs, those less similar than the floor.
+             */
+            below_floor: number;
+            /**
+             * Floor
+             * @description Pairs less similar than this are flagged, not scored.
+             */
+            floor: number;
+            /**
+             * No Translation Found
+             * @description Passages of the original with no match in the translation.
+             */
+            no_translation_found: number;
+            /**
+             * Not In The Original
+             * @description Passages of the translation with no match in the original.
+             */
+            not_in_the_original: number;
+            /** @description meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them. */
+            paired_by: components["schemas"]["PairedBy"];
+            /**
+             * Pairs
+             * @description Without text left as written, such as code, in both files.
+             */
+            pairs: number;
+        };
+        /**
          * PipelineProfile
          * @enum {string}
          */
@@ -2334,16 +2448,21 @@ export interface components {
             note_refs?: string[];
             /** Page */
             page?: number | null;
+            paired_by?: components["schemas"]["PairedBy"] | null;
             region?: components["schemas"]["Region"] | null;
             /**
              * Separate
              * @default false
              */
             separate: boolean;
+            /** Similarity */
+            similarity?: number | null;
             /** Source Path */
             source_path: string;
             /** Translation */
             translation?: string | null;
+            /** Unmatched */
+            unmatched?: components["schemas"]["Unmatched"][];
             /**
              * Word Kept
              * @default false
@@ -2421,6 +2540,7 @@ export interface components {
             llm_calls?: components["schemas"]["LLMCallRecord"][];
             /** Notices */
             notices?: components["schemas"]["Flag"][];
+            pairing?: components["schemas"]["Pairing"] | null;
             profile: components["schemas"]["DocumentProfile"];
             /** Revisions */
             revisions?: components["schemas"]["Revision"][];
@@ -2566,6 +2686,7 @@ export interface components {
             language_tier: components["schemas"]["Reliability"] | null;
             /** Notices */
             notices: components["schemas"]["Flag"][];
+            pairing?: components["schemas"]["PairingCounts"] | null;
             /** Problems */
             problems?: components["schemas"]["RunProblem"][];
             profile: components["schemas"]["DocumentProfile"] | null;
@@ -3073,6 +3194,22 @@ export interface components {
             };
         };
         /**
+         * Unmatched
+         * @description A passage of one of two files that has no counterpart in the other (CGL-285).
+         */
+        Unmatched: {
+            /** Number */
+            number: number;
+            side: components["schemas"]["UnmatchedSide"];
+            /** Text */
+            text: string;
+        };
+        /**
+         * UnmatchedSide
+         * @enum {string}
+         */
+        UnmatchedSide: "original" | "translation";
+        /**
          * UpdateProject
          * @description Rename a set and/or (admins) move it to another team; at least one field.
          */
@@ -3550,7 +3687,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The file is larger than the upload limit. */
+            /** @description The file, or the two files together, are larger than the upload limit. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3559,7 +3696,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages. */
+            /** @description Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages. With `translation`: a file that can't be read or compared. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4612,6 +4749,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_pairing_api_runs__run_id__pairing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pairing"];
+                };
+            };
+            /** @description No such run, or not of two files. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

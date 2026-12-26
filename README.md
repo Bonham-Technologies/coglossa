@@ -388,7 +388,7 @@ air-gapped network cannot reach.
 | Area | Routes (under `/api`) |
 |---|---|
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents`, `POST /projects/{id}/languages` (translate every file of the set into another language) |
-| Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
+| Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `GET /runs/{id}/pairing` (how the two files of such a check were matched), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart), `GET /projects/{id}/guide/download/csv` or `/tbx` (the terms and names as a glossary file) |
 | Past translations | `GET /projects/{id}/memory` (the language pairs held, with counts), `POST /projects/{id}/memory` (a TMX file, multipart, with `source_lang` and `target_lang`) |
 | Review | `GET /runs/{id}/spans` (filters, `q` to find text), `GET /runs/{id}/found` (a search across the set), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `…/use-everywhere` (one version for every identical passage in the set), `POST /runs/{id}/flags/{flag}` and `/runs/{id}/flags/{flag}/accept-form` ("this form is fine") |
@@ -422,7 +422,11 @@ over 2 MB or 10,000 elements is refused, naming it (real units hold a few KB). A
 read without its DTD: an HTML character name such as `&nbsp;` or `&eacute;` is read as its
 character, and any other entity in a pair's text refuses the file, naming it. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
 only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`)
-refuses it (409). A checkpoint draft records the project guide
+refuses it (409). With a second file, `translation`, `file` is the original
+alone and the run matches the passages of the two files by meaning before it checks the pairs
+(CGL-285): `GET /runs/{id}/pairing` lists those with no counterpart, and a pair less similar
+than `scoring.alignment_floor` is flagged and not scored. Without a scorer that can embed, only
+two files with the same layout are matched. A checkpoint draft records the project guide
 version it was built from. Approving it is refused (409) when the project guide is no longer that
 version (a save or another approval landed while the guide was being built), or, with a
 `base_version` of the project guide, no longer that version: reload the guide and approve the

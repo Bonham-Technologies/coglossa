@@ -363,3 +363,63 @@ it("translates a recording when the server has a speech model (CGL-198)", async 
   expect(readsAudio(me)).toBe(false);
   expect(readsAudio(undefined)).toBe(false);
 });
+
+it("checks a translation against its original as two files (CGL-285)", async () => {
+  const { user, router } = renderAt(<NewTranslationPage />);
+  await user.click(screen.getByRole("tab", { name: "Check a translation" }));
+  expect(screen.getByRole("radio", { name: "One file of pairs" })).toBeChecked();
+  await user.click(screen.getByRole("radio", { name: "The original and its translation" }));
+  expect(screen.queryByLabelText("Choose translations to check")).not.toBeInTheDocument();
+  await screen.findAllByRole("option", { name: "English" });
+  await user.selectOptions(screen.getByLabelText("From"), "fr");
+  await user.selectOptions(screen.getByLabelText("To"), "en");
+  const check = screen.getByRole("button", { name: "Check" });
+  await user.upload(
+    screen.getByLabelText("Choose the original"),
+    new File([new Uint8Array(1.5 * 1024 * 1024)], "conte.docx"),
+  );
+  expect(check).toBeDisabled(); // both files are needed
+  const second = screen.getByLabelText("Choose the translation");
+  await user.upload(second, new File([new Uint8Array(3 * 1024 * 1024)], "big.docx"));
+  expect(
+    await screen.findByText("Together the two files are 4.5 MB, and the limit is 4 MB."),
+  ).toBeInTheDocument();
+  expect(check).toBeDisabled();
+  await user.upload(second, new File(["y"], "tale.docx"));
+  expect(screen.queryByText(/Together the two files/)).not.toBeInTheDocument();
+  await user.click(check);
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/t/p-9"));
+  expect(created).toEqual([
+    { name: "conte", target_lang: "en", source_lang: "fr", pipeline_profile: null },
+  ]);
+  expect(enqueueUploads).toHaveBeenCalledTimes(1);
+  expect(enqueueUploads).toHaveBeenCalledWith(
+    "p-9",
+    [expect.objectContaining({ name: "conte.docx" })],
+    {
+      target_lang: "en",
+      source_lang: "fr",
+      pipeline_profile: null,
+      check: true,
+      translation: expect.objectContaining({ name: "tale.docx" }),
+    },
+    expect.anything(),
+  );
+});
+
+it("keeps the files of pairs apart from the two files (CGL-285)", async () => {
+  const { user } = renderAt(<NewTranslationPage />);
+  await user.click(screen.getByRole("tab", { name: "Check a translation" }));
+  await user.upload(screen.getByLabelText("Choose translations to check"), [
+    new File(["a,b"], "pairs.csv"),
+  ]);
+  await screen.findAllByRole("option", { name: "English" });
+  await user.selectOptions(screen.getByLabelText("From"), "fr");
+  await user.selectOptions(screen.getByLabelText("To"), "en");
+  expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
+  await user.click(screen.getByRole("radio", { name: "The original and its translation" }));
+  expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
+  await user.click(screen.getByRole("radio", { name: "One file of pairs" }));
+  expect(screen.getByRole("list", { name: "Chosen files" })).toHaveTextContent("pairs.csv");
+  expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
+});

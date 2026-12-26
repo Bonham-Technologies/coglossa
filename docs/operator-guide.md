@@ -500,7 +500,7 @@ The scorer measures translation quality (MetricX-24) and meaning preservation (L
 - `COGLOSSA_QE_MODEL` (a directory name under `models/`, for example `metricx-24-hybrid-xl-v2p6`) and `COGLOSSA_SCORER_DEVICE` (`cpu` or `cuda`) in `.env` override either choice. MetricX XL also runs on CPU on a 32 GB machine, only slower.
 - `COGLOSSA_SCORER_START_PERIOD` in `.env` (default `15m`) is how long the scorer may take to load before Docker marks it unhealthy. Raise it on a slow CPU host (section 3).
 - Without a working scorer, scores stay empty and reliability drops. Coglossa never invents scores.
-- Past translations (section 7, "Past translations") use its LaBSE model to find the closest in meaning, through `/v1/embed`; a scorer image from before that endpoint finds exact matches only.
+- Past translations (section 7, "Past translations") use its LaBSE model to find the closest in meaning, through `/v1/embed`; a scorer image from before that endpoint finds exact matches only. So does checking an original and its translation as two files (section 7, "Checking a translation made elsewhere"), to find which passages belong together.
 
 ### Language tiers
 
@@ -1031,6 +1031,46 @@ as HTML names (`&nbsp;`, `&eacute;`) are read as those characters; any other nam
 refused with its name, so no text is ever dropped: replace it with the character itself.
 A TMX translation unit over 2 MB, or with more than 10,000 elements, is refused, naming
 the unit: a real unit holds a few KB, so such a file is damaged or not a translation memory.
+
+#### The original and its translation as two files
+
+**The original and its translation** on the same page (`POST /api/projects/{id}/checks` with a
+second file, `translation`) takes the two as separate files of any kind Coglossa translates,
+except recordings and XLIFF (CGL-285). Coglossa reads both, finds which passages belong
+together, in order, by comparing what they say with the scorer's LaBSE model
+(`/v1/embed`), and checks each pair as above. A paragraph split in two, or two made one, is one
+pair; a passage moved to another place is not followed. The summary, the report and
+`GET /api/runs/{id}/pairing` list the passages of the original with **No translation found**
+and those of the translation **Not in the original** (the first 200 of each, with the total).
+They get no score.
+
+- Each pair keeps how similar its two sides are, from 0 to 1. A pair under
+  `scoring.alignment_floor` (0.5 unless you set it) is flagged "This may not be the matching
+  passage", is not judged or scored, and is left out of the translation memory download (TMX).
+  Raise it to have more pairs looked at, lower it if good pairs are flagged in your languages.
+- LaBSE reads about the first 256 tokens of a text (roughly 150 to 200 words), so a very long
+  paragraph is matched by its start.
+- With no scorer, or one that can't compare meanings, two files with the same layout (the same
+  headings, paragraphs and cells in the same order) are matched by place, which the run's notice
+  says, and give no TMX. Files with different layouts are refused: nothing is guessed. When the
+  scorer is only down for a moment the check stops and can be tried again.
+- The two files together count against `api.max_upload_mb`; each may have at most 5,000
+  paragraphs. Files that hardly match (fewer than one passage in five) are refused, as they are
+  probably not the same document.
+
+To see that matching works with the real LaBSE model, run the opt-in check from a source
+checkout, with a scorer started on that machine from a local copy of the model. It reads two
+small Word files, each time with another paragraph missing from the translation:
+
+```bash
+cd scorer && uv run coglossa-scorer --embed-model LABSE_DIR --port 8090      # in one terminal
+cd engine && COGLOSSA_REAL_SCORER_URL=http://127.0.0.1:8090 \
+  uv run pytest --no-cov tests/stages/test_pair_files_real.py                # in another
+```
+
+Without a checkout, do the same by hand: take a document of ten or more paragraphs and its
+translation, delete one paragraph from the translation, and check the two. Exactly that
+paragraph should be under **No translation found**.
 
 ### Translators working in a CAT tool (XLIFF)
 

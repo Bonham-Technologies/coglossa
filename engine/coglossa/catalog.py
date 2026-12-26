@@ -482,6 +482,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         rows = await runs.stage_rows(s, run_id)
         problems = run_problems(service.stage_errors(rows))
         unread = service.ingest_notices(rows)
+        pairing = service.ingest_pairing(next((r for r in rows if r.stage == "ingest"), None))
         compared = await versions.comparison(s, run_id, rows)
         downloads = []
         # CGL-136, CGL-138: the cues the subtitle download leaves empty, and a download saved as
@@ -513,9 +514,10 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
             unread=unread,
             elsewhere=elsewhere,
             some_elsewhere=some_elsewhere,
+            pairing=pairing,
         )
         if profile is not None and tier is not None and stats.spans
-        else elsewhere_notices(elsewhere, some_elsewhere) + unread_notices(unread)
+        else elsewhere_notices(elsewhere, some_elsewhere, pairing) + unread_notices(unread)
     ) + downloads
     return RunDetail(
         run=run_summary(run, doc),
@@ -530,6 +532,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         report_available=RunState(run.state) in _REPORTABLE,
         sweep_enabled=service.sweep_enabled(run) and not elsewhere,
         versions=compared,
+        pairing=pairing,
     )
 
 

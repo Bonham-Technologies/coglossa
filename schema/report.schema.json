@@ -446,7 +446,8 @@
         "subtitle_too_long",
         "not_a_translation",
         "kept_in_word_file",
-        "kept_in_same_file"
+        "kept_in_same_file",
+        "pair_may_not_match"
       ],
       "title": "FlagCode",
       "type": "string"
@@ -787,6 +788,77 @@
       "title": "MarkKind",
       "type": "string"
     },
+    "PairedBy": {
+      "description": "How an original and its translation, uploaded as two files, were matched (CGL-285).",
+      "enum": [
+        "meaning",
+        "position"
+      ],
+      "title": "PairedBy",
+      "type": "string"
+    },
+    "Pairing": {
+      "description": "The same with the passages that have no match, in their files' order: the first 200 of\neach, long ones shortened.",
+      "properties": {
+        "added": {
+          "description": "Of the translation: not in the original.",
+          "items": {
+            "$ref": "#/$defs/Unmatched"
+          },
+          "title": "Added",
+          "type": "array"
+        },
+        "below_floor": {
+          "description": "Of the pairs, those less similar than the floor.",
+          "title": "Below Floor",
+          "type": "integer"
+        },
+        "floor": {
+          "description": "Pairs less similar than this are flagged, not scored.",
+          "title": "Floor",
+          "type": "number"
+        },
+        "missing": {
+          "description": "Of the original: no translation found.",
+          "items": {
+            "$ref": "#/$defs/Unmatched"
+          },
+          "title": "Missing",
+          "type": "array"
+        },
+        "no_translation_found": {
+          "description": "Passages of the original with no match in the translation.",
+          "title": "No Translation Found",
+          "type": "integer"
+        },
+        "not_in_the_original": {
+          "description": "Passages of the translation with no match in the original.",
+          "title": "Not In The Original",
+          "type": "integer"
+        },
+        "paired_by": {
+          "$ref": "#/$defs/PairedBy",
+          "description": "meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them."
+        },
+        "pairs": {
+          "description": "Without text left as written, such as code, in both files.",
+          "title": "Pairs",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "paired_by",
+        "floor",
+        "pairs",
+        "below_floor",
+        "no_translation_found",
+        "not_in_the_original",
+        "missing",
+        "added"
+      ],
+      "title": "Pairing",
+      "type": "object"
+    },
     "PipelineProfile": {
       "enum": [
         "short",
@@ -927,6 +999,17 @@
           "default": null,
           "title": "Page"
         },
+        "paired_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PairedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "region": {
           "anyOf": [
             {
@@ -943,6 +1026,18 @@
           "title": "Separate",
           "type": "boolean"
         },
+        "similarity": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Similarity"
+        },
         "source_path": {
           "title": "Source Path",
           "type": "string"
@@ -958,6 +1053,13 @@
           ],
           "default": null,
           "title": "Translation"
+        },
+        "unmatched": {
+          "items": {
+            "$ref": "#/$defs/Unmatched"
+          },
+          "title": "Unmatched",
+          "type": "array"
         },
         "word_kept": {
           "default": false,
@@ -1423,6 +1525,37 @@
       "title": "TableCellPosition",
       "type": "object"
     },
+    "Unmatched": {
+      "description": "A passage of one of two files that has no counterpart in the other (CGL-285).",
+      "properties": {
+        "number": {
+          "title": "Number",
+          "type": "integer"
+        },
+        "side": {
+          "$ref": "#/$defs/UnmatchedSide"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "side",
+        "number",
+        "text"
+      ],
+      "title": "Unmatched",
+      "type": "object"
+    },
+    "UnmatchedSide": {
+      "enum": [
+        "original",
+        "translation"
+      ],
+      "title": "UnmatchedSide",
+      "type": "string"
+    },
     "Usage": {
       "properties": {
         "by_role": {
@@ -1529,6 +1662,17 @@
       },
       "title": "Notices",
       "type": "array"
+    },
+    "pairing": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Pairing"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "profile": {
       "$ref": "#/$defs/DocumentProfile"

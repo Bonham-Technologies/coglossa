@@ -24,6 +24,7 @@ export const FLAG_TITLES: Record<FlagCode, string> = {
   read_from_picture: "Read from a picture of the page",
   transcribed_from_audio: "Transcribed from the recording",
   translated_elsewhere: "Translated outside Coglossa",
+  pair_may_not_match: "This may not be the matching passage",
   subtitle_too_long: "This subtitle may be too long to read",
   kept_in_word_file: "Some paragraphs keep their original words in the same Word file",
   kept_in_same_file: "Some text keeps its original words in the same-file download",
@@ -57,6 +58,8 @@ export const FLAG_MEANINGS: Record<FlagCode, string> = {
   transcribed_from_audio: "The text was typed out from a recording, so it may have mistakes.",
   translated_elsewhere:
     "This passage was translated outside Coglossa; it was checked and kept as it was.",
+  pair_may_not_match:
+    "The original and this passage don't seem to say the same thing, so the meaning wasn't checked.",
   subtitle_too_long: "The subtitle may be too long to read in the time it is on screen.",
   kept_in_word_file:
     "In the “Same file (Word)” download only, some paragraphs couldn't be replaced safely or were not fully translated, so they stay in the original language.",

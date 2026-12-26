@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from coglossa.schema.common import LLMCallRecord as LLMCallRecord
 from coglossa.schema.common import Usage as Usage
-from coglossa.schema.document import Block, Chunk, Segment
+from coglossa.schema.document import Block, Chunk, PairedBy, Segment, Unmatched
 from coglossa.schema.guide import GlossaryEntry, Guide
 from coglossa.schema.profile import DocumentProfile
 from coglossa.schema.scorer_api import ScorerHealth
@@ -46,6 +46,33 @@ class ConfigSnapshot(BaseModel):
     profile_route: str | None = Field(None, exclude_if=lambda v: v is None)
 
 
+class PairingCounts(BaseModel):
+    """How the passages of an original and its translation, uploaded as two files, were matched
+    (CGL-285)."""
+
+    paired_by: PairedBy = Field(
+        description="meaning: by how similar the passages are; position: by their place in two "
+        "files with the same structure, as no scorer could compare them."
+    )
+    floor: float = Field(description="Pairs less similar than this are flagged, not scored.")
+    pairs: int = Field(description="Without text left as written, such as code, in both files.")
+    below_floor: int = Field(description="Of the pairs, those less similar than the floor.")
+    no_translation_found: int = Field(
+        description="Passages of the original with no match in the translation."
+    )
+    not_in_the_original: int = Field(
+        description="Passages of the translation with no match in the original."
+    )
+
+
+class Pairing(PairingCounts):
+    """The same with the passages that have no match, in their files' order: the first 200 of
+    each, long ones shortened."""
+
+    missing: list[Unmatched] = Field(description="Of the original: no translation found.")
+    added: list[Unmatched] = Field(description="Of the translation: not in the original.")
+
+
 class Report(BaseModel):
     schema_version: Literal["1"] = "1"
     coglossa_version: str
@@ -67,6 +94,8 @@ class Report(BaseModel):
     language_tier: Reliability = Reliability.UNSCORED
     # CGL-145: the translation was made outside Coglossa (a file of pairs) and only checked here
     translated_elsewhere: bool = False
+    # CGL-285: how the original and its translation were matched, when they were two files
+    pairing: Pairing | None = Field(None, exclude_if=lambda v: v is None)
     notices: list[Flag] = Field(
         default_factory=list
     )  # document-level, e.g. low_reliability_language

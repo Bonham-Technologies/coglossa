@@ -70,6 +70,29 @@
   font-weight: 600;
 }
 
+/* CGL-285: one file of pairs, or the original and its translation side by side. */
+.check-kind {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  border: 0;
+}
+
+.check-kind legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.check-kind label {
+  display: inline-block;
+  margin-inline-end: var(--space-4);
+}
+
+.two-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+
 .languages {
   align-items: flex-end;
   gap: var(--space-4);

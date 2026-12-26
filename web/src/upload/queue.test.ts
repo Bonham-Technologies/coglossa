@@ -223,3 +223,33 @@ it("sends a translation to check to the checks endpoint with its two languages (
   expect(Object.keys(seen[0]!).sort()).toEqual(["file", "source_lang", "target_lang"]);
   expect([seen[0]!.source_lang, seen[0]!.target_lang]).toEqual(["fr", "en"]);
 });
+
+it("sends an original and its translation as two files in one request (CGL-285)", async () => {
+  const seen: string[][] = [];
+  server.use(
+    http.post("*/api/projects/p-1/checks", async ({ request }) => {
+      const form = await request.formData();
+      seen.push(["file", "translation"].map((k) => (form.get(k) as File).name));
+      return HttpResponse.json({ ...runSummary, id: "r-8" }, { status: 202 });
+    }),
+  );
+  const { queryClient, wrapper } = queryWrapper();
+  const { result } = renderHook(() => useUploads("p-1"), { wrapper });
+  act(() =>
+    enqueueUploads(
+      "p-1",
+      [file("conte.docx")],
+      {
+        target_lang: "en",
+        source_lang: "fr",
+        pipeline_profile: null,
+        check: true,
+        translation: file("tale.docx"),
+      },
+      queryClient,
+    ),
+  );
+  await waitFor(() => expect(result.current.map((u) => u.status)).toEqual(["done"]));
+  expect(result.current.map((u) => u.name)).toEqual(["conte.docx"]);
+  expect(seen).toEqual([["conte.docx", "tale.docx"]]);
+});

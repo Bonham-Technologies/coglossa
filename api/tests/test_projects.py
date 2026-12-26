@@ -1,7 +1,9 @@
 import contextlib
+import io
 import logging
 import uuid
 
+import docx
 import pytest
 from coglossa import catalog
 from coglossa.storage import LocalStorage, StorageError
@@ -9,6 +11,8 @@ from coglossa.store import runs
 from coglossa.testing.seed import seed_run
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
+
+from coglossa_api.routes.exports import DOCX
 
 
 async def _project(api, **body):
@@ -531,3 +535,108 @@ async def test_a_check_needs_the_translations_language(api, db):
         data={"source_lang": "fr", "target_lang": "en"},
     )
     assert missing.status_code == 404
+
+
+def _word(*paragraphs: str) -> bytes:
+    document = docx.Document()
+    for text in paragraphs:
+        document.add_paragraph(text)
+    out = io.BytesIO()
+    document.save(out)
+    return out.getvalue()
+
+
+async def test_check_two_files(api):
+    """CGL-285: an original and its translation start one run, named after the original."""
+    project = await _project(api, source_lang="fr")
+    response = await api.client.post(
+        f"/api/projects/{project['id']}/checks",
+        files={
+            "file": ("histoire.docx", _word("Il pleut."), DOCX),
+            "translation": ("story.docx", _word("It rains."), DOCX),
+        },
+    )
+    assert response.status_code == 202, response.text
+    run = response.json()
+    assert (run["filename"], run["state"], run["source_lang"], run["target_lang"]) == (
+        "histoire.docx",
+        "created",
+        "fr",
+        "en",
+    )
+    assert run["translated_elsewhere"] is True
+    assert [(j.task, j.kwargs) for j in api.queue.jobs] == [
+        ("coglossa.start_run", {"run_id": run["id"]})
+    ]
+    assert len([p for p in api.storage_root.rglob("*") if p.is_file()]) == 1
+    # nothing is matched yet
+    pairing = await api.client.get(f"/api/runs/{run['id']}/pairing")
+    assert pairing.status_code == 404
+    assert pairing.json()["detail"] == (
+        f"run {run['id']} compares no two files, or hasn't matched them"
+    )
+    assert (await api.client.get(f"/api/runs/{uuid.uuid4()}/pairing")).status_code == 404
+
+
+FR = {"source_lang": "fr"}
+
+
+@pytest.mark.parametrize(
+    ("original", "translation", "data", "status", "detail"),
+    [
+        (
+            ("a.txt", b"x" * 700_000),
+            ("b.txt", b"y" * 700_000),
+            FR,
+            413,
+            "a.txt and b.txt together are larger than the 1 MB upload limit (api.max_upload_mb)",
+        ),
+        (
+            ("a.txt", b"x"),
+            ("b.txt", b"y" * 1_100_000),
+            FR,
+            413,
+            "b.txt is larger than the 1 MB upload limit (api.max_upload_mb)",
+        ),
+        (("a.txt", b"Il pleut."), ("b.txt", b""), FR, 422, "b.txt is empty"),
+        (("a.txt", b""), ("b.txt", b"It rains."), FR, 422, "a.txt is empty"),
+        (("a.txt", b"Il pleut."), ("b.exe", b"MZ"), FR, 422, "unsupported file type '.exe'"),
+        (
+            ("a.txt", b"Il pleut."),
+            ("p.csv", PAIRS),
+            FR,
+            422,
+            "p.csv holds an original and its translation in one file",
+        ),
+        (("a.mp3", b"ID3"), ("b.txt", b"It rains."), FR, 422, "a.mp3 is a recording"),
+        (
+            ("a.txt", b"Il pleut."),
+            ("b.txt", b"It rains."),
+            {"source_lang": "en"},
+            422,
+            "the original and the translation can't both be in en",
+        ),
+        (
+            ("a.txt", b"Il pleut."),
+            ("b.txt", b"It rains."),
+            {},
+            422,
+            "choose the language of the original",
+        ),
+    ],
+)
+async def test_two_files_that_cannot_be_compared_are_refused_before_anything_is_stored(
+    make_api, db, original, translation, data, status, detail
+):
+    async with make_api(api={"max_upload_mb": 1, "progress_poll_s": 0.02}) as api:
+        project = await _project(api)
+        response = await api.client.post(
+            f"/api/projects/{project['id']}/checks",
+            files={"file": original, "translation": translation},
+            data=data,
+        )
+        assert response.status_code == status, response.text
+        assert response.json()["detail"].startswith(detail)
+        assert api.queue.jobs == []
+        assert not [p for p in api.storage_root.rglob("*") if p.is_file()]
+    assert await catalog.list_runs(db) == []

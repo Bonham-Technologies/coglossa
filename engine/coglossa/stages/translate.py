@@ -17,6 +17,7 @@ from coglossa.schema import (
     CarriedPassage,
     Chunk,
     DocumentProfile,
+    Flag,
     Guide,
     RunError,
     Segment,
@@ -121,6 +122,9 @@ class ChunkInput:
     memory: tuple[MemoryExample, ...] = ()
     # passages kept from an earlier version of the file (CGL-244): no model sees them
     carried: tuple[CarriedPassage, ...] = ()
+    # segments whose translation, matched from another file, may not be theirs (CGL-285): that
+    # translation and the flag that says so; no model sees them
+    unlikely: Mapping[str, tuple[str, Flag]] = field(default_factory=dict)
 
 
 def with_memory(payload: dict[str, object], ci: ChunkInput) -> dict[str, object]:

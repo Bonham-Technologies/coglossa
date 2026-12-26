@@ -8,15 +8,21 @@ A translation tool's XLIFF file (CGL-203) gives the translations its units alrea
 way. Its units left as written (locked, final, not to translate) may share a chunk with them:
 they keep their own passages, as in a chunk Coglossa translates, and no model sees them.
 Chunking never puts a unit to translate in a chunk with a given translation
-(`segment.chunking.chunk_segments`)."""
+(`segment.chunking.chunk_segments`).
+
+A pair matched from two files whose sides are not alike enough to belong together (CGL-285,
+`ChunkInput.unlikely`) keeps its own passage too, with a flag and no score."""
 
 from collections.abc import Mapping, Sequence
 
+from coglossa.ingest.two_files import unlikely
 from coglossa.schema import (
     Agreement,
     Block,
     Chunk,
     DocumentProfile,
+    Flag,
+    FlagCode,
     Guide,
     ReconciledSpan,
     Reliability,
@@ -28,6 +34,7 @@ from coglossa.stages.chunk import (
     ChunkOutcome,
     StageHook,
     build_outcome,
+    settled_segments,
     translated_part,
     with_kept,
 )
@@ -35,6 +42,11 @@ from coglossa.stages.context import StageContext
 from coglossa.stages.reconcile import ReconcileResult
 from coglossa.stages.score import score_chunk
 from coglossa.stages.translate import ChunkInput
+
+UNLIKELY_EXPLANATION = (
+    "The original and this passage of the translation don't seem to say the same thing, so the "
+    "meaning wasn't checked."
+)
 
 
 def given_translations(blocks: Sequence[Block], segments: Sequence[Segment]) -> dict[str, str]:
@@ -44,6 +56,26 @@ def given_translations(blocks: Sequence[Block], segments: Sequence[Segment]) -> 
     its passage shows that translation (`ChunkKeep.texts`)."""
     by_block = {b.id: b.provenance.translation for b in blocks if b.provenance.keep is None}
     return {s.id: t for s in segments if (t := by_block.get(s.block_id)) is not None}
+
+
+def unlikely_pairs(
+    blocks: Sequence[Block], segments: Sequence[Segment], floor: float
+) -> dict[str, tuple[str, Flag]]:
+    """The pairs of two files (CGL-285) less similar than `floor`: each one's translation and
+    flag, by segment id. No model checks them."""
+    found = {b.id: b.provenance for b in blocks if b.provenance.keep is None and unlikely(b, floor)}
+    return {
+        s.id: (
+            p.translation or "",
+            Flag(
+                code=FlagCode.PAIR_MAY_NOT_MATCH,
+                explanation=UNLIKELY_EXPLANATION,
+                evidence={"similarity": p.similarity, "floor": floor},
+            ),
+        )
+        for s in segments
+        if (p := found.get(s.block_id)) is not None
+    }
 
 
 def holds_given(blocks: Sequence[Block]) -> bool:
@@ -72,7 +104,7 @@ async def check_chunk(
     diverse: bool,
     on_stage: StageHook | None = None,
 ) -> ChunkOutcome:
-    if any(s.id in ci.keep.kept for s in ci.segments):  # units left as written (CGL-203)
+    if settled_segments(ci):  # units left as written (CGL-203), pairs that may not match (CGL-285)
         rest = translated_part(ci)
         outcome = ChunkOutcome(chunk_id=ci.chunk.id)
         if rest.segments:
