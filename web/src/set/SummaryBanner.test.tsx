@@ -1,7 +1,15 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RunDetail } from "../api/types";
-import { documentRun, documentSummary, progress, runDetail, runSummary } from "../test/fixtures";
+import {
+  documentRun,
+  documentSummary,
+  pairing,
+  pairingCounts,
+  progress,
+  runDetail,
+  runSummary,
+} from "../test/fixtures";
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
 import { SummaryBanner } from "./SummaryBanner";
@@ -492,5 +500,75 @@ describe("a file's new version (CGL-244)", () => {
   it("says nothing about versions for a file that has one", () => {
     renderAt(<SummaryBanner detail={detail("complete", { report_available: true })} />);
     expect(screen.getByRole("region", { name: "Summary" })).not.toHaveTextContent("Compared");
+  });
+});
+
+describe("a check of an original and its translation, two files (CGL-285)", () => {
+  it("lists the passages of each file that the other lacks", async () => {
+    server.use(http.get("*/api/runs/r-1/pairing", () => HttpResponse.json(pairing)));
+    const { user } = renderAt(
+      <SummaryBanner
+        detail={detail("complete", { pairing: pairingCounts, report_available: true })}
+      />,
+    );
+    const summary = screen.getByRole("region", { name: "Summary" });
+    await user.click(await within(summary).findByText("No translation found (1)"));
+    const missing = within(summary).getByRole("list", { name: "No translation found" });
+    expect(missing).toHaveTextContent("Paragraph 3: Il pleut.");
+    expect(within(missing).getByText("Il pleut.")).toHaveAttribute("lang", "fr");
+    await user.click(within(summary).getByText("Not in the original (201)"));
+    const added = within(summary).getByRole("list", { name: "Not in the original" });
+    expect(within(added).getByText("Translated by A. Person.")).toHaveAttribute("lang", "en");
+    expect(summary).toHaveTextContent("And 200 more.");
+  });
+
+  it("shows only the list that has something in it", async () => {
+    const some = { ...pairing, no_translation_found: 0, missing: [], not_in_the_original: 1 };
+    server.use(http.get("*/api/runs/r-1/pairing", () => HttpResponse.json(some)));
+    renderAt(
+      <SummaryBanner
+        detail={detail("complete", {
+          pairing: { ...pairingCounts, no_translation_found: 0, not_in_the_original: 1 },
+          report_available: true,
+        })}
+      />,
+    );
+    expect(await screen.findByText("Not in the original (1)")).toBeInTheDocument();
+    expect(screen.queryByText(/No translation found/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/more\./)).not.toBeInTheDocument();
+  });
+
+  it("asks for no list when every passage has its counterpart", async () => {
+    const asked = vi.fn();
+    server.use(
+      http.get("*/api/runs/r-1/pairing", () => {
+        asked();
+        return HttpResponse.json(pairing);
+      }),
+    );
+    renderAt(
+      <SummaryBanner
+        detail={detail("complete", {
+          pairing: { ...pairingCounts, no_translation_found: 0, not_in_the_original: 0 },
+          report_available: true,
+        })}
+      />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("says when the lists can't be loaded", async () => {
+    server.use(
+      http.get("*/api/runs/r-1/pairing", () =>
+        HttpResponse.json({ code: "not_found", detail: "no such run" }, { status: 404 }),
+      ),
+    );
+    renderAt(
+      <SummaryBanner
+        detail={detail("complete", { pairing: pairingCounts, report_available: true })}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 });

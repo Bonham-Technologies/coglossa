@@ -49,14 +49,14 @@ export const FILE_KINDS =
   "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT), app text files (JSON, RESX) or translation tool files (XLIFF)";
 
 /** The same, with pictures of text and recordings when the server reads them. */
-export function fileKinds(pictures: boolean, audio = false): string {
+export function fileKinds(pictures: boolean, audio = false, kinds = FILE_KINDS): string {
   const extra = [
     ...(pictures ? ["pictures of text (PNG, JPEG, TIFF)"] : []),
     ...(audio ? ["recordings of speech (WAV, MP3, M4A)"] : []),
   ];
-  if (extra.length === 0) return FILE_KINDS;
+  if (extra.length === 0) return kinds;
   const last = extra.pop();
-  const listed = [FILE_KINDS.replace(/ or translation tool/, ", translation tool"), ...extra];
+  const listed = [kinds.replace(/ or (?!.* or )/, ", "), ...extra];
   return `${listed.join(", ")} or ${last}`;
 }
 
@@ -64,6 +64,12 @@ export function fileKinds(pictures: boolean, audio = false): string {
 export const CHECK_ACCEPTED = [".tmx", ".csv", ".xlsx"];
 export const CHECK_KINDS =
   "TMX, or CSV or Excel with the original and its translation side by side";
+
+/** CGL-285: an original and its translation as two files: what Coglossa translates, but for a
+ * translation tool's file, which already holds both. */
+export const TWO_FILES_ACCEPTED = ACCEPTED.filter((ext) => ext !== ".xlf" && ext !== ".xliff");
+export const TWO_FILES_KINDS =
+  "Word, PowerPoint, Excel, OpenDocument (ODT, ODS, ODP), PDF, text, Markdown, HTML, EPUB, subtitles (SRT, VTT) or app text files (JSON, RESX)";
 
 export const MB = 1024 * 1024;
 
@@ -105,8 +111,7 @@ export function fileProblem(
         ? `${file.name} is a video. Save its sound as an audio file (WAV, MP3 or M4A) and add that instead.`
         : `${file.name} is a video, and videos aren't read here.`;
     }
-    const named = pictures || audio ? fileKinds(pictures, audio) : kinds;
-    return `${file.name} isn't a file type Coglossa reads (${named}).`;
+    return `${file.name} isn't a file type Coglossa reads (${fileKinds(pictures, audio, kinds)}).`;
   }
   if (file.size === 0) return `${file.name} is empty.`;
   if (maxMb !== null && file.size > maxMb * MB) {
@@ -133,6 +138,8 @@ type Props = {
   pictures?: boolean;
   /** CGL-198: the server has a speech model, so recordings are taken too. */
   audio?: boolean;
+  /** CGL-285: takes one file, which a new one replaces; what the area says, and its list's name. */
+  single?: { prompt: string; listLabel: string };
 };
 
 export function DropArea({
@@ -145,6 +152,7 @@ export function DropArea({
   chooseLabel = "Choose files",
   pictures = false,
   audio = false,
+  single,
 }: Props) {
   const [over, setOver] = useState(false);
   const inputId = useId();
@@ -157,6 +165,10 @@ export function DropArea({
   }
   const add = (list: FileList | File[] | null) => {
     if (!list || list.length === 0) return;
+    if (single) {
+      onFiles([list[0]!]);
+      return;
+    }
     const seen = new Set(files.map(fileKey));
     const fresh: File[] = [];
     const again: string[] = [];
@@ -187,16 +199,16 @@ export function DropArea({
           add(e.dataTransfer.files);
         }}
       >
-        <strong>Drop files here, or click to choose</strong>
+        <strong>{single?.prompt ?? "Drop files here, or click to choose"}</strong>
         <span className="muted">
-          {pictures || audio ? fileKinds(pictures, audio) : kinds}
-          {maxMb !== null ? ` · up to ${maxMb} MB each` : ""}
+          {fileKinds(pictures, audio, kinds)}
+          {maxMb !== null ? ` · up to ${maxMb} MB ${single ? "for both files" : "each"}` : ""}
         </span>
       </label>
       <input
         id={inputId}
         type="file"
-        multiple
+        multiple={single === undefined}
         accept={[...types, ...(pictures ? PICTURES : []), ...(audio ? AUDIO : [])].join(",")}
         aria-label={chooseLabel}
         className="visually-hidden"
@@ -209,7 +221,12 @@ export function DropArea({
       <p role="status" aria-live="polite" className="muted drop-status">
         {skipped.length > 0 ? `Already added: ${skipped.join(", ")}` : null}
       </p>
-      <ul aria-label="Chosen files" aria-live="polite" aria-relevant="additions" className="chips">
+      <ul
+        aria-label={single?.listLabel ?? "Chosen files"}
+        aria-live="polite"
+        aria-relevant="additions"
+        className="chips"
+      >
         {files.map((file, i) => {
           const problem = fileProblem(file, maxMb, types, kinds, pictures, audio);
           return (

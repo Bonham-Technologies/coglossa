@@ -6,7 +6,11 @@ has dir="auto" so right-to-left scripts display correctly (spec §8)."""
 from html import escape
 
 from coglossa.export.rows import FLAG_TITLES, export_rows, source_name
-from coglossa.schema import Report
+from coglossa.schema import Report, Unmatched
+
+# CGL-285: what the review page calls the passages one of two files has and the other doesn't
+NOT_FOUND = "No translation found"
+NOT_IN_ORIGINAL = "Not in the original"
 
 _STYLE = """
 body { font-family: "Noto Sans", "Segoe UI", system-ui, sans-serif; margin: 2rem; color: #1b1b1f;
@@ -33,6 +37,17 @@ def _score(value: float | None) -> str:
 
 def _text(value: str) -> str:
     return escape(value).replace("\n", "<br>")
+
+
+def _unmatched(title: str, lang: str, total: int, listed: list[Unmatched]) -> list[str]:
+    """The passages of one file with no counterpart in the other, by their place in it."""
+    if not total:
+        return []
+    items = "".join(
+        f'<li value="{u.number}" dir="auto" lang="{lang}">{_text(u.text)}</li>' for u in listed
+    )
+    more = f"<p>And {total - len(listed):,} more.</p>" if total > len(listed) else ""
+    return [f"<section><h2>{title} ({total:,})</h2><ol>{items}</ol>{more}</section>"]
 
 
 def render_html(report: Report) -> str:
@@ -90,5 +105,10 @@ def render_html(report: Report) -> str:
             f'<td dir="auto" lang="{tgt}"{kept}>{_text(row.span.text)}</td>'
             f"<td>{_score(score.meaning)}</td><td>{_score(score.style)}</td><td>{flags}</td></tr>"
         )
-    parts += ["</tbody></table>", "</body>", "</html>"]
+    parts.append("</tbody></table>")
+    if report.pairing is not None:  # an original and its translation, two files (CGL-285)
+        p = report.pairing
+        parts += _unmatched(NOT_FOUND, src, p.no_translation_found, p.missing)
+        parts += _unmatched(NOT_IN_ORIGINAL, tgt, p.not_in_the_original, p.added)
+    parts += ["</body>", "</html>"]
     return "\n".join(parts) + "\n"

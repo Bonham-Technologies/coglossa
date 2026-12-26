@@ -177,11 +177,14 @@ async def upload(
     status_code=202,
     responses={
         404: {"model": ErrorBody, "description": "No such project."},
-        413: {"model": ErrorBody, "description": "The file is larger than the upload limit."},
+        413: {
+            "model": ErrorBody,
+            "description": "The file, or the two files together, are larger than the upload limit.",
+        },
         422: {
             "model": ErrorBody,
             "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in "
-            "the two languages.",
+            "the two languages. With `translation`: a file that can't be read or compared.",
         },
     },
 )
@@ -191,6 +194,7 @@ async def check_translation(
     ctx: Ctx,
     target_lang: LanguageField = None,
     source_lang: LanguageField = None,
+    translation: UploadFile | None = None,
 ) -> RunSummary:
     """CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX
     translation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column
@@ -198,7 +202,13 @@ async def check_translation(
     picks them, in any order). The run asks no translator or reviewer: each pair gets the judge,
     back-translation, scorer and exact checks a translated passage gets, and the run is marked
     `translated_elsewhere`. Languages left out take the project's defaults; the original's
-    language is required."""
+    language is required.
+
+    With `translation` (CGL-285), `file` is the original alone and `translation` its translation,
+    each a file Coglossa reads (not a recording): the run matches their passages by meaning, in
+    order, and checks the pairs. `GET /runs/{run_id}/pairing` lists the passages of either file
+    with no counterpart. Without a scorer that can compare meanings, only two files with the same
+    layout are matched, and any others fail with the reason."""
     project = await catalog.get_project(ctx.db, project_id)
     target = target_lang or project.target_lang
     source = source_lang or project.source_lang
@@ -206,7 +216,29 @@ async def check_translation(
         raise service.InvalidRequestError("choose the language the file was translated into")
     if source is None:
         raise service.InvalidRequestError("choose the language of the original")
-    data = await read_upload(file, ctx.cfg.api.max_upload_mb)
+    limit = ctx.cfg.api.max_upload_mb
+    data = await read_upload(file, limit)
+    if translation is not None:
+        translated = await read_upload(translation, limit)
+        names = [file.filename or "", translation.filename or ""]
+        if len(data) + len(translated) > limit * 1024 * 1024:
+            shown = " and ".join(display_name(n) for n in names)
+            raise UploadTooLargeError(
+                f"{shown} together are larger than the {limit} MB upload limit (api.max_upload_mb)"
+            )
+        run_id = await service.submit_two_files(
+            ctx.db,
+            ctx.storage,
+            ctx.queue,
+            ctx.cfg,
+            ctx.prompts,
+            (names[0], data),
+            (names[1], translated),
+            project=project_id,
+            source_lang=source,
+            target_lang=target,
+        )
+        return (await catalog.run_detail(ctx.db, run_id)).run
     run_id = await service.submit_pairs(
         ctx.db,
         ctx.storage,

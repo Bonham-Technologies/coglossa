@@ -6,6 +6,8 @@ import type {
   Guide,
   GuideView,
   Me,
+  Pairing,
+  PairingCounts,
   ProjectInfo,
   RunDetail,
   RunProgress,
@@ -50,6 +52,22 @@ export const runSummary: RunSummary = {
   finished_at: "2026-10-01T09:05:00Z",
   error: null,
   translated_elsewhere: false,
+};
+
+/** CGL-285: a check of an original and its translation, two files. */
+export const pairingCounts: PairingCounts = {
+  paired_by: "meaning",
+  floor: 0.5,
+  pairs: 5,
+  below_floor: 1,
+  no_translation_found: 1,
+  not_in_the_original: 201,
+};
+
+export const pairing: Pairing = {
+  ...pairingCounts,
+  missing: [{ side: "original", number: 3, text: "Il pleut." }],
+  added: [{ side: "translation", number: 7, text: "Translated by A. Person." }],
 };
 
 /** A run as the set's documents list shows it (CGL-73: with its passages to check). */

@@ -8,11 +8,14 @@ from coglossa.schema.document import (
     InlineMark,
     KeepReason,
     MarkKind,
+    PairedBy,
     Provenance,
     Region,
     Segment,
     SourceDocument,
     TableCellPosition,
+    Unmatched,
+    UnmatchedSide,
 )
 from coglossa.schema.guide import Entity, GlossaryEntry, Guide
 from coglossa.schema.profile import DocumentProfile, Genre, PipelineProfile, ProfileAssessment
@@ -20,6 +23,8 @@ from coglossa.schema.report import (
     ConfigSnapshot,
     DocumentInfo,
     LLMCallRecord,
+    Pairing,
+    PairingCounts,
     Report,
     RunError,
     RunStatus,
@@ -98,6 +103,9 @@ __all__ = [
     "JudgeOutput",
     "LLMCallRecord",
     "MarkKind",
+    "PairedBy",
+    "Pairing",
+    "PairingCounts",
     "PipelineProfile",
     "ProfileAssessment",
     "Provenance",
@@ -131,6 +139,8 @@ __all__ = [
     "SpanText",
     "TableCellPosition",
     "TranslationOutput",
+    "Unmatched",
+    "UnmatchedSide",
     "Usage",
     "kept_formatting",
 ]

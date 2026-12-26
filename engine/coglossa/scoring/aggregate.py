@@ -14,6 +14,8 @@ from coglossa.schema import (
     FlagCode,
     Genre,
     JudgeError,
+    PairedBy,
+    PairingCounts,
     Reliability,
     Span,
     SpanScore,
@@ -314,9 +316,57 @@ SOME_ELSEWHERE_EXPLANATION = (
 )
 
 
-def elsewhere_notices(elsewhere: bool, some: bool = False) -> list[Flag]:
+MATCHED_BY = {
+    PairedBy.MEANING: (
+        "This translation was made outside Coglossa. Coglossa matched its passages with the "
+        "original's by what they say, checked the pairs and changed nothing."
+    ),
+    PairedBy.POSITION: (
+        "This translation was made outside Coglossa. Coglossa couldn't compare what the passages "
+        "say, so it matched them with the original's by their place in the two files, which have "
+        "the same layout. It checked the pairs and changed nothing."
+    ),
+}
+
+
+def pairing_explanation(pairing: PairingCounts) -> str:
+    """How an original and its translation uploaded as two files were matched, and what has no
+    counterpart, in plain words (CGL-285)."""
+
+    def count(n: int, one: str, many: str) -> str:
+        return f"{n:,} {one if n == 1 else many}"
+
+    found = []
+    if pairing.no_translation_found:
+        n = pairing.no_translation_found
+        found.append(count(n, "original passage has", "original passages have") + " no translation")
+    if pairing.not_in_the_original:
+        n = pairing.not_in_the_original
+        found.append(
+            count(n, "translated passage is", "translated passages are") + " not in the original"
+        )
+    if pairing.below_floor:
+        n = pairing.below_floor
+        found.append(count(n, "pair", "pairs") + " may not match, so the meaning wasn't checked")
+    text = MATCHED_BY[pairing.paired_by]
+    return text if not found else f"{text} {'; '.join(found)}."
+
+
+def nothing_to_score(pairing: PairingCounts | None) -> bool:
+    """Whether every pair of two files is one that may not match (CGL-285): none has a score
+    then, though the scorer and the judge are there."""
+    return pairing is not None and pairing.below_floor == pairing.pairs
+
+
+def elsewhere_notices(
+    elsewhere: bool, some: bool = False, pairing: PairingCounts | None = None
+) -> list[Flag]:
     """The notice that says a run checked a translation made elsewhere (CGL-145), or, `some`,
-    the translations a translation tool's file held for some of its passages (CGL-203)."""
+    the translations a translation tool's file held for some of its passages (CGL-203).
+    `pairing`: the translation and its original were two files (CGL-285)."""
+    if pairing is not None:
+        explanation = pairing_explanation(pairing)
+        return [Flag(code=FlagCode.TRANSLATED_ELSEWHERE, explanation=explanation)]
     if elsewhere:
         return [Flag(code=FlagCode.TRANSLATED_ELSEWHERE, explanation=ELSEWHERE_EXPLANATION)]
     if some:
@@ -333,11 +383,13 @@ def document_notices(
     unread: Sequence[str] = (),
     elsewhere: bool = False,
     some_elsewhere: bool = False,
+    pairing: PairingCounts | None = None,
 ) -> list[Flag]:
     """`elsewhere`: the run checked a translation made outside Coglossa (CGL-145);
-    `some_elsewhere`: it checked the translations some passages came with (CGL-203)."""
-    notices = [*elsewhere_notices(elsewhere, some_elsewhere), *unread_notices(unread)]
-    if not scored:
+    `some_elsewhere`: it checked the translations some passages came with (CGL-203);
+    `pairing`: how it matched the translation with its original, two files (CGL-285)."""
+    notices = [*elsewhere_notices(elsewhere, some_elsewhere, pairing), *unread_notices(unread)]
+    if not scored and not nothing_to_score(pairing):
         return [*notices, Flag(code=FlagCode.UNSCORED, explanation=UNSCORED_EXPLANATION)]
     if tier is not Reliability.C:
         return notices

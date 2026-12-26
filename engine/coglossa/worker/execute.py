@@ -24,7 +24,8 @@ from coglossa.config import (
 )
 from coglossa.ingest.audio import is_audio_format
 from coglossa.ingest.base import IngestError
-from coglossa.ingest.pairs import made_elsewhere, read_pairs
+from coglossa.ingest.pairs import TWO_FILES_FORMAT, made_elsewhere, read_pairs
+from coglossa.ingest.two_files import pairing_counts
 from coglossa.llm.agent import AgentRunner, CallLog
 from coglossa.llm.types import Backend
 from coglossa.memory import MemorySelection, choose_examples, chunk_texts
@@ -56,11 +57,17 @@ from coglossa.service import (
     TASK_START_RUN,
     TASK_TRANSLATE_RUN,
     JobQueue,
+    ingest_pairing,
     run_instructions,
 )
 from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_chunk
 from coglossa.stages.context import StageContext, StageError
-from coglossa.stages.elsewhere import check_chunk, given_translations, to_translate
+from coglossa.stages.elsewhere import (
+    check_chunk,
+    given_translations,
+    to_translate,
+    unlikely_pairs,
+)
 from coglossa.stages.guide import (
     by_excerpts,
     carry_over,
@@ -69,6 +76,7 @@ from coglossa.stages.guide import (
     run_guide,
 )
 from coglossa.stages.ocr import read_file
+from coglossa.stages.pair_files import read_two_files
 from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs, with_blocks
@@ -283,7 +291,12 @@ async def _ingest(
     if fresh:
         async with svc.storage.local_file(doc.storage_key) as path:
             try:
-                if made_elsewhere(doc.format):  # pairs translated elsewhere (CGL-145)
+                if doc.format == TWO_FILES_FORMAT:  # an original and its translation (CGL-285)
+                    ctx = dataclasses.replace(
+                        svc.context(calls, run.target_lang, run.source_lang), cfg=reader
+                    )
+                    source = await read_two_files(path, doc.filename, ctx, svc.scorer)
+                elif made_elsewhere(doc.format):  # pairs translated elsewhere (CGL-145)
                     source = read_pairs(
                         path,
                         source_lang=run.source_lang or "",
@@ -334,6 +347,10 @@ async def _ingest(
         "segments": len(segments),
         "chunks": len(chunks),
     }
+    # CGL-285: from the blocks, so a run that reads no file says it too; its floor is this run's
+    pairing = pairing_counts(source.blocks, svc.cfg.scoring.alignment_floor)
+    if pairing is not None:
+        output["pairing"] = pairing.model_dump(mode="json")
     if read_with is not None:
         output["ocr_model"] = read_with
     if heard_by is not None:
@@ -661,6 +678,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             picked = [p.id for p in selection.chunks.get(chunk_id, [])]
             memory_units = await memory_store.units_by_id(s, picked)
             carried = await versions.carried_in_chunk(s, run_id, chunk_id)  # CGL-244
+            pairing = ingest_pairing(await runs.get_stage(s, run_id, "ingest"))  # CGL-285
             copied = await runs.get_stage(s, run_id, runs.INSTRUCTIONS)  # CGL-284
             instructions = run_instructions([copied] if copied is not None else [])
             await runs.begin_stage(s, run_id, "translate", chunk_id)
@@ -708,6 +726,10 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             ci = with_blocks(ci, {b.id: b for b in blocks})
         ci = dataclasses.replace(ci, memory=selection.examples(chunk_id, memory_units))
         given = given_translations(blocks, ci.segments)
+        if pairing is not None:
+            ci = dataclasses.replace(
+                ci, unlikely=unlikely_pairs(blocks, ci.segments, pairing.floor)
+            )
         # a translation made elsewhere is checked, not translated (CGL-145, CGL-203)
         if given:
             outcome = await check_chunk(

@@ -8,6 +8,7 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { flagTitle } from "../lib/flags";
 import { languageName } from "../lib/languages";
 import { bannerFor, keptRerun, unreadableFile } from "../lib/status";
+import { PairingSummary } from "./PairingSummary";
 import { VersionSummary } from "./VersionSummary";
 
 /** Spec §5.2: one plain sentence about the result, and the one action that fits it. */
@@ -76,6 +77,9 @@ export function SummaryBanner({
           versions={detail.versions}
           source={detail.profile?.source_lang ?? run.source_lang}
         />
+      ) : null}
+      {detail.pairing && detail.report_available ? (
+        <PairingSummary runId={run.id} pairing={detail.pairing} run={run} />
       ) : null}
       <div className="row">
         {banner.action === "next" && onNext ? (

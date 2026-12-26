@@ -5,13 +5,13 @@ import uuid
 from typing import Annotated
 
 from coglossa import catalog, service
-from coglossa.schema import RunProgress, RunState
+from coglossa.schema import Pairing, RunProgress, RunState
 from coglossa.schema.views import RunDetail, RunSummary
 from fastapi import APIRouter, Query
 
 from coglossa_api.auth import ViewerDep
 from coglossa_api.context import Ctx
-from coglossa_api.models import ActionResult, RunRequest
+from coglossa_api.models import ActionResult, ErrorBody, RunRequest
 from coglossa_api.routes._common import action_result, run_options
 
 router = APIRouter(tags=["runs"])
@@ -59,6 +59,17 @@ async def get_run(run_id: uuid.UUID, ctx: Ctx) -> RunDetail:
 async def get_progress(run_id: uuid.UUID, ctx: Ctx) -> RunProgress:
     """Polling fallback for the progress stream (GET /runs/{run_id}/events)."""
     return await service.run_progress(ctx.db, run_id)
+
+
+@router.get(
+    "/runs/{run_id}/pairing",
+    responses={404: {"model": ErrorBody, "description": "No such run, or not of two files."}},
+)
+async def get_pairing(run_id: uuid.UUID, ctx: Ctx) -> Pairing:
+    """How the original and the translation of a check of two files were matched (CGL-285), and
+    the passages of each that have no counterpart in the other: the first 200 of each, with how
+    many there are in all. 404 until the files are matched."""
+    return await service.run_pairing(ctx.db, run_id)
 
 
 @router.post("/runs/{run_id}/cancel")
