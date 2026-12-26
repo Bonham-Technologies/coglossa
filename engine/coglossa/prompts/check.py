@@ -7,6 +7,7 @@ from coglossa.llm.agent import MEMORY_PROMPT
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
 from coglossa.stages.ocr import OCR_PICTURE_PROMPT, OCR_PROMPT, ocr_vars, picture_vars
 from coglossa.stages.plain import plain_vars
+from coglossa.stages.translate import takes_instructions
 
 _LANGS = {"source_lang": "xx", "target_lang": "yy"}
 # CGL-243: a plain template is rendered with sample guide terms, context and style, and without
@@ -16,6 +17,12 @@ SAMPLE_TERMS = [
     {"source": "morning", "target": "matin", "locked": False},
 ]
 _SAMPLE = "The library opens every morning."
+# CGL-284: the prompts that choose wording are rendered with instructions and without any
+SAMPLE_INSTRUCTIONS = "Address the reader politely."
+
+
+def _instructed(variables: dict[str, object]) -> list[dict[str, object]]:
+    return [{**variables, "instructions": text} for text in ("", SAMPLE_INSTRUCTIONS)]
 
 
 def _translator_vars(t: TranslatorConfig) -> list[dict[str, object]]:
@@ -31,7 +38,8 @@ def _translator_vars(t: TranslatorConfig) -> list[dict[str, object]]:
             ),
             plain_vars("xx", "yy", _SAMPLE),
         ]
-    return [{**_LANGS, "genre": "other", "register": "neutral"}]
+    variables: dict[str, object] = {**_LANGS, "genre": "other", "register": "neutral"}
+    return _instructed(variables) if takes_instructions(t) else [variables]
 
 
 def _plain_names() -> str:
@@ -51,7 +59,10 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         *(("guide", {**_LANGS, "depth": depth}) for depth in ("light", "full", "partial")),
         ("guide_merge", dict(_LANGS)),
         *((t.prompt, v) for t in translators for v in _translator_vars(t)),
-        ("reconcile", {**_LANGS, "translators": [t.name for t in translators]}),
+        *(
+            ("reconcile", v)
+            for v in _instructed({**_LANGS, "translators": [t.name for t in translators]})
+        ),
         ("sweep", dict(_LANGS)),
     ]
     if cfg.roles.judge is not None:
@@ -62,7 +73,7 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
         checks.append((OCR_PROMPT, ocr_vars(1)))
         checks.append((OCR_PICTURE_PROMPT, picture_vars("page 1, picture 1")))
     if cfg.profiles.refine_on():
-        checks.append(("refine", dict(_LANGS)))
+        checks += [("refine", v) for v in _instructed(dict(_LANGS))]
     if cfg.memory.examples:  # CGL-92: added to the prompts given past translations
         checks.append((MEMORY_PROMPT, {}))
     plain = {t.prompt for t in translators if t.plain}
@@ -78,6 +89,18 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
                     f"{_plain_names()}"
                 )
             raise ConfigError(f"prompt '{prompt_id}' is unusable: {detail}") from e
+
+
+def instructed_prompt_ids(cfg: CoglossaConfig) -> list[str]:
+    """The prompts a run may use that are given the set's instructions (CGL-284), of `roles`
+    and of each route."""
+    ids: list[str] = []
+    for _, routed in cfg.route_configs() if cfg.routes else [(None, cfg)]:
+        ids += [t.prompt for t in routed.roles.translators() if takes_instructions(t)]
+        ids.append("reconcile")
+        if routed.profiles.refine_on():
+            ids.append("refine")
+    return list(dict.fromkeys(ids))
 
 
 def run_prompt_ids(cfg: CoglossaConfig) -> list[str]:

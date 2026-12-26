@@ -531,3 +531,32 @@ async def test_a_check_needs_the_translations_language(api, db):
         data={"source_lang": "fr", "target_lang": "en"},
     )
     assert missing.status_code == 404
+
+
+async def test_an_upload_takes_instructions_for_its_language_only(api, db):
+    """CGL-284: into every language, they are kept for `target_lang` alone."""
+    seeded = await seed_run(db)
+    base = f"/api/projects/{seeded.project_id}"
+    await api.client.post(f"{base}/languages", json={"target_lang": "es"})
+
+    async def upload(name, **data):
+        return await api.client.post(
+            f"{base}/runs",
+            files={"file": (name, name.encode(), "text/plain")},
+            data={"target_lang": "es", "all_languages": "true", **data},
+        )
+
+    async def kept():
+        languages = (await api.client.get(base)).json()["languages"]
+        return {lang["target_lang"]: lang["instructions"] for lang in languages}
+
+    text = "Usted, siempre.\nNo {{ x }}."
+    api.queue.jobs.clear()
+    refused = await upload("a.txt", instructions="x" * 2001)
+    assert refused.status_code == 422 and "2,000 characters" in refused.json()["detail"]
+    assert api.queue.jobs == []
+    assert (await upload("b.txt", instructions=text.replace("\n", "\r\n"))).status_code == 202
+    assert await kept() == {"en": "", "es": text}
+    assert (await upload("c.txt", instructions="  ")).status_code == 202
+    assert (await upload("d.txt")).status_code == 202
+    assert await kept() == {"en": "", "es": text}

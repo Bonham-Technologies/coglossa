@@ -13,3 +13,6 @@ class StageContext:
     cfg: CoglossaConfig
     runner: AgentRunner
     target_lang: str
+    # CGL-284: what the people who asked for the translation wrote for the translators, word for
+    # word; "": nothing. Only the requests that choose wording get it (takes_instructions).
+    instructions: str = ""

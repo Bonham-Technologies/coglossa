@@ -7,6 +7,7 @@ import { useMe, useTiers } from "../api/system";
 import type { CreateProject, Me, PipelineProfile } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { languageOk } from "../components/LanguageInput";
+import { InstructionsField, instructionsFit } from "../guide/Instructions";
 import { sameLanguage } from "../set/languages";
 import { useTabs } from "../components/useTabs";
 import { languageName, lessPractised, rememberLanguage } from "../lib/languages";
@@ -73,6 +74,7 @@ export function NewTranslationPage() {
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
   const [length, setLength] = useState<PipelineProfile | "">("");
+  const [instructions, setInstructions] = useState("");
   const headingId = useId();
   const pasteId = useId();
   const pasteNoteId = useId();
@@ -110,6 +112,7 @@ export function NewTranslationPage() {
     // a translation's original language is never detected: the file's columns name no language
     languageOk(source, checking) &&
     !sameLang &&
+    (checking || instructionsFit(instructions)) &&
     !create.isPending;
   const sourceOrNull = source || null;
   const options = {
@@ -129,7 +132,12 @@ export function NewTranslationPage() {
           enqueueUploads(
             set.id,
             usable,
-            checking ? { ...options, pipeline_profile: null, check: true } : options,
+            checking
+              ? { ...options, pipeline_profile: null, check: true }
+              : {
+                  ...options,
+                  ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+                },
             queryClient,
           );
           navigate(`/t/${set.id}`);
@@ -242,6 +250,11 @@ export function NewTranslationPage() {
               ))}
             </select>
           </div>
+          <InstructionsField
+            value={instructions}
+            onChange={setInstructions}
+            language={target ? languageName(target) : ""}
+          />
         </details>
       )}
       {usable.length > 0 && usable.length < chosen.length ? (

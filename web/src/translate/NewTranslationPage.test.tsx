@@ -363,3 +363,34 @@ it("translates a recording when the server has a speech model (CGL-198)", async 
   expect(readsAudio(me)).toBe(false);
   expect(readsAudio(undefined)).toBe(false);
 });
+
+it("sends the instructions for the translators with the files (CGL-284)", async () => {
+  const { user } = renderAt(<NewTranslationPage />);
+  await screen.findAllByRole("option", { name: "English" });
+  await user.upload(screen.getByLabelText("Choose files"), [new File(["x"], "a.txt")]);
+  await user.click(screen.getByText("More options"));
+  const box = screen.getByLabelText("Instructions for the translators");
+  expect(box).toHaveAccessibleDescription(/0 of 2,000 characters/);
+  expect(box).not.toHaveAccessibleDescription(/English/);
+  await user.selectOptions(screen.getByLabelText("To"), "en");
+  expect(box).toHaveAccessibleDescription(/Used for new translations into English in this set\./);
+  const translate = screen.getByRole("button", { name: "Translate" });
+  fireEvent.change(box, { target: { value: "x".repeat(2001) } });
+  expect(screen.getByText(/instructions are too long/)).toBeInTheDocument();
+  expect(translate).toBeDisabled();
+  // counted as the server counts: an emoji is one character, blank edges none
+  fireEvent.change(box, { target: { value: ` ${"🐈".repeat(2000)}\n` } });
+  expect(screen.queryByText(/instructions are too long/)).not.toBeInTheDocument();
+  expect(translate).toBeEnabled();
+  fireEvent.change(box, { target: { value: ' Say "you".\n{{ x }} ' } });
+  expect(box).toHaveAccessibleDescription(/18 of 2,000 characters/);
+  await user.click(translate);
+  await vi.waitFor(() =>
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      "p-9",
+      expect.anything(),
+      expect.objectContaining({ instructions: 'Say "you".\n{{ x }}' }),
+      expect.anything(),
+    ),
+  );
+});

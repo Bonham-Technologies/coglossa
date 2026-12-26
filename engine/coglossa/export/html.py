@@ -62,6 +62,11 @@ def render_html(report: Report) -> str:
         parts.append(
             f'<section><h2>Summary</h2><p dir="auto">{_text(report.guide.summary)}</p></section>'
         )
+    if report.instructions:  # CGL-284
+        parts.append(
+            "<section><h2>Instructions for the translators</h2>"
+            f'<p dir="auto">{_text(report.instructions)}</p></section>'
+        )
     parts.append(
         "<table><thead><tr><th>#</th><th>Source</th><th>Translation</th><th>Meaning</th>"
         "<th>Style</th><th>Flags</th></tr></thead><tbody>"

@@ -196,6 +196,8 @@ export interface paths {
         /**
          * Save Guide
          * @description A person's edit of one language's set guide (`target_lang`, else the set's first).
+         *     `instructions` sent with an empty guide for a set without one are saved alone: the answer is
+         *     then a draft, and the set still has no guide.
          */
         put: operations["save_guide_api_projects__project_id__guide_put"];
         post?: never;
@@ -407,7 +409,9 @@ export interface paths {
          * Upload
          * @description Upload a document and queue a run. Form fields left out take the project's defaults.
          *     `all_languages`: also start the file in every other language of the set (CGL-24); the run
-         *     returned is the one in `target_lang`.
+         *     returned is the one in `target_lang`. `instructions` (CGL-284): the set's instructions for the
+         *     translators from here on, in that language only, at most 2,000 characters; left out or blank,
+         *     the set's stay as they are.
          */
         post: operations["upload_api_projects__project_id__runs_post"];
         delete?: never;
@@ -1102,6 +1106,11 @@ export interface components {
             /** Base Version */
             base_version?: number | null;
             guide?: components["schemas"]["GuideEdit"] | null;
+            /**
+             * Instructions
+             * @description The set's instructions for the translators in this language, at most 2,000 characters: null or left out keeps them as they are, "" removes them.
+             */
+            instructions?: string | null;
         };
         /** Block */
         Block: {
@@ -1203,6 +1212,8 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /** Instructions */
+            instructions?: string | null;
             pipeline_profile?: components["schemas"]["PipelineProfile"] | null;
             /** Source Lang */
             source_lang?: string | null;
@@ -2415,6 +2426,11 @@ export interface components {
             guide: components["schemas"]["Guide"];
             /** Guide Proposals */
             guide_proposals?: components["schemas"]["GlossaryEntry"][];
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
             /** @default unscored */
             language_tier: components["schemas"]["Reliability"];
             /** Llm Calls */
@@ -2829,6 +2845,11 @@ export interface components {
             /** Base Version */
             base_version: number | null;
             guide: components["schemas"]["GuideEdit"];
+            /**
+             * Instructions
+             * @description The set's instructions for the translators in this language, at most 2,000 characters: null or left out keeps them as they are, "" removes them.
+             */
+            instructions?: string | null;
         };
         /** ScorerHealth */
         ScorerHealth: {
@@ -2874,6 +2895,11 @@ export interface components {
         SetLanguage: {
             /** Guide Version */
             guide_version: number | null;
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
             /** Target Lang */
             target_lang: string;
         };

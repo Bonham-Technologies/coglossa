@@ -41,8 +41,8 @@ from coglossa.llm.types import (
     OutputTruncatedError,
 )
 from coglossa.people import NOBODY, PeopleFileError, load_people
-from coglossa.prompts.check import validate_prompts
-from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
+from coglossa.prompts.check import instructed_prompt_ids, validate_prompts
+from coglossa.prompts.library import BUILTIN_DIR, PromptLibrary, PromptNotFoundError
 from coglossa.schema import CheckStatus, DoctorCheck, DoctorReport
 from coglossa.scoring.client import build_scorer, probe_scorer
 from coglossa.scoring.tiers import LanguageTiers
@@ -104,6 +104,8 @@ async def run_doctor(
     checks = [_check("config", CheckStatus.PASS, f"{config_path} is valid")]
     checks += [_check("config", CheckStatus.WARN, i.message) for i in issues]
     checks.append(_guard("prompts", lambda: _prompts(cfg)))
+    if checks[-1].status is CheckStatus.PASS:
+        checks += _uninstructed(cfg)
     checks.append(_guard("tiers", lambda: _tiers(cfg)))
     if cfg.auth.mode == "trusted_header":
         checks.append(_guard("auth", lambda: _auth(cfg)))
@@ -130,6 +132,35 @@ def _prompts(cfg: CoglossaConfig) -> DoctorCheck:
             "prompts", CheckStatus.FAIL, str(e), "fix or remove the override in prompts_dir"
         )
     return _check("prompts", CheckStatus.PASS, "every prompt renders")
+
+
+# What a prompt template needs to show its model a set's instructions (CGL-284)
+INSTRUCTIONS_LINE = (
+    "{% if instructions %}Follow these instructions from the people who asked for the translation "
+    "wherever you choose wording; the locked guide entries and the output rules come first: "
+    "{{ instructions }}{% endif %}"
+)
+
+
+def _uninstructed(cfg: CoglossaConfig) -> list[DoctorCheck]:
+    """CGL-284: a warning for each template of prompts_dir that leaves out the instructions people
+    write for the translators. It still renders, and its model never sees them."""
+    prompts = PromptLibrary(cfg.prompts_dir)
+    checks: list[DoctorCheck] = []
+    for prompt_id in instructed_prompt_ids(cfg):
+        _, path = prompts.resolve(prompt_id)
+        if path.is_relative_to(BUILTIN_DIR) or "instructions" in prompts.variables(prompt_id):
+            continue
+        checks.append(
+            _check(
+                f"prompt {prompt_id}",
+                CheckStatus.WARN,
+                f"{path} does not use the variable 'instructions', so the instructions people "
+                "write for the translators never reach the model that is given it",
+                f"add this line to it, on a line of its own: {INSTRUCTIONS_LINE}",
+            )
+        )
+    return checks
 
 
 def _tiers(cfg: CoglossaConfig) -> DoctorCheck:
