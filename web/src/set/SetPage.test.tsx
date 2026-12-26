@@ -115,6 +115,9 @@ it.each([
   ["Rapport annuel.PPTX", "PowerPoint file", "pptx"],
   ["Budget.xlsx", "Excel file", "xlsx"],
   ["Rapport.DOCX", "Same file (Word)", "docx-file"], // CGL-240
+  ["Accueil.HTML", "Same file (web page)", "html-file"], // CGL-270
+  ["accueil.htm", "Same file (web page)", "html-file"],
+  ["accueil.xhtml", "Same file (web page)", "html-file"],
   ["Rapport.ODT", "OpenDocument text", "odt"], // CGL-146
   ["ventes.ods", "OpenDocument spreadsheet", "ods"],
   ["slides.odp", "OpenDocument presentation", "odp"],
