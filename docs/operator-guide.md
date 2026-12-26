@@ -870,6 +870,11 @@ left in the original language.
   the same Word file. So do a comment, a picture description and chart or diagram text. So does every one that shares a sentence with it. The run page, the web
   page download and `coglossa report` name the first ten and count the rest
   (`kept_in_same_file`); the other downloads have what was translated.
+- In JSON and RESX downloads, a string with a part that was not translated keeps its original text
+  whole instead of losing that part (CGL-277), and the same notice names it. In the filled-in XLIFF
+  download a segment with no translation keeps what the file had there, or its original words. In
+  SRT and WebVTT downloads only the untranslated sentence keeps its original words, beside the
+  translated ones.
 - Two lines of one paragraph or cell stay on two lines in the downloads (CGL-273), unless their
   sentences were translated together. Plain text and Markdown files are the exception: there, a
   line end inside a paragraph is read as a space, as before.
@@ -977,12 +982,16 @@ read: save them as `.odt`, `.ods` or `.odp` first.
 ### App text files (JSON and RESX)
 
 Coglossa reads an app's text files, JSON (`.json`) and .NET resource files (`.resx`, CGL-163),
-with the libraries it already ships. Each string is one passage of its own, never joined with
-the next, and the Download menu offers the file back in its own format
+with the libraries it already ships. Each string is translated on its own, never joined with
+the next (one of several sentences can be several passages), and the Download menu offers the
+file back in its own format
 (`GET /api/runs/{id}/exports/json-file` or `resx`; `exports/json` is still the report): the same
 file with only the strings' text changed, so keys, numbers, other resources and the file's
 structure are as they were. Placeholders such as `{0}`, `{name}`, `%s` and .NET's `{0,-10}`
-are expected back exactly as written (`literal_mismatch`).
+are expected back exactly as written (`literal_mismatch`). A string with a part that was not
+translated keeps its original text whole, never a shortened one, and the run's notices name the
+first ten such strings and count the rest (`kept_in_same_file`, CGL-277). Translate that part in
+the review screen and download the file again to fill it in.
 
 **Upload files of strings, not configuration.** Every string value in a JSON file is
 translated: in a file of settings (such as `appsettings.json` or a `package.json`), values

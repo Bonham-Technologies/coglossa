@@ -1,11 +1,16 @@
 """What keeps its original words in a same-file download, and the notice that names it (CGL-240,
-CGL-267, CGL-270, CGL-273).
+CGL-267, CGL-270, CGL-273, CGL-277).
 
 A paragraph or cell with a passage that has no translation keeps its words, rather than being
 left empty; so does a Word or web page paragraph a translation can't be written back into
 safely (`word_kept`), and every one that shares a passage with one of those, however long the
 chain, so no text is lost or said twice. One whose sentences were all translated in an earlier
-one's passage is still left empty: its translation is there."""
+one's passage is still left empty: its translation is there.
+
+A string of a JSON or RESX file with a passage that has no translation keeps its words whole
+(CGL-277). A passage never joins two strings, so none is kept for another's sake. The filled-in
+XLIFF needs no notice: each of its segments is one passage, left unfilled when that has no
+translation."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -17,6 +22,7 @@ from coglossa.schema import Block, BlockKind, Flag, FlagCode, Segment, Span
 LISTED = 10  # the paragraphs the notice names; it counts the rest
 _EXCERPT = 60  # the characters of a paragraph the notice shows
 _WORD = "docx"
+_STRINGS = frozenset({"json", "resx"})
 # What a translation can't be written around, in the formats whose reading marks it (`word_kept`)
 _HOLDS = {
     _WORD: "a page number, a cross-reference or a tracked change",
@@ -33,6 +39,8 @@ _DOWNLOADS = {
     "odt": "OpenDocument text",
     "ods": "OpenDocument spreadsheet",
     "odp": "OpenDocument presentation",
+    "json": "App text file (JSON)",
+    "resx": "App text file (RESX)",
 }
 KEPT_FORMATS = frozenset(_DOWNLOADS)
 # Text that keeps its words by itself when none of it has a translation (CGL-197, CGL-201, CGL-202)
@@ -105,7 +113,9 @@ def _named(block: Block) -> str:
 
 def _kind(fmt: str, kept: Sequence[Block]) -> str:
     """What the kept blocks are called: paragraphs, table cells (a spreadsheet's are cells) or
-    both."""
+    both; or an app text file's strings."""
+    if fmt in _STRINGS:
+        return "string" if len(kept) == 1 else "strings"
     cell = "cell" if fmt in ("xlsx", "ods") else "table cell"
     cells = [b.kind is BlockKind.TABLE_CELL for b in kept]
     if len(kept) == 1:
@@ -118,9 +128,10 @@ def _kind(fmt: str, kept: Sequence[Block]) -> str:
 def kept_notices(
     fmt: str, blocks: Sequence[Block], segments: Sequence[Segment], spans: Sequence[Span]
 ) -> list[Flag]:
-    """A document notice naming the paragraphs and table cells a run's same-file download leaves
-    in the original language. None for a format without such a download, when there are none, or,
-    in a file read before they were marked, for those a translation can't be written into."""
+    """A document notice naming the paragraphs, table cells and strings a run's same-file download
+    leaves in the original language. None for a format without such a download, when there are
+    none, or, in a file read before they were marked, for those a translation can't be
+    written into."""
     if fmt not in KEPT_FORMATS:
         return []
     ids = kept_blocks(blocks, segments, spans)
@@ -136,6 +147,8 @@ def kept_notices(
     empty = bool(_untranslated(kept, segments, spans) & ids)
     if one:
         why = f"It {held if kept[0].provenance.word_kept else blank}."
+    elif fmt in _STRINGS:
+        why = f"Each {blank}."
     elif fmt not in _HOLDS:
         why = f"Each {blank}, or shares a sentence with one that does."
     elif empty:

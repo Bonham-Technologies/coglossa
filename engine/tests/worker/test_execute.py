@@ -1841,6 +1841,34 @@ async def test_a_slide_paragraph_without_a_translation_is_named_on_the_run(servi
         assert '"Le chat dort."' in notice.explanation
 
 
+async def test_a_string_without_a_translation_is_named_on_the_run(services, tmp_path):
+    """CGL-277: the run page and the report name a string its download keeps in the original."""
+    from coglossa.store.models import RevisionRow, SpanRow
+
+    path = tmp_path / "fr.json"
+    path.write_text('{"title": "Le chat dort."}', encoding="utf-8")
+    run_id = await service.submit_run(
+        services.db,
+        services.storage,
+        services.queue,
+        services.cfg,
+        services.prompts,
+        path,
+        service.SubmitOptions(project="novel", target_lang="en", source_lang="fr"),
+    )
+    await drain(services)
+    detail = await catalog.run_detail(services.db, run_id)
+    assert FlagCode.KEPT_IN_SAME_FILE not in {n.code for n in detail.notices}
+    async with services.db.session() as s, s.begin():
+        ids = select(SpanRow.id).where(SpanRow.run_id == run_id)
+        await s.execute(update(RevisionRow).where(RevisionRow.span_id.in_(ids)).values(after=""))
+    report = await service.build_report(services.db, run_id)
+    detail = await catalog.run_detail(services.db, run_id)
+    for notices in (report.notices, detail.notices):
+        [notice] = [n for n in notices if n.code is FlagCode.KEPT_IN_SAME_FILE]
+        assert '"Le chat dort." (value at /title)' in notice.explanation
+
+
 async def test_a_recheck_clears_a_terminology_flag_an_accepted_form_now_upholds(services, tmp_path):
     """CGL-109: a form accepted on one passage clears the same flag on the others when the set is
     rechecked, without rewriting their text."""
