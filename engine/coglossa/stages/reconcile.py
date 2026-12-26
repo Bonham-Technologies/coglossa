@@ -65,6 +65,7 @@ async def reconcile_chunk(
                 "source_lang": profile.source_lang,
                 "target_lang": profile.target_lang,
                 "translators": available,
+                "instructions": ctx.instructions,
             },
             memory_units=memory_ids(ci),
             payload=with_memory(

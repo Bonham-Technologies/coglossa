@@ -89,6 +89,18 @@
                 "type": "null"
               }
             ]
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The set's instructions for the translators in this language, at most 2,000 characters: null or left out keeps them as they are, \"\" removes them.",
+            "title": "Instructions"
           }
         },
         "title": "ApproveGuide",
@@ -362,6 +374,17 @@
             "format": "binary",
             "title": "File",
             "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
           },
           "pipeline_profile": {
             "anyOf": [
@@ -3200,6 +3223,11 @@
             "title": "Guide Proposals",
             "type": "array"
           },
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          },
           "language_tier": {
             "$ref": "#/components/schemas/Reliability",
             "default": "unscored"
@@ -4217,6 +4245,18 @@
           },
           "guide": {
             "$ref": "#/components/schemas/GuideEdit"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The set's instructions for the translators in this language, at most 2,000 characters: null or left out keeps them as they are, \"\" removes them.",
+            "title": "Instructions"
           }
         },
         "required": [
@@ -4330,6 +4370,11 @@
               }
             ],
             "title": "Guide Version"
+          },
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
           },
           "target_lang": {
             "title": "Target Lang",
@@ -5791,7 +5836,7 @@
         ]
       },
       "put": {
-        "description": "A person's edit of one language's set guide (`target_lang`, else the set's first).",
+        "description": "A person's edit of one language's set guide (`target_lang`, else the set's first).\nChanged `instructions` sent with the guide as it is add no version of it: the answer is the\ncurrent guide. Sent with an empty guide for a set without one, they are saved alone too: the\nanswer is then a draft, and the set still has no guide.",
         "operationId": "save_guide_api_projects__project_id__guide_put",
         "parameters": [
           {
@@ -6587,7 +6632,7 @@
     },
     "/api/projects/{project_id}/runs": {
       "post": {
-        "description": "Upload a document and queue a run. Form fields left out take the project's defaults.\n`all_languages`: also start the file in every other language of the set (CGL-24); the run\nreturned is the one in `target_lang`.",
+        "description": "Upload a document and queue a run. Form fields left out take the project's defaults.\n`all_languages`: also start the file in every other language of the set (CGL-24); the run\nreturned is the one in `target_lang`. `instructions` (CGL-284): the set's instructions for the\ntranslators from here on, in that language only, at most 2,000 characters; left out or blank,\nthe set's stay as they are.",
         "operationId": "upload_api_projects__project_id__runs_post",
         "parameters": [
           {

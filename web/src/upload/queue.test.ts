@@ -253,3 +253,36 @@ it("sends an original and its translation as two files in one request (CGL-285)"
   expect(result.current.map((u) => u.name)).toEqual(["conte.docx"]);
   expect(seen).toEqual([["conte.docx", "tale.docx"]]);
 });
+
+it("sends the instructions until one file has taken them, and never again (CGL-284)", async () => {
+  const seen: [string, FormDataEntryValue | null][] = [];
+  server.use(
+    http.post("*/api/projects/p-1/runs", async ({ request }) => {
+      const form = await request.formData();
+      const { name } = form.get("file") as File;
+      seen.push([name, form.get("instructions")]);
+      if (seen.length === 1) return HttpResponse.json({ detail: "no" }, { status: 422 });
+      return HttpResponse.json(runSummary, { status: 202 });
+    }),
+  );
+  const { queryClient, wrapper } = queryWrapper();
+  const { result } = renderHook(() => useUploads("p-1"), { wrapper });
+  const told = { ...options, instructions: "Say usted.\n{{ x }}" };
+  act(() =>
+    enqueueUploads("p-1", [file("a.txt"), file("b.txt"), file("c.txt")], told, queryClient),
+  );
+  await waitFor(() =>
+    expect(result.current.map((u) => u.status)).toEqual(["failed", "done", "done"]),
+  );
+  act(() => retryUpload(result.current[0]!.key));
+  await waitFor(() => expect(result.current[0]!.status).toBe("done"));
+  // form data carries line breaks as CRLF; the server keeps them as one kind
+  expect(
+    seen.map(([name, text]) => [name, (text as string | null)?.replace("\r\n", "\n")]),
+  ).toEqual([
+    ["a.txt", told.instructions],
+    ["b.txt", told.instructions],
+    ["c.txt", undefined],
+    ["a.txt", undefined],
+  ]);
+});

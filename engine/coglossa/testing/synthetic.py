@@ -128,6 +128,11 @@ def _ok(p: Payload) -> Payload:
     return {"ok": True}
 
 
+def _probe(p: Payload) -> Payload:
+    """The codes the doctor hid in a long prompt (CGL-278)."""
+    return {"codes": [p[place] for place in ("start", "middle", "end") if place in p]}
+
+
 _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "profile": _profile,
     "guide": _guide,
@@ -140,7 +145,7 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "judge": _judge,
     "back_translate": _back_translate,
     "ping": _ok,
-    "probe": _ok,
+    "probe": _probe,
 }
 
 

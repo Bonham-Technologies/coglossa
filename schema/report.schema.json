@@ -1645,6 +1645,11 @@
       "title": "Guide Proposals",
       "type": "array"
     },
+    "instructions": {
+      "default": "",
+      "title": "Instructions",
+      "type": "string"
+    },
     "language_tier": {
       "$ref": "#/$defs/Reliability",
       "default": "unscored"

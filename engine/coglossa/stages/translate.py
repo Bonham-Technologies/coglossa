@@ -205,6 +205,12 @@ def build_chunk_inputs(
     return inputs
 
 
+def takes_instructions(t: TranslatorConfig) -> bool:
+    """Whether a translator is given the set's instructions (CGL-284): every one that answers in
+    JSON but the literal one, which keeps to the source."""
+    return not t.plain and t.prompt != "literal"
+
+
 async def translate_with(
     ctx: StageContext,
     profile: DocumentProfile,
@@ -245,6 +251,7 @@ async def translate_with(
             "target_lang": profile.target_lang,
             "genre": profile.genre.value,
             "register": profile.tone_register,
+            **({"instructions": ctx.instructions} if takes_instructions(t) else {}),
         },
         payload=with_memory(payload, ci),
         memory_units=memory_ids(ci),

@@ -58,6 +58,7 @@ from coglossa.service import (
     TASK_TRANSLATE_RUN,
     JobQueue,
     ingest_pairing,
+    run_instructions,
 )
 from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_chunk
 from coglossa.stages.context import StageContext, StageError
@@ -126,13 +127,21 @@ class WorkerServices:
         return CallLog(store_io=self.cfg.audit.store_llm_io)
 
     def context(
-        self, calls: CallLog, target_lang: str, source_lang: str | None = None
+        self,
+        calls: CallLog,
+        target_lang: str,
+        source_lang: str | None = None,
+        *,
+        instructions: str = "",
     ) -> StageContext:
         """`source_lang`: the run's, once known (CGL-196: the pair picks its route's seats); before
-        profiling, the source the run was given, if any."""
+        profiling, the source the run was given, if any. `instructions`: the run's own copy of
+        the set's instructions for the translators (CGL-284)."""
         runner = AgentRunner(self.cfg, self.backends, self.prompts, calls, sleep=self.sleep)
         cfg = self.cfg.for_pair(source_lang, target_lang)
-        return StageContext(cfg=cfg, runner=runner, target_lang=target_lang)
+        return StageContext(
+            cfg=cfg, runner=runner, target_lang=target_lang, instructions=instructions
+        )
 
     async def aclose(self) -> None:
         for backend in self.backends.values():
@@ -509,6 +518,27 @@ async def _memory(
     return {"pair": list(pair), **selection.dump()}, nothing
 
 
+async def _instructions(
+    svc: WorkerServices, run_id: uuid.UUID, calls: CallLog
+) -> tuple[dict[str, Any], Saver]:
+    """CGL-284: the run's own copy of the set's instructions for the translators, made once,
+    before its first passage is translated: every passage, a retry's too, and the report read it
+    and never the set's, which a person may change meanwhile. A run with a finished passage that
+    has no copy began before there were any, so it has none; nor has a check of a translation
+    made elsewhere, which asks no translator."""
+    async with svc.db.session() as s:
+        run = await runs.get_run(s, run_id)
+        doc = await runs.get_document(s, run.document_id)
+        text = ""
+        if not made_elsewhere(doc.format) and await runs.finished_chunk_count(s, run_id) == 0:
+            text = await runs.current_instructions(s, doc.project_id, run.target_lang)
+
+    async def nothing(s: AsyncSession) -> None:
+        return None
+
+    return {"errors": [], "text": text}, nothing
+
+
 async def _carry(
     svc: WorkerServices, run_id: uuid.UUID, calls: CallLog
 ) -> tuple[dict[str, Any], Saver]:
@@ -612,6 +642,7 @@ async def translate_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
         try:  # CGL-92: once per run, before its chunks; a re-delivery reads the stored output
             if doc.replaces_id is not None:  # CGL-244
                 await _stage(svc, run_id, versions.STAGE, RunState.TRANSLATING, _carry)
+            await _stage(svc, run_id, runs.INSTRUCTIONS, RunState.TRANSLATING, _instructions)
             await _stage(svc, run_id, "memory", RunState.TRANSLATING, _memory)
         except _Stop:
             return
@@ -648,6 +679,8 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             memory_units = await memory_store.units_by_id(s, picked)
             carried = await versions.carried_in_chunk(s, run_id, chunk_id)  # CGL-244
             pairing = ingest_pairing(await runs.get_stage(s, run_id, "ingest"))  # CGL-285
+            copied = await runs.get_stage(s, run_id, runs.INSTRUCTIONS)  # CGL-284
+            instructions = run_instructions([copied] if copied is not None else [])
             await runs.begin_stage(s, run_id, "translate", chunk_id)
     if state is RunState.SWEEPING:
         await _queue_finish(svc, run_id)
@@ -712,7 +745,7 @@ async def process_chunk_job(svc: WorkerServices, run_id: uuid.UUID, chunk_id: st
             )
         else:
             outcome = await process_chunk(
-                svc.context(calls, target_lang, profile.source_lang),
+                svc.context(calls, target_lang, profile.source_lang, instructions=instructions),
                 svc.scorer,
                 profile,
                 guide,

@@ -37,8 +37,8 @@ it("compares language codes the way BCP 47 does", () => {
 
 it("lists a set's languages, falling back to its default", () => {
   const two = [
-    { target_lang: "en", guide_version: 1 },
-    { target_lang: "es", guide_version: null },
+    { target_lang: "en", guide_version: 1, instructions: "" },
+    { target_lang: "es", guide_version: null, instructions: "" },
   ];
   expect(languagesOf({ ...project, languages: two })).toEqual(["en", "es"]);
   expect(languagesOf({ ...project, languages: [] })).toEqual(["en"]);

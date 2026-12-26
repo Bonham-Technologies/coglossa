@@ -256,7 +256,11 @@ async def _correct(
         model_key=role.model,
         max_output_tokens=ctx.cfg.output_limit(role),
         prompt_id="refine",
-        prompt_vars={"source_lang": profile.source_lang, "target_lang": profile.target_lang},
+        prompt_vars={
+            "source_lang": profile.source_lang,
+            "target_lang": profile.target_lang,
+            "instructions": ctx.instructions,
+        },
         payload={
             "task": "refine",
             "source_lang": profile.source_lang,

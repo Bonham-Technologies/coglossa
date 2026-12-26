@@ -36,6 +36,8 @@ class SetLanguage(BaseModel):
 
     target_lang: str
     guide_version: int | None  # its set guide's version (runs.prior_guide); None: no guide yet
+    # CGL-284: what people wrote for the translators in this language; "": nothing
+    instructions: str = ""
 
 
 class ProjectInfo(BaseModel):

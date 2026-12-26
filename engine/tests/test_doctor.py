@@ -562,3 +562,60 @@ async def test_doctor_warns_when_the_refine_role_uses_the_judges_model(tmp_path,
         "made, so it may keep fixes it should not; give roles.refine another model"
     ]
     assert _by_name(report)["prompts"].status is CheckStatus.PASS  # the refine prompt renders
+
+
+async def test_an_override_that_leaves_out_the_instructions_is_named(tmp_path, server):
+    """CGL-284: it still renders, and doctor names the line it lacks."""
+    prompts = tmp_path / "prompts"
+    for name in ("contextual", "reconcile", "refine", "literal", "house"):
+        (prompts / name).mkdir(parents=True)
+        (prompts / name / "v1.j2").write_text("Into {{ target_lang }}.", encoding="utf-8")
+    line = (
+        "{% if instructions %}Follow these instructions from the people who asked for the "
+        "translation wherever you choose wording; the locked guide entries and the output rules "
+        "come first: {{ instructions }}{% endif %}"
+    )
+    (prompts / "reconcile" / "v2.j2").write_text(f"Into {{{{ target_lang }}}}.\n{line}\n")
+    roles = {
+        r: {"model": "fake-model"}
+        for r in ("literal_translator", "contextual_translator", "reviewer", "profiler_guide")
+    }
+    house = {"name": "house", "prompt": "house", "model": "fake-model"}
+    path = _config(
+        tmp_path,
+        server.base_url,
+        prompts_dir=str(prompts),
+        roles={**roles, "extra_translators": [house]},
+    )
+    checks = _by_name(await run_doctor(path, probe_context=False))
+    assert checks["prompts"].status is CheckStatus.PASS
+    warned = {name: c for name, c in checks.items() if name.startswith("prompt ")}
+    # not the literal one, never given them, nor refine, which is off
+    assert set(warned) == {"prompt contextual", "prompt house"}
+    check = warned["prompt contextual"]
+    assert check.status is CheckStatus.WARN
+    assert str(prompts / "contextual" / "v1.j2") in check.message
+    assert check.fix == f"add this line to it, on a line of its own: {line}"
+    # a route's translators count, and refine once a profile uses it
+    routed = _config(
+        tmp_path,
+        server.base_url,
+        prompts_dir=str(prompts),
+        models={"fake-model": {"backend": "local", "context_window": 16384}},
+        roles={**roles, "judge": {"model": "fake-model"}},
+        profiles={"refine": {"short": True}},
+        routes=[{"target": ["ha"], "roles": {"extra_translators": [house]}}],
+    )
+    checks = _by_name(await run_doctor(routed, probe_context=False))
+    assert checks["prompts"].status is CheckStatus.PASS, checks
+    names = set(checks)
+    assert {"prompt contextual", "prompt house", "prompt refine"} <= names
+
+
+async def test_a_broken_override_is_reported_once(tmp_path, server):
+    (tmp_path / "prompts" / "reconcile").mkdir(parents=True)
+    (tmp_path / "prompts" / "reconcile" / "v1.j2").write_text("{% if %}", encoding="utf-8")
+    path = _config(tmp_path, server.base_url, prompts_dir=str(tmp_path / "prompts"))
+    checks = _by_name(await run_doctor(path, probe_context=False))
+    assert checks["prompts"].status is CheckStatus.FAIL
+    assert not any(name.startswith("prompt ") for name in checks)

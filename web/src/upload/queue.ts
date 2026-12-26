@@ -13,6 +13,8 @@ export type UploadOptions = {
   check?: boolean;
   /** CGL-285: with `check`, the file is the original alone, and this is its translation. */
   translation?: File;
+  /** CGL-284: the set's instructions for the translators from here on; left out, it keeps its own. */
+  instructions?: string;
 };
 
 export type UploadItem = {
@@ -103,6 +105,12 @@ async function drain(): Promise<void> {
               use_project_guide: false,
             });
         update(entry, { status: "done", runId: run.id });
+        // CGL-284: the set has them now; sent again with a later file, they would undo a change
+        // someone made to them in between
+        const { options: sent } = entry;
+        for (const e of entries) {
+          if (e.options === sent) e.options = { ...sent, instructions: undefined };
+        }
         void entry.queryClient.invalidateQueries({
           queryKey: projectKeys.documents(entry.projectId),
         });

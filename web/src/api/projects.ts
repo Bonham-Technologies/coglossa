@@ -33,6 +33,7 @@ export type Upload = {
   checkpoint: boolean | null;
   use_project_guide: boolean;
   all_languages: boolean; // CGL-24: also start the file in every other language of the set
+  instructions?: string; // CGL-284: for the translators, in target_lang; left out keeps the set's
 };
 
 /** POST the file as multipart form data; fields left null are not sent (the API's defaults). */

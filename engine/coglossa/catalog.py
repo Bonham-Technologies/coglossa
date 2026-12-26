@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, not_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
@@ -71,6 +71,7 @@ from coglossa.store.models import Document, FlagRow, GuideVersion, Project, Run,
 from coglossa.text import clean_guide, clean_text
 
 MAX_PROJECT_NAME = 200
+_NO_GUIDE = Guide(summary="", style_guide="")
 _REPORTABLE = frozenset({RunState.COMPLETE, RunState.COMPLETE_WITH_ERRORS})
 
 
@@ -90,8 +91,8 @@ def _projects_query() -> Select[tuple[Project, int, int]]:
 async def _set_languages(
     s: AsyncSession, projects: list[Project]
 ) -> dict[uuid.UUID, list[SetLanguage]]:
-    """Two grouped queries for the whole list: the languages of the runs, and each language's
-    set guide version (runs.prior_guide's SQL mirror)."""
+    """Three queries for the whole list: the languages of the runs, each language's set guide
+    version (runs.prior_guide's SQL mirror) and its instructions for the translators (CGL-284)."""
     ids = [p.id for p in projects]
     if not ids:
         return {}
@@ -116,9 +117,28 @@ async def _set_languages(
             .group_by(GuideVersion.project_id, GuideVersion.target_lang)
         )
     }
+    # runs.current_instructions for the whole list, from each language's newest version alone
+    key = (GuideVersion.project_id, GuideVersion.target_lang)
+    newest = (
+        select(*key, func.max(GuideVersion.version))
+        .where(GuideVersion.project_id.in_(ids))
+        .group_by(*key)
+    )
+    instructions = {
+        (project_id, lang): text
+        for project_id, lang, text in await s.execute(
+            select(*key, GuideVersion.content[runs.INSTRUCTIONS].astext).where(
+                tuple_(*key, GuideVersion.version).in_(newest)
+            )
+        )
+    }
     return {
         p.id: [
-            SetLanguage(target_lang=lang, guide_version=versions.get((p.id, lang)))
+            SetLanguage(
+                target_lang=lang,
+                guide_version=versions.get((p.id, lang)),
+                instructions=instructions.get((p.id, lang)) or "",
+            )
             for lang in runs.ordered_languages(p.target_lang, used[p.id])
         ]
         for p in projects
@@ -570,7 +590,11 @@ async def guide_versions(
         lang = await _guide_language(s, project_id, target_lang)
         rows = await s.scalars(
             select(GuideVersion)
-            .where(GuideVersion.project_id == project_id, GuideVersion.target_lang == lang)
+            .where(
+                GuideVersion.project_id == project_id,
+                GuideVersion.target_lang == lang,
+                not_(runs.only_instructions()),  # CGL-284: no guide in them
+            )
             .order_by(GuideVersion.version.desc())
         )
         return [_version_info(r) for r in rows]
@@ -597,6 +621,7 @@ async def project_guide(
                     GuideVersion.project_id == project_id,
                     GuideVersion.target_lang == lang,
                     GuideVersion.version == version,
+                    not_(runs.only_instructions()),
                 )
             )
             if row is None:
@@ -646,16 +671,41 @@ async def save_project_guide(
     *,
     base_version: int | None,
     target_lang: str | None = None,
+    instructions: str | None = None,
 ) -> GuideView:
     """A person's edit of the project guide: a new approved version. `base_version` is the
-    version the edit started from; a newer save in between refuses this one."""
+    version the edit started from; a newer save in between refuses this one. `instructions`
+    (CGL-284): the set's instructions for the translators in that language from here on; None
+    keeps them. Changed ones sent with the guide as it is are saved alone, so they make no
+    waiting approval or open editor stale: the view is then the current guide. So are any sent
+    with an empty guide for a set without one: that view is a draft, not the set's guide."""
     guide = clean_guide(guide)
     service.check_avoid(guide)
+    instructions = service.check_instructions(instructions)
     async with db.session() as s, s.begin():
         _, lang, latest = await _guide_to_edit(s, project_id, target_lang)
         _check_base(latest, base_version)
+        if instructions is not None and latest is None and guide == _NO_GUIDE:
+            # an approved empty guide would be the set's, and a recheck would take it for its own
+            return guide_view(
+                await runs.add_instructions(s, project_id, instructions, target_lang=lang)
+            )
+        if (
+            instructions is not None
+            and latest is not None
+            and guide == _guide_of(latest)
+            and instructions != await runs.current_instructions(s, project_id, lang)
+        ):
+            await runs.add_instructions(s, project_id, instructions, target_lang=lang)
+            return guide_view(latest)
         row = await runs.add_guide_version(
-            s, project_id, guide, target_lang=lang, status=runs.APPROVED, author=runs.USER
+            s,
+            project_id,
+            guide,
+            target_lang=lang,
+            status=runs.APPROVED,
+            author=runs.USER,
+            instructions=instructions,
         )
         return guide_view(row)
 
