@@ -203,6 +203,30 @@ async def test_a_pair_that_may_not_match_sits_among_the_checked_ones(
     assert "The bank is shut." not in str([scorer.qe_calls, scorer.similarity_calls])
 
 
+async def test_a_pair_that_may_not_match_still_says_it_was_read_from_a_picture(
+    scored_config, make_runner
+):
+    """CGL-285: a misread picture is a likely reason for the poor match, so the note stays."""
+    blocks, ci = _xliff_ci(
+        ("Il pleut.", "It rains.", None), ("Le chat dort.", "The bank is shut.", None)
+    )
+    ci = dataclasses.replace(ci, pictured=frozenset({"s1", "s2"}))
+    outcome = await check_chunk(
+        StageContext(cfg=scored_config, runner=make_runner(scored_config), target_lang="en"),
+        FakeScorer(),
+        PROFILE,
+        GUIDE,
+        _with_unlikely(ci, "s2", "The bank is shut."),
+        given_translations(blocks, ci.segments),
+        tier=Reliability.A,
+        diverse=True,
+    )
+    assert [[f.code for f in s.flags] for s in outcome.spans] == [
+        [FlagCode.READ_FROM_PICTURE],
+        [FlagCode.PAIR_MAY_NOT_MATCH, FlagCode.READ_FROM_PICTURE],
+    ]
+
+
 def test_a_chunk_that_failed_still_shows_the_pair_that_may_not_match():
     """CGL-285: the failure is the checked pairs', whose translations stay too."""
     blocks, ci = _xliff_ci(

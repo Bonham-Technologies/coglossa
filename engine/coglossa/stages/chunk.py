@@ -377,8 +377,10 @@ def carried_span(ci: ChunkInput, p: CarriedPassage) -> Span:
 
 def unlikely_span(ci: ChunkInput, segment: Segment) -> Span:
     """A pair of two files whose sides may not belong together (CGL-285): shown with its flag,
-    unscored and with no model call, as a score would say nothing about the translation."""
+    unscored and with no model call, as a score would say nothing about the translation. One read
+    from a picture says that too, as a misreading may be why the two differ."""
     text, flag = ci.unlikely[segment.id]
+    pictured = [picture_flag()] if segment.id in ci.pictured else []
     return Span(
         id=f"{ci.chunk.id}.0",
         chunk_id=ci.chunk.id,
@@ -388,7 +390,7 @@ def unlikely_span(ci: ChunkInput, segment: Segment) -> Span:
         agreement=Agreement.UNKNOWN,
         chosen_from=ELSEWHERE,
         score=unscored(),
-        flags=[flag],
+        flags=[flag, *pictured],
     )
 
 

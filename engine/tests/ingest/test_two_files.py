@@ -36,6 +36,7 @@ from coglossa.schema import (
     SourceDocument,
     TableCellPosition,
 )
+from tests._timing import MAX_RATIO, scaling_ratio
 
 
 def _archive(tmp_path, data):
@@ -275,6 +276,15 @@ def test_text_left_as_written_stays_so_only_where_both_files_have_it():
     assert counts is not None and counts.pairs == 2
     with pytest.raises(TwoFilesError, match="nothing to check"):
         pair_blocks("a.md", [code], [code], matches[:1], PairedBy.MEANING)
+
+
+def test_making_the_pairs_takes_time_in_step_with_the_passages():
+    def make(n: int):
+        ours, theirs = _texts("o", n), _texts("t", n)
+        matches = [Match((k,), (k,), 1.0) for k in range(n)]
+        return lambda: pair_blocks("a.docx", ours, theirs, matches, PairedBy.MEANING)
+
+    assert scaling_ratio(make, 2500) < MAX_RATIO
 
 
 def test_no_match_at_all_is_refused():

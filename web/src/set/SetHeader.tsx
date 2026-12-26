@@ -70,7 +70,6 @@ function ownFormat(filename: string): OwnFormat | null {
   return null;
 }
 
-/** Spec §5.1: shown once the file has a finished translation. */
 /** CGL-285: why a check of two files has no translation memory to give, or null when it has. */
 function noSurePairs(pairing: RunDetail["pairing"]): string | null {
   if (!pairing) return null;
@@ -82,6 +81,7 @@ function noSurePairs(pairing: RunDetail["pairing"]): string | null {
     : null;
 }
 
+/** Spec §5.1: shown once the file has a finished translation. */
 export function DownloadMenu({ runId }: { runId: string }) {
   const run = useRun(runId);
   const formatsId = useId();

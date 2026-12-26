@@ -193,16 +193,17 @@ def pair_blocks(
             "no passage of the translation matches one of the original, so these don't look like "
             "the same document"
         )
+    sides = (
+        (ORIGINAL, originals, [m.original for m in matches]),
+        (TRANSLATION, translations, [m.translation for m in matches]),
+    )
     blocks = []
     for k, match in enumerate(matches):
         ours = [originals[i] for i in match.original]
         theirs = [translations[j] for j in match.translation]
         after = [
             Unmatched(side=side, number=n + 1, text=found[n].text)
-            for side, found, places in (
-                (ORIGINAL, originals, [m.original for m in matches]),
-                (TRANSLATION, translations, [m.translation for m in matches]),
-            )
+            for side, found, places in sides
             for n in _following(places, k, len(found))
         ]
         text, translation = _joined(ours), _joined(theirs)
