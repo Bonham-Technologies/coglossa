@@ -628,6 +628,18 @@ describe("the instructions for the translators (CGL-284)", () => {
     await user.click(save);
     await vi.waitFor(() => expect((saved as Body).instructions).toBe(""));
     expect(saved?.base_version).toBe(2);
+    expect(await screen.findByText(/^Saved\. The instructions are removed\./)).toBeInTheDocument();
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+  });
+
+  it("says why it can't be saved on every tab when they are too long", async () => {
+    const { user } = panel("");
+    const box = await openBox(user);
+    fireEvent.change(box, { target: { value: "x".repeat(2001) } });
+    expect(screen.getByText(/instructions for the translators are too long/)).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Names" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByText(/instructions for the translators are too long/)).toBeVisible();
   });
 
   it("leaves them out of a save that didn't change them", async () => {

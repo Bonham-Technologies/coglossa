@@ -7,7 +7,7 @@ import { useMe, useTiers } from "../api/system";
 import type { CreateProject, Me, PipelineProfile } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { languageOk } from "../components/LanguageInput";
-import { InstructionsField, instructionsFit } from "../guide/Instructions";
+import { InstructionsField, InstructionsProblem, instructionsFit } from "../guide/Instructions";
 import { sameLanguage } from "../set/languages";
 import { useTabs } from "../components/useTabs";
 import { languageName, lessPractised, rememberLanguage } from "../lib/languages";
@@ -257,6 +257,7 @@ export function NewTranslationPage() {
           />
         </details>
       )}
+      <InstructionsProblem text={checking ? "" : instructions} />
       {usable.length > 0 && usable.length < chosen.length ? (
         <p className="muted">Files marked in red will be left out.</p>
       ) : null}

@@ -376,11 +376,19 @@ it("sends the instructions for the translators with the files (CGL-284)", async 
   expect(box).toHaveAccessibleDescription(/Used for new translations into English in this set\./);
   const translate = screen.getByRole("button", { name: "Translate" });
   fireEvent.change(box, { target: { value: "x".repeat(2001) } });
-  expect(screen.getByText(/instructions are too long/)).toBeInTheDocument();
+  expect(screen.getByText(/instructions for the translators are too long/)).toBeInTheDocument();
   expect(translate).toBeDisabled();
+  // closing More options leaves the reason in sight
+  await user.click(screen.getByText("More options"));
+  expect(
+    screen.getByText(/instructions for the translators are too long/).closest("details"),
+  ).toBeNull();
+  await user.click(screen.getByText("More options"));
   // counted as the server counts: an emoji is one character, blank edges none
   fireEvent.change(box, { target: { value: ` ${"🐈".repeat(2000)}\n` } });
-  expect(screen.queryByText(/instructions are too long/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/instructions for the translators are too long/),
+  ).not.toBeInTheDocument();
   expect(translate).toBeEnabled();
   fireEvent.change(box, { target: { value: ' Say "you".\n{{ x }} ' } });
   expect(box).toHaveAccessibleDescription(/18 of 2,000 characters/);

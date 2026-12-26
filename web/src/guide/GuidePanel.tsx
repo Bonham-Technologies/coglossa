@@ -19,7 +19,7 @@ import { languageName } from "../lib/languages";
 import { EMPTY_GUIDE, guideProblems, sameGuide } from "./entries";
 import { GlossaryDownload } from "./GlossaryDownload";
 import { NameRows, StyleFields, TermRows } from "./GuideRows";
-import { InstructionsField, instructionsFit } from "./Instructions";
+import { InstructionsField, InstructionsProblem, instructionsFit } from "./Instructions";
 import { RecheckPrompt } from "./RecheckPrompt";
 import type { GuideMode } from "./mode";
 import { importSummary, TermImport } from "./TermImport";
@@ -247,6 +247,8 @@ function GuideForm({
           </>
         ) : null}
       </div>
+      {/* On every tab once typed in, as Save waits for it there too. */}
+      {tab === "style" || typed !== null ? <InstructionsProblem text={typed ?? ""} /> : null}
       {problems.map((problem) => (
         <p key={problem} className="error">
           {problem}
@@ -273,7 +275,11 @@ function GuideForm({
       {told || saved ? (
         <p role="status">
           {saved && !dirty
-            ? "Saved. New translations will follow these instructions. Files already translated stay as they are."
+            ? `Saved. ${
+                kept === ""
+                  ? "The instructions are removed."
+                  : "New translations will follow these instructions."
+              } Files already translated stay as they are.`
             : null}
         </p>
       ) : null}
