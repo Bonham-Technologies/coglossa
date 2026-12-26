@@ -958,6 +958,36 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
 - Web pages translated before this download existed can be downloaded this way too, but no notice
   names what is left for what it holds. Upload the file again to have it named.
 
+### EPUB books returned as the same file
+
+For an EPUB book (`.epub`) the Download menu offers "EPUB book" first
+(`GET /api/runs/{id}/exports/epub`, CGL-281): a copy of the uploaded book in which only the text and
+picture descriptions of its chapters, their language and direction, and the book's own language
+change. Every other part (styles, pictures, fonts, the order of the parts) is copied as it is.
+Chapters are written as a web page is, so what "Web pages returned as the same file" says about
+formatting, code, pictures, notes, scripts and kept paragraphs holds here too. In addition:
+
+- A paragraph with a link to another place in the book keeps its original words, and the notice names
+  it (`kept_in_same_file`). In many books that is every paragraph with a numbered note, and the notes
+  themselves when they link back. A note's number marked as one (`epub:type="noteref"`, in newer
+  books) is fine, and so is a link around a whole entry of a contents page.
+- A whole chapter keeps its original words when it can't be changed safely: it is not
+  written in UTF-8, or says it isn't, it ends inside a tag or a comment, it holds a CDATA
+  section or declarations of its own, or the book's reading order has it more than once. The other
+  chapters are translated.
+- The book's language (the first `dc:language` of its package file) becomes the target language, or
+  is added. For a right-to-left language the pages turn the other way
+  (`page-progression-direction`): where the book already says a direction, and in EPUB 3 books also
+  where it doesn't.
+- Not translated: the book's title, author and other details, and a contents list that is not in the
+  reading order, which is what most reading apps show as the contents.
+- A book that is signed (`META-INF/signatures.xml`) keeps its signature, which no longer matches.
+- The download is refused with a message when the stored book is no longer the one that was
+  translated, when a part of it is damaged, when its package file can't be changed without changing
+  something else in it, or when a chapter that was valid XHTML no longer would be.
+- Books translated before this download existed can be downloaded this way too, but no notice names
+  what is left for what it holds. Upload the book again to have it named.
+
 ### OpenDocument files (LibreOffice)
 
 Coglossa reads OpenDocument text documents, spreadsheets and presentations (`.odt`, `.ods`,

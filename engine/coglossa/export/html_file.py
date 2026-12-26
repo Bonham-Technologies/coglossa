@@ -42,7 +42,7 @@ from coglossa.export.office import (
     translations,
 )
 from coglossa.export.rows import is_rtl, source_name
-from coglossa.ingest.html import HTML_FORMATS
+from coglossa.ingest.html import HTML_FORMATS, Item
 from coglossa.ingest.html_source import Element, HtmlSource, Layout, Place, SourceError
 from coglossa.schema import Block, BlockKind, InlineMark, MarkKind, Report, kept_formatting
 from coglossa.segment.markup import MarkKey, char_keys
@@ -58,63 +58,74 @@ _TAGS = {
     MarkKind.SUBSCRIPT: "sub",
 }
 _SPACES = re.compile(r"\s*")
-_REPEATED = 1_000_000  # characters of tags written again, over those of the page itself
+_REPEATED = 1_000_000  # characters of tags written again, over those of the file itself
 _ID = re.compile(r"[iI][dD]\s*=\s*\Z")
 _WORD = re.compile(r"[A-Za-z0-9_]")
 
 
 def translated_html(report: Report, original: bytes) -> bytes:
     check_unchanged(report, original, HTML_FORMATS, APP)
-    name = source_name(report).name
     blocks = blocks_in_order(report)
     try:
         source = HtmlSource(original)
+        placed = match_places(source.items, source.places, blocks)
+        if placed is None or len(placed) < len(blocks):
+            raise mismatch(report, APP)
+        page = Translation(report, placed, len(source.text)).page(source, placed)
     except SourceError as e:
+        name = source_name(report).name
         raise ExportError(f"{name} could not be written back as {a_file(APP)}: {e}") from e
-    places = _match(source, blocks)
-    if places is None:
-        raise mismatch(report, APP)
-    # also what is found now: a file read before blocks were marked has no `word_kept`
-    unsafe = {b.id for b, p in zip(blocks, places, strict=True) if _is_unsafe(b, p)}
-    kept = kept_blocks(report.blocks, report.segments, report.spans, unsafe)
-    texts, passages = translations(report, kept), _passages(report)
-    writer = _Writer(source, report.profile.target_lang)
-    # the tags first: one inside a block's words is written with them
-    for block, place in zip(blocks, places, strict=True):
-        if place.tag is not None and (alt := alt_translation(texts.get(block.id))) is not None:
-            writer.alt(place, alt)
+    return original if page is None else page
+
+
+Placed = list[tuple[Block, Place]]
+
+
+def match_places(items: list[Item], places: list[Place], blocks: list[Block]) -> Placed | None:
+    """The first of `blocks` with the places of a page's `items`, or None when the page reads as
+    others. One translated before alt text was read (CGL-197) keeps it."""
+    for skipped in (None, BlockKind.ALT_TEXT):
+        held = [(i, p) for i, p in zip(items, places, strict=True) if i[0] is not skipped]
+        found = blocks[: len(held)]
+        if [(b.kind, b.text) for b in found] == [(kind, text) for (kind, text, _), _ in held]:
+            return [(b, p) for b, (_, p) in zip(found, held, strict=True)]
+    return None
+
+
+class Translation:
+    """A run's passages, for the page or, in a book (CGL-281), the pages they are written into."""
+
+    def __init__(self, report: Report, placed: Placed, length: int) -> None:
+        """`placed`: all of the run's blocks; `length`: the characters of all its pages."""
+        # also what is found now: a file read before blocks were marked has no `word_kept`
+        unsafe = {b.id for b, p in placed if not p.writable and b.provenance.keep is None}
+        self.kept = kept_blocks(report.blocks, report.segments, report.spans, unsafe)
+        self.texts, self.passages = translations(report, self.kept), _passages(report)
+        self.lang = report.profile.target_lang
+        self.room = length + _REPEATED
+
+    def page(self, source: HtmlSource, placed: Placed) -> bytes | None:
+        """The page with the translation of its blocks, or None when none is written."""
+        writer = _Writer(source, self)
+        # the tags first: one inside a block's words is written with them
+        for block, place in placed:
+            alt = alt_translation(self.texts.get(block.id))
+            if place.tag is not None and alt is not None:
+                writer.alt(place, alt)
+                writer.settings(place)
+        writable = [
+            (block, place)
+            for block, place in placed
+            if block.id not in self.kept
+            and block.provenance.keep is None
+            and place.layout is not None
+        ]
+        for _, place in writable:
             writer.settings(place)
-    writable = [
-        (block, place)
-        for block, place in zip(blocks, places, strict=True)
-        if block.id not in kept and block.provenance.keep is None and place.layout is not None
-    ]
-    for _, place in writable:
-        writer.settings(place)
-    try:
         for block, place in writable:
             assert place.layout is not None
-            writer.block(place.layout, block, passages.get(block.id, []))
-    except SourceError as e:
-        raise ExportError(f"{name} could not be written back as {a_file(APP)}: {e}") from e
-    return writer.save()
-
-
-def _is_unsafe(block: Block, place: Place) -> bool:
-    return not place.writable and block.provenance.keep is None
-
-
-def _match(source: HtmlSource, blocks: list[Block]) -> list[Place] | None:
-    """The place of each of the run's blocks, or None when the file reads as others. One
-    translated before alt text was read (CGL-197) keeps it."""
-    expected = [(b.kind, b.text) for b in blocks]
-    found = [(kind, text) for kind, text, _ in source.items]
-    if found == expected:
-        return source.places
-    if [i for i in found if i[0] is not BlockKind.ALT_TEXT] == expected:
-        pairs = zip(source.items, source.places, strict=True)
-        return [p for (kind, _, _), p in pairs if kind is not BlockKind.ALT_TEXT]
-    return None
+            writer.block(place.layout, block, self.passages.get(block.id, []))
+        return writer.save() if writer.written else None
 
 
 @dataclass(frozen=True)
@@ -147,13 +158,12 @@ def _passages(report: Report) -> dict[str, list[_Passage]]:
 class _Writer:
     """Collects the changes to a page's source, and makes them."""
 
-    def __init__(self, source: HtmlSource, lang: str) -> None:
-        self.source, self.lang = source, lang
-        self.rtl = is_rtl(lang)
+    def __init__(self, source: HtmlSource, said: Translation) -> None:
+        self.source, self.said, self.lang = source, said, said.lang
+        self.rtl = is_rtl(self.lang)
         self.values: dict[int, dict[str, str]] = {}  # new attribute values, by start tag
         self.pieces: list[tuple[int, int, str]] = []  # (start, end, what goes there)
         self.written = False
-        self.room = len(source.text) + _REPEATED
 
     def alt(self, place: Place, text: str) -> None:
         assert place.tag is not None
@@ -171,15 +181,15 @@ class _Writer:
         values |= {name: self.lang for name in ("lang", "xml:lang") if name in token.attrs}
         said = (self.source.value(token, "dir") or "").strip().lower()
         if page:
-            values["lang"] = self.lang
+            values |= dict.fromkeys(["lang", *["xml:lang"] * self.source.xml], self.lang)
         if said in ("ltr", "rtl") or page and self.rtl:
             values["dir"] = "rtl" if self.rtl else "ltr"
 
     def repeat(self, *tags: str) -> None:
         """Counts what is written again: one long tag around many sentences is written for each,
         and a line break for each that the translation has over the original's."""
-        self.room -= sum(map(len, tags))
-        if self.room < 0:
+        self.said.room -= sum(map(len, tags))
+        if self.said.room < 0:
             raise SourceError(
                 "its tags are too long to be written as often as the translation needs"
             )
@@ -221,7 +231,7 @@ class _Writer:
 
     def save(self) -> bytes:
         text, tokens = self.source.text, self.source.tokens
-        tail = self._page() if self.written else ""
+        tail = self._page()
         inside = sorted((a, b) for a, b, _ in self.pieces)
         starts = [a for a, _ in inside]
         for n in self.values:
@@ -245,6 +255,7 @@ class _Writer:
         )
         if page is not None:
             self._set(page, page=True)
+        if page is not None or self.source.xml:  # a chapter's <html> would need its namespace
             return ""
         text = self.source.text
         first = next(

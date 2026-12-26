@@ -118,6 +118,7 @@ it.each([
   ["Accueil.HTML", "Same file (web page)", "html-file"], // CGL-270
   ["accueil.htm", "Same file (web page)", "html-file"],
   ["accueil.xhtml", "Same file (web page)", "html-file"],
+  ["Roman.EPUB", "EPUB book", "epub"], // CGL-281
   ["Rapport.ODT", "OpenDocument text", "odt"], // CGL-146
   ["ventes.ods", "OpenDocument spreadsheet", "ods"],
   ["slides.odp", "OpenDocument presentation", "odp"],
