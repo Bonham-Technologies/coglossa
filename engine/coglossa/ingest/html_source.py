@@ -12,7 +12,12 @@ written (`SourceError` here, or the download's own check against the run).
 A block's place is the smallest run of tokens that holds all its words and in which every tag has
 its other half. A translation can be written there only when the run holds nothing but the
 block's words and inline markup whose loss or move does no harm (`_layout`); a block without such
-a place keeps its original words."""
+a place keeps its original words.
+
+CGL-281: a chapter of an EPUB book is read the same way, as XML: an XML reader ends a CDATA section,
+a comment that starts "<!-->", an instruction or a DOCTYPE with declarations inside elsewhere than
+ingest's HTML parser does, so a chapter with one is not followed. Nor is one whose declaration names
+another encoding than UTF-8, which ingest doesn't read it in, or one with too many tags."""
 
 import re
 import string
@@ -82,6 +87,11 @@ _LAST_SPACE = re.compile(f"{_SPACE}\\Z")
 _PRIVATE = range(0xE001, 0xF8FF)
 _UTF8 = re.compile(r"\s*utf-?8\s*", re.IGNORECASE)
 _CHARSET = re.compile(r"""charset\s*=\s*["']?([^\s;"']+)""", re.IGNORECASE)
+_XML_ENCODING = re.compile(r"""\ufeff?\s*<\?xml\s[^>]*?\sencoding\s*=\s*["']([^"'>]*)""")
+_XML_DIFFERS = "it holds text that an XML reader reads differently"
+# More tags than any real chapter has. Each takes over a kilobyte to follow, and a book of a few
+# kilobytes can unpack to millions of them (CGL-281)
+_MOST_TAGS = 250_000
 _FORMATS = 64  # more formats around one text than this are tags that were never closed
 _DEEP = 64  # and so are more inline elements inside each other than this
 
@@ -150,14 +160,22 @@ class Place:
 
 
 class HtmlSource:
-    """`data` split into tokens, with the blocks ingest reads from it and the place of each."""
+    """`data` split into tokens, with the blocks ingest reads from it and the place of each.
+    `xml`: it is read as XML too, as a book's chapter is (CGL-281)."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, *, xml: bool = False) -> None:
+        self.xml = xml
         self.text, self.encoding = _decode(data)
-        self.tokens = _tokens(self.text)
-        if data.isascii() and not self._says_utf8():
-            # any encoding could be meant, so other letters are written as character references
-            self.encoding = "ascii"
+        if xml and self.text.count("<") > _MOST_TAGS:
+            raise SourceError("it has too many tags")
+        self.tokens = _tokens(self.text, xml)
+        declared = _XML_ENCODING.match(self.text) if xml else None
+        if data.isascii():
+            if not self._says_utf8(declared[1] if declared else None):
+                # any encoding could be meant, so other letters are written as character references
+                self.encoding = "ascii"
+        elif declared and _UTF8.fullmatch(declared[1]) is None:
+            raise SourceError("the file is not written in the encoding it declares")
         self.formats = self._formats()
         self.skipped, self.counts = self._count()
         self.items: list[Item] = []
@@ -225,8 +243,11 @@ class HtmlSource:
             at += 1
         return end
 
-    def _says_utf8(self) -> bool:
-        """Whether the first <meta> that names an encoding names UTF-8."""
+    def _says_utf8(self, declared: str | None) -> bool:
+        """Whether the first <meta> that names an encoding names UTF-8. XML is in UTF-8 unless
+        that or its declaration (`declared`) names another."""
+        if declared is not None and _UTF8.fullmatch(declared) is None:
+            return False
         for token in self.tokens:
             if token.kind == "start" and token.name == "meta":
                 said = self.value(token, "charset")
@@ -234,7 +255,7 @@ class HtmlSource:
                     said = m[1]
                 if said is not None:
                     return _UTF8.fullmatch(said) is not None
-        return False
+        return self.xml
 
     @property
     def ends_raw(self) -> bool:
@@ -336,7 +357,7 @@ def _unused(text: str) -> tuple[str, str]:
     return low, high
 
 
-def _tokens(text: str) -> list[Token]:
+def _tokens(text: str, xml: bool) -> list[Token]:
     out: list[Token] = []
     at = begin = 1 if text.startswith("\ufeff") else 0
 
@@ -346,7 +367,7 @@ def _tokens(text: str) -> list[Token]:
             out.append(Token("text", begin, end, blank=blank))
 
     while (at := text.find("<", at)) >= 0:
-        token = _tag(text, at)
+        token = _tag(text, at, xml)
         if token is None:  # a "<" in the text
             at += 1
             continue
@@ -365,7 +386,7 @@ def _tokens(text: str) -> list[Token]:
     return out
 
 
-def _tag(text: str, at: int) -> Token | None:
+def _tag(text: str, at: int, xml: bool) -> Token | None:
     """The tag, comment or the like that starts at the "<" at `at`, or None if it starts none."""
     if text.startswith("<!--", at):
         # as a browser reads them, "<!-->" and "<!--->" are whole comments, and "--!>" ends one
@@ -374,6 +395,8 @@ def _tag(text: str, at: int) -> Token | None:
             end = _COMMENT_END.search(text, at + 4)
         if end is None:
             raise SourceError("a comment is not closed")
+        if xml and text.find("-->", at + 4) != end.end() - 3:
+            raise SourceError(_XML_DIFFERS)
         return Token("other", at, end.end())
     closing = text.startswith("</", at)
     name = _NAME.match(text, at + 1 + closing)
@@ -382,6 +405,8 @@ def _tag(text: str, at: int) -> Token | None:
             end_at = text.find(">", at)
             if end_at < 0:
                 raise SourceError("a comment is not closed")
+            if xml and _ends_elsewhere(text[at : end_at + 1]):
+                raise SourceError(_XML_DIFFERS)
             return Token("other", at, end_at + 1)
         return None
     token = Token("end" if closing else "start", at, at, name[0].translate(_LOWER))
@@ -401,6 +426,13 @@ def _tag(text: str, at: int) -> Token | None:
     # the slash of <a href=x/> is part of its address
     token.closed = text.endswith("/>", end.start(), token.end)
     return token
+
+
+def _ends_elsewhere(piece: str) -> bool:
+    """Whether what starts as `piece`, up to its first ">", can end after it in XML."""
+    if piece.startswith("<?"):
+        return not piece.endswith("?>")
+    return piece.startswith("<![CDATA[") or piece[:9].upper() == "<!DOCTYPE" and "[" in piece
 
 
 def _pair(tokens: list[Token]) -> None:

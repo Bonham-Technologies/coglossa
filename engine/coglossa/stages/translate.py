@@ -17,6 +17,7 @@ from coglossa.schema import (
     CarriedPassage,
     Chunk,
     DocumentProfile,
+    Flag,
     Guide,
     RunError,
     Segment,
@@ -121,6 +122,9 @@ class ChunkInput:
     memory: tuple[MemoryExample, ...] = ()
     # passages kept from an earlier version of the file (CGL-244): no model sees them
     carried: tuple[CarriedPassage, ...] = ()
+    # segments whose translation, matched from another file, may not be theirs (CGL-285): that
+    # translation and the flag that says so; no model sees them
+    unlikely: Mapping[str, tuple[str, Flag]] = field(default_factory=dict)
 
 
 def with_memory(payload: dict[str, object], ci: ChunkInput) -> dict[str, object]:
@@ -201,6 +205,12 @@ def build_chunk_inputs(
     return inputs
 
 
+def takes_instructions(t: TranslatorConfig) -> bool:
+    """Whether a translator is given the set's instructions (CGL-284): every one that answers in
+    JSON but the literal one, which keeps to the source."""
+    return not t.plain and t.prompt != "literal"
+
+
 async def translate_with(
     ctx: StageContext,
     profile: DocumentProfile,
@@ -241,6 +251,7 @@ async def translate_with(
             "target_lang": profile.target_lang,
             "genre": profile.genre.value,
             "register": profile.tone_register,
+            **({"instructions": ctx.instructions} if takes_instructions(t) else {}),
         },
         payload=with_memory(payload, ci),
         memory_units=memory_ids(ci),

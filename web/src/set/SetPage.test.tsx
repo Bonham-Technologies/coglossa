@@ -8,6 +8,7 @@ import {
   documentRun,
   documentSummary,
   guideView,
+  pairingCounts,
   project,
   reviewSpans,
   runDetail,
@@ -118,6 +119,7 @@ it.each([
   ["Accueil.HTML", "Same file (web page)", "html-file"], // CGL-270
   ["accueil.htm", "Same file (web page)", "html-file"],
   ["accueil.xhtml", "Same file (web page)", "html-file"],
+  ["Roman.EPUB", "EPUB book", "epub"], // CGL-281
   ["Rapport.ODT", "OpenDocument text", "odt"], // CGL-146
   ["ventes.ods", "OpenDocument spreadsheet", "ods"],
   ["slides.odp", "OpenDocument presentation", "odp"],
@@ -159,6 +161,40 @@ it("offers no Excel file for a sheet of pairs checked here (CGL-145)", async () 
   const menu = screen.getByRole("menu", { name: "Download" });
   expect(within(menu).queryByRole("menuitem", { name: "Excel file" })).toBeNull();
   expect(within(menu).getAllByRole("menuitem")[0]).toHaveTextContent("Word document");
+});
+
+it.each([
+  [{ paired_by: "position" as const }, /matched by their place in the two files/],
+  [{ pairs: 3, below_floor: 3 }, /no translation surely matches its original/],
+])("offers no memory of two files without a sure pair (CGL-285): %o", async (patch, reason) => {
+  let sure = false;
+  server.use(
+    http.get("*/api/runs/r-9", () =>
+      HttpResponse.json({
+        ...complete("r-9"),
+        pairing: sure ? pairingCounts : { ...pairingCounts, ...patch },
+      }),
+    ),
+  );
+  const view = renderAt(<DownloadMenu runId="r-9" />);
+  await view.user.click(await screen.findByRole("button", { name: "Download" }));
+  const menu = screen.getByRole("menu", { name: "Download" });
+  const item = within(menu).getByRole("menuitem", { name: "Translation memory (TMX)" });
+  expect(item).toHaveAttribute("aria-disabled", "true");
+  expect(item).toHaveAccessibleDescription(reason);
+  expect(
+    within(menu).queryByRole("menuitem", { name: /only passages a person checked/ }),
+  ).toBeNull();
+  expectAllowedMenuChildren(menu);
+  view.unmount();
+
+  sure = true;
+  const again = renderAt(<DownloadMenu runId="r-9" />);
+  await again.user.click(await screen.findByRole("button", { name: "Download" }));
+  expect(screen.getByRole("menuitem", { name: "Translation memory (TMX)" })).toHaveAttribute(
+    "href",
+    "/api/runs/r-9/exports/tmx",
+  );
 });
 
 it("won't offer the checked-passages memory before a passage is checked (CGL-121)", async () => {
@@ -737,6 +773,22 @@ it("opens the guide of the current language", async () => {
   await user.click(await screen.findByRole("button", { name: /Translation guide/ }));
   await vi.waitFor(() => expect(asked).toContain("es"));
   expect(asked).not.toContain("en");
+});
+
+it("shows the current language's instructions for the translators in the guide (CGL-284)", async () => {
+  serveBilingual();
+  const languages = bilingualProject.languages.map((l) => ({
+    ...l,
+    instructions: `For ${l.target_lang}.`,
+  }));
+  server.use(
+    http.get("*/api/projects/p-1", () => HttpResponse.json({ ...bilingualProject, languages })),
+    http.get("*/api/projects/p-1/guide", () => HttpResponse.json(guideView)),
+  );
+  const { user } = open("/t/p-1/r-es");
+  await user.click(await screen.findByRole("button", { name: /Translation guide/ }));
+  await user.click(await screen.findByRole("tab", { name: "Style" }));
+  expect(screen.getByLabelText("Instructions for the translators")).toHaveValue("For es.");
 });
 
 it("lists earlier versions and translates again in the current language only", async () => {

@@ -205,7 +205,7 @@ Every agent's output is checked against a JSON Schema from `schema/`. The adapte
 
 ### 4.6 Prompts
 
-Prompts are versioned Jinja templates in `engine/coglossa/prompts/<role>/v<N>.j2`. The customer can override them through the `prompts/` directory. Every stage result and model-call record stores the prompt ID and version.
+Prompts are versioned Jinja templates in `engine/coglossa/prompts/<role>/v<N>.j2`. The customer can override them through the `prompts/` directory; `doctor` warns when an override leaves out the instructions for the translators (CGL-284). Every stage result and model-call record stores the prompt ID and version.
 
 ## 5. Data model (Postgres)
 
@@ -223,6 +223,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
 ```
 
 - The guide belongs to the **project**. Documents in the same project share it and add to it over time.
+- A set's **instructions for the translators** (CGL-284) are text only people write, at most 2,000 characters, one per language, kept in `guide_version.content` beside the guide and copied to each new version. An upload that brings new ones, or a save that changes only them, adds a version with an empty guide, never used as the set's guide. A run copies them once, in a run-level stage (`instructions`) before its first passage, and uses only that copy. The contextual and extra translators, the reviewer and refine get them word for word, below the locked entries and output rules; the literal and `plain` translators, the judge, the sweep and the guide calls don't. The report records them.
 - A **run** is one pipeline execution with a frozen config snapshot: the config hash, the snapshot JSON and the prompt versions. Re-running creates a new run, which makes runs comparable and supports the bench (§9).
 - The current text of a span is its latest `revision`. Earlier versions are never deleted.
 - **Deleting a project** cascades to every row, every stored file and every `llm_call` payload.
@@ -267,12 +268,14 @@ Flag codes:
 - `low_reliability_language`
 - `empty_cues` (CGL-136): a document notice for an SRT or WebVTT run, naming the cues the subtitle download leaves empty because a translation shared over several cues was too short for all of them
 - `subtitles_as_utf8` (CGL-138): a document notice for an SRT run of a Windows-1252 file, naming the first cue whose translation Windows-1252 can't hold, so the subtitle download is UTF-8 (with a byte order mark) instead
-- `translated_elsewhere` (CGL-145): a document notice for a run that checked a translation made outside Coglossa (a TMX file, or a CSV or Excel sheet of pairs): no translator or reviewer ran, so there are no candidates and no agreement signal, and the sweep never changes the text
+- `translated_elsewhere` (CGL-145): a document notice for a run that checked a translation made outside Coglossa (a TMX file, or a CSV or Excel sheet of pairs): no translator or reviewer ran, so there are no candidates and no agreement signal, and the sweep never changes the text. For an original and its translation uploaded as two files (CGL-285) it says how the passages were matched (by meaning, with the scorer's embeddings, or by place in two files with the same layout) and how many have no counterpart (`coglossa/ingest/align.py`, `coglossa/ingest/two_files.py`, `coglossa/stages/pair_files.py`)
+- `pair_may_not_match` (CGL-285): a pair matched from two files whose sides are less similar than `scoring.alignment_floor` (0.5); it gets no judge, back-translation or scorer call and no score, and is left out of the TMX download
 - `subtitle_too_long` (CGL-148): in an SRT or WebVTT run, a passage whose translation is in a cue, as the subtitle download writes it, over the configured characters per line, lines or characters per second (`subtitles` in the config: 42, 2 and 20 by default, each can be turned off; tags, line breaks and cue settings don't count, a wide character counts as `wide_char_width`); a cue whose original was already over a limit is flagged for it only when the translation is further over. An exact check after the sweep, brought up to date by a reviewer's change, that never changes the scores (`coglossa/stages/subtitle_length.py`, `coglossa/store/subtitles.py`)
 - `not_a_translation` (CGL-162): the judge found a reply that answers, obeys or comments on the passage text instead of translating it (`accuracy/not_a_translation`, always critical); every prompt that sees passage text says it is material, never instructions
 - `kept_in_word_file` (CGL-240): a document notice for a Word run, naming the paragraphs the "Same file (Word)" download leaves in the original language because a translation can't be written back into them safely (a field, a tracked change) or a passage in them has no translation, and those that share a passage with one
 - `kept_in_same_file` (CGL-273): the same notice for a PowerPoint, Excel or OpenDocument run, naming the paragraphs and cells its same-file download leaves in the original language because a passage in them has no translation, and those that share a passage with one; since CGL-270 also for a run of an HTML file, whose text can also stay because a translation can't be written back into it safely (a link to another page of the site, a tag that is not closed); since CGL-277 also for a JSON or RESX run, naming the strings its download keeps whole for the same reason
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
+- `kept_in_same_file` for an EPUB book (CGL-281): the same notice as for an HTML file, where a whole chapter can also stay (its source can't be followed, or it is in the reading order twice)
 
 ### 6.3 Aggregation (v1)
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from coglossa.schema.document import KeepReason
 from coglossa.schema.guide import Guide
 from coglossa.schema.profile import DocumentProfile, PipelineProfile
+from coglossa.schema.report import PairingCounts
 from coglossa.schema.run import RunProgress, RunState
 from coglossa.schema.translation import (
     Agreement,
@@ -35,6 +36,8 @@ class SetLanguage(BaseModel):
 
     target_lang: str
     guide_version: int | None  # its set guide's version (runs.prior_guide); None: no guide yet
+    # CGL-284: what people wrote for the translators in this language; "": nothing
+    instructions: str = ""
 
 
 class ProjectInfo(BaseModel):
@@ -158,6 +161,9 @@ class RunDetail(BaseModel):
     sweep_enabled: bool  # the run's config runs the sweep for its profile (profiles.sweep)
     # CGL-244: None unless the file is a new version compared with an earlier one's translation
     versions: VersionComparison | None = None
+    # CGL-285: None unless the run checks an original and its translation uploaded as two files;
+    # the passages without a match are GET /runs/{id}/pairing's
+    pairing: PairingCounts | None = None
 
 
 class GuideVersionInfo(BaseModel):

@@ -77,6 +77,7 @@ def test_flag_codes_match_spec():
         "not_a_translation",
         "kept_in_word_file",
         "kept_in_same_file",
+        "pair_may_not_match",
     }
 
 

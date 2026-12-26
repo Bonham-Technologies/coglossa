@@ -5,8 +5,9 @@ presentation file and (CGL-240) a Word file translated in place, for a run of on
 (CGL-131) an SRT or WebVTT subtitle file with its cues translated and their times unchanged, and
 (CGL-90) an XLIFF 2 file for a translator's CAT tool, whose edits come back as user revisions, and
 (CGL-163) a JSON or RESX string file with each string translated in place, and (CGL-270) a web
-page with its text translated in place. All of them show the current revisions, except a TMX
-limited to the passages a person checked, which holds the text the person approved."""
+page and (CGL-281) an EPUB book with its text translated in place. All of them show the current
+revisions, except a TMX limited to the passages a person checked, which holds the text the person
+approved."""
 
 import asyncio
 import re
@@ -17,6 +18,7 @@ from urllib.parse import quote
 from coglossa import review, service
 from coglossa.export.docx import bilingual_docx, clean_docx
 from coglossa.export.docx_file import translated_docx
+from coglossa.export.epub_file import translated_epub
 from coglossa.export.html import render_html
 from coglossa.export.html_file import translated_html
 from coglossa.export.odf import translated_odf
@@ -52,6 +54,7 @@ ODT = "application/vnd.oasis.opendocument.text"
 ODS = "application/vnd.oasis.opendocument.spreadsheet"
 ODP = "application/vnd.oasis.opendocument.presentation"
 RESX = "application/xml"
+EPUB = "application/epub+zip"
 _UNSAFE = re.compile(r"[^A-Za-z0-9._ -]")
 
 
@@ -79,6 +82,7 @@ class ExportKind(StrEnum):
     DOCX_FILE = "docx-file"
     # CGL-270: a web page translated in place; "html" is the web page made new from the report
     HTML_FILE = "html-file"
+    EPUB = "epub"  # an EPUB book's own format, translated in place (CGL-281)
 
 
 _ODF_TYPES = {ExportKind.ODT: ODT, ExportKind.ODS: ODS, ExportKind.ODP: ODP}
@@ -114,13 +118,14 @@ async def get_report(run_id: uuid.UUID, ctx: Ctx) -> Report:
                 ODS: {},
                 ODP: {},
                 RESX: {},
+                EPUB: {},
             }
         },
         422: {
             "model": ErrorBody,
             "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, "
-            "docx-file or html-file of a run of another format, or a file that can't be written "
-            "back.",
+            "docx-file, html-file or epub of a run of another format, or a file that can't be "
+            "written back.",
         },
     },
 )
@@ -152,7 +157,9 @@ async def export(
     file (.html, .htm or .xhtml): the original with its text translated and everything else as it
     was, named `<name>.<language>.translated.html` (or as uploaded), in which text that can't be
     written back safely or was not all translated keeps its original words (`kept_in_same_file`),
-    while html is a web page made new."""
+    while html is a web page made new. epub (CGL-281) is for a run of an EPUB book: the original
+    with the text of its chapters and its language changed, keeping original words as html-file
+    does, and those of a whole chapter that can't be changed safely."""
     report = await service.build_report(ctx.db, run_id, include_llm_calls=kind is ExportKind.JSON)
     base = export_basename(report)
     headers: dict[str, str] = {}
@@ -211,6 +218,11 @@ async def export(
         headers["Content-Type"] = media_type
         # keeps the file's own scripts from running if it is opened from this address
         headers["Content-Security-Policy"] = EXPORT_CSP
+    elif kind is ExportKind.EPUB:
+        same = report.document.format == "epub"
+        original = await service.original_file(ctx.db, ctx.storage, run_id) if same else b""
+        body = await asyncio.to_thread(translated_epub, report, original)
+        filename, media_type = f"{base}.epub", EPUB
     elif kind is ExportKind.XLIFF_FILE:
         fmt = report.document.format
         same = is_xliff_format(fmt)

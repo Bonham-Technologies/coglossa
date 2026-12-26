@@ -14,7 +14,9 @@ from datetime import UTC
 from lxml import etree
 
 import coglossa
+from coglossa.export.office import ExportError
 from coglossa.export.rows import export_rows
+from coglossa.ingest.two_files import unlikely
 from coglossa.schema import Report
 
 DOCTYPE = '<!DOCTYPE tmx SYSTEM "tmx14.dtd">'
@@ -55,11 +57,39 @@ def _tuv(tu: etree._Element, lang: str, text: str) -> None:
     etree.SubElement(tuv, "seg").text = text
 
 
+NO_SURE_PAIRS = (
+    "this check has no pairs for a translation memory: only passages whose original and "
+    "translation were found to say the same thing go into one"
+)
+NO_CHECKED_PAIRS = (
+    "nobody has checked a pair of this file whose original and translation were found to say the "
+    "same thing, so there is nothing to put into a translation memory yet"
+)
+
+
+def _sure_segments(report: Report) -> set[str] | None:
+    """The segments whose pair was matched by meaning, at the run's floor or above; None for a
+    report that isn't of two files."""
+    if report.pairing is None:
+        return None
+    floor = report.pairing.floor
+    sure = {
+        b.id
+        for b in report.blocks
+        if b.provenance.similarity is not None and not unlikely(b, floor)
+    }
+    return {s.id for s in report.segments if s.block_id in sure}
+
+
 def tmx_bytes(report: Report, *, approved: Mapping[str, str] | None = None) -> bytes:
     """One unit per span in reading order, or, with `approved`, per approved span. A unit's
     segtype is "sentence" when its span covers one sentence and "block" when it covers more;
     the header says "block" if any unit does. A span whose source or translation is blank
-    (nothing a memory could match or offer) is left out."""
+    (nothing a memory could match or offer) is left out.
+
+    Of an original and its translation uploaded as two files (CGL-285), only the pairs whose two
+    sides were found similar enough are units, by the similarity stored with the pair, whatever a
+    person did with its flag; a file with none to give is refused."""
     source_lang = tmx_lang(report.profile.source_lang)
     target_lang = tmx_lang(report.profile.target_lang)
     created = report.created_at
@@ -80,7 +110,10 @@ def tmx_bytes(report: Report, *, approved: Mapping[str, str] | None = None) -> b
         },
     )
     body = etree.SubElement(root, "body")
+    sure = _sure_segments(report)
     for row in export_rows(report):
+        if sure is not None and row.span.start not in sure:
+            continue
         if approved is None:
             translation = row.span.text
         elif row.span.id in approved:
@@ -96,6 +129,8 @@ def tmx_bytes(report: Report, *, approved: Mapping[str, str] | None = None) -> b
         tu = etree.SubElement(body, "tu", tuid=row.span.id, segtype=segtype)
         _tuv(tu, source_lang, source)
         _tuv(tu, target_lang, target)
+    if sure is not None and len(body) == 0:
+        raise ExportError(NO_SURE_PAIRS if not sure else NO_CHECKED_PAIRS)
     return etree.tostring(
         root, xml_declaration=True, encoding="UTF-8", pretty_print=True, doctype=DOCTYPE
     )

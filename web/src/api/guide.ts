@@ -49,7 +49,7 @@ export function fetchProjectGuide(
 export function useApproveGuide(runId: string, projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { guide: Guide; base_version: number }) =>
+    mutationFn: (body: { guide: Guide; base_version: number; instructions?: string }) =>
       unwrap(
         client.POST("/api/runs/{run_id}/guide/approve", {
           params: { path: { run_id: runId } },
@@ -134,17 +134,25 @@ export function useImportGlossary(projectId: string, lang: string) {
   });
 }
 
+/** CGL-284: only the instructions were saved, in a set that still has no guide. */
+export function savedAlone(view: GuideView, base: number | null): boolean {
+  return base === null && view.info.status === "draft";
+}
+
 export function useSaveProjectGuide(projectId: string, lang: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { guide: Guide; base_version: number | null }) =>
+    mutationFn: (body: { guide: Guide; base_version: number | null; instructions?: string }) =>
       unwrap(
         client.PUT("/api/projects/{project_id}/guide", {
           params: { path: { project_id: projectId }, query: languageQuery(lang) },
           body,
         }),
       ),
-    onSuccess: (view) => guideSaved(queryClient, projectId, lang, view),
+    onSuccess: (view, body) => {
+      if (savedAlone(view, body.base_version)) guideCounts(queryClient, projectId);
+      else guideSaved(queryClient, projectId, lang, view);
+    },
   });
 }
 

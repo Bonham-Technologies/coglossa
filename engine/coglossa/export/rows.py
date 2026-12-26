@@ -55,6 +55,7 @@ FLAG_TITLES: dict[FlagCode, str] = {
     FlagCode.AVOIDED_TERM: "This passage uses a term the guide says to avoid",
     FlagCode.NOT_A_TRANSLATION: "This may be an answer, not a translation",
     FlagCode.INCONSISTENT_REPEAT: "Translated differently elsewhere",
+    FlagCode.PAIR_MAY_NOT_MATCH: "This may not be the matching passage",
     FlagCode.AGENT_DISAGREEMENT: "The translators disagreed",
     FlagCode.CULTURAL_OR_WORDPLAY: "Wordplay or a cultural reference",
     FlagCode.LOW_RELIABILITY_LANGUAGE: "Less-practised language: check carefully",

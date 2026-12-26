@@ -1,7 +1,7 @@
 import pytest
 
 from coglossa.schema import Entity, GlossaryEntry, Guide
-from coglossa.text import clean_guide, clean_text
+from coglossa.text import clean_guide, clean_text, tidy_instructions
 
 
 @pytest.mark.parametrize(
@@ -55,3 +55,11 @@ def test_clean_guide_cleans_every_text_field():
     assert clean.entities[0].gender is None
     assert clean.cultural_references == ["Paris"]
     assert clean_guide(clean) == clean
+
+
+def test_instructions_are_tidied_once_and_then_left_alone():
+    """CGL-284"""
+    kept = tidy_instructions("\r\n  Say \u201cyou\u201d.\r\n\r\n  {{ x }}\x00 {% y %}\n ")
+    assert kept == "Say \u201cyou\u201d.\n\n  {{ x }} {% y %}"
+    assert tidy_instructions(kept) == kept
+    assert tidy_instructions(" \r\n") == ""

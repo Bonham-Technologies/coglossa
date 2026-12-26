@@ -151,16 +151,29 @@ class GuideEdit(Guide):
         return Guide.model_validate(self.model_dump())
 
 
+# CGL-284: beside the guide, never in it: only people write them. The engine tidies them and then
+# counts them (service.check_instructions), so their limit is not one of the fields' above.
+Instructions = Annotated[
+    str | None,
+    Field(
+        description="The set's instructions for the translators in this language, at most 2,000 "
+        'characters: null or left out keeps them as they are, "" removes them.'
+    ),
+]
+
+
 class ApproveGuide(BaseModel):
     guide: GuideEdit | None = None  # None: approve the guide as generated
     # with `guide` only: the version the edit started from, the run's draft (None) or the
     # project guide's; a project guide saved since refuses the approval (409)
     base_version: int | None = None
+    instructions: Instructions = None  # with or without `guide`
 
 
 class SaveGuide(BaseModel):
     guide: GuideEdit
     base_version: int | None  # the version the edit started from; None for a first guide
+    instructions: Instructions = None
 
 
 # CGL-36: the passage text the reviewer started from; omitted, the change is not checked.

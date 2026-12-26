@@ -6,6 +6,8 @@ import type {
   Guide,
   GuideView,
   Me,
+  Pairing,
+  PairingCounts,
   ProjectInfo,
   RunDetail,
   RunProgress,
@@ -25,7 +27,7 @@ export const project: ProjectInfo = {
   team: null,
   created_by: null,
   guide_version: 1,
-  languages: [{ target_lang: "en", guide_version: 1 }],
+  languages: [{ target_lang: "en", guide_version: 1, instructions: "" }],
   documents: 1,
   runs: 1,
   created_at: "2026-10-01T09:00:00Z",
@@ -52,6 +54,22 @@ export const runSummary: RunSummary = {
   translated_elsewhere: false,
 };
 
+/** CGL-285: a check of an original and its translation, two files. */
+export const pairingCounts: PairingCounts = {
+  paired_by: "meaning",
+  floor: 0.5,
+  pairs: 5,
+  below_floor: 1,
+  no_translation_found: 1,
+  not_in_the_original: 201,
+};
+
+export const pairing: Pairing = {
+  ...pairingCounts,
+  missing: [{ side: "original", number: 3, text: "Il pleut." }],
+  added: [{ side: "translation", number: 7, text: "Translated by A. Person." }],
+};
+
 /** A run as the set's documents list shows it (CGL-73: with its passages to check). */
 export const documentRun: DocumentRun = { ...runSummary, to_check: 0 };
 
@@ -72,7 +90,7 @@ export const otherProject: ProjectInfo = {
   source_lang: null,
   target_lang: "ar",
   guide_version: null,
-  languages: [{ target_lang: "ar", guide_version: null }],
+  languages: [{ target_lang: "ar", guide_version: null, instructions: "" }],
   documents: 0,
   runs: 0,
   files_ready: 0,

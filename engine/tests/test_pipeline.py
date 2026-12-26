@@ -68,10 +68,10 @@ async def test_short_document_end_to_end(doc_path, make_config, fake_backend):
         "profile": 2,
         "guide": 2,
         "guide_merge": 2,
-        "reconcile": 4,
+        "reconcile": 5,
         "sweep": 3,
         "literal": 4,
-        "contextual": 4,
+        "contextual": 5,
     }
     assert {c.role for c in report.llm_calls} == {
         "profiler",

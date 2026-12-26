@@ -7,6 +7,7 @@ import { useMe, useTiers } from "../api/system";
 import type { CreateProject, Me, PipelineProfile } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { languageOk } from "../components/LanguageInput";
+import { InstructionsField, InstructionsProblem, instructionsFit } from "../guide/Instructions";
 import { sameLanguage } from "../set/languages";
 import { useTabs } from "../components/useTabs";
 import { languageName, lessPractised, rememberLanguage } from "../lib/languages";
@@ -21,6 +22,9 @@ import {
   FILE_KINDS,
   fileProblem,
   MB,
+  sizeText,
+  TWO_FILES_ACCEPTED,
+  TWO_FILES_KINDS,
 } from "./DropArea";
 import { LanguagePicker } from "./LanguagePicker";
 
@@ -59,6 +63,16 @@ const MODE_LABELS: Record<Mode, string> = {
 export const CHECK_INTRO =
   "Already have a translation? Coglossa checks it as it checks its own and shows what to look at. It doesn't change it.";
 
+/** CGL-285: what is checked: files that hold each original beside its translation, or the two
+ * as separate files. */
+type CheckKind = "pairs" | "two";
+const CHECK_KIND_LABELS: Record<CheckKind, string> = {
+  pairs: "One file of pairs",
+  two: "The original and its translation",
+};
+export const TWO_FILES_INTRO =
+  "Add the original and its translation as two files. Coglossa finds which passages belong together, checks each pair and lists any passage it can't find in the other file.";
+
 /** Spec §4.1: drop files or paste text, pick the languages, Translate; or (CGL-145) drop a
  * translation made elsewhere and Check it. */
 export function NewTranslationPage() {
@@ -69,14 +83,19 @@ export function NewTranslationPage() {
   const { selected: mode, tabProps, panelProps } = useTabs(MODES);
   const [files, setFiles] = useState<File[]>([]);
   const [checkFiles, setCheckFiles] = useState<File[]>([]);
+  const [checkKind, setCheckKind] = useState<CheckKind>("pairs");
+  const [original, setOriginal] = useState<File[]>([]);
+  const [translation, setTranslation] = useState<File[]>([]);
   const [text, setText] = useState("");
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
   const [length, setLength] = useState<PipelineProfile | "">("");
+  const [instructions, setInstructions] = useState("");
   const headingId = useId();
   const pasteId = useId();
   const pasteNoteId = useId();
   const lengthId = useId();
+  const checkKindName = useId();
   const teamId = useId();
   // CGL-26: a person in two or more teams chooses; one team is used without asking; none: personal
   const teams = me.data?.teams ?? [];
@@ -87,8 +106,16 @@ export function NewTranslationPage() {
 
   const maxMb = uploadLimit(me.data);
   const checking = mode === "check";
-  const chosen =
-    mode === "files" ? files : checking ? checkFiles : text.trim() ? [pastedFile(text)] : [];
+  const two = checking && checkKind === "two";
+  const chosen = two
+    ? [...original, ...translation]
+    : mode === "files"
+      ? files
+      : checking
+        ? checkFiles
+        : text.trim()
+          ? [pastedFile(text)]
+          : [];
   // Pasted text is sent as a file, so the upload limit is its limit.
   const pasted = mode === "paste" ? chosen[0] : undefined;
   const tooLong = pasted !== undefined && maxMb !== null && pasted.size > maxMb * MB;
@@ -98,18 +125,27 @@ export function NewTranslationPage() {
   const pictures = readsPictures(me.data);
   const audio = readsAudio(me.data);
   const usable = chosen.filter((file) =>
-    checking
-      ? fileProblem(file, maxMb, CHECK_ACCEPTED, CHECK_KINDS) === null
-      : fileProblem(file, maxMb, ACCEPTED, FILE_KINDS, pictures, audio) === null,
+    two
+      ? fileProblem(file, maxMb, TWO_FILES_ACCEPTED, TWO_FILES_KINDS, pictures) === null
+      : checking
+        ? fileProblem(file, maxMb, CHECK_ACCEPTED, CHECK_KINDS) === null
+        : fileProblem(file, maxMb, ACCEPTED, FILE_KINDS, pictures, audio) === null,
   );
+  // CGL-285: the two files are sent together, so the limit is for both.
+  const bothSize = original.concat(translation).reduce((sum, file) => sum + file.size, 0);
+  const bothTooLarge =
+    two && usable.length === 2 && maxMb !== null && bothSize > maxMb * MB
+      ? `Together the two files are ${sizeText(bothSize)}, and the limit is ${maxMb} MB.`
+      : null;
   // CGL-31: the team to send comes from /api/me, so wait for it.
   const ready =
     me.isSuccess &&
-    usable.length > 0 &&
+    (two ? usable.length === 2 && bothTooLarge === null : usable.length > 0) &&
     languageOk(target, true) &&
     // a translation's original language is never detected: the file's columns name no language
     languageOk(source, checking) &&
     !sameLang &&
+    (checking || instructionsFit(instructions)) &&
     !create.isPending;
   const sourceOrNull = source || null;
   const options = {
@@ -119,8 +155,9 @@ export function NewTranslationPage() {
   };
 
   function translate() {
+    const uploads = two ? original : usable;
     create.mutate(
-      { name: setNameFor(usable), ...options, ...(sendTeam !== null ? { team: sendTeam } : {}) },
+      { name: setNameFor(uploads), ...options, ...(sendTeam !== null ? { team: sendTeam } : {}) },
       {
         onSuccess: (set) => {
           rememberLanguage(target);
@@ -128,8 +165,18 @@ export function NewTranslationPage() {
           void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
           enqueueUploads(
             set.id,
-            usable,
-            checking ? { ...options, pipeline_profile: null, check: true } : options,
+            uploads,
+            checking
+              ? {
+                  ...options,
+                  pipeline_profile: null,
+                  check: true,
+                  ...(two ? { translation: translation[0] } : {}),
+                }
+              : {
+                  ...options,
+                  ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+                },
             queryClient,
           );
           navigate(`/t/${set.id}`);
@@ -160,15 +207,67 @@ export function NewTranslationPage() {
       </div>
       <div {...panelProps("check")}>
         <p className="muted">{CHECK_INTRO}</p>
-        <DropArea
-          files={checkFiles}
-          onFiles={setCheckFiles}
-          maxMb={maxMb}
-          active={checking}
-          types={CHECK_ACCEPTED}
-          kinds={CHECK_KINDS}
-          chooseLabel="Choose translations to check"
-        />
+        <fieldset className="check-kind">
+          <legend>What do you have?</legend>
+          {(["pairs", "two"] as const).map((kind) => (
+            <label key={kind}>
+              <input
+                type="radio"
+                name={checkKindName}
+                checked={checkKind === kind}
+                onChange={() => setCheckKind(kind)}
+              />{" "}
+              {CHECK_KIND_LABELS[kind]}
+            </label>
+          ))}
+        </fieldset>
+        {checkKind === "pairs" ? (
+          <DropArea
+            files={checkFiles}
+            onFiles={setCheckFiles}
+            maxMb={maxMb}
+            active={checking}
+            types={CHECK_ACCEPTED}
+            kinds={CHECK_KINDS}
+            chooseLabel="Choose translations to check"
+          />
+        ) : (
+          <>
+            <p className="muted">{TWO_FILES_INTRO}</p>
+            <div className="two-files">
+              <DropArea
+                files={original}
+                onFiles={setOriginal}
+                maxMb={maxMb}
+                types={TWO_FILES_ACCEPTED}
+                kinds={TWO_FILES_KINDS}
+                pictures={pictures}
+                chooseLabel="Choose the original"
+                single={{
+                  prompt: "Drop the original here, or click to choose",
+                  listLabel: "The original",
+                }}
+              />
+              <DropArea
+                files={translation}
+                onFiles={setTranslation}
+                maxMb={maxMb}
+                types={TWO_FILES_ACCEPTED}
+                kinds={TWO_FILES_KINDS}
+                pictures={pictures}
+                chooseLabel="Choose the translation"
+                single={{
+                  prompt: "Drop its translation here, or click to choose",
+                  listLabel: "The translation",
+                }}
+              />
+            </div>
+          </>
+        )}
+        {/* Always mounted, so the message is announced when it appears. */}
+        <p role="status" className="error">
+          {bothTooLarge}
+        </p>
       </div>
       <div {...panelProps("paste")}>
         <div className="field">
@@ -242,9 +341,15 @@ export function NewTranslationPage() {
               ))}
             </select>
           </div>
+          <InstructionsField
+            value={instructions}
+            onChange={setInstructions}
+            language={target ? languageName(target) : ""}
+          />
         </details>
       )}
-      {usable.length > 0 && usable.length < chosen.length ? (
+      <InstructionsProblem text={checking ? "" : instructions} />
+      {!two && usable.length > 0 && usable.length < chosen.length ? (
         <p className="muted">Files marked in red will be left out.</p>
       ) : null}
       <button type="button" className="primary translate" disabled={!ready} onClick={translate}>

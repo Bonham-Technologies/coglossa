@@ -390,11 +390,11 @@ air-gapped network cannot reach.
 | Area | Routes (under `/api`) |
 |---|---|
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents`, `POST /projects/{id}/languages` (translate every file of the set into another language) |
-| Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
+| Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `GET /runs/{id}/pairing` (how the two files of such a check were matched), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart), `GET /projects/{id}/guide/download/csv` or `/tbx` (the terms and names as a glossary file) |
 | Past translations | `GET /projects/{id}/memory` (the language pairs held, with counts), `POST /projects/{id}/memory` (a TMX file, multipart, with `source_lang` and `target_lang`) |
 | Review | `GET /runs/{id}/spans` (filters, `q` to find text), `GET /runs/{id}/found` (a search across the set), `GET /runs/{id}/spans/{span}`, `POST …/edit`, `…/use-candidate`, `…/accept`, `…/guide`, `…/use-everywhere` (one version for every identical passage in the set), `POST /runs/{id}/flags/{flag}` and `/runs/{id}/flags/{flag}/accept-form` ("this form is fine") |
-| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,html-file,docx,docx-file,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt,json-file,resx,xliff,xliff-file}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `docx-file`: a Word file as the same file, with its translation written back in; `html-file`: a web page as the same file, translated; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged; `json-file` and `resx`: an app text file with its strings translated; `xliff`: XLIFF 2.1 for a translation (CAT) tool; `xliff-file`: a run of a tool's own XLIFF file, returned with its targets filled in), and `POST /runs/{id}/imports/xliff` (an edited XLIFF, multipart) |
+| Exports | `GET /runs/{id}/report`, `GET /runs/{id}/exports/{html,html-file,epub,docx,docx-file,bilingual-docx,json,tmx,pptx,xlsx,odt,ods,odp,srt,vtt,json-file,resx,xliff,xliff-file}` (`tmx?reviewed_only=true`: only passages a person accepted or edited; `docx-file`: a Word file as the same file, with its translation written back in; `html-file` and `epub`: a web page or an EPUB book as the same file, translated; `pptx`, `xlsx`, `odt`, `ods` and `odp`: a PowerPoint, Excel or OpenDocument file in its own format; `srt` and `vtt`: a subtitle file with its cues and times unchanged; `json-file` and `resx`: an app text file with its strings translated; `xliff`: XLIFF 2.1 for a translation (CAT) tool; `xliff-file`: a run of a tool's own XLIFF file, returned with its targets filled in), and `POST /runs/{id}/imports/xliff` (an edited XLIFF, multipart) |
 | Review summary (admins) | `GET /runs/{id}/review-summary`, `GET /projects/{id}/review-summary` (per language), and the same with `.csv` (one row per passage; the set's takes `?target_lang=`); the quality scorecard: `GET /runs/{id}/scorecard`, `GET /projects/{id}/scorecard`, and the same with `.csv` |
 | System | `GET /health`, `GET /me`, `GET /system/doctor`, `GET /system/config`, `GET /system/tiers`, `GET /teams` (admins: team names to suggest when moving a set) |
 
@@ -424,7 +424,11 @@ over 2 MB or 10,000 elements is refused, naming it (real units hold a few KB). A
 read without its DTD: an HTML character name such as `&nbsp;` or `&eacute;` is read as its
 character, and any other entity in a pair's text refuses the file, naming it. Running it again (`POST /documents/{id}/runs`) checks it again, in its own languages
 only; adding a language to the set leaves it out, and the sweep (`POST /runs/{id}/sweep`)
-refuses it (409). A checkpoint draft records the project guide
+refuses it (409). With a second file, `translation`, `file` is the original
+alone and the run matches the passages of the two files by meaning before it checks the pairs
+(CGL-285): `GET /runs/{id}/pairing` lists those with no counterpart, and a pair less similar
+than `scoring.alignment_floor` is flagged and not scored. Without a scorer that can embed, only
+two files with the same layout are matched. A checkpoint draft records the project guide
 version it was built from. Approving it is refused (409) when the project guide is no longer that
 version (a save or another approval landed while the guide was being built), or, with a
 `base_version` of the project guide, no longer that version: reload the guide and approve the
@@ -446,7 +450,7 @@ The web app (`web/`, React + Vite) is how reviewers use Coglossa:
 - **A translation's page:** one tab per file, with live steps while it works, then a plain summary of how it went and the original beside the translation.
 - **Review:** open any passage to see why it was flagged, edit it, choose a better version, mark it checked, or fix a name or term everywhere.
 - **Translation guide:** the names, terms and style a translation follows; edit it, and update the translations to match.
-- **Download:** the translation as a web page, Word file or side-by-side Word file, a Word, PowerPoint, Excel, OpenDocument, HTML or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
+- **Download:** the translation as a web page, Word file or side-by-side Word file, a Word, PowerPoint, Excel, OpenDocument, HTML, EPUB or subtitle file as the same file translated, or as a translation memory (TMX) for other translation tools, of every passage or only the ones a person checked.
 - **Review summary (admins):** under Technical details on a translation's page, how much reviewing each language took: passages checked and changed, how much was changed, and what became of each kind of flag, with a CSV of every passage; and a quality scorecard: the checking model's errors by type and severity, with a penalty per 1,000 words, per file and for the set, as a CSV too.
 - **Settings:** installation checks and, under Technical details, the scores and settings behind the results.
 

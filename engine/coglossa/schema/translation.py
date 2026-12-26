@@ -93,6 +93,8 @@ class FlagCode(StrEnum):
     # a document notice: paragraphs or cells the PowerPoint, Excel or OpenDocument download leaves
     # in the original, as they have no translation (CGL-273)
     KEPT_IN_SAME_FILE = "kept_in_same_file"
+    # an original and a translation matched from two files that may not belong together (CGL-285)
+    PAIR_MAY_NOT_MATCH = "pair_may_not_match"
 
 
 class FlagStatus(StrEnum):

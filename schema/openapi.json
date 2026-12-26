@@ -89,6 +89,18 @@
                 "type": "null"
               }
             ]
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The set's instructions for the translators in this language, at most 2,000 characters: null or left out keeps them as they are, \"\" removes them.",
+            "title": "Instructions"
           }
         },
         "title": "ApproveGuide",
@@ -185,6 +197,19 @@
               }
             ],
             "title": "Target Lang"
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translation"
           }
         },
         "required": [
@@ -349,6 +374,17 @@
             "format": "binary",
             "title": "File",
             "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
           },
           "pipeline_profile": {
             "anyOf": [
@@ -1256,7 +1292,8 @@
           "resx",
           "xliff-file",
           "docx-file",
-          "html-file"
+          "html-file",
+          "epub"
         ],
         "title": "ExportKind",
         "type": "string"
@@ -1324,7 +1361,8 @@
           "subtitle_too_long",
           "not_a_translation",
           "kept_in_word_file",
-          "kept_in_same_file"
+          "kept_in_same_file",
+          "pair_may_not_match"
         ],
         "title": "FlagCode",
         "type": "string"
@@ -2596,6 +2634,121 @@
         "title": "MemoryRemoveResult",
         "type": "object"
       },
+      "PairedBy": {
+        "description": "How an original and its translation, uploaded as two files, were matched (CGL-285).",
+        "enum": [
+          "meaning",
+          "position"
+        ],
+        "title": "PairedBy",
+        "type": "string"
+      },
+      "Pairing": {
+        "description": "The same with the passages that have no match, in their files' order: the first 200 of\neach, long ones shortened.",
+        "properties": {
+          "added": {
+            "description": "Of the translation: not in the original.",
+            "items": {
+              "$ref": "#/components/schemas/Unmatched"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "below_floor": {
+            "description": "Of the pairs, those less similar than the floor.",
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "floor": {
+            "description": "Pairs less similar than this are flagged, not scored.",
+            "title": "Floor",
+            "type": "number"
+          },
+          "missing": {
+            "description": "Of the original: no translation found.",
+            "items": {
+              "$ref": "#/components/schemas/Unmatched"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "no_translation_found": {
+            "description": "Passages of the original with no match in the translation.",
+            "title": "No Translation Found",
+            "type": "integer"
+          },
+          "not_in_the_original": {
+            "description": "Passages of the translation with no match in the original.",
+            "title": "Not In The Original",
+            "type": "integer"
+          },
+          "paired_by": {
+            "$ref": "#/components/schemas/PairedBy",
+            "description": "meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them."
+          },
+          "pairs": {
+            "description": "Without text left as written, such as code, in both files.",
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "paired_by",
+          "floor",
+          "pairs",
+          "below_floor",
+          "no_translation_found",
+          "not_in_the_original",
+          "missing",
+          "added"
+        ],
+        "title": "Pairing",
+        "type": "object"
+      },
+      "PairingCounts": {
+        "description": "How the passages of an original and its translation, uploaded as two files, were matched\n(CGL-285).",
+        "properties": {
+          "below_floor": {
+            "description": "Of the pairs, those less similar than the floor.",
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "floor": {
+            "description": "Pairs less similar than this are flagged, not scored.",
+            "title": "Floor",
+            "type": "number"
+          },
+          "no_translation_found": {
+            "description": "Passages of the original with no match in the translation.",
+            "title": "No Translation Found",
+            "type": "integer"
+          },
+          "not_in_the_original": {
+            "description": "Passages of the translation with no match in the original.",
+            "title": "Not In The Original",
+            "type": "integer"
+          },
+          "paired_by": {
+            "$ref": "#/components/schemas/PairedBy",
+            "description": "meaning: by how similar the passages are; position: by their place in two files with the same structure, as no scorer could compare them."
+          },
+          "pairs": {
+            "description": "Without text left as written, such as code, in both files.",
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "paired_by",
+          "floor",
+          "pairs",
+          "below_floor",
+          "no_translation_found",
+          "not_in_the_original"
+        ],
+        "title": "PairingCounts",
+        "type": "object"
+      },
       "PipelineProfile": {
         "enum": [
           "short",
@@ -2867,6 +3020,16 @@
             ],
             "title": "Page"
           },
+          "paired_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PairedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "region": {
             "anyOf": [
               {
@@ -2882,6 +3045,17 @@
             "title": "Separate",
             "type": "boolean"
           },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
           "source_path": {
             "title": "Source Path",
             "type": "string"
@@ -2896,6 +3070,13 @@
               }
             ],
             "title": "Translation"
+          },
+          "unmatched": {
+            "items": {
+              "$ref": "#/components/schemas/Unmatched"
+            },
+            "title": "Unmatched",
+            "type": "array"
           },
           "word_kept": {
             "default": false,
@@ -3043,6 +3224,11 @@
             "title": "Guide Proposals",
             "type": "array"
           },
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          },
           "language_tier": {
             "$ref": "#/components/schemas/Reliability",
             "default": "unscored"
@@ -3060,6 +3246,16 @@
             },
             "title": "Notices",
             "type": "array"
+          },
+          "pairing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pairing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "profile": {
             "$ref": "#/components/schemas/DocumentProfile"
@@ -3444,6 +3640,16 @@
             },
             "title": "Notices",
             "type": "array"
+          },
+          "pairing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PairingCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "problems": {
             "items": {
@@ -4040,6 +4246,18 @@
           },
           "guide": {
             "$ref": "#/components/schemas/GuideEdit"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The set's instructions for the translators in this language, at most 2,000 characters: null or left out keeps them as they are, \"\" removes them.",
+            "title": "Instructions"
           }
         },
         "required": [
@@ -4153,6 +4371,11 @@
               }
             ],
             "title": "Guide Version"
+          },
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
           },
           "target_lang": {
             "title": "Target Lang",
@@ -4701,6 +4924,37 @@
         ],
         "title": "TierTable",
         "type": "object"
+      },
+      "Unmatched": {
+        "description": "A passage of one of two files that has no counterpart in the other (CGL-285).",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "side": {
+            "$ref": "#/components/schemas/UnmatchedSide"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "side",
+          "number",
+          "text"
+        ],
+        "title": "Unmatched",
+        "type": "object"
+      },
+      "UnmatchedSide": {
+        "enum": [
+          "original",
+          "translation"
+        ],
+        "title": "UnmatchedSide",
+        "type": "string"
       },
       "UpdateProject": {
         "description": "Rename a set and/or (admins) move it to another team; at least one field.",
@@ -5386,7 +5640,7 @@
     },
     "/api/projects/{project_id}/checks": {
       "post": {
-        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.",
+        "description": "CGL-145: check a translation made outside Coglossa. The file holds pairs: a TMX\ntranslation memory, or a CSV or Excel (.xlsx) sheet with the original in the first column\nand its translation in the second (a header row naming the two columns, by word or language,\npicks them, in any order). The run asks no translator or reviewer: each pair gets the judge,\nback-translation, scorer and exact checks a translated passage gets, and the run is marked\n`translated_elsewhere`. Languages left out take the project's defaults; the original's\nlanguage is required.\n\nWith `translation` (CGL-285), `file` is the original alone and `translation` its translation,\neach a file Coglossa reads (not a recording): the run matches their passages by meaning, in\norder, and checks the pairs. `GET /runs/{run_id}/pairing` lists the passages of either file\nwith no counterpart. Without a scorer that can compare meanings, only two files with the same\nlayout are matched, and any others fail with the reason.",
         "operationId": "check_translation_api_projects__project_id__checks_post",
         "parameters": [
           {
@@ -5439,7 +5693,7 @@
                 }
               }
             },
-            "description": "The file is larger than the upload limit."
+            "description": "The file, or the two files together, are larger than the upload limit."
           },
           "422": {
             "content": {
@@ -5449,7 +5703,7 @@
                 }
               }
             },
-            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages."
+            "description": "Not a TMX, CSV or Excel file of pairs, no usable pairs, or none in the two languages. With `translation`: a file that can't be read or compared."
           }
         },
         "summary": "Check Translation",
@@ -5583,7 +5837,7 @@
         ]
       },
       "put": {
-        "description": "A person's edit of one language's set guide (`target_lang`, else the set's first).",
+        "description": "A person's edit of one language's set guide (`target_lang`, else the set's first).\nChanged `instructions` sent with the guide as it is add no version of it: the answer is the\ncurrent guide. Sent with an empty guide for a set without one, they are saved alone too: the\nanswer is then a draft, and the set still has no guide.",
         "operationId": "save_guide_api_projects__project_id__guide_put",
         "parameters": [
           {
@@ -6379,7 +6633,7 @@
     },
     "/api/projects/{project_id}/runs": {
       "post": {
-        "description": "Upload a document and queue a run. Form fields left out take the project's defaults.\n`all_languages`: also start the file in every other language of the set (CGL-24); the run\nreturned is the one in `target_lang`.",
+        "description": "Upload a document and queue a run. Form fields left out take the project's defaults.\n`all_languages`: also start the file in every other language of the set (CGL-24); the run\nreturned is the one in `target_lang`. `instructions` (CGL-284): the set's instructions for the\ntranslators from here on, in that language only, at most 2,000 characters; left out or blank,\nthe set's stay as they are.",
         "operationId": "upload_api_projects__project_id__runs_post",
         "parameters": [
           {
@@ -6743,7 +6997,7 @@
     },
     "/api/runs/{run_id}/exports/{kind}": {
       "get": {
-        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged, or (CGL-198) for a run of a\nrecording heard by a speech model: its cues with the times they were heard; json-file and\nresx (CGL-163) for a run of a JSON or RESX string file: the same file with its strings\ntranslated (`json` is the report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one\nunit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`; xliff-file\n(CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with\nthe targets of what was translated filled in, named `<name>.<language>.translated.xlf`\n(or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with\nits text translated, named `<name>.<language>.translated.docx`, in which a paragraph that\ncan't be written back safely, or has a part that was not translated, keeps its original words\n(the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In\npptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its\noriginal words too (`kept_in_same_file`, CGL-273). html-file (CGL-270) is for a run of an HTML\nfile (.html, .htm or .xhtml): the original with its text translated and everything else as it\nwas, named `<name>.<language>.translated.html` (or as uploaded), in which text that can't be\nwritten back safely or was not all translated keeps its original words (`kept_in_same_file`),\nwhile html is a web page made new.",
+        "description": "`comments` applies to bilingual-docx: the flags as Word comments. `reviewed_only` applies\nto tmx: only the passages a person accepted or edited, with the text they approved. pptx and\nxlsx (CGL-110), and odt, ods and odp (CGL-146), are for a run of a PowerPoint, Excel or\nOpenDocument file: the original with its text translated; srt and vtt (CGL-131) for a run of\na subtitle file: the same cues with their times unchanged, or (CGL-198) for a run of a\nrecording heard by a speech model: its cues with the times they were heard; json-file and\nresx (CGL-163) for a run of a JSON or RESX string file: the same file with its strings\ntranslated (`json` is the report itself); xliff (CGL-90) is XLIFF 2.1 for a CAT tool, one\nunit per passage with its open flags as notes, to upload again with\n`POST /runs/{run_id}/imports/xliff`; xliff-file\n(CGL-195) is for a run of a CAT tool's own XLIFF file (.xlf or .xliff): the same file with\nthe targets of what was translated filled in, named `<name>.<language>.translated.xlf`\n(or `.xliff`, as uploaded); docx-file (CGL-240) is for a run of a Word file: the original with\nits text translated, named `<name>.<language>.translated.docx`, in which a paragraph that\ncan't be written back safely, or has a part that was not translated, keeps its original words\n(the run's `kept_in_word_file` notice names them), while docx is a clean document made new. In\npptx, xlsx, odt, ods and odp a paragraph or cell with a part that was not translated keeps its\noriginal words too (`kept_in_same_file`, CGL-273). html-file (CGL-270) is for a run of an HTML\nfile (.html, .htm or .xhtml): the original with its text translated and everything else as it\nwas, named `<name>.<language>.translated.html` (or as uploaded), in which text that can't be\nwritten back safely or was not all translated keeps its original words (`kept_in_same_file`),\nwhile html is a web page made new. epub (CGL-281) is for a run of an EPUB book: the original\nwith the text of its chapters and its language changed, keeping original words as html-file\ndoes, and those of a whole chapter that can't be changed safely.",
         "operationId": "export_api_runs__run_id__exports__kind__get",
         "parameters": [
           {
@@ -6788,6 +7042,7 @@
         "responses": {
           "200": {
             "content": {
+              "application/epub+zip": {},
               "application/json": {},
               "application/vnd.oasis.opendocument.presentation": {},
               "application/vnd.oasis.opendocument.spreadsheet": {},
@@ -6812,7 +7067,7 @@
                 }
               }
             },
-            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file or html-file of a run of another format, or a file that can't be written back."
+            "description": "pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file, html-file or epub of a run of another format, or a file that can't be written back."
           }
         },
         "summary": "Export",
@@ -7288,6 +7543,60 @@
         "summary": "Import Xliff",
         "tags": [
           "exports"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/pairing": {
+      "get": {
+        "description": "How the original and the translation of a check of two files were matched (CGL-285), and\nthe passages of each that have no counterpart in the other: the first 200 of each, with how\nmany there are in all. 404 until the files are matched.",
+        "operationId": "get_pairing_api_runs__run_id__pairing_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pairing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such run, or not of two files."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Pairing",
+        "tags": [
+          "runs"
         ]
       }
     },

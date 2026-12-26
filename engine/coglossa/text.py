@@ -29,6 +29,12 @@ def clean_text(text: str) -> str:
     return _ILLEGAL.sub("", text.translate(_LINE_BREAKS))
 
 
+def tidy_instructions(text: str) -> str:
+    """The set's instructions for the translators as they are kept (CGL-284): cleaned, with one
+    kind of line break and no blank edges. Nothing changes them after this."""
+    return clean_text(text).replace("\r\n", "\n").strip()
+
+
 def entry_key(text: str) -> str:
     """The key that matches a guide term or name: trimmed and casefolded, so "Anna " and
     "anna" are one entry wherever entries are matched or merged."""
