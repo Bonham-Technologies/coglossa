@@ -205,7 +205,7 @@ Every agent's output is checked against a JSON Schema from `schema/`. The adapte
 
 ### 4.6 Prompts
 
-Prompts are versioned Jinja templates in `engine/coglossa/prompts/<role>/v<N>.j2`. The customer can override them through the `prompts/` directory. Every stage result and model-call record stores the prompt ID and version.
+Prompts are versioned Jinja templates in `engine/coglossa/prompts/<role>/v<N>.j2`. The customer can override them through the `prompts/` directory; `doctor` warns when an override leaves out the instructions for the translators (CGL-284). Every stage result and model-call record stores the prompt ID and version.
 
 ## 5. Data model (Postgres)
 
@@ -223,6 +223,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
 ```
 
 - The guide belongs to the **project**. Documents in the same project share it and add to it over time.
+- A set's **instructions for the translators** (CGL-284) are text only people write, at most 2,000 characters, one per language, kept in `guide_version.content` beside the guide and copied to each new version. An upload that brings new ones, or a save that changes only them, adds a version with an empty guide, never used as the set's guide. A run copies them once, in a run-level stage (`instructions`) before its first passage, and uses only that copy. The contextual and extra translators, the reviewer and refine get them word for word, below the locked entries and output rules; the literal and `plain` translators, the judge, the sweep and the guide calls don't. The report records them.
 - A **run** is one pipeline execution with a frozen config snapshot: the config hash, the snapshot JSON and the prompt versions. Re-running creates a new run, which makes runs comparable and supports the bench (§9).
 - The current text of a span is its latest `revision`. Earlier versions are never deleted.
 - **Deleting a project** cascades to every row, every stored file and every `llm_call` payload.

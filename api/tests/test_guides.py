@@ -348,3 +348,83 @@ async def test_a_guides_terms_download_as_csv_or_tbx_and_import_back(api, db):
     assert locked.json()["detail"].startswith("None of this guide's terms or names")
     other = await api.client.get(f"{base}/xlsx")
     assert other.status_code == 422
+
+
+# CGL-284: instructions for the translators ---------------------------------------------------
+
+WORDS = 'Say "tu", never {{ x }}.\n{% raw %} Keep\tthe rhyme.'
+
+
+async def _instructions(api, project_id):
+    project = (await api.client.get(f"/api/projects/{project_id}")).json()
+    return {lang["target_lang"]: lang["instructions"] for lang in project["languages"]}
+
+
+async def test_instructions_are_saved_with_the_set_guide(api, db):
+    seeded = await seed_run(db)
+    base = f"/api/projects/{seeded.project_id}/guide"
+
+    async def save(version, **extra):
+        saved = await api.client.put(base, json={"guide": LOCKED, "base_version": version, **extra})
+        assert saved.status_code == 200, saved.text
+        assert "instructions" not in saved.json()["guide"]
+        return (await _instructions(api, seeded.project_id))["en"]
+
+    assert await _instructions(api, seeded.project_id) == {"en": ""}
+    assert await save(1, instructions=WORDS) == WORDS
+    assert await save(2) == WORDS  # left out or null: as they were
+    assert await save(3, instructions=None) == WORDS
+    assert await save(4, instructions="") == ""
+    # changed with the guide as it is, they add no version of it: the base is still the same
+    assert await save(4, instructions=WORDS) == WORDS
+    versions = (await api.client.get(f"{base}/versions")).json()
+    assert [v["version"] for v in versions] == [4, 3, 2, 1]
+    # another language of the set has its own, and starts with none
+    await api.client.post(
+        f"/api/projects/{seeded.project_id}/languages", json={"target_lang": "es"}
+    )
+    assert await _instructions(api, seeded.project_id) == {"en": WORDS, "es": ""}
+
+
+async def test_instructions_over_the_limit_are_refused_whole(api, db):
+    seeded = await seed_run(db)
+    base = f"/api/projects/{seeded.project_id}/guide"
+    # what is counted is what is kept: line breaks as one character, no blank edges
+    fits = "é\r\n" * 1000
+    saved = await api.client.put(
+        base, json={"guide": LOCKED, "base_version": 1, "instructions": fits}
+    )
+    assert saved.status_code == 200, saved.text
+    refused = await api.client.put(
+        base, json={"guide": LOCKED, "base_version": 2, "instructions": "x" * 2001}
+    )
+    assert refused.status_code == 422
+    assert "2,000 characters or fewer" in refused.json()["detail"]
+    assert (await api.client.get(base)).json()["info"]["version"] == 2
+
+
+async def test_instructions_are_saved_when_a_draft_is_approved(api, db):
+    seeded = await seed_run(db, state=RunState.AWAITING_GUIDE_APPROVAL)
+    approve = f"/api/runs/{seeded.run_id}/guide/approve"
+    refused = await api.client.post(approve, json={"instructions": "x" * 2001})
+    assert refused.status_code == 422
+    approved = await api.client.post(approve, json={"instructions": WORDS})
+    assert approved.status_code == 202, approved.text
+    assert await _instructions(api, seeded.project_id) == {"en": WORDS}
+
+
+async def test_instructions_for_a_set_without_a_guide_leave_it_without_one(api):
+    created = await api.client.post("/api/projects", json={"name": "s", "target_lang": "en"})
+    project_id = created.json()["id"]
+    base = f"/api/projects/{project_id}/guide"
+    nothing = {"summary": "", "style_guide": ""}
+    saved = await api.client.put(
+        base, json={"guide": nothing, "base_version": None, "instructions": WORDS}
+    )
+    assert saved.status_code == 200, saved.text
+    info = saved.json()["info"]
+    assert info["status"] == "draft"
+    assert (await api.client.get(base)).status_code == 404
+    assert (await api.client.get(base, params={"version": info["version"]})).status_code == 404
+    assert (await api.client.get(f"{base}/versions")).json() == []
+    assert await _instructions(api, project_id) == {"en": WORDS}

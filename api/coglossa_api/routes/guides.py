@@ -44,7 +44,12 @@ async def approve(run_id: uuid.UUID, ctx: Ctx, body: ApproveGuide | None = None)
     body = body or ApproveGuide()
     guide = body.guide.as_guide() if body.guide is not None else None
     version = await service.approve_guide(
-        ctx.db, ctx.queue, run_id, guide, base_version=body.base_version
+        ctx.db,
+        ctx.queue,
+        run_id,
+        guide,
+        base_version=body.base_version,
+        instructions=body.instructions,
     )
     return await action_result(ctx, run_id, f"guide version {version} approved; translation queued")
 
@@ -110,13 +115,17 @@ async def guide_versions(
 async def save_guide(
     project_id: uuid.UUID, body: SaveGuide, ctx: Ctx, target_lang: LanguageQuery = None
 ) -> GuideView:
-    """A person's edit of one language's set guide (`target_lang`, else the set's first)."""
+    """A person's edit of one language's set guide (`target_lang`, else the set's first).
+    Changed `instructions` sent with the guide as it is add no version of it: the answer is the
+    current guide. Sent with an empty guide for a set without one, they are saved alone too: the
+    answer is then a draft, and the set still has no guide."""
     return await catalog.save_project_guide(
         ctx.db,
         project_id,
         body.guide.as_guide(),
         base_version=body.base_version,
         target_lang=target_lang,
+        instructions=body.instructions,
     )
 
 

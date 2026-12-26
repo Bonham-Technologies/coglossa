@@ -11,6 +11,8 @@ export type UploadOptions = {
   pipeline_profile: PipelineProfile | null;
   /** CGL-145: the file is a translation made elsewhere, to check rather than translate. */
   check?: boolean;
+  /** CGL-284: the set's instructions for the translators from here on; left out, it keeps its own. */
+  instructions?: string;
 };
 
 export type UploadItem = {
@@ -100,6 +102,12 @@ async function drain(): Promise<void> {
               use_project_guide: false,
             });
         update(entry, { status: "done", runId: run.id });
+        // CGL-284: the set has them now; sent again with a later file, they would undo a change
+        // someone made to them in between
+        const { options: sent } = entry;
+        for (const e of entries) {
+          if (e.options === sent) e.options = { ...sent, instructions: undefined };
+        }
         void entry.queryClient.invalidateQueries({
           queryKey: projectKeys.documents(entry.projectId),
         });

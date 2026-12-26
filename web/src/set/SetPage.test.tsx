@@ -739,6 +739,22 @@ it("opens the guide of the current language", async () => {
   expect(asked).not.toContain("en");
 });
 
+it("shows the current language's instructions for the translators in the guide (CGL-284)", async () => {
+  serveBilingual();
+  const languages = bilingualProject.languages.map((l) => ({
+    ...l,
+    instructions: `For ${l.target_lang}.`,
+  }));
+  server.use(
+    http.get("*/api/projects/p-1", () => HttpResponse.json({ ...bilingualProject, languages })),
+    http.get("*/api/projects/p-1/guide", () => HttpResponse.json(guideView)),
+  );
+  const { user } = open("/t/p-1/r-es");
+  await user.click(await screen.findByRole("button", { name: /Translation guide/ }));
+  await user.click(await screen.findByRole("tab", { name: "Style" }));
+  expect(screen.getByLabelText("Instructions for the translators")).toHaveValue("For es.");
+});
+
 it("lists earlier versions and translates again in the current language only", async () => {
   let sent: unknown;
   const olderSpanish = { ...spanishRun, id: "r-es0", created_at: "2026-09-01T00:00:00Z" };

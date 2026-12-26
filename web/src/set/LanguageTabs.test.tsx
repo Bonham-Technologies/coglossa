@@ -4,8 +4,8 @@ import { renderAt } from "../test/render";
 import { LanguageTabs } from "./LanguageTabs";
 
 const languages = [
-  { target_lang: "en", guide_version: 1 },
-  { target_lang: "de", guide_version: null },
+  { target_lang: "en", guide_version: 1, instructions: "" },
+  { target_lang: "de", guide_version: null, instructions: "" },
 ];
 const docs = [{ ...documentSummary, runs: [documentRun] }];
 

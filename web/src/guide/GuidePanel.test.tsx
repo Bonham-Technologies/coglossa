@@ -585,3 +585,106 @@ it("still rechecks from the prompt while the form has unsaved edits, and Close t
   expect(screen.queryByText("Saved. Update the translations to match?")).not.toBeInTheDocument();
   expect(field()).toHaveValue("Mariexy");
 });
+
+describe("the instructions for the translators (CGL-284)", () => {
+  type Body = { guide: Guide; base_version: number | null; instructions?: string };
+  const panel = (instructions: string, mode: GuideMode = { kind: "project" }) =>
+    renderAt(
+      <GuidePanel
+        projectId="p-1"
+        targetLang="en"
+        instructions={instructions}
+        mode={mode}
+        onClose={vi.fn()}
+      />,
+    );
+  const openBox = async (user: ReturnType<typeof renderAt>["user"]) => {
+    await user.click(await screen.findByRole("tab", { name: "Style" }));
+    return screen.getByLabelText("Instructions for the translators");
+  };
+  const SAVED = /^Saved\. New translations will follow these instructions\./;
+
+  it("shows the set's, and saves changed ones without asking for a recheck", async () => {
+    const { user } = panel("Say you.");
+    const box = await openBox(user);
+    expect(box).toHaveValue("Say you.");
+    expect(box).toHaveAccessibleDescription(/into English/);
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.type(box, " "); // blank edges are no change
+    expect(save).toBeDisabled();
+    fireEvent.change(box, { target: { value: "x".repeat(2001) } });
+    expect(save).toBeDisabled();
+    fireEvent.change(box, { target: { value: "Say thou.\n" } });
+    await user.click(save);
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+    expect((saved as Body).instructions).toBe("Say thou.");
+    expect((saved as Body).guide).toEqual(guide);
+    expect(screen.queryByText(/Update the translations/)).not.toBeInTheDocument();
+    expect(save).toBeDisabled();
+    // the text stays on the other tab, and clearing it is a change too
+    await user.click(screen.getByRole("tab", { name: "Names" }));
+    await user.clear(await openBox(user));
+    await user.click(save);
+    await vi.waitFor(() => expect((saved as Body).instructions).toBe(""));
+    expect(saved?.base_version).toBe(2);
+    expect(await screen.findByText(/^Saved\. The instructions are removed\./)).toBeInTheDocument();
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+  });
+
+  it("says why it can't be saved on every tab when they are too long", async () => {
+    const { user } = panel("");
+    const box = await openBox(user);
+    fireEvent.change(box, { target: { value: "x".repeat(2001) } });
+    expect(screen.getByText(/instructions for the translators are too long/)).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Names" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByText(/instructions for the translators are too long/)).toBeVisible();
+  });
+
+  it("leaves them out of a save that didn't change them", async () => {
+    const { user } = panel("Say you.");
+    await openBox(user);
+    await user.type(screen.getByLabelText("Summary"), "!");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/^Saved\. Update the translations/)).toBeInTheDocument();
+    expect(saved).not.toHaveProperty("instructions");
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+  });
+
+  it("saves them in a set without a guide, which stays without one", async () => {
+    server.use(
+      http.get("*/api/projects/p-1/guide", () =>
+        HttpResponse.json({ detail: "no guide" }, { status: 404 }),
+      ),
+      http.put("*/api/projects/p-1/guide", async ({ request }) => {
+        saved = (await request.json()) as typeof saved;
+        const info = { ...guideView.info, version: 1, status: "draft" as const };
+        return HttpResponse.json({ guide: saved!.guide, info });
+      }),
+    );
+    const { user } = panel("");
+    const box = await openBox(user);
+    for (const text of ["Say you.", "Say thou."]) {
+      fireEvent.change(box, { target: { value: text } });
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(SAVED)).toBeInTheDocument();
+      expect(saved).toMatchObject({ base_version: null, instructions: text });
+    }
+  });
+
+  it("sends them when a waiting file's guide is approved", async () => {
+    let approved: Body | undefined;
+    server.use(
+      http.get("*/api/runs/r-1/guide", () => HttpResponse.json(guideView)),
+      http.post("*/api/runs/r-1/guide/approve", async ({ request }) => {
+        approved = (await request.json()) as Body;
+        return HttpResponse.json({ message: "ok", progress }, { status: 202 });
+      }),
+    );
+    const { user } = panel("", { kind: "draft", runId: "r-1" });
+    await user.type(await openBox(user), "Say you.");
+    await user.click(screen.getByRole("button", { name: "Save and translate" }));
+    await vi.waitFor(() => expect(approved?.instructions).toBe("Say you."));
+  });
+});
