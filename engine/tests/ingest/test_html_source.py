@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from coglossa.ingest import html_source
 from coglossa.ingest.html import HtmlIngestor
 from coglossa.ingest.html_source import HtmlSource, SourceError
 
@@ -41,6 +42,29 @@ def test_a_page_with_every_private_character_is_refused():
     page = "<p>" + "".join(map(chr, range(0xE000, 0xF900)))
     with pytest.raises(SourceError, match="private-use"):
         HtmlSource(page.encode())
+
+
+def test_a_page_with_too_many_tags_is_read_without_being_followed(tmp_path, monkeypatch):
+    """CGL-304: following takes about two kilobytes a tag, so a page of a few megabytes took
+    gigabytes. It is refused before any of that is used, and read as before."""
+    page = "<p>Un <q>chat</q>.</p>" + "<b></b>" * 23  # 50 tags
+    expected = _ingest(tmp_path, page)
+    monkeypatch.setattr(html_source, "_MOST_TAGS", 50)
+    assert _ingest(tmp_path, page) == expected  # as many as there can be
+    assert [b.provenance.word_kept for b in expected] == [True]
+
+    monkeypatch.setattr(html_source, "_tokens", lambda *_: pytest.fail("the source is followed"))
+    with pytest.raises(SourceError, match="^it has more than 50 tags$"):
+        HtmlSource(f"{page}<br>".encode())
+    blocks = _ingest(tmp_path, f"{page}<br>")
+    assert [(b.kind, b.text, b.provenance.marks) for b in blocks] == [
+        (b.kind, b.text, b.provenance.marks) for b in expected
+    ]
+    assert not any(b.provenance.word_kept for b in blocks)
+
+
+def test_a_page_can_have_as_many_tags_as_a_chapter_of_a_book():
+    assert html_source._MOST_TAGS == 250_000
 
 
 def test_a_page_that_uses_the_markers_attribute_is_followed(tmp_path):
