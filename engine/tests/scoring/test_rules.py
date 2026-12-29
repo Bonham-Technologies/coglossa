@@ -91,6 +91,10 @@ def test_guide_check_not_applicable():
         ("art.", "ein Teil, part.", False),  # but its letters still do
         ("-er", "Baker-er", True),
         ("C++", "ABC++", False),
+        ("दवा", "यह दवा है", True),  # a vowel sign is part of its word
+        ("दवा", "दवाब बढ़ गया", False),
+        ("ne\u0301", "Il est ne\u0301.", True),  # so is an accent of its own
+        ("ne\u0301", "ne\u0301gocier", False),
     ],
 )
 def test_term_in_respects_word_boundaries(term, text, found):
