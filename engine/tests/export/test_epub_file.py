@@ -16,7 +16,7 @@ from coglossa.export.kept import kept_notices
 from coglossa.export.office import ExportError
 from coglossa.ingest import html_source
 from coglossa.ingest.epub import EpubIngestor
-from coglossa.schema import BlockKind, Report, Segment
+from coglossa.schema import BlockKind, InlineMark, MarkKind, Report, Segment
 from tests.export.conftest import translated_report
 from tests.export.test_html_file import passage, spread
 from tests.ingest.test_epub import CONTAINER
@@ -150,19 +150,49 @@ def test_only_the_words_and_the_languages_change(tmp_path):
     # the code's words changed too, so which of them are the code can't be told
     chapter = chapter.replace('<code class="c">f(x)</code>', "F(X)")
     assert now["OEBPS/chapter 1.xhtml"].decode() == chapter
-    # a link to another place in the book: the paragraph keeps its words, and is named
+    # with its link to another place in the book (CGL-282)
     notes = now["OEBPS/notes.xhtml"].decode()
+    assert "<p>UNE NOTE.</p>" in notes
+    assert '<p><a href="chapter%201.xhtml#p2">1</a> UNE NOTE LIÉE.</p>' in notes
+    assert kept_notices("epub", report.blocks, report.segments, report.spans) == []
+    for name in changed:
+        etree.fromstring(now[name])
+
+
+def test_a_book_read_before_these_links_were_recorded_downloads_as_it_did(tmp_path, monkeypatch):
+    """A paragraph with a link to another place in the book keeps its words, and is named
+    (CGL-282)."""
+    book = make_book(BOOK)
+    with monkeypatch.context() as then:
+        then.setattr("coglossa.ingest.html.page_link", lambda href: None)
+        report = as_is(tmp_path, book, lang="de", change=str.upper)
+    notes = parts(translated_epub(report, book))["OEBPS/notes.xhtml"].decode()
     assert "<p>UNE NOTE.</p>" in notes
     assert '<p><a href="chapter%201.xhtml#p2">1</a> Une note liée.</p>' in notes
     [notice] = kept_notices("epub", report.blocks, report.segments, report.spans)
     assert notice.explanation == (
         'In the EPUB book download, 1 paragraph keeps its original words: "1 Une note liée." '
         "(OEBPS/notes.xhtml). It holds something a translation can't be written around, such as a "
-        "link to another place in the book or a tag that is not closed, or is in a chapter that "
-        "can't be changed safely. The other downloads have its translation."
+        "tag that is not closed, or a link that was not recorded when the file was read, or is in "
+        "a chapter that can't be changed safely. The other downloads have its translation."
     )
-    for name in changed:
-        etree.fromstring(now[name])
+
+
+def test_a_link_goes_to_no_other_chapter(tmp_path):
+    """Its address leads elsewhere from there; a web link's doesn't (CGL-282)."""
+    for href, kept in (("#p", False), ("b.xhtml", False), ("http://x.y", True)):
+        chapters = {
+            "a.xhtml": page("<p>One</p>"),
+            "b.xhtml": page(f'<p><a href="{href}">two</a> x</p>'),
+        }
+        book = make_book(chapters)
+        report = as_is(tmp_path, book, lang="de")
+        mark = InlineMark(start=5, end=9, kind=MarkKind.LINK, href=href)
+        joined = passage(1, *report.segments, "Eins zwei", [mark])
+        report = report.model_copy(update={"spans": [joined]})
+        now = parts(translated_epub(report, book))["OEBPS/a.xhtml"].decode()
+        words = f'Eins <a href="{href}">zwei</a>' if kept else "Eins zwei"
+        assert f"<p>{words}</p>" in now
 
 
 def test_names_that_do_not_say_their_encoding_stay(tmp_path):
@@ -188,7 +218,7 @@ def test_a_passage_over_two_chapters_is_written_in_the_first(tmp_path):
 def test_a_kept_paragraph_keeps_the_one_it_shares_a_passage_with_in_the_next_chapter(tmp_path):
     book = make_book(
         {
-            "a.xhtml": page('<p>One <a href="b.xhtml">and</a></p>'),
+            "a.xhtml": page("<p>One <q>and</q></p>"),
             "b.xhtml": page("<p>two.</p><p>Z</p>"),
         }
     )
@@ -317,7 +347,7 @@ def test_a_file_that_the_book_is_made_of_is_never_translated(tmp_path, own):
 def test_a_book_read_before_blocks_were_marked(tmp_path):
     image = '<img src="i.png" alt="A cat"/>'
     chapters = {
-        "a.xhtml": page(f'<p>See <a href="b.xhtml">b</a></p>{image}<p>One</p>'),
+        "a.xhtml": page(f"<p>See <q>b</q></p>{image}<p>One</p>"),
         "b.xhtml": page(f"<p>a <![CDATA[b]]></p>{image}"),
         "c.xhtml": page(f"{image}<p>Two</p>"),
     }
@@ -617,19 +647,22 @@ def noted(version: int, *, chapters=4, paragraphs=40, every=10) -> bytes:
     return make_book(book, package(book, version=f"{version}.0"))
 
 
-def test_a_paragraph_with_a_note_keeps_its_words_unless_the_book_says_it_is_one(tmp_path):
-    """Pinned until CGL-282: a numbered link to a note is a link to another place in the book.
-    EPUB 3 books can mark it as a note's."""
-    for version, kept in ((2, 16 + 16), (3, 0)):  # with a note, and the notes
+def test_a_paragraph_with_a_note_is_translated_and_so_is_the_note(tmp_path):
+    """Until CGL-282 those of a book that doesn't say which links are a note's kept their words: a
+    numbered link to a note is a link to another place in the book."""
+    for version in (2, 3):
         book = noted(version)
         report = as_is(tmp_path, book, change=str.upper)
-        marked = [b.text for b in report.blocks if b.provenance.word_kept]
-        assert len(marked) == kept
+        assert not any(b.provenance.word_kept for b in report.blocks)
         assert len([b for b in report.blocks if b.kind is BlockKind.PARAGRAPH]) >= 160
         now = parts(translated_epub(report, book))
-        same = sum(data.decode().count("One <i>word</i>.<a") for data in now.values())
-        same += now["OEBPS/notes.xhtml"].decode().count("A note here.")
-        assert same == kept
+        texts = {name: data.decode() for name, data in now.items() if name.endswith(".xhtml")}
+        words = " ".join(texts.values())
+        assert "word" not in words and "A note here." not in words
+        assert words.count("A NOTE HERE.") == 16
+        was = {name: data.decode() for name, data in parts(book).items()}
+        for name, text in texts.items():  # each link, with its attributes, and no other
+            assert re.findall("<a [^>]*>", text) == re.findall("<a [^>]*>", was[name])
 
 
 def _inside(rng, words, depth=0) -> str:

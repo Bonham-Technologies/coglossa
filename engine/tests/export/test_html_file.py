@@ -181,6 +181,180 @@ def test_formatting(tmp_path, page, said, expected):
     assert body(translate(tmp_path, page, said)) == expected
 
 
+# --------------------------------------------- links to a place on the site (CGL-282)
+
+
+@pytest.mark.parametrize(
+    ("page", "said", "expected"),
+    [
+        ('<p>See <a class=k href="two.html" title="Two">page two</a> now',
+         ("Voir la page deux", {"page deux": (LINK, "two.html")}),
+         '<p>Voir la <a class=k href="two.html" title="Two">page deux</a>'),
+        ('<p>See <a href="#two">below</a>', ("Voir plus bas", {"plus bas": (LINK, "#two")}),
+         '<p>Voir <a href="#two">plus bas</a>'),
+        ("<p>Or <A HREF='javascript:go(1)' id=g>go</a>",
+         ("Ou allez", {"allez": (LINK, "javascript:go(1)")}),
+         "<p>Ou <A HREF='javascript:go(1)' id=g>allez</a>"),
+        ('<p>A <a href="">b</a>', ("Un b", {"b": (LINK, "")}), '<p>Un <a href="">b</a>'),
+        # each on its own words, in the order the translation has them, beside a web link
+        ('<p>The <a href="/a">red</a> <a rel=x href="b.html#c">house</a> <a href="http://x.y">is</a>',
+         ("La maison rouge est", {"maison": (LINK, "b.html#c"), "rouge": (LINK, "/a"),
+                                  "est": (LINK, "http://x.y")}),
+         '<p>La <a rel=x href="b.html#c">maison</a> <a href="/a">rouge</a> <a href="http://x.y">est</a>'),
+        # one address twice: the first words take the first tag
+        ('<p><a href="t" id=1>One</a> or <a href="t" id=2>two</a>',
+         ("Un ou deux", {"Un": (LINK, "t"), "deux": (LINK, "t")}),
+         '<p><a href="t" id=1>Un</a> ou <a href="t" id=2>deux</a>'),
+        # an address the parser and `html.unescape` read differently
+        ('<p>A <a href="p?a=1&region=2&copy=3">b</a>',
+         ("Un b", {"b": (LINK, "p?a=1&region=2&copy=3")}),
+         '<p>Un <a href="p?a=1&region=2&copy=3">b</a>'),
+        ('<p>A <a class=k href="http://x.y/?a=1&region=2">b</a>',
+         ("Un b", {"b": (LINK, "http://x.y/?a=1&region=2")}),
+         '<p>Un <a class=k href="http://x.y/?a=1&region=2">b</a>'),
+        # around the whole block it is not touched
+        ('<p><a href="two.html">All</a>', ("Tout", {"Tout": (LINK, "two.html")}),
+         '<p><a href="two.html">Tout</a>'),
+        # in code that goes back as it was
+        ("<p>A <code>x <a href=y.html>y</a></code>", ("Un x y", {"y": (LINK, "y.html")}),
+         "<p>Un <code>x <a href=y.html>y</a></code>"),
+        # one the original doesn't have, or the page doesn't, is not made
+        ("<p>A cat", ("Un chat", {"chat": (LINK, "two.html")}), "<p>Un chat"),
+        ("<p>A cat", ("Un chat", {"chat": (LINK, "javascript:go(1)")}), "<p>Un chat"),
+        # nor written in the words that only link text around the block has
+        ('<p>A <a href="t">b</a>', "Un b", "<p>Un b"),
+    ],
+)  # fmt: skip
+def test_a_link_to_a_place_on_the_site_comes_back(tmp_path, page, said, expected):
+    data, report = as_is(tmp_path, page)
+    assert not any(b.provenance.word_kept for b in report.blocks)
+    assert kept_notices("html", report.blocks, report.segments, report.spans) == []
+    assert body(translate(tmp_path, page, said)) == expected
+
+
+def test_a_link_of_the_next_paragraph_is_written_where_its_words_went(tmp_path):
+    """A passage over two paragraphs is written in the first, with the second's link; not inside
+    another link."""
+    long = "data:," + "x" * 2_000
+    for first, expected in [
+        ("<p>One", '<p>Un <a href="t.html">deux</a></p>'),
+        ('<p><a href="s.html">One</a>', '<p><a href="s.html">Un deux</a></p>'),
+        ('<a href="s.html">Zero <p>One', '<a href="s.html">Zero <p>Un deux</p>'),
+        # also one that no passage records
+        (f'<a href="{long}">Zero <p>One</p></a>', f'<a href="{long}">Zero <p>Un deux</p></a>'),
+    ]:
+        end = "" if first.endswith("</a>") and "<p>One</p>" in first else "</p>"
+        page = f'<html lang="fr"><h1>H</h1>{first}{end}<p><a href="t.html">two</a> x</p>'
+        data, report = as_is(tmp_path, page)
+        *before, one, two = report.segments
+        mark = InlineMark(start=3, end=7, kind=LINK, href="t.html")
+        joined = passage(9, one, two, text="Un deux", marks=[mark])
+        spans = [*report.spans[: len(before)], joined]
+        out = translated_html(report.model_copy(update={"spans": spans}), data).decode()
+        assert out == f'<html lang="fr"><h1>H</h1>{expected}<p></p>'
+
+
+def test_a_page_in_links_that_are_not_closed(tmp_path):
+    """One is around the paragraphs after it, as it was. With too many to tell, those with a link
+    on the site keep their words, and the others are translated."""
+    many = "".join(f'<a href="p{n}.html">w ' for n in range(70))
+    for opened, here in [
+        ('<a href="menu.html">Menu ', '<p>TO <a href="t.html">HERE</a> NOW</p>'),
+        (many, '<p>To <a href="t.html">here</a> now</p>'),
+    ]:
+        page = (
+            f'<html lang="de"><div>{opened}<p>Plain <b>one</b></p>'
+            '<p>To <a href="http://x.y">the web</a> now</p><p>To <a href="t.html">here</a> now</p>'
+        )
+        data, report = as_is(tmp_path, page, lang="de", change=str.upper)
+        assert report.blocks[-1].provenance.word_kept is (opened == many)
+        out = translated_html(report, data).decode()
+        assert out.endswith(
+            f'<p>PLAIN <b>ONE</b></p><p>TO <a href="http://x.y">THE WEB</a> NOW</p>{here}'
+        )
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        ('<p>See <a href="two.html">two</a> now</p><p>Plain</p>',
+         '<p>See <a href="two.html">two</a> now</p><p>PLAIN</p>'),
+        ("<p>Go <a href=#a>up</a></p><p>Or <a href='javascript:go()'>go</a></p>", None),
+        ("<p>See <code>x <a href=y.html>y</a></code> now</p>", None),
+        ("<p>A <a href=t.html><br></a> b</p>", None),
+        ("<p>A <a href='p?a=1&region=2'>b</a> c</p>", None),
+        ("<p><a href=two.html>All</a></p>", "<p><a href=two.html>ALL</a></p>"),
+        ("<p>A <a href=t.html><img src=i></a> b</p>", "<p>A B<a href=t.html><img src=i></a></p>"),
+        ('<a href=/m>Menu <p>To <a href="http://x.y">x</a> now</p>',
+         '<a href=/m>MENU <p>TO <a href="http://x.y">X</a> NOW</p>'),
+        ("<a href=/m>Menu <p>To <a href=t>x</a> now</p><p>One</p>",
+         "<a href=/m>MENU <p>To <a href=t>x</a> now</p><p>ONE</p>"),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_page_read_before_these_links_were_recorded(
+    tmp_path, monkeypatch, page, expected, marked
+):
+    """It downloads as it did then: a paragraph with one keeps its words, also when it was read
+    before blocks were marked."""
+    page = f'<html lang="de">{page}'
+    with monkeypatch.context() as then:
+        then.setattr("coglossa.ingest.html.page_link", lambda href: None)
+        data, report = as_is(tmp_path, page, lang="de", change=str.upper)
+    if not marked:
+        for block in report.blocks:
+            block.provenance.word_kept = False
+    assert not any(m.href in ("two.html", "t", "t.html") for b in report.blocks
+                   for m in b.provenance.marks)  # fmt: skip
+    out = translated_html(report, data).decode()
+    assert out == (page if expected is None else f'<html lang="de">{expected}')
+
+
+@pytest.mark.parametrize(
+    ("link", "kept"),
+    [
+        ("<a href=t.html>&#1;&#65535;</a>", True),  # characters no passage can hold
+        ("<a href=t.html>x&#1;</a>", True),
+        ("<a href=http://x.y>&#1;</a>", True),
+        ("<a href=t.html> </a>", False),
+        ("<a href=t.html></a>", False),
+        ("<a href='t&#65535;.html'>x</a>", False),
+        ("<a href='http://x\x01.y'>x</a>", True),  # a web address only without it
+    ],
+)
+def test_reading_and_downloading_agree_on_a_link_whose_characters_are_dropped(tmp_path, link, kept):
+    page = f'<html lang="de"><p>One {link} two</p>'
+    data, report = as_is(tmp_path, page, lang="de", change=str.upper)
+    assert report.blocks[0].provenance.word_kept is kept
+    out = translated_html(report, data).decode()
+    assert (out == page) is kept
+    assert link[: link.index(">") + 1] in out
+
+
+def test_the_reason_a_link_was_kept_stays_in_an_older_run_s_notice(tmp_path, monkeypatch):
+    monkeypatch.setattr("coglossa.ingest.html.page_link", lambda href: None)
+    _, report = as_is(tmp_path, '<p>See <a href="two.html">two</a> now</p>')
+    [notice] = kept_notices("html", report.blocks, report.segments, report.spans)
+    assert "a link that was not recorded when the file was read" in notice.explanation
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # a link in what is skipped, and one that the parser ends when the next starts
+        '<p>A <button><a href="s.html">s</a></button> <a href="t.html">b</a> c</p>',
+        '<p>A <a href="s.html">b <i>c</i> <a href="t.html">d</a> e</p><p>f</p>',
+        '<table><a href="s.html"><tr><td>A <b>b</b></a></table><p>f <a href="t">g</a></p>',
+    ],
+)
+def test_a_link_the_parser_reads_elsewhere_is_never_lost(tmp_path, page):
+    data, report = as_is(tmp_path, f'<html lang="de">{page}', lang="de", change=str.upper)
+    out = translated_html(report, data).decode()
+    links = re.findall(r"<a href=[^>]*>", page)
+    # what is skipped comes after the words it stood in
+    assert sorted(re.findall(r"<a href=[^>]*>", out)) == sorted(links)
+
+
 @pytest.mark.parametrize(
     ("page", "said", "expected"),
     [
@@ -284,8 +458,8 @@ def test_the_page_around_the_words(tmp_path, page, said, expected):
 @pytest.mark.parametrize(
     "page",
     [
-        '<p>See <a href="two.html">page two</a> now',  # no passage records this link
-        '<p>See <a href="#two">below</a> now',
+        f'<p>See <a href="data:,{"x" * 2000}">this</a> now',  # no passage records this link
+        "<p>See <a href=two.html>page <a href=three.html>two</a> now",
         "<p>It <b>never closes",
         "<p>One <b>two <i>three</b> four</i>",
         "<p>One</b> two",
@@ -314,7 +488,7 @@ def test_a_block_that_cannot_be_written_back_keeps_its_words(tmp_path, page):
         assert out == start + tail
     [notice] = kept_notices("htm", report.blocks, report.segments, report.spans)
     assert "Same file (web page) download" in notice.explanation
-    assert "a link to another place in the site" in notice.explanation
+    assert "such as a tag that is not closed, or a link that was not recorded" in notice.explanation
     assert notice.evidence == {"blocks": [b.id for b in marked]}
 
 
@@ -347,7 +521,7 @@ def test_a_page_without_words_stays_as_it_is(tmp_path, page):
 
 
 def test_a_block_that_shares_a_passage_with_a_kept_one_keeps_its_words(tmp_path):
-    page = '<html lang=en><p>One and</p><p>two <a href="b.html">or</a> three</p><p>Four</p>'
+    page = "<html lang=en><p>One and</p><p>two <q>or</q> three</p><p>Four</p>"
     data, report = as_is(tmp_path, page, lang="de", change=str.upper)
     s = report.segments
     spans = [passage(1, s[0], s[1], "EINS ZWEI"), passage(2, s[2], text="VIER")]
@@ -385,7 +559,7 @@ def test_nothing_translated_leaves_the_file_alone(tmp_path):
 
 
 def test_a_file_read_before_blocks_were_marked(tmp_path):
-    page = '<html lang=en><p>See <a href="b.html">b</a> now</p><p>Two</p><img alt="A cat">'
+    page = "<html lang=en><p>See <q>b</q> now</p><p>Two</p><img alt='A cat'>"
     data, report = as_is(tmp_path, page, lang="de", change=str.upper)
     older = [
         b.model_copy(update={"provenance": b.provenance.model_copy(update={"word_kept": False})})
@@ -518,6 +692,16 @@ def test_a_file_that_cannot_be_followed_is_read_but_not_written(tmp_path, page, 
 # ----------------------------------------------------------- whatever the markup is
 
 
+def _linked(block) -> list[set[str]]:
+    """The addresses that each of a block's characters but white space links to."""
+    keys = char_keys(len(block.text), block.provenance.marks)
+    return [
+        {href for kind, href in held if kind is LINK}
+        for held, c in zip(keys, block.text, strict=True)
+        if not c.isspace()
+    ]
+
+
 def _inline(rng, words, depth=0) -> str:
     out = []
     while words:
@@ -554,6 +738,8 @@ def test_no_word_is_lost_or_said_twice_and_no_other_block_changes(tmp_path, seed
     last = "last" if report.blocks[-1].provenance.keep else "LAST"
     assert (texts[0], texts[-1]) == ("FIRST", last)
     assert [b.text.lower() for b in again] == [b.text.lower() for b in report.blocks]
+    for old, new in zip(report.blocks, again, strict=True):
+        assert _linked(old) == _linked(new) or old.provenance.literals
 
 
 @pytest.mark.parametrize("seed", range(100))
@@ -561,7 +747,8 @@ def test_any_translation_reads_as_it_was_written(tmp_path, seed):
     """Whatever its words, and the formatting and code in it, the block reads as the passage."""
     rng = random.Random(seed)
     words = [f"w{n}" for n in range(rng.randint(2, 8))]
-    data, blocks = ingest(tmp_path, f"<html lang=en><p>{_inline(rng, words)}</p>")
+    page = f"<html lang=en><p>{_inline(rng, words)}</p>"
+    data, blocks = ingest(tmp_path, page)
     report = translated_report(blocks, data, fmt="html", target_lang="fr")
     said = {}
     for n, segment in enumerate(report.segments):
@@ -571,7 +758,7 @@ def test_any_translation_reads_as_it_was_written(tmp_path, seed):
         for kind in (BOLD, ITALIC, LINK):
             start, end = sorted(rng.sample(range(len(text) + 1), 2)) if len(text) > 1 else (0, 1)
             if rng.random() < 0.5 and text[start:end].strip():
-                href = "http://x.y" if kind is LINK else None
+                href = rng.choice(["http://x.y", "z.html"]) if kind is LINK else None
                 marks.append(InlineMark(start=start, end=end, kind=kind, href=href))
         said[segment.block_id] = passage(n + 1, segment, text=text, marks=marks)
     report = report.model_copy(update={"spans": list(said.values())})
@@ -587,7 +774,12 @@ def test_any_translation_reads_as_it_was_written(tmp_path, seed):
             continue
         wanted, found = (
             [
-                {key for key in keys if key[0] in (BOLD, ITALIC, LINK)}
+                {
+                    key
+                    for key in keys
+                    # a link to a page of the site that this one hasn't is not made (CGL-282)
+                    if key[0] in (BOLD, ITALIC, LINK) and (key[1] != "z.html" or "z.html" in page)
+                }
                 for keys, c in zip(char_keys(len(span.text), marks), span.text, strict=True)
                 if not c.isspace()
             ]

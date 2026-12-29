@@ -192,6 +192,7 @@ def test_formatting_comes_back_on_the_translated_words(tmp_path):
         "here",
     ]
     assert runs[0].hyperlink.address is None  # no link to a script
+    assert not runs[0].font.underline  # nor the look of one (CGL-282)
     # the source's runs said "not bold" themselves, so the plain words still do
     assert [r.font.bold for r in runs[1:5]] == [False, True, False, False]
     assert (runs[4].font.italic, runs[4].font.underline) == (True, True)

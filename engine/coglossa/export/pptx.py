@@ -67,7 +67,7 @@ from coglossa.text import clean_text
 _ATTRS = (
     ("b", {MarkKind.BOLD: "1"}, "0"),
     ("i", {MarkKind.ITALIC: "1"}, "0"),
-    ("u", {MarkKind.UNDERLINE: "sng", MarkKind.LINK: "sng"}, "none"),
+    ("u", {MarkKind.UNDERLINE: "sng", MarkKind.LINK: "sng"}, "none"),  # a link with an address
     ("baseline", {MarkKind.SUPERSCRIPT: "30000", MarkKind.SUBSCRIPT: "-25000"}, "0"),
 )
 
@@ -109,7 +109,9 @@ class Writer:
 
     def _props(self, key: frozenset[MarkKey]) -> Any:
         rpr = deepcopy(self.base) if self.base is not None else None
-        kinds = {kind for kind, _ in key}
+        links = (link_target(h) for kind, h in sorted(key, key=str) if kind is MarkKind.LINK)
+        href = next((h for h in links if h is not None), None)  # stored marks are checked again
+        kinds = {kind for kind, _ in key if kind is not MarkKind.LINK or href is not None}
         for attr, on, off in _ATTRS:
             value = next((v for kind, v in on.items() if kind in kinds), None)
             if value is None and attr in self.off:
@@ -118,8 +120,6 @@ class Writer:
                 if rpr is None:
                     rpr = OxmlElement("a:rPr")
                 rpr.set(attr, value)
-        links = (link_target(h) for kind, h in sorted(key, key=str) if kind is MarkKind.LINK)
-        href = next((h for h in links if h is not None), None)  # stored marks are checked again
         if href is not None and self.part is not None:  # an Excel chart's text has no links
             # rpr is set: a link is underlined
             rpr.add_hlinkClick(self.part.relate_to(href, RT.HYPERLINK, is_external=True))

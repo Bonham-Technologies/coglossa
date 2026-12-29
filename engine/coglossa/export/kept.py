@@ -27,11 +27,12 @@ _STRINGS = frozenset({"json", "resx"})
 _HOLDS = {
     _WORD: "a page number, a cross-reference or a tracked change",
     **dict.fromkeys(  # CGL-270
-        HTML_FORMATS, "a link to another place in the site or a tag that is not closed"
+        HTML_FORMATS,
+        "a tag that is not closed, or a link that was not recorded when the file was read",
     ),
     "epub": (  # CGL-281: also a whole chapter, for its encoding or because it is there twice
-        "a link to another place in the book or a tag that is not closed, or is in a chapter that "
-        "can't be changed safely"
+        "a tag that is not closed, or a link that was not recorded when the file was read, or is "
+        "in a chapter that can't be changed safely"
     ),
 }
 # Each format's download, as the Download menu names it (web/src/set/SetHeader.tsx)

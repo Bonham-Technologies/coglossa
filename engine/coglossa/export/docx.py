@@ -123,14 +123,14 @@ def _formatted_run(
         font.bold = True
     if MarkKind.ITALIC in kinds:
         font.italic = True
-    if MarkKind.UNDERLINE in kinds or MarkKind.LINK in kinds:
+    links = (link_target(h) for kind, h in sorted(key, key=str) if kind is MarkKind.LINK)
+    href = next((h for h in links if h is not None), None)  # stored marks are checked again
+    if MarkKind.UNDERLINE in kinds or href is not None:
         font.underline = True
     if MarkKind.SUPERSCRIPT in kinds:
         font.superscript = True
     elif MarkKind.SUBSCRIPT in kinds:
         font.subscript = True
-    links = (link_target(h) for kind, h in sorted(key, key=str) if kind is MarkKind.LINK)
-    href = next((h for h in links if h is not None), None)  # stored marks are checked again
     if href is not None:
         link = OxmlElement("w:hyperlink")
         link.set(qn("r:id"), part.relate_to(href, RT.HYPERLINK, is_external=True))

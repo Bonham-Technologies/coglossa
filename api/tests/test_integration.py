@@ -608,7 +608,8 @@ WEB_PAGE = """<!DOCTYPE html>
 <html lang="fr" class=site><head><meta charset="utf-8"><title>Accueil</title>
 <script>track("a < b")</script></head>
 <body><h1 id=top>Le chat <b class="k">noir</b></h1>
-<p>Voir <a href="prix.html">nos prix</a> ici.</p></body></html>
+<p>Voir <a href="prix.html">nos prix</a> ici.</p>
+<p>Il <q>dort</q> ici.</p></body></html>
 """
 
 
@@ -648,7 +649,7 @@ async def test_a_web_page_comes_back_as_the_same_file(db, tmp_path, monkeypatch,
             [kept] = [n for n in detail["notices"] if n["code"] == "kept_in_same_file"]
             assert kept["explanation"].startswith(
                 "In the Same file (web page) download, 1 paragraph keeps its original words: "
-                '"Voir nos prix ici.". It holds something'
+                '"Il dort ici.". It holds something'
             )
 
             refused = await client.get(f"/api/runs/{runs['notes.txt']}/exports/html-file")
@@ -656,7 +657,8 @@ async def test_a_web_page_comes_back_as_the_same_file(db, tmp_path, monkeypatch,
             assert refused.json()["detail"] == (
                 "only a translation of an HTML file can be downloaded as one"
             )
-    assert got.text == WEB_PAGE.replace('lang="fr"', 'lang="en"').replace("Le chat", "[en] Le chat")
+    expected = WEB_PAGE.replace('lang="fr"', 'lang="en"').replace("Le chat", "[en] Le chat")
+    assert got.text == expected.replace("Voir", "[en] Voir")  # with its link (CGL-282)
 
 
 def _book(chapters: dict[str, str], language: str) -> bytes:
@@ -693,8 +695,8 @@ async def test_a_book_comes_back_as_the_same_file(db, tmp_path, monkeypatch, pg_
     its chapters and its language changed; the run page names what keeps its original words there,
     and a run of another format has no such download."""
     monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
-    note = '<p>Voir <a href="un.xhtml">la page</a> ici.</p>'
-    book = _book({"un": "<h1>Le chat <b>noir</b></h1>", "deux": f"<p>Il pleut.</p>{note}"}, "fr")
+    link, kept = '<p>{}Voir <a href="un.xhtml">la page</a> ici.</p>', "<p>Il <q>dort</q> ici.</p>"
+    book = _book({"un": "<h1>Le chat <b>noir</b></h1>", "deux": link.format("") + kept}, "fr")
     with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
         path = tmp_path / "coglossa.yaml"
         path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
@@ -720,10 +722,10 @@ async def test_a_book_comes_back_as_the_same_file(db, tmp_path, monkeypatch, pg_
             assert got.headers["content-type"] == EPUB
             assert got.headers["content-disposition"] == content_disposition("Roman.en.epub")
             detail = (await client.get(f"/api/runs/{runs['Roman.EPUB']}")).json()
-            [kept] = [n for n in detail["notices"] if n["code"] == "kept_in_same_file"]
-            assert kept["explanation"].startswith(
+            [notice] = [n for n in detail["notices"] if n["code"] == "kept_in_same_file"]
+            assert notice["explanation"].startswith(
                 "In the EPUB book download, 1 paragraph keeps its original words: "
-                '"Voir la page ici." (deux.xhtml). It holds something'
+                '"Il dort ici." (deux.xhtml). It holds something'
             )
             page = (await client.get(f"/api/runs/{runs['Roman.EPUB']}/exports/html")).text
             assert "In the EPUB book download, 1 paragraph keeps" in page
@@ -734,7 +736,7 @@ async def test_a_book_comes_back_as_the_same_file(db, tmp_path, monkeypatch, pg_
                 "only a translation of an EPUB file can be downloaded as one"
             )
     expected = _book(
-        {"un": "<h1>[en] Le chat <b>noir</b></h1>", "deux": f"<p>[en] Il pleut.</p>{note}"}, "en"
+        {"un": "<h1>[en] Le chat <b>noir</b></h1>", "deux": link.format("[en] ") + kept}, "en"
     )
     with (
         zipfile.ZipFile(io.BytesIO(got.content)) as a,

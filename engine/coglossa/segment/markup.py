@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from coglossa.schema import Block, Flag, FlagCode, InlineMark, MarkKind, Segment, SpanFormatting
+from coglossa.text import clean_text
 
 MarkKey = tuple[MarkKind, str | None]  # a kind of formatting and, for a link, its target
 _MARKER = re.compile(r"<(/?)(\d+)>")
@@ -26,6 +27,7 @@ _MARKER_LIKE = re.compile(r"[<\uff1c]\s*/?\s*\d+\s*/?\s*[>\uff1e]")
 # Markers in a row and the spaces either side of them
 _AROUND_MARKERS = re.compile(rf"([ \t]*)(?:{_MARKER_LIKE.pattern})+([ \t]*)")
 _LINK_SCHEMES = frozenset({"http", "https", "mailto", "ftp"})  # targets a Word file can open
+_LONGEST_PAGE_LINK = 2_000  # characters: a longer one is a file of its own (`data:`)
 FORMATTING_LOST = (
     "Formatting could not be kept here, so the download shows this passage as plain text."
 )
@@ -45,6 +47,22 @@ def link_target(href: str | None) -> str | None:
     except ValueError:  # a malformed address, such as "http://["
         return None
     return href if scheme in _LINK_SCHEMES else None
+
+
+def page_link(href: str) -> str | None:
+    """A target that `link_target` refuses, as a passage records it (CGL-282): another page of
+    the site, a place in the page, a script. It leads somewhere only from the page it is in, so
+    only a copy of that page is written with it. None for one too long to repeat in every
+    passage, and for one that is a web address only without the characters a passage can't hold:
+    any download would write it."""
+    href = clean_text(href).strip()
+    if len(href) > _LONGEST_PAGE_LINK or link_target(href) is not None:
+        return None
+    return href
+
+
+def is_page_link(key: MarkKey) -> bool:
+    return key[0] is MarkKind.LINK and link_target(key[1]) is None
 
 
 def strip_markers(text: str) -> str:

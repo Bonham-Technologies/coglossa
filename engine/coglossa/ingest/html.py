@@ -1,8 +1,9 @@
 """HTML ingestion (spec §4.1), also used for the XHTML chapters of EPUB files. Block-level
 elements become blocks in document order: headings, paragraphs, list items, table cells,
 footnotes and breaks. Inline markup is flattened to its text, and bold, italic, underlined,
-superscript and subscript text and links to web addresses are recorded as the block's marks
-(CGL-108); the head, scripts, styles, comments and note-reference markers are skipped.
+superscript and subscript text and links are recorded as the block's marks (CGL-108), those to
+another page of the site or a place in this one too, for the same-file download alone (CGL-282);
+the head, scripts, styles, comments and note-reference markers are skipped.
 
 CGL-111: a <pre> block, a block whose text is all code (<code>, <samp>), and a block
 whose text is all marked translate="no" (or class="notranslate", inherited until a
@@ -38,7 +39,7 @@ from coglossa.ingest.base import (
     trim_blank_lines,
 )
 from coglossa.schema import Block, BlockKind, InlineMark, KeepReason, MarkKind, SourceDocument
-from coglossa.segment.markup import MarkKey, link_target, marks_from_keys
+from coglossa.segment.markup import MarkKey, link_target, marks_from_keys, page_link
 
 # What a run's document says its format is: a queued run has the file's extension
 HTML_FORMATS = frozenset({"html", "htm", "xhtml"})
@@ -218,8 +219,13 @@ def mark_of(el: Any, tag: str) -> MarkKey | None:
     kind = _MARK_OF_TAG.get(tag)
     if kind is not None:
         return kind, None
-    href = link_target(el.get("href")) if tag == "a" else None
-    return (MarkKind.LINK, href) if href is not None else None
+    href = el.get("href") if tag == "a" else None
+    if href is None:
+        return None
+    target = link_target(href)
+    if target is None:
+        target = page_link(href)
+    return (MarkKind.LINK, target) if target is not None else None
 
 
 class Collector:
@@ -398,7 +404,11 @@ class HtmlIngestor:
 def _mark_kept(data: bytes, blocks: list[Block]) -> None:
     """Marks the blocks the same-file download can't write a translation into (CGL-270). A file
     whose source can't be followed has none marked: that download refuses it."""
-    from coglossa.ingest.html_source import HtmlSource, SourceError  # it builds on this module
+    from coglossa.ingest.html_source import (  # it builds on this module
+        HtmlSource,
+        SourceError,
+        can_write,
+    )
 
     try:
         source = HtmlSource(data)
@@ -407,4 +417,5 @@ def _mark_kept(data: bytes, blocks: list[Block]) -> None:
     if [(b.kind, b.text) for b in blocks] != [(kind, text) for kind, text, _ in source.items]:
         return
     for block, place in zip(blocks, source.places, strict=True):
-        block.provenance.word_kept = not place.writable and block.provenance.keep is None
+        held = can_write(place, block.provenance.marks) or block.provenance.keep is not None
+        block.provenance.word_kept = not held

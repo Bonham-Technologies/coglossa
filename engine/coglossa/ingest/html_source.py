@@ -17,11 +17,15 @@ a place keeps its original words.
 CGL-281: a chapter of an EPUB book is read the same way, as XML: an XML reader ends a CDATA section,
 a comment that starts "<!-->", an instruction or a DOCTYPE with declarations inside elsewhere than
 ingest's HTML parser does, so a chapter with one is not followed. Nor is one whose declaration names
-another encoding than UTF-8, which ingest doesn't read it in, or one with too many tags."""
+another encoding than UTF-8, which ingest doesn't read it in, or one with too many tags.
+
+CGL-282: a link to another page of the site or a place in this one is written back like any other,
+when the block's marks have it (`can_write`): a file read before they were recorded keeps those
+blocks. Each link's address is the one ingest's parser reads."""
 
 import re
 import string
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from html import unescape
 from itertools import count
@@ -42,8 +46,8 @@ from coglossa.ingest.html import (
     is_noteref,
     mark_of,
 )
-from coglossa.schema import BlockKind, MarkKind
-from coglossa.segment.markup import MarkKey
+from coglossa.schema import BlockKind, InlineMark, MarkKind
+from coglossa.segment.markup import MarkKey, is_page_link
 
 _VOID = frozenset(
     {
@@ -147,6 +151,8 @@ class Layout:
     things: list[tuple[int, int, int]]  # (characters before, first token, last token)
     breaks: list[tuple[int, int]]  # (characters before, a <br>)
     around: frozenset[MarkKey]  # the formatting of the elements all of it is inside
+    page_links: frozenset[MarkKey] = frozenset()  # those its elements are (CGL-282)
+    linked: bool = False  # inside a link
 
 
 @dataclass(frozen=True)
@@ -157,6 +163,14 @@ class Place:
     layout: Layout | None = None
     settings: frozenset[int] = frozenset()  # the tags around it that say a language or direction
     writable: bool = True  # False: a translation can't be written there safely
+
+
+def can_write(place: Place, marks: Iterable[InlineMark]) -> bool:
+    """Whether a translation can be written over a block with these `marks`: not when it would
+    lose a link to a place on the site (CGL-282), which a file read before those were recorded, or
+    one too long to record, has no mark for."""
+    links = place.layout.page_links if place.layout is not None else frozenset()
+    return place.writable and links <= {(m.kind, m.href) for m in marks}
 
 
 class HtmlSource:
@@ -176,7 +190,10 @@ class HtmlSource:
                 self.encoding = "ascii"
         elif declared and _UTF8.fullmatch(declared[1]) is None:
             raise SourceError("the file is not written in the encoding it declares")
-        self.formats = self._formats()
+        self.links: dict[int, MarkKey | None] = {}  # what the parser reads each <a> as
+        self.addresses: frozenset[MarkKey | None] = frozenset()  # each of them once
+        self.formats: dict[int, frozenset[MarkKey] | None] = {}
+        self.page_links: dict[int, frozenset[MarkKey] | None] = {}
         self.skipped, self.counts = self._count()
         self.items: list[Item] = []
         self.places: list[Place] = []
@@ -190,18 +207,29 @@ class HtmlSource:
         value = "" if where is None else self.text[slice(*where)]
         return value[1:-1] if value[:1] in ("'", '"') else value
 
-    def _formats(self) -> dict[int, frozenset[MarkKey] | None]:
-        """The formatting that each start tag and those it is inside give; None for too many."""
-        out: dict[int, frozenset[MarkKey] | None] = {}
+    def key(self, n: int) -> MarkKey | None:
+        """The formatting a start tag gives, with a link's address as the parser reads it: it takes
+        `?a=1&region=2` as written, and `unescape` finds a character in it."""
+        if n in self.links:
+            return self.links[n]
+        return mark_of(_Attributes(self, self.tokens[n]), self.tokens[n].name)
+
+    def _read_formats(self) -> None:
+        """The formatting that each start tag and those it is inside give, and apart from it the
+        links to a place on the site (CGL-282), with one that no passage records as a link to None;
+        None for too many."""
         for n, token in enumerate(self.tokens):
             if token.kind != "start":
                 continue
-            keys = frozenset() if token.parent is None else out[token.parent]
-            key = mark_of(_Attributes(self, token), token.name)
-            if keys is not None and key is not None and key not in keys:
-                keys = keys | {key} if len(keys) < _FORMATS else None
-            out[n] = keys
-        return out
+            key = self.key(n)
+            if key is None and token.name == "a" and "href" in token.attrs:
+                key = MarkKind.LINK, None
+            linked = key is not None and is_page_link(key)
+            for held, own in ((self.formats, not linked), (self.page_links, linked)):
+                keys = frozenset() if token.parent is None else held[token.parent]
+                if own and keys is not None and key is not None and key not in keys:
+                    keys = keys | {key} if len(keys) < _FORMATS else None
+                held[n] = keys
 
     def _count(self) -> tuple[list[bool], list[_Counts]]:
         """Which tokens are inside an element that ingest skips, and how many of what
@@ -299,6 +327,11 @@ class HtmlSource:
             root = lxml.html.document_fromstring(source)
         except etree.ParserError:  # only comments or white space
             return
+        for el in root.iter("a"):
+            if (n := el.get(attribute)) is not None:
+                self.links[int(n)] = mark_of(el, "a")
+        self.addresses = frozenset(self.links.values())
+        self._read_formats()
         walk = _Places(self, attribute, re.compile(f"{low}(\\d+){high}"))
         walk.walk(root)
         walk.flush()
@@ -605,11 +638,35 @@ class _Reader:
         if self.count != sum(self.words.values()):
             raise _Unsafe  # some are in an element that would be copied, and said twice
         self.elements.sort(key=lambda e: e.start)
+        page_links, open_links = self._page_links()
+        whole = frozenset(k for k in shared if is_page_link(k))
+        if page_links and (open_links is None or open_links - whole):
+            raise _Unsafe  # one link inside another, as `_around` says
+        # with none of its own, the block is in a link that starts and ends elsewhere
+        around |= whole & open_links if page_links and open_links is not None else whole
+        linked = open_links != frozenset() or any(k[0] is MarkKind.LINK for k in around)
         # a line break before or after all the words is no part of the block's text
         edge = (0, self.count)
         self.things += [(at, n, n) for at, n in self.breaks if at in edge]
         self.breaks = [b for b in self.breaks if b[0] not in edge]
-        return Layout(self.first, self.last, self.elements, self.things, self.breaks, around)
+        return Layout(
+            self.first,
+            self.last,
+            self.elements,
+            self.things,
+            self.breaks,
+            around,
+            page_links,
+            linked,
+        )
+
+    def _page_links(self) -> tuple[frozenset[MarkKey], frozenset[MarkKey] | None]:
+        """The links to a place on the site that the run holds, and those it is inside, as
+        `HtmlSource.page_links` has them."""
+        own = {k for e in self.elements for k in (e.key, *e.inner) if k is not None}
+        parent = self.tokens[self.first].parent
+        around = frozenset() if parent is None else self.source.page_links[parent]
+        return frozenset(k for k in own if is_page_link(k)), around
 
     def _pair_up(self) -> None:
         """Widens the run until every tag in it has its other half there. What is added holds no
@@ -697,7 +754,7 @@ class _Reader:
 
     def _element(self, n: int, token: Token, inner: set[MarkKey] | None) -> None:
         attributes = _Attributes(self.source, token)
-        key = mark_of(attributes, token.name)
+        key = self.source.key(n)
         literal = attributes.literal
         linked = token.name == "a" and attributes.get("href") is not None
         known = key is not None or token.name in _WRAPPERS or token.name == "a" and not linked

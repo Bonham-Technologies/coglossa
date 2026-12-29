@@ -9,9 +9,11 @@ from coglossa.segment.markup import (
     chunk_markup,
     clip_marks,
     formatting_flag,
+    is_page_link,
     join_marked,
     link_target,
     normalize_marks,
+    page_link,
     strip_marked,
     unmark,
 )
@@ -214,6 +216,30 @@ def test_markers_at_the_ends_leave_no_space_behind():
 )
 def test_link_target_keeps_only_addresses_a_word_file_can_open(href, target):
     assert link_target(href) == target
+
+
+@pytest.mark.parametrize(
+    ("href", "link"),
+    [
+        (" chapitre2.xhtml\n", "chapitre2.xhtml"),
+        ("#note", "#note"),
+        ("javascript:alert(1)", "javascript:alert(1)"),
+        ("http://[bad", "http://[bad"),
+        ("a\x00b", "ab"),  # a database refuses it
+        ("", ""),  # the page itself
+        ("x" * 2_000, "x" * 2_000),
+        ("data:" + "x" * 2_000, None),
+        ("http://a\x01b", None),  # without the character it would be a web link
+    ],
+)
+def test_page_link_is_the_address_as_a_passage_keeps_it(href, link):
+    assert page_link(href) == link
+    assert link is None or is_page_link((MarkKind.LINK, link))
+
+
+def test_a_web_link_or_other_formatting_is_no_page_link():
+    assert not is_page_link((MarkKind.LINK, "https://example.org"))
+    assert not is_page_link((MarkKind.BOLD, None))
 
 
 def test_nested_markers_are_accepted():
