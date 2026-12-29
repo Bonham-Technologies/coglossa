@@ -345,7 +345,10 @@ def carry_over(base: Guide | None, guide: Guide) -> Guide:
 
 def guide_slice(guide: Guide, text: str) -> Guide:
     """The part of the guide relevant to `text`, keeping prompts small for long books: the
-    entries whose term or name, or one of its source forms (CGL-109), is in it."""
+    entries whose term or name, or one of its source forms (CGL-109), is in it, also inside a
+    longer word: Arabic, Hebrew, Swahili or German write a term and what comes before it as one,
+    and these agents can leave an entry that doesn't fit unused, but not miss one they weren't
+    given. A plain translator's terms are matched more strictly (`plain_terms`, CGL-292)."""
     folded = text.casefold()
 
     def found(words: list[str]) -> bool:
