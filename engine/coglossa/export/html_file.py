@@ -7,16 +7,16 @@ to its translation (`coglossa.ingest.html_source` says where they are), an alt t
 replaced inside its tag, and the page's language and direction are set for the translation. Every
 other character stays as it was.
 
-In a block, bold, italic, underlined, superscript and subscript words and web links come back on
-the translated words where the passage kept them, with their original tags. Formatting around the
-whole block, a link to another page of the site included, is not touched. A plain wrapper such as a
-<span> stays around the whole passages it held, and goes when it held part of one. Code and text
-marked not to translate go back as they were when the translation holds them exactly as often as
-the original; otherwise their words are written as plain text (a missing one is flagged by the
-literals check). An image, a note's mark, a comment and the like come after the translation of the
-passage they stood in or after, as in the same-file Word download (CGL-267), and what stood before
-the first word stays there. An element that goes but has a name a link can point to leaves an empty
-one behind.
+In a block, bold, italic, underlined, superscript and subscript words and links, to another page of
+the site or a place in this one too (CGL-282), come back on the translated words where the passage
+kept them, with their original tags. Formatting around the whole block is not touched. A plain
+wrapper such as a <span> stays around the whole passages it held, and goes when it held part of one.
+Code and text marked not to translate go back as they were when the translation holds them exactly
+as often as the original; otherwise their words are written as plain text (a missing one is flagged
+by the literals check). An image, a note's mark, a comment and the like come after the translation
+of the passage they stood in or after, as in the same-file Word download (CGL-267), and what stood
+before the first word stays there. An element that goes but has a name a link can point to leaves an
+empty one behind.
 
 A block that can't be written back safely (`word_kept`), or with a passage that has no
 translation, keeps its original words, and so does every block that shares a passage with one
@@ -43,9 +43,9 @@ from coglossa.export.office import (
 )
 from coglossa.export.rows import is_rtl, source_name
 from coglossa.ingest.html import HTML_FORMATS, Item
-from coglossa.ingest.html_source import Element, HtmlSource, Layout, Place, SourceError
+from coglossa.ingest.html_source import Element, HtmlSource, Layout, Place, SourceError, can_write
 from coglossa.schema import Block, BlockKind, InlineMark, MarkKind, Report, kept_formatting
-from coglossa.segment.markup import MarkKey, char_keys
+from coglossa.segment.markup import MarkKey, char_keys, is_page_link
 from coglossa.segment.sentences import sentence_gap
 from coglossa.text import clean_text
 
@@ -97,8 +97,13 @@ class Translation:
 
     def __init__(self, report: Report, placed: Placed, length: int) -> None:
         """`placed`: all of the run's blocks; `length`: the characters of all its pages."""
-        # also what is found now: a file read before blocks were marked has no `word_kept`
-        unsafe = {b.id for b, p in placed if not p.writable and b.provenance.keep is None}
+        # also what is found now: a file read before blocks were marked has no `word_kept`, and
+        # one read before links to a place on the site were (CGL-282) has no mark for them
+        unsafe = {
+            b.id
+            for b, p in placed
+            if b.provenance.keep is None and not can_write(p, b.provenance.marks)
+        }
         self.kept = kept_blocks(report.blocks, report.segments, report.spans, unsafe)
         self.texts, self.passages = translations(report, self.kept), _passages(report)
         self.lang = report.profile.target_lang
@@ -499,6 +504,11 @@ class _Formatting:
         if not held:  # not formatted so in the original of this passage
             kind, href = key
             if kind is MarkKind.LINK:
+                # an address that means something on one page only is not taken to another, and
+                # no link is written in one (CGL-282)
+                here = key in self.text.writer.source.addresses
+                if is_page_link(key) and (self.text.layout.linked or not here):
+                    return "", ""
                 link = f'<a href="{escape(href or "")}">'
                 self.text.writer.repeat(link)
                 return link, "</a>"

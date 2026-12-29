@@ -938,21 +938,21 @@ translated text, the picture descriptions (`alt`) and the page's language and di
 Everything else (styles, scripts, links, comments, the way the tags are written, the file's
 encoding) stays as it was. "Web page", lower in the menu, is still a new page made from the report.
 
-- Bold, italic, underline, superscript, subscript and links to web addresses come back on the
-  translated words where the passage kept them, with their original tags. Styling around a whole
+- Bold, italic, underline, superscript, subscript and links come back on the translated words
+  where the passage kept them, with their original tags. That includes links to another page of the
+  site (such as `href="prices.html"`) or to a place in the page (CGL-282). Styling around a whole
   sentence stays around it; styling around part of one (a `<span>`, for example) is dropped.
 - Code, and text marked `translate="no"`, goes back with its tags when the translation holds it as
   often as the original does. If not, its words stay in the text without the tags.
 - A picture, a note's mark or a comment in the middle of a sentence comes after that sentence's
   translation. When sentences of two paragraphs were translated together, the translation is in the
   first and the second is left empty.
-- A paragraph keeps its original words when a translation can't safely be written into it: part of it
-  links to another page of the site (such as `href="prices.html"`) or to a place in the page, one of
-  its tags is not closed or is nested wrongly, or it holds an element Coglossa doesn't know. A link
-  around the whole of a paragraph, menu entry or cell is fine. So does a paragraph with a part that
-  was not translated, and every one that shares a sentence with one of those. The run page, the web
-  page download and `coglossa report` name the first ten and count the rest (`kept_in_same_file`);
-  the other downloads have what was translated.
+- A paragraph keeps its original words when a translation can't safely be written into it: one of
+  its tags is not closed or is nested wrongly, or it holds an element Coglossa doesn't know, or a
+  link whose address is over 2,000 characters (a file written into the page). So does a paragraph
+  with a part that was not translated, and every one that shares a sentence with one of those. The
+  run page, the web page download and `coglossa report` name the first ten and count the rest
+  (`kept_in_same_file`); the other downloads have what was translated.
 - The page's `lang` becomes the target language, and its `dir` is set for right-to-left ones. Text
   that keeps its original words is under that language too. Check the layout of a page that changes
   direction: its styles are not changed.
@@ -968,6 +968,9 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
   very long tags that the translation would need many times over (more than a million characters).
 - Web pages translated before this download existed can be downloaded this way too, but no notice
   names what is left for what it holds. Upload the file again to have it named.
+- A page or book read by an older version has no record of its links to other pages or places, so a
+  paragraph with one in the middle keeps its original words in this download, as it did then. Upload
+  the file again to have it translated.
 
 ### EPUB books returned as the same file
 
@@ -978,10 +981,9 @@ change. Every other part (styles, pictures, fonts, the order of the parts) is co
 Chapters are written as a web page is, so what "Web pages returned as the same file" says about
 formatting, code, pictures, notes, scripts and kept paragraphs holds here too. In addition:
 
-- A paragraph with a link to another place in the book keeps its original words, and the notice names
-  it (`kept_in_same_file`). In many books that is every paragraph with a numbered note, and the notes
-  themselves when they link back. A note's number marked as one (`epub:type="noteref"`, in newer
-  books) is fine, and so is a link around a whole entry of a contents page.
+- A numbered link to a note, and the note's link back, stay links on the translated words. A note's
+  number marked as one (`epub:type="noteref"`, in newer books) is no part of the text: it comes after
+  the sentence it was in.
 - A whole chapter keeps its original words when it can't be changed safely: it is not
   written in UTF-8, or says it isn't, it ends inside a tag or a comment, it holds a CDATA
   section or declarations of its own, it has more than 250,000 tags, or the book's reading order has

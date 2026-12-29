@@ -19,7 +19,7 @@ from lxml import etree
 
 from coglossa.ingest.base import IngestError, Protection, error_reason, file_sha256, make_blocks
 from coglossa.ingest.html import Item, collect_marked, parse_html
-from coglossa.ingest.html_source import HtmlSource, Place, SourceError
+from coglossa.ingest.html_source import HtmlSource, Place, SourceError, can_write
 from coglossa.schema import BlockKind, InlineMark, SourceDocument
 
 MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
@@ -154,7 +154,8 @@ class EpubIngestor:
             raise IngestError(f"{path.name} is not a readable EPUB file ({error_reason(e)})") from e
         blocks = make_blocks(str(path), items, marks, protect)
         for block, place in zip(blocks, places, strict=True):
-            block.provenance.word_kept = not place.writable and block.provenance.keep is None
+            held = can_write(place, block.provenance.marks) or block.provenance.keep is not None
+            block.provenance.word_kept = not held
         return SourceDocument(
             source_path=str(path),
             format=self.format,

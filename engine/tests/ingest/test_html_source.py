@@ -18,12 +18,13 @@ def test_only_the_blocks_that_cannot_be_written_back_are_marked(tmp_path):
     blocks = _ingest(
         tmp_path,
         """<h1>Safe</h1><ul><li><a href="two.html">Safe menu entry</a></ul>
-        <p>Not <a href="two.html">safe</a></p><pre>code <a href=x>left</a></pre><hr>
+        <p>Not <q>safe</q></p><pre>code <a href=x>left</a></pre><hr>
         <p>Safe <a href="https://example.org">link</a> and <b>bold</b><img alt="A safe cat">
+        <p>Safe <a href="two.html">page</a>, <a href="#a">place</a>, <a href="">none</a>
         <p>Never <b>closed""",
     )
     assert [b.text for b in blocks if b.provenance.word_kept] == ["Not safe", "Never closed"]
-    assert len(blocks) == 8
+    assert len(blocks) == 9
 
 
 @pytest.mark.parametrize(

@@ -187,22 +187,40 @@ def test_inline_formatting_is_recorded_as_marks(tmp_path):
         (MarkKind.UNDERLINE, None, "souligné"),
         (MarkKind.BOLD, None, "fort"),
         (MarkKind.ITALIC, None, "et"),
-    ]  # links within the book or page have no address a Word file could open
+        (MarkKind.LINK, "#note", "renvoi"),
+        (MarkKind.LINK, "chapitre2.xhtml", "suite"),
+    ]
     assert doc.blocks[1].provenance.marks == []
     assert doc.blocks[2].kind is BR and doc.blocks[2].provenance.marks == []
     assert doc.blocks[3].text == "a  b" and doc.blocks[3].provenance.marks == []
     assert doc.blocks[3].provenance.keep is KeepReason.CODE
 
 
-def test_unsafe_or_malformed_link_targets_are_no_links(tmp_path):
-    doc = HtmlIngestor().ingest(
-        _write(
-            tmp_path,
-            "<p>A <a href='javascript:alert(1)'>x</a> <a href='http://[bad'>y</a> "
-            "<a href='file:///etc/passwd'>z</a>.</p>",
-        )
-    )
-    assert doc.blocks[0].text == "A x y z." and doc.blocks[0].provenance.marks == []
+def test_a_link_of_any_kind_is_recorded(tmp_path):
+    """CGL-282: the same page can be written with it. No other download is."""
+    for href, held in [
+        ("two.html", "two.html"),
+        (" /contact\n", "/contact"),
+        ("#terms", "#terms"),
+        ("", ""),
+        ("javascript:alert(1)", "javascript:alert(1)"),
+        ("http://[bad", "http://[bad"),
+        ("file:///etc/passwd", "file:///etc/passwd"),
+        ("p?a=1&region=2&#233;", "p?a=1&region=2\u00e9"),
+        ("a&#1;b", "ab"),  # neither XML nor the database takes the character
+        ("x" * 2000, "x" * 2000),
+    ]:
+        doc = HtmlIngestor().ingest(_write(tmp_path, f'<p>A <a href="{href}">x</a> B.</p>'))
+        [mark] = doc.blocks[0].provenance.marks
+        assert (mark.kind, mark.href, mark.start, mark.end) == (MarkKind.LINK, held, 2, 3)
+        assert not doc.blocks[0].provenance.word_kept
+
+
+def test_an_address_too_long_to_repeat_is_not_recorded(tmp_path):
+    page = f'<p>A <a href="data:,{"x" * 2000}">x</a> B.</p><p><a>C</a> D</p>'
+    long, no_link = HtmlIngestor().ingest(_write(tmp_path, page)).blocks
+    assert long.provenance.marks == [] and long.provenance.word_kept
+    assert no_link.provenance.marks == [] and not no_link.provenance.word_kept
 
 
 def test_line_breaks_keep_marks_on_their_lines(tmp_path):

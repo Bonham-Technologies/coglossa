@@ -5,6 +5,7 @@ plain and flagged, markers appear in no export, and older runs export as before.
 import io
 import json
 import re
+import zipfile
 from datetime import UTC, datetime
 
 import docx
@@ -254,12 +255,50 @@ def test_links_in_a_header_belong_to_the_header():
     ]
 
 
-def test_a_stored_link_to_a_script_is_written_without_its_target():
+def test_a_stored_link_to_a_script_is_plain_text():
     report = make_report()
     report.spans[0].formatting = SpanFormatting(
         text="Chapter One",
         marks=[InlineMark(start=8, end=11, kind=MarkKind.LINK, href="javascript:alert(1)")],
     )
     data = clean_docx(report)
-    assert _formatted(_runs(data)) == [("One", {"underline"})]
-    assert b"javascript" not in data
+    assert _formatted(_runs(data)) == []  # nor underlined: it leads nowhere (CGL-282)
+    assert b"javascript" not in _document(data)
+
+
+def _document(data: bytes) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return b"".join(z.read(name) for name in z.namelist())
+
+
+async def test_links_to_a_place_on_a_site_are_plain_in_every_other_download(
+    tmp_path, make_config, fake_backend
+):
+    """CGL-282: a web page's passages have them, for that page's own download."""
+    path = tmp_path / "page.html"
+    links = [
+        "secret.html",
+        "#secret",
+        "javascript:secret()",
+        "file:///secret",
+        "http://[secret",
+        "",
+    ]
+    words = " ".join(f'Le <a href="{href}">chat</a> dort.' for href in links)
+    path.write_text(f'<html lang="fr"><p>{words} <a href="https://example.org/1">Fin.</a></p>')
+    report = await _translate(path, make_config(), fake_backend)
+    marks = [m for b in report.blocks for m in b.provenance.marks]
+    assert [m.href for m in marks] == [*links, "https://example.org/1"]
+    kept = [m.href for s in report.spans if s.formatting for m in s.formatting.marks]
+    assert kept == [*links, "https://example.org/1"]
+    # the prompts carry each as any other formatting, and no address
+    asked = [json.dumps(c.request, ensure_ascii=False) for c in report.llm_calls if c.request]
+    assert any("Le <1>chat</1> dort." in text for text in asked)
+    assert not any("secret" in text for text in asked)
+    for data in (clean_docx(report), bilingual_docx(report)):
+        assert b"secret" not in _document(data)
+        assert {frozenset(props) for text, props in _formatted(_runs(data)) if "chat" in text} <= {
+            frozenset({"bold"})
+        }
+    assert "secret" not in render_html(report)
+    assert b"secret" not in tmx_bytes(report)
