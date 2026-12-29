@@ -84,6 +84,13 @@ def test_guide_check_not_applicable():
         ("Art", "新しいpartirを使う", False),  # still not inside a longer Latin word
         ("Art", "partir 東京", False),
         ("  ", "anything", False),
+        ("°C", "Bei 20°C.", True),  # an edge that is a sign needs no boundary (CGL-292)
+        ("C++", "in C++17", True),
+        ("§", "§5 BGB", True),
+        ("Nr.", "Siehe Nr.5", True),
+        ("art.", "ein Teil, part.", False),  # but its letters still do
+        ("-er", "Baker-er", True),
+        ("C++", "ABC++", False),
     ],
 )
 def test_term_in_respects_word_boundaries(term, text, found):

@@ -141,6 +141,9 @@ def test_a_term_inside_another_word_is_not_found(term, rendering, text):
         ("会议", "本次会议很重要。"),  # no spaces between words: anywhere in the text
         ("東京", "新東京駅で会う。"),
         ("EU", "EU는 크다."),
+        ("°C", "Bei 20°C."),  # a sign ends a word by itself
+        ("§", "Nach §5 BGB."),
+        ("Nr.", "Siehe Nr.5."),
     ],
 )
 def test_a_term_that_starts_a_word_is_found(term, text):
