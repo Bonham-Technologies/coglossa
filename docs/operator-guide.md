@@ -288,7 +288,7 @@ A plain translator sees only that one message: no system message and no formatti
 | `{{ source_lang }}`, `{{ target_lang }}` | `German (de)`, `Chinese, in Simplified Chinese characters (zh-Hans)` |
 | `{{ source_code }}`, `{{ target_code }}` | `de`, `zh-Hans`: the language codes exactly as the run has them |
 | `{{ source_base_code }}`, `{{ target_base_code }}` | `de`, `zh`: the language code alone, without script or region, in lower case |
-| `{{ terms }}` | the guide's entries whose term or name, or one of its other source forms, is in the sentences sent, each with `.source` (the form found, as the guide writes it), `.target` (the guide's translation) and `.locked`: locked entries first, then in the guide's order (terms, then names), at most 20. Empty when none is found; an entry without a translation is left out |
+| `{{ terms }}` | the guide's entries whose term or name, or one of its other source forms, starts a word in the sentences sent (one of three letters or fewer has to be the whole word; in Chinese, Japanese, Korean, Thai, Lao, Khmer and Burmese it can be anywhere; where a language joins a small word to the front of a term, as Arabic does with "the", list the joined form as a source form), each with `.source` (the form found, as the guide writes it), `.target` (the guide's translation) and `.locked`: locked entries first, then in the guide's order (terms, then names), at most 20. Empty when none is found; an entry without a translation is left out |
 | `{{ context_before }}` | the text before the sentences sent: the end of the passage before and the earlier sentences of this one, at most 800 characters, never text left as written |
 | `{{ style }}` | the guide's style notes, as written in the guide |
 
@@ -966,6 +966,9 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
   encoding it declares, is translated as before, but this download is refused with a message that
   says why. So is one whose stored original is no longer the file that was translated, and one with
   very long tags that the translation would need many times over (more than a million characters).
+- So is a page with more than 250,000 tags (each `<` in the file counts: opening and closing
+  tags, and one in a script too), which would take too much memory to write back. It is translated,
+  and has every other download (CGL-304).
 - Web pages translated before this download existed can be downloaded this way too, but no notice
   names what is left for what it holds. Upload the file again to have it named.
 - A page or book read by an older version has no record of its links to other pages or places, so a

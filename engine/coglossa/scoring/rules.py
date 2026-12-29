@@ -2,6 +2,7 @@
 ratio, and MQM-style judge penalties. Pure functions; no I/O."""
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import Literal
@@ -45,7 +46,8 @@ def term_in(term: str, text: str) -> bool:
     boundary (and a right one for terms of 3 characters or fewer, e.g. "UE" vs "que").
     Terms in spaceless scripts (CJK, kana, Thai, Lao, Khmer, Myanmar) match as substrings.
     Characters of those scripts and Hangul do not count as word characters, so a Latin term
-    touching them ("新しいCoglossaを", "EU는") is still found."""
+    touching them ("新しいCoglossaを", "EU는") is still found. So is a term whose
+    edge at a letter or digit is a sign ("°C" in "20°C")."""
     needle = term.strip().casefold()
     if not needle:
         return False
@@ -56,9 +58,16 @@ def _term_pattern(needle: str) -> str:
     """The pattern term_in searches for `needle`, a term trimmed and casefolded."""
     if SPACELESS.search(needle):
         return re.escape(needle)
-    return (
-        f"(?<!{_WORD_CHAR})" + re.escape(needle) + (f"(?!{_WORD_CHAR})" if len(needle) <= 3 else "")
-    )
+    # an edge that is a sign needs no boundary: "20°C", "§5", "Nr.5" (CGL-292)
+    left = f"(?<!{_WORD_CHAR})" if _in_word(needle[0]) else ""
+    right = f"(?!{_WORD_CHAR})" if len(needle) <= 3 and _in_word(needle[-1]) else ""
+    return left + re.escape(needle) + right
+
+
+def _in_word(char: str) -> bool:
+    """Whether a term's edge is part of a word, not a sign: a word character, or a mark written
+    on one, such as a Hindi vowel sign or an accent that is a character of its own."""
+    return re.match(_WORD_CHAR, char) is not None or unicodedata.category(char).startswith("M")
 
 
 def without_terms(terms: Iterable[str], text: str) -> str:
