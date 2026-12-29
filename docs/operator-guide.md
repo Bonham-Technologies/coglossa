@@ -288,7 +288,7 @@ A plain translator sees only that one message: no system message and no formatti
 | `{{ source_lang }}`, `{{ target_lang }}` | `German (de)`, `Chinese, in Simplified Chinese characters (zh-Hans)` |
 | `{{ source_code }}`, `{{ target_code }}` | `de`, `zh-Hans`: the language codes exactly as the run has them |
 | `{{ source_base_code }}`, `{{ target_base_code }}` | `de`, `zh`: the language code alone, without script or region, in lower case |
-| `{{ terms }}` | the guide's entries whose term or name, or one of its other source forms, is in the sentences sent, each with `.source` (the form found, as the guide writes it), `.target` (the guide's translation) and `.locked`: locked entries first, then in the guide's order (terms, then names), at most 20. Empty when none is found; an entry without a translation is left out |
+| `{{ terms }}` | the guide's entries whose term or name, or one of its other source forms, starts a word in the sentences sent (one of three letters or fewer has to be the whole word; in a script written without spaces, such as Chinese, it can be anywhere), each with `.source` (the form found, as the guide writes it), `.target` (the guide's translation) and `.locked`: locked entries first, then in the guide's order (terms, then names), at most 20. Empty when none is found; an entry without a translation is left out |
 | `{{ context_before }}` | the text before the sentences sent: the end of the passage before and the earlier sentences of this one, at most 800 characters, never text left as written |
 | `{{ style }}` | the guide's style notes, as written in the guide |
 

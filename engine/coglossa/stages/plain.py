@@ -24,6 +24,7 @@ from coglossa.languages import base_code, language_name
 from coglossa.llm.agent import UNUSABLE_OUTPUT, StructuredOutputError, extract_json
 from coglossa.llm.types import OVERSIZE_ERRORS
 from coglossa.schema import Candidate, DocumentProfile, Entity, GlossaryEntry, Guide, Segment
+from coglossa.scoring.rules import term_in
 from coglossa.segment.text_metrics import estimate_tokens
 from coglossa.stages.context import StageContext
 
@@ -75,9 +76,11 @@ def _one_line(text: str) -> str:
 
 
 def _found(entry: GlossaryEntry | Entity, folded: str) -> list[str]:
-    """The entry's source words (the term or name first) found in `folded`, on one line each."""
+    """The entry's source words (the term or name first) found in `folded`, on one line each. One
+    inside another word is not found (CGL-292), as in the check for locked terms (`term_in`)."""
     words = (_one_line(w) for w in entry.source_words)
-    return [w for w in words if w and w.casefold() in folded]
+    # the plain search first: it is quick, and a guide can hold thousands of entries
+    return [w for w in words if w.casefold() in folded and term_in(w, folded)]
 
 
 def _entries(guide: Guide, names: bool) -> list[GlossaryEntry | Entity]:
@@ -86,8 +89,9 @@ def _entries(guide: Guide, names: bool) -> list[GlossaryEntry | Entity]:
 
 
 def plain_terms(guide: Guide, text: str, *, names: bool = True) -> list[Term]:
-    """The guide's entries found in `text`, as matched for the JSON translators (guide_slice):
-    locked ones first, then in the guide's order (terms, then names), at most MAX_PLAIN_TERMS.
+    """The guide's entries found in `text` as words of it, which is stricter than what the JSON
+    translators see (guide_slice): a small model writes every rendering it is given (CGL-292).
+    Locked ones first, then in the guide's order (terms, then names), at most MAX_PLAIN_TERMS.
     `source` is the first of the entry's term and source forms found, so an inflected form the
     text uses is shown as written in the guide; an entry with no rendering is left out."""
     folded = text.casefold()

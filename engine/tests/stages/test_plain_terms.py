@@ -112,6 +112,64 @@ def test_terms_are_capped():
     assert [t["source"] for t in terms[1:3]] == ["w00", "w01"]
 
 
+def _locked(*pairs):
+    return [GlossaryEntry(term=t, rendering=r, locked=True) for t, r in pairs]
+
+
+@pytest.mark.parametrize(
+    ("term", "rendering", "text"),
+    [
+        ("UE", "EU", "Je pense que la partie commence."),
+        ("art", "Kunst", "Je pense que la partie commence."),
+        ("chat", "cat", "Un achat important."),
+        ("ART", "Kunst", "Die Artikel."),  # a term of three letters or fewer is a whole word
+    ],
+)
+def test_a_term_inside_another_word_is_not_found(term, rendering, text):
+    """CGL-292: a small MT model writes every rendering it is given into its answer."""
+    guide = _guide(*_locked((term, rendering)))
+    assert plain_terms(guide, text) == []
+    assert _widest_terms(guide, text, True) == [[], [], [], []]
+
+
+@pytest.mark.parametrize(
+    ("term", "text"),
+    [
+        ("UE", "L'UE et la France."),
+        ("chat", "Deux chats dorment."),  # an ending is still the same word
+        ("Rathaus", "Das alte\nRathaus."),
+        ("会议", "本次会议很重要。"),  # no spaces between words: anywhere in the text
+        ("東京", "新東京駅で会う。"),
+        ("EU", "EU는 크다."),
+    ],
+)
+def test_a_term_that_starts_a_word_is_found(term, text):
+    assert [t["source"] for t in plain_terms(_guide(*_locked((term, "r"))), text)] == [term]
+
+
+def test_a_source_form_inside_another_word_is_not_shown():
+    entry = GlossaryEntry(term="Rat", rendering="council", source_forms=["Räte", "Rats"])
+    assert plain_terms(_guide(entry), "Der Vorrat, die Geräte.") == []
+    assert plain_terms(_guide(entry), "Der Vorrat des Rats.")[0]["source"] == "Rats"
+
+
+def test_terms_inside_other_words_do_not_use_up_the_cap():
+    false_hits = _locked(*((f"ort{k:02}", "x") for k in range(MAX_PLAIN_TERMS)))
+    guide = _guide(*false_hits, GlossaryEntry(term="Hafen", rendering="harbour"))
+    text = " ".join(f"W{e.term}" for e in false_hits) + " am Hafen"
+    assert [t["source"] for t in plain_terms(guide, text)] == ["Hafen"]
+
+
+def test_the_room_estimate_counts_every_term_a_call_can_get():
+    """Each call is sent some of a chunk's sentences: a term found in them is found in the chunk,
+    whatever the sentences before and after them end and start with."""
+    guide = _guide(*_locked(("Ort", "place"), ("UE", "EU"), ("Hafen", "harbour")))
+    sentences = ["Am Platz", " Ort ", "UE", "Hafen", "x"]
+    chunk = {t["source"] for t in _widest_terms(guide, "\n".join(sentences), True)[0]}
+    calls = {t["source"] for s in sentences for t in plain_terms(guide, s.strip())}
+    assert calls == chunk == {"Ort", "UE", "Hafen"}
+
+
 def test_the_room_estimate_takes_the_widest_entries_and_forms():
     entries = [GlossaryEntry(term=f"w{k:02}", rendering="r") for k in range(25)]
     long = GlossaryEntry(term="lang", rendering="a much longer rendering", source_forms=["langes"])
