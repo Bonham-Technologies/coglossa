@@ -329,7 +329,7 @@ wheels = [
 
 [[package]]
 name = "coglossa"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "../engine" }
 dependencies = [
     { name = "alembic" },
@@ -390,7 +390,7 @@ dev = [
 
 [[package]]
 name = "coglossa-api"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "coglossa" },
