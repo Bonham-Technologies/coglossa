@@ -362,6 +362,21 @@ def test_guide_slice_finds_an_entry_by_its_source_forms():
     assert [e.name for e in sliced.entities] == ["Москва"]
 
 
+def test_guide_slice_keeps_an_entry_found_inside_a_longer_word():
+    """CGL-292: unlike a plain translator's terms. Many languages write a term with what comes
+    before it as one word, and these agents would lose the entry without a sign."""
+    guide = Guide(
+        summary="",
+        style_guide="",
+        glossary=[
+            GlossaryEntry(term="وزارة", rendering="ministry"),
+            GlossaryEntry(term="Vertrag", rendering="contract"),
+        ],
+    )
+    sliced = guide_slice(guide, "الوزارة. Der Arbeitsvertrag.")
+    assert [g.term for g in sliced.glossary] == ["وزارة", "Vertrag"]
+
+
 def test_the_agents_see_forms_only_where_an_entry_has_them():
     """CGL-109: a guide without forms reads to the agents exactly as before."""
     guide = Guide(
