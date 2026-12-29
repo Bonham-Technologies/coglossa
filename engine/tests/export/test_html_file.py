@@ -6,9 +6,11 @@ import re
 
 import pytest
 
+from coglossa.export.html import render_html
 from coglossa.export.html_file import translated_html
 from coglossa.export.kept import kept_blocks, kept_notices
 from coglossa.export.office import ExportError
+from coglossa.ingest import html_source
 from coglossa.ingest.html import HtmlIngestor
 from coglossa.schema import (
     BlockKind,
@@ -687,6 +689,24 @@ def test_a_file_that_cannot_be_followed_is_read_but_not_written(tmp_path, page, 
     assert not any(b.provenance.word_kept for b in report.blocks)
     with pytest.raises(ExportError, match=f"could not be written back as an HTML file.*{why}"):
         translated_html(report, data)
+
+
+def test_a_page_with_too_many_tags_has_every_download_but_this_one(tmp_path, monkeypatch):
+    """CGL-304. One read before there was a limit too: its blocks can be marked."""
+    page = "<p>Un <b>chat</b>.</p><p>Deux <q>chiens</q>.</p>"
+    data, before = as_is(tmp_path, page, change=str.upper)
+    assert [b.provenance.word_kept for b in before.blocks] == [False, True]
+    monkeypatch.setattr(html_source, "_MOST_TAGS", 7)
+    _, now = as_is(tmp_path, page, change=str.upper)
+    for report in (before, now):
+        with pytest.raises(ExportError) as refused:
+            translated_html(report, data)
+        assert str(refused.value) == (
+            "source.html could not be written back as an HTML file: it has more than 7 tags"
+        )
+        assert "UN CHAT." in render_html(report)
+    monkeypatch.setattr(html_source, "_MOST_TAGS", 8)
+    assert b"<p>UN <b>CHAT</b>.</p>" in translated_html(now, data)
 
 
 # ----------------------------------------------------------- whatever the markup is

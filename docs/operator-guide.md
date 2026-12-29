@@ -966,6 +966,9 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
   encoding it declares, is translated as before, but this download is refused with a message that
   says why. So is one whose stored original is no longer the file that was translated, and one with
   very long tags that the translation would need many times over (more than a million characters).
+- So is a page with more than 250,000 tags (each `<` in the file counts: opening and closing
+  tags, and one in a script too), which would take too much memory to write back. It is translated,
+  and has every other download (CGL-304).
 - Web pages translated before this download existed can be downloaded this way too, but no notice
   names what is left for what it holds. Upload the file again to have it named.
 - A page or book read by an older version has no record of its links to other pages or places, so a

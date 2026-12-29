@@ -17,7 +17,10 @@ a place keeps its original words.
 CGL-281: a chapter of an EPUB book is read the same way, as XML: an XML reader ends a CDATA section,
 a comment that starts "<!-->", an instruction or a DOCTYPE with declarations inside elsewhere than
 ingest's HTML parser does, so a chapter with one is not followed. Nor is one whose declaration names
-another encoding than UTF-8, which ingest doesn't read it in, or one with too many tags.
+another encoding than UTF-8, which ingest doesn't read it in.
+
+CGL-304: nor is a page or chapter with too many tags (`_MOST_TAGS`): following one takes far more
+memory than its size. The page is read without, and the same-file download refuses it.
 
 CGL-282: a link to another page of the site or a place in this one is written back like any other,
 when the block's marks have it (`can_write`): a file read before they were recorded keeps those
@@ -93,8 +96,9 @@ _UTF8 = re.compile(r"\s*utf-?8\s*", re.IGNORECASE)
 _CHARSET = re.compile(r"""charset\s*=\s*["']?([^\s;"']+)""", re.IGNORECASE)
 _XML_ENCODING = re.compile(r"""\ufeff?\s*<\?xml\s[^>]*?\sencoding\s*=\s*["']([^"'>]*)""")
 _XML_DIFFERS = "it holds text that an XML reader reads differently"
-# More tags than any real chapter has. Each takes over a kilobyte to follow, and a book of a few
-# kilobytes can unpack to millions of them (CGL-281)
+# More tags than any real chapter or nearly any page has, counted as each "<", one in a script too.
+# Each takes a kilobyte or more to follow: a book of a few kilobytes can unpack to millions of them
+# (CGL-281), and a page of a few megabytes can hold as many (CGL-304)
 _MOST_TAGS = 250_000
 _FORMATS = 64  # more formats around one text than this are tags that were never closed
 _DEEP = 64  # and so are more inline elements inside each other than this
@@ -180,8 +184,8 @@ class HtmlSource:
     def __init__(self, data: bytes, *, xml: bool = False) -> None:
         self.xml = xml
         self.text, self.encoding = _decode(data)
-        if xml and self.text.count("<") > _MOST_TAGS:
-            raise SourceError("it has too many tags")
+        if self.text.count("<") > _MOST_TAGS:  # before the source is split into tokens
+            raise SourceError(f"it has more than {_MOST_TAGS:,} tags")
         self.tokens = _tokens(self.text, xml)
         declared = _XML_ENCODING.match(self.text) if xml else None
         if data.isascii():
