@@ -18,6 +18,14 @@ IGNORE = [".venv", "**/__pycache__", "tests", "node_modules", "dist", "coverage"
 API_LABEL = "coglossa-api"  # the web endpoint URLs are https://<workspace>--<label>.modal.run
 KICK_LABEL = "coglossa-kick"
 SCORER_LABEL = "coglossa-scorer"
+# what each step of the cron leans on, by a name that says nothing private: Corelata's cron uses
+# the same names, so an outage of one of them shows as one (cron_rule.py)
+CRON_DEPENDENCIES = {
+    "config_guard": "coglossa-config",
+    "pool_startup": "shared-postgres",
+    "queue_check": "shared-postgres",
+    "spawn": "modal",
+}
 TORCH_INDEX = "cu126"  # the repo's tested CUDA build (Makefile CUDA_INDEX); runs on the L4
 # uv, the version the Dockerfiles copy from ghcr.io/astral-sh/uv, from PyPI with its hashes
 UV_REQUIREMENTS = REPO / "deploy" / "hosted" / "modal" / "uv-requirements.txt"
@@ -47,7 +55,7 @@ app_image = (
     )
     .add_local_file(HOSTED_TEMPLATE, str(CONFIG), copy=True)
     .env({"COGLOSSA_CONFIG": str(RENDERED)})
-    .add_local_python_source("settings")  # not copied: must stay the last step
+    .add_local_python_source("settings", "ticks")  # not copied: must stay the last step
 )
 
 def _config():
@@ -101,15 +109,20 @@ def kick(authorization: str | None = Header(None)):
 def cron():
     """Starts a worker when a job is waiting and no worker is alive (one queued as a worker
     decided to exit, a failed kick, a retry whose backoff has passed), or when a worker that
-    died left jobs stalled."""
-    import asyncio
+    died left jobs stalled. It prints what it did as event lines (README.md, "The cron's events
+    and alert rule")."""
+    from ticks import Tick, run_tick  # here: the scorer's image doesn't hold it
 
-    from coglossa.store.db import database_url
-    from coglossa.worker.app import needs_worker
+    def load():
+        from functools import partial
 
-    cfg = _config()
-    if asyncio.run(needs_worker(database_url(cfg), cfg.worker.stalled_after_s)):
-        worker.spawn()
+        from coglossa.store.db import database_url
+        from coglossa.worker.app import queue_status
+
+        cfg = _config()
+        return partial(queue_status, database_url(cfg), cfg.worker.stalled_after_s)
+
+    run_tick(Tick("coglossa", CRON_DEPENDENCIES), load=load, spawn=worker.spawn)
 
 
 @app.function(image=app_image, secrets=[secret], timeout=900)

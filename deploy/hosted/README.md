@@ -171,6 +171,133 @@ Redeploy the Vercel project after changing either variable.
   (`vercel/lib/route.ts` and `vercel/middleware.ts`, with `vercel/vercel.json` as a backstop).
   Smoke check 6 confirms it on the live deployment. The public site (`site/`) sends neither.
 
+## The cron's events and alert rule
+
+Every five minutes the cron asks the queue whether a worker is needed. It prints what it did as
+JSON lines on stdout, one object per line (`modal/ticks.py`): one line for each phase it tries,
+then exactly one last line for the whole run, called a tick. Corelata's hosted cron prints the
+same lines, so one rule reads both.
+
+| Field | Value |
+|---|---|
+| `event`, `v` | `hosted_cron`, `1` |
+| `kind` | `phase`, or `tick` for the last line |
+| `tick` | a random id, the same on every line of one tick |
+| `ts` | when the line was printed, UTC |
+| `app` | `coglossa` or `corelata` |
+| `dependency` | what the phase leans on: `coglossa-config` (`corelata-config`), `shared-postgres` or `modal`; null when the line has no phase |
+| `phase` | `config_guard` (imports and config), `pool_startup` (connecting), `queue_check` (reading the queue), `spawn` (asking Modal for a worker). On the last line, the phase that failed or was cancelled; null when none was |
+| `attempt` | which try of that phase this is; on the last line, the most tries any phase took |
+| `elapsed_ms` | how long the phase or the tick took, from a clock that never jumps |
+| `outcome` | a phase: `ok`, `failed`, `cancelled`. A tick: `idle`, `live_worker` (work is due and a worker that is alive will take it), `spawn_requested`, `failed`, `cancelled` |
+| `error` | the class of the error, from the fixed list in `ticks.py`, or `other` |
+| `decision` | `unknown` until the queue has been read, then `none`, `live_worker` or `spawn` |
+| `due`, `stalled` | what the queue holds; null until it has been read |
+
+- `spawn_requested` means Modal took the request, not that a job was done.
+- A database that doesn't answer is `failed` with `decision` `unknown`, never `idle`.
+- A failed tick still fails the call on Modal, with the error `CronFailed: <phase>: <class>`. No
+  line and no error holds a message, an address, a query or a job. To see why a phase fails, run
+  `doctor` (above): after a `KeyError` or `ConfigError` it names the setting.
+- An error between two phases, such as a pool that fails to close, has only a last line, with no
+  phase. A container that Modal kills at its time limit prints no last line: only the rule's 12
+  minutes see it.
+
+**Read the lines.** This only reads logs, which Modal keeps for one day on Starter:
+
+```
+modal app logs coglossa --since 2h --source stdout --search hosted_cron > events.jsonl
+```
+
+**The rule** (`modal/cron_rule.py`) runs by hand on lines saved from one or both apps. It uses no
+network and no database, and sends no alert.
+
+- It counts last lines, once per app and tick, never phases or tries. A `cancelled` tick is
+  neither a success nor a failure.
+- The first failed tick is a **warning**.
+- Two failed ticks in a row, or 12 minutes without a successful one, are **critical**. Silence
+  counts from the start of monitoring, which `--monitor` gives for each app. The level never
+  drops while the incident is open.
+- An incident clears after two successful ticks in a row with nothing due or stalled.
+- Work due or stalled in three ticks in a row is a **backlog**: a warning of its own, also when
+  every tick succeeds.
+- Incidents on one dependency that overlap, or start within 10 minutes of each other, are one
+  incident. It shows each app's state, and clears when the last app has. An app that recovers and
+  fails again while the incident is open is listed again. An incident's dependency is the one that
+  opened it. Silence has no line to name one, so it counts under `modal` and never
+  joins a database incident.
+- Lines it can't read, from an app it wasn't told about, or from outside the time it watches are
+  counted under `skipped`.
+
+**Example.** `modal/cron_events.example.jsonl` holds made-up lines shaped like the database outage
+of 2026-12-22, with one line delivered twice. Both apps lost the same database; Coglossa has had
+two good ticks since and Corelata one, so it is one incident and still open:
+
+```
+python deploy/hosted/modal/cron_rule.py \
+  --monitor coglossa=2026-12-22T22:30:00Z --monitor corelata=2026-12-22T22:30:00Z \
+  --now 2026-12-22T22:53:00Z deploy/hosted/modal/cron_events.example.jsonl
+```
+
+It prints:
+
+```json
+{
+  "now": "2026-12-22T22:53:00Z",
+  "level": "critical",
+  "incidents": [
+    {
+      "dependency": "shared-postgres",
+      "state": "open",
+      "level": "critical",
+      "started": "2026-12-22T22:37:58Z",
+      "cleared": null,
+      "apps": [
+        {
+          "app": "coglossa",
+          "state": "cleared",
+          "level": "critical",
+          "started": "2026-12-22T22:37:58Z",
+          "cleared": "2026-12-22T22:52:29Z",
+          "failed_ticks": 2,
+          "errors": [
+            "PoolTimeout"
+          ]
+        },
+        {
+          "app": "corelata",
+          "state": "open",
+          "level": "critical",
+          "started": "2026-12-22T22:38:50Z",
+          "cleared": null,
+          "failed_ticks": 2,
+          "errors": [
+            "PoolTimeout"
+          ]
+        }
+      ]
+    }
+  ],
+  "backlogs": [],
+  "apps": {
+    "coglossa": {
+      "ticks": 5,
+      "last_success": "2026-12-22T22:52:29Z"
+    },
+    "corelata": {
+      "ticks": 4,
+      "last_success": "2026-12-22T22:48:21Z"
+    }
+  },
+  "skipped": {
+    "duplicate": 1,
+    "unreadable": 0,
+    "unmonitored": 0,
+    "outside_window": 0
+  }
+}
+```
+
 ## Costs and spending limits
 
 Set all three before sharing the URL.

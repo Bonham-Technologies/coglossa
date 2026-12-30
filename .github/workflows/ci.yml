@@ -173,8 +173,9 @@ jobs:
       # The settings tests run in the engine environment so coglossa.config is importable and
       # test_the_rendered_config_is_valid runs instead of skipping. --no-cov drops the engine's
       # coverage gate, which does not apply to this directory. COGLOSSA_FORBID_SKIP (see
-      # conftest.py) turns any skip into a failure, so the config test is enforced.
-      - run: COGLOSSA_FORBID_SKIP=1 uv run --with pyyaml --with fastapi --with httpx pytest ../deploy/hosted/modal/test_settings.py -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal
+      # conftest.py) turns any skip into a failure, so the config test is enforced. The cron's
+      # tests use a fake Modal, and a closed local port for the database that doesn't answer.
+      - run: COGLOSSA_FORBID_SKIP=1 uv run --with pyyaml --with fastapi --with httpx pytest ../deploy/hosted/modal -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal
         working-directory: engine
       - run: uv run --with-requirements deploy/hosted/modal/requirements.txt python deploy/hosted/modal/check_app.py
   e2e:
