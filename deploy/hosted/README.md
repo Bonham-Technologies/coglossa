@@ -203,6 +203,24 @@ same lines, so one rule reads both.
   phase. A container that Modal kills at its time limit prints no last line: only the rule's 12
   minutes see it.
 
+**The one retry.** When the database doesn't answer, the cron waits a random 1 to 4 seconds and
+reads the queue once more, with a new connection pool (`read_queue` in `ticks.py`).
+
+- It tries again only after a pool that couldn't start (30 s) or a connection that timed out. A
+  refused password, an unknown database, a missing table, any other error or a cancelled call ends
+  the tick at once. A refusal hides behind the pool's timeout, so the cron reads the text of the
+  last connection error to tell; the line names it, for example `InvalidPassword`. A refusal whose
+  text it doesn't know costs one more try.
+- Both reads and the wait share 75 seconds. Past that the read is cancelled and closes its pool:
+  its phase says `cancelled`, and the tick is `failed` with `TimeoutError`. When the wait would use
+  up what is left, there is no second read.
+- Only the read is repeated. The worker is started at most once per tick, after it, and a spawn
+  that fails is not tried again.
+- A retry shows as a second line for the phase, with `attempt` 2. The rule below counts the tick
+  once, by how it ended.
+- It bridges a short fault, not an outage: on 2026-12-22 the database was away for minutes, and
+  both reads would have failed.
+
 **Read the lines.** This only reads logs, which Modal keeps for one day on Starter:
 
 ```
