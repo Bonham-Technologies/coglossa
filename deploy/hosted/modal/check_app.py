@@ -36,11 +36,11 @@ if labels != EXPECTED_LABELS:
 
 
 def import_as_in_a_container() -> types.ModuleType:
-    """Run settings.py and app.py from /root, as Modal mounts them, with modal.is_local()
+    """Run settings.py, ticks.py and app.py from /root, as Modal mounts them, with modal.is_local()
     False; returns the app module."""
     modules = {}
     with mock.patch.object(modal, "is_local", lambda: False), mock.patch.dict(sys.modules):
-        for name in ("settings", "app"):
+        for name in ("settings", "ticks", "app"):
             module = types.ModuleType(name)
             module.__file__ = f"/root/{name}.py"
             sys.modules[name] = module
