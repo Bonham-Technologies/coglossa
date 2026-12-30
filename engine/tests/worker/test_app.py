@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import os
@@ -6,6 +7,7 @@ import signal
 from types import SimpleNamespace
 
 import procrastinate
+import psycopg_pool
 import pytest
 from sqlalchemy import text
 
@@ -649,6 +651,79 @@ async def test_a_job_running_on_a_live_worker_needs_none(db, pg_url):
         )
     status = await queue_status(pg_url, 60)
     assert not status.has_work and not status.needs_worker
+
+
+class _Phases:
+    """Records the phases a queue check enters, and how each one ended."""
+
+    def __init__(self):
+        self.ended = []
+
+    @contextlib.contextmanager
+    def __call__(self, name):
+        try:
+            yield
+        except BaseException as e:
+            self.ended.append((name, type(e).__name__))
+            raise
+        self.ended.append((name, "ok"))
+
+
+@pytest.fixture
+def queries(monkeypatch):
+    """The queue queries sent, by the procrastinate connector's method that sends each."""
+    sent = []
+    for method in ("execute_query_one_async", "execute_query_all_async"):
+        real = getattr(procrastinate.PsycopgConnector, method)
+
+        async def spy(self, query, *, _real=real, _method=method, **arguments):
+            sent.append(_method)
+            return await _real(self, query, **arguments)
+
+        monkeypatch.setattr(procrastinate.PsycopgConnector, method, spy)
+    return sent
+
+
+async def test_a_queue_check_names_its_phases_and_reads_as_often_as_before(db, pg_url, queries):
+    await _defer_finish(pg_url)
+    queries.clear()
+    plain = await queue_status(pg_url, 60)
+    before = list(queries)
+    queries.clear()
+    phases = _Phases()
+    assert await queue_status(pg_url, 60, phase=phases) == plain
+    assert phases.ended == [("pool_startup", "ok"), ("queue_check", "ok")]
+    assert queries == before
+    assert len(before) == 3
+
+
+async def test_a_database_that_never_answers_fails_before_the_queue_is_read(monkeypatch):
+    """The pool's start gives up (30 s in production) and nothing is left behind."""
+    pools = []
+    real = psycopg_pool.AsyncConnectionPool.wait
+
+    async def impatient(self, timeout):
+        pools.append(self)
+        await real(self, 0.2)
+
+    monkeypatch.setattr(psycopg_pool.AsyncConnectionPool, "wait", impatient)
+    before = (worker_app.app.connector, worker_app.app.job_manager.connector)
+    phases = _Phases()
+    with pytest.raises(psycopg_pool.PoolTimeout):
+        await queue_status("postgresql://u:p@127.0.0.1:9/none", 60, phase=phases)
+    assert phases.ended == [("pool_startup", "PoolTimeout")]
+    assert [p.closed for p in pools] == [True]
+    assert (worker_app.app.connector, worker_app.app.job_manager.connector) == before
+
+
+async def test_a_queue_that_cannot_be_read_fails_in_its_own_phase(db, pg_url, monkeypatch):
+    monkeypatch.setattr(worker_app, "_LIVE_WORKERS_SQL", "SELECT no_such_column")
+    before = worker_app.app.connector
+    phases = _Phases()
+    with pytest.raises(procrastinate.exceptions.ConnectorException):
+        await queue_status(pg_url, 60, phase=phases)
+    assert phases.ended == [("pool_startup", "ok"), ("queue_check", "ConnectorException")]
+    assert worker_app.app.connector is before
 
 
 async def test_a_job_scheduled_ahead_is_not_due(db, pg_url):

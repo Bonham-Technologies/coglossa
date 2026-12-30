@@ -104,15 +104,30 @@ SELECT count(*) AS live
 """
 
 
-async def queue_status(url: str, stalled_after_s: float) -> QueueStatus:
-    async with open_app(url) as opened:
-        pending = await opened.connector.execute_query_one_async(_PENDING_SQL, queue=QUEUE)
-        live = await opened.connector.execute_query_one_async(
-            _LIVE_WORKERS_SQL, seconds=stalled_after_s
-        )
-        stalled = await opened.job_manager.get_stalled_jobs(
-            queue=QUEUE, seconds_since_heartbeat=stalled_after_s
-        )
+def _unnamed(name: str) -> contextlib.AbstractContextManager[None]:
+    return contextlib.nullcontext()
+
+
+async def queue_status(
+    url: str,
+    stalled_after_s: float,
+    *,
+    phase: Callable[[str], contextlib.AbstractContextManager[None]] = _unnamed,
+) -> QueueStatus:
+    """Reads the queue once. `phase` is entered with "pool_startup" around opening the
+    connection pool and with "queue_check" around the reads, so a caller can tell a database it
+    couldn't reach from a queue it couldn't read (the hosted cron's event lines)."""
+    async with contextlib.AsyncExitStack() as stack:
+        with phase("pool_startup"):
+            opened = await stack.enter_async_context(open_app(url))
+        with phase("queue_check"):
+            pending = await opened.connector.execute_query_one_async(_PENDING_SQL, queue=QUEUE)
+            live = await opened.connector.execute_query_one_async(
+                _LIVE_WORKERS_SQL, seconds=stalled_after_s
+            )
+            stalled = await opened.job_manager.get_stalled_jobs(
+                queue=QUEUE, seconds_since_heartbeat=stalled_after_s
+            )
     return QueueStatus(
         due=bool(pending["due"]), stalled=bool(stalled), live_worker=bool(live["live"])
     )
