@@ -282,6 +282,12 @@ def test_other_log_lines_are_ignored():
     assert r["apps"]["coglossa"]["ticks"] == 1 and sum(r["skipped"].values()) == 0
 
 
+def test_an_event_line_that_is_cut_or_prefixed_is_counted():
+    line = json.dumps(tick(at(0)))
+    r = report(read_lines([f"2026-12-22 22:00:00 {line}\n", line[:-9] + "\n"]), at(1))
+    assert r["skipped"]["unreadable"] == 2
+
+
 def test_the_readme_example_is_what_the_rule_prints(capsys, monkeypatch):
     section = README.read_text(encoding="utf-8").split("## The cron's events and alert rule")[1]
     command, expected = re.search(

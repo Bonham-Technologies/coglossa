@@ -32,7 +32,7 @@ DEPENDENCIES = {
 SENTINELS = [
     "SENTINEL_PASSWORD", "SENTINEL_HOST", "SENTINEL_USER", "SENTINEL_JOB", "SELECT SENTINEL",
 ]  # fmt: skip
-SECRET_TEXT = (
+DRIVER_TEXT = (  # made up, shaped like a driver's message
     "connection to postgresql://SENTINEL_USER:SENTINEL_PASSWORD@SENTINEL_HOST/db failed for job "
     "SENTINEL_JOB in SELECT SENTINEL"
 )
@@ -232,7 +232,7 @@ class InputCancellation(BaseException):  # modal.exception.InputCancellation, by
 
 @pytest.mark.parametrize("kind", [asyncio.CancelledError, KeyboardInterrupt, InputCancellation])
 def test_a_cancelled_tick_stays_cancelled(kind):
-    cause = RuntimeError(SECRET_TEXT)
+    cause = RuntimeError(DRIVER_TEXT)
     stop = kind("SENTINEL_HOST")
     stop.__context__ = cause
     run = Run(Status(due=True), inspection=stop)
@@ -257,7 +257,7 @@ def _nested(inner):
         except Exception as e:
             raise SqlAlchemyError("SELECT SENTINEL", {"job": "SENTINEL_JOB"}, e) from None
     except Exception as wrapped:
-        outer = ConnectorException(SECRET_TEXT)
+        outer = ConnectorException(DRIVER_TEXT)
         outer.__cause__ = wrapped
         return outer
 
@@ -267,11 +267,11 @@ def test_no_text_of_a_nested_error_reaches_the_logs(where, capfd, caplog):
     """What a container's logs would hold: stdout, stderr, log records and the traceback."""
 
     async def check(*, phase):
-        logging.getLogger("psycopg.pool").warning("error connecting in %r: %s", "p", SECRET_TEXT)
-        asyncio.get_running_loop().call_exception_handler({"message": SECRET_TEXT})
+        logging.getLogger("psycopg.pool").warning("error connecting in %r: %s", "p", DRIVER_TEXT)
+        asyncio.get_running_loop().call_exception_handler({"message": DRIVER_TEXT})
         return await run.check(phase=phase)
 
-    run = Run(**{where: _nested(errors.ConnectionTimeout(SECRET_TEXT))})
+    run = Run(**{where: _nested(errors.ConnectionTimeout(DRIVER_TEXT))})
     tick = Tick("coglossa", DEPENDENCIES)  # its real output
     with caplog.at_level(logging.DEBUG), pytest.raises(CronFailed) as caught:
         run_tick(tick, load=lambda: check, spawn=run.spawn)

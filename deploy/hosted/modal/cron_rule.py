@@ -251,13 +251,15 @@ def _group(dependency: str, incidents: list[Incident]) -> dict[str, Any]:
 
 
 def read_lines(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """The JSON objects among log lines; any other line is somebody else's."""
+    """The JSON objects among log lines. An event line that isn't whole JSON, cut or with a prefix
+    from the log tool, stays as one the rule counts as unreadable; any other line is somebody
+    else's."""
     events = []
     for line in lines:
         try:
             value = json.loads(line)
         except ValueError:
-            continue
+            value = {"event": EVENT} if f'"{EVENT}"' in line else None
         if isinstance(value, dict):
             events.append(value)
     return events
