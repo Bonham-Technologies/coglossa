@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import procrastinate
+import psycopg
+import psycopg_pool
 from procrastinate import JobContext, RetryStrategy, signals
 from procrastinate.exceptions import AlreadyEnqueued
 from procrastinate.jobs import Status
@@ -108,18 +110,56 @@ def _unnamed(name: str) -> contextlib.AbstractContextManager[None]:
     return contextlib.nullcontext()
 
 
+def _recording(failures: list[Exception]) -> type[psycopg.AsyncConnection[Any]]:
+    """A connection class that keeps the errors of connecting: the pool only logs them, and its
+    timeout names no cause."""
+
+    class RecordingConnection(psycopg.AsyncConnection[Any]):
+        @classmethod
+        async def connect(cls, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return await super().connect(*args, **kwargs)
+            except Exception as e:
+                failures.append(e)
+                raise
+
+    return RecordingConnection
+
+
 async def queue_status(
     url: str,
     stalled_after_s: float,
     *,
     phase: Callable[[str], contextlib.AbstractContextManager[None]] = _unnamed,
+    explain_timeout: bool = False,
 ) -> QueueStatus:
     """Reads the queue once. `phase` is entered with "pool_startup" around opening the
     connection pool and with "queue_check" around the reads, so a caller can tell a database it
-    couldn't reach from a queue it couldn't read (the hosted cron's event lines)."""
+    couldn't reach from a queue it couldn't read (the hosted cron's event lines). With
+    `explain_timeout`, a pool that never opened raises its PoolTimeout from the last error of
+    connecting, so a caller can tell a refused password from a database that is away.
+
+    However it ends, cancelled while the pool opens included, the pool is closed and the app has
+    its own connector back: a caller may try again."""
+    failures: list[Exception] = []
+    options = {"connection_class": _recording(failures)} if explain_timeout else {}
+    connector = _connector(url, **options)
+
+    async def close(_type: Any, error: BaseException | None, _traceback: Any) -> None:
+        try:
+            await connector.close_async()
+        except Exception:
+            if error is None:  # else the first error is the one to see
+                raise
+
     async with contextlib.AsyncExitStack() as stack:
+        opened = stack.enter_context(app.replace_connector(connector))
+        stack.push_async_exit(close)
         with phase("pool_startup"):
-            opened = await stack.enter_async_context(open_app(url))
+            try:
+                await opened.open_async()
+            except psycopg_pool.PoolTimeout as e:
+                raise e from (failures[-1] if failures else None)
         with phase("queue_check"):
             pending = await opened.connector.execute_query_one_async(_PENDING_SQL, queue=QUEUE)
             live = await opened.connector.execute_query_one_async(
@@ -170,12 +210,15 @@ async def requeue_stalled_task(context: JobContext, timestamp: int) -> None:
     await requeue_stalled(context.app.job_manager, _services(context).cfg.worker.stalled_after_s)
 
 
+def _connector(url: str, **pool_options: Any) -> procrastinate.PsycopgConnector:
+    return procrastinate.PsycopgConnector(
+        conninfo=to_libpq_url(url), kwargs=dict(CONNECT_ARGS), **pool_options
+    )
+
+
 @contextlib.asynccontextmanager
 async def open_app(url: str) -> AsyncIterator[procrastinate.App]:
-    connector = procrastinate.PsycopgConnector(
-        conninfo=to_libpq_url(url), kwargs=dict(CONNECT_ARGS)
-    )
-    with app.replace_connector(connector) as opened:
+    with app.replace_connector(_connector(url)) as opened:
         async with opened.open_async():
             yield opened
 

@@ -10,10 +10,12 @@ import asyncio
 import contextlib
 import json
 import logging
+import random
+import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -22,6 +24,8 @@ EVENT = "hosted_cron"
 VERSION = 1
 
 CONFIG_GUARD = "config_guard"
+POOL_STARTUP = "pool_startup"
+QUEUE_CHECK = "queue_check"
 SPAWN = "spawn"
 
 # The errors a line may name, the most telling first: the first of these found anywhere in an
@@ -42,13 +46,13 @@ ERRORS = (
     "CrashShutdown",
     "QueryCanceled",
     "LockNotAvailable",
-    # psycopg and its pool
+    "ProgrammingError",
+    # psycopg and its pool. What comes before these two is never tried again (is_transient)
     "ConnectionTimeout",
     "PoolTimeout",
     "PoolClosed",
     "OperationalError",
     "InterfaceError",
-    "ProgrammingError",
     "InternalError",
     "DatabaseError",
     "ConnectorException",
@@ -69,6 +73,33 @@ ERRORS = (
     "RuntimeError",
 )
 OTHER = "other"
+
+# A refused connection has no SQLSTATE, only text, which PostgreSQL and the connection pooler
+# write in English. These say that trying again can't help. The text is matched, never printed.
+_REFUSED = (
+    (re.compile(r"password authentication failed|no password supplied"), "InvalidPassword"),
+    (
+        re.compile(
+            r"no pg_hba\.conf entry|pg_hba\.conf rejects connection|authentication failed for user"
+        ),
+        "InvalidAuthorizationSpecification",
+    ),
+    (
+        re.compile(r'role ".*" (does not exist|is not permitted)'),
+        "InvalidAuthorizationSpecification",
+    ),
+    (
+        re.compile(r"tenant( or |/)user\b.* not found", re.IGNORECASE),
+        "InvalidAuthorizationSpecification",
+    ),
+    (re.compile(r'database ".*" does not exist'), "InvalidCatalogName"),
+    (re.compile(r"permission denied for database"), "InsufficientPrivilege"),
+    # libpq's own check of the address, before it connects; psycopg's own is a ProgrammingError
+    (re.compile(r"connection is bad: invalid \w+ value"), "ProgrammingError"),
+)
+
+BUDGET_S = 75.0  # both reads of the queue and the wait between them
+DELAY_S = (1.0, 4.0)  # the wait before the second read: random, so two apps don't return as one
 
 # psycopg's pool logs each failed connection with the driver's text, which holds the host;
 # asyncio logs errors nobody awaited, with their traceback
@@ -95,25 +126,58 @@ PhaseFactory = Callable[[str], AbstractContextManager[None]]
 
 
 class Check(Protocol):
-    """Reads the queue once, entering `phase(name)` around each step."""
+    """Reads the queue once, entering `phase(name)` around each step. It closes what it opened
+    before it ends, also when cancelled."""
 
     def __call__(self, *, phase: PhaseFactory) -> Awaitable[QueueStatus]: ...
 
 
 def error_name(error: BaseException) -> str:
     """The class from ERRORS that says most about an error, looking through SQLAlchemy's `orig`,
-    the errors it was raised from and every base class; "other" when none is listed."""
+    the errors it was raised from, every base class and the text of a refused connection;
+    "other" when none is listed."""
     found: set[str] = set()
+    for e in _chain(error, lambda e: (_orig(e), e.__cause__, e.__context__)):
+        classes = _classes(e)
+        found |= classes
+        if "OperationalError" in classes and _orig(e) is None:
+            text = str(e)
+            found.update(name for pattern, name in _REFUSED if pattern.search(text))
+    return next((name for name in ERRORS if name in found), OTHER)
+
+
+def is_transient(error: BaseException, phase: str | None) -> bool:
+    """Whether reading the queue once more may help: the pool gave up starting, or a connection
+    timed out, itself or as the stated cause of `error`, and nothing says why it never could."""
+    if error_name(error) not in ("PoolTimeout", "ConnectionTimeout"):
+        return False
+    # an error that only came up while another was handled is not that error
+    found = set().union(*map(_classes, _chain(error, lambda e: (_orig(e), e.__cause__))))
+    if "ConnectionTimeout" in found:
+        return phase in (POOL_STARTUP, QUEUE_CHECK)
+    return "PoolTimeout" in found and phase == POOL_STARTUP
+
+
+def _chain(
+    error: BaseException, behind: Callable[[BaseException], Iterable[object]]
+) -> Iterator[BaseException]:
+    """The error and those behind it, each once: a chain may hold a cycle."""
     seen: set[int] = set()
-    waiting: list[Any] = [error]
+    waiting: list[object] = [error]
     while waiting:
         e = waiting.pop()
-        if not isinstance(e, BaseException) or id(e) in seen:
-            continue
-        seen.add(id(e))
-        found.update(c.__name__ for c in type(e).__mro__)
-        waiting += [getattr(e, "orig", None), e.__cause__, e.__context__]
-    return next((name for name in ERRORS if name in found), OTHER)
+        if isinstance(e, BaseException) and id(e) not in seen:
+            seen.add(id(e))
+            yield e
+            waiting += behind(e)
+
+
+def _orig(error: BaseException) -> object:
+    return getattr(error, "orig", None)
+
+
+def _classes(error: BaseException) -> set[str]:
+    return {c.__name__ for c in type(error).__mro__}
 
 
 def is_cancellation(error: BaseException) -> bool:
@@ -230,16 +294,23 @@ def _quiet(*names: str) -> Iterator[None]:
 _DONE = {"spawn": "spawn_requested", "live_worker": "live_worker", "none": "idle"}
 
 
-def run_tick(tick: Tick, *, load: Callable[[], Check], spawn: Callable[[], object]) -> None:
-    """One tick: load the config, read the queue once, and spawn a worker at most once if the
-    queue needs one. A failure ends as CronFailed, a cancellation as itself, and either way the
-    error that leaves carries nothing of the original's text."""
+def run_tick(
+    tick: Tick,
+    *,
+    load: Callable[[], Check],
+    spawn: Callable[[], object],
+    jitter: Callable[[float, float], float] = random.uniform,
+    run: Callable[[Coroutine[Any, Any, QueueStatus]], QueueStatus] = asyncio.run,
+) -> None:
+    """One tick: load the config, read the queue (read_queue), and spawn a worker at most once if
+    the queue needs one. A failure ends as CronFailed, a cancellation as itself, and either way
+    the error that leaves carries nothing of the original's text."""
     stopped: BaseException | None = None
     try:
         with _quiet(*_NOISY_LOGGERS):
             with tick.phase(CONFIG_GUARD):
                 check = load()
-            if tick.decide(asyncio.run(_read(check, tick))):
+            if tick.decide(run(read_queue(check, tick, jitter=jitter))):
                 with tick.phase(SPAWN):
                     spawn()
     except BaseException as e:
@@ -256,5 +327,21 @@ def run_tick(tick: Tick, *, load: Callable[[], Check], spawn: Callable[[], objec
         raise stopped  # outside the except block, so the original isn't its context
 
 
-async def _read(check: Check, tick: Tick) -> QueueStatus:
-    return await check(phase=tick.phase)
+async def read_queue(
+    check: Check, tick: Tick, *, jitter: Callable[[float, float], float] = random.uniform
+) -> QueueStatus:
+    """Reads the queue, and once more after a short wait when the database didn't answer. Only
+    this read is ever repeated: it changes nothing, and each one opens and closes its own pool.
+    Both reads and the wait share BUDGET_S; past it, the read is cancelled and closes its pool,
+    and the tick fails with TimeoutError."""
+    async with asyncio.timeout(BUDGET_S) as budget:
+        try:
+            return await check(phase=tick.phase)
+        except Exception as e:
+            if not is_transient(e, tick.failed_phase):
+                raise
+            delay = jitter(*DELAY_S)
+            if asyncio.get_running_loop().time() + delay >= budget.when():
+                raise
+        await asyncio.sleep(delay)
+        return await check(phase=tick.phase)
