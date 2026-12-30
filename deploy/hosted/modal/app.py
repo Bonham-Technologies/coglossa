@@ -109,7 +109,8 @@ def kick(authorization: str | None = Header(None)):
 def cron():
     """Starts a worker when a job is waiting and no worker is alive (one queued as a worker
     decided to exit, a failed kick, a retry whose backoff has passed), or when a worker that
-    died left jobs stalled. It prints what it did as event lines (README.md, "The cron's events
+    died left jobs stalled. A database that doesn't answer is asked once more (ticks.read_queue);
+    the worker is started at most once. It prints what it did as event lines (README.md, "The cron's events
     and alert rule")."""
     from ticks import Tick, run_tick  # here: the scorer's image doesn't hold it
 
@@ -120,7 +121,9 @@ def cron():
         from coglossa.worker.app import queue_status
 
         cfg = _config()
-        return partial(queue_status, database_url(cfg), cfg.worker.stalled_after_s)
+        return partial(
+            queue_status, database_url(cfg), cfg.worker.stalled_after_s, explain_timeout=True
+        )
 
     run_tick(Tick("coglossa", CRON_DEPENDENCIES), load=load, spawn=worker.spawn)
 

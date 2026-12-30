@@ -1,8 +1,10 @@
 """The hosted cron's event lines (ticks.py), and app.py's cron() behind a fake Modal."""
 
 import asyncio
+import functools
 import json
 import logging
+import selectors
 import sys
 import traceback
 import types
@@ -64,6 +66,31 @@ class Clock:
         return self.wall
 
 
+class _Jump(selectors.DefaultSelector):
+    """Instead of waiting for a timer, moves its loop's clock on to it."""
+
+    now = 1000.0
+
+    def select(self, timeout=None):
+        assert timeout is not None, "nothing left to wait for"
+        self.now += max(timeout, 0)
+        return super().select(0)
+
+
+class VirtualLoop(asyncio.SelectorEventLoop):
+    """An event loop with a fake monotonic clock: a 30 s wait takes no time."""
+
+    def __init__(self):
+        self.jump = _Jump()
+        super().__init__(self.jump)
+
+    def time(self):
+        return self.jump.now
+
+
+virtual_run = functools.partial(asyncio.run, loop_factory=VirtualLoop)
+
+
 class Run:
     """One tick with fakes at both ends: a queue check and a spawn."""
 
@@ -106,7 +133,7 @@ class Run:
         )
 
     def __call__(self, load=None):
-        run_tick(self.tick(), load=load or (lambda: self.check), spawn=self.spawn)
+        run_tick(self.tick(), load=load or (lambda: self.check), spawn=self.spawn, run=virtual_run)
         return self.lines
 
     @property
@@ -174,11 +201,11 @@ def test_elapsed_time_is_monotonic_while_the_wall_clock_jumps():
 
 
 def test_a_pool_that_never_opens_is_a_failure_and_not_an_idle_queue():
-    """2026-12-22 22:37:58: 30 s in the pool's start, before any read."""
+    """2026-12-22 22:37:58: 30 s in the pool's start, before any read. The second try fails too."""
     run = Run(startup=psycopg_pool.PoolTimeout("pool initialization incomplete after 30.0 sec"))
     with pytest.raises(CronFailed, match=r"^pool_startup: PoolTimeout$"):
         run()
-    assert run.phases == [("config_guard", "ok"), ("pool_startup", "failed")]
+    assert run.phases == [("config_guard", "ok"), *[("pool_startup", "failed")] * 2]
     last = run.last
     assert (last["outcome"], last["phase"], last["error"], last["dependency"]) == (
         "failed", "pool_startup", "PoolTimeout", "shared-postgres",
@@ -274,7 +301,7 @@ def test_no_text_of_a_nested_error_reaches_the_logs(where, capfd, caplog):
     run = Run(**{where: _nested(errors.ConnectionTimeout(DRIVER_TEXT))})
     tick = Tick("coglossa", DEPENDENCIES)  # its real output
     with caplog.at_level(logging.DEBUG), pytest.raises(CronFailed) as caught:
-        run_tick(tick, load=lambda: check, spawn=run.spawn)
+        run_tick(tick, load=lambda: check, spawn=run.spawn, run=virtual_run)
     assert (caught.value.__cause__, caught.value.__context__) == (None, None)
     out, err = capfd.readouterr()
     assert "ConnectionTimeout" in out  # the most telling class of the chain
@@ -395,8 +422,8 @@ def test_the_cron_reads_the_queue_once(hosted, monkeypatch, capsys, status, outc
 
     calls = []
 
-    async def queue_status(url, stalled_after_s, *, phase):
-        calls.append(stalled_after_s)
+    async def queue_status(url, stalled_after_s, *, phase, explain_timeout):
+        calls.append((stalled_after_s, explain_timeout))
         with phase("pool_startup"):
             pass
         with phase("queue_check"):
@@ -410,13 +437,14 @@ def test_the_cron_reads_the_queue_once(hosted, monkeypatch, capsys, status, outc
     assert lines[-1]["outcome"] == outcome and lines[-1]["app"] == "coglossa"
     # every phase that ran has its dependency
     assert all(e["dependency"] for e in lines if e["kind"] == "phase")
-    assert calls == [90]
+    assert calls == [(90, True)]
     assert hosted.worker.spawned == [()] * spawned
     assert hosted.scorer.spawned == []
 
 
 def test_the_cron_reports_an_unreachable_database(hosted, monkeypatch, capfd, caplog):
     """The real queue check against a port nobody listens on."""
+    monkeypatch.setattr(ticks, "DELAY_S", (0, 0))
     real = psycopg_pool.AsyncConnectionPool.wait
     monkeypatch.setattr(
         psycopg_pool.AsyncConnectionPool, "wait", lambda self, timeout: real(self, 0.3)
