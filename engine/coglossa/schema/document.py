@@ -146,8 +146,8 @@ class Provenance(BaseModel):
     separate: bool = Field(False, exclude_if=lambda v: not v)
     # CGL-240: a Word paragraph (or table cell) a translation can't be written back into safely (it
     # holds a field or a tracked change, say), so the same-file Word download keeps its original
-    # words; CGL-270: the same for a block of an HTML file, and CGL-281 of an EPUB book. Left out
-    # of dumps when false, so other blocks are stored as before
+    # words; CGL-270: the same for a block of an HTML file, CGL-281 of an EPUB book and CGL-280 of a
+    # Markdown file. Left out of dumps when false, so other blocks are stored as before
     word_kept: bool = Field(False, exclude_if=lambda v: not v)
     # CGL-285: a pair made from two files, the original and its translation: how it was matched,
     # how similar its two sides are (the scorer's cosine; None when matched by position), and the

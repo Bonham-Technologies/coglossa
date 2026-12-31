@@ -1089,7 +1089,7 @@ async def build_report(
                 pairing=counts,
             ),
             *subtitle_notices(doc.format, blocks, segments, stored.spans),
-            *kept_notices(doc.format, blocks, segments, stored.spans),
+            *kept_notices(doc.format, blocks, segments, stored.spans, profile.target_lang),
         ],
         errors=errors,
         usage=usage,
