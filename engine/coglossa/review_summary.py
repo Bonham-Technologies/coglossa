@@ -7,8 +7,10 @@ Definitions (also in the response schema, coglossa.schema.review_summary):
 - carried: kept from an earlier version of the file, where a person checked it, and not checked
   again since (CGL-244): not checked here, no reviewer is named for it, and the flags that came
   with it count only once a person checks it again here (CGL-271);
-- edited: a person changed the passage's text at least once (a user revision);
-- the engine's text: the passage's last revision before the first user revision;
+- edited: a person changed the passage's text at least once (a user revision), since it was last
+  translated again from an original a person corrected (CGL-286): an edit before that was of the
+  translation of a misread original;
+- the engine's text: the passage's last revision before the first of those user revisions;
 - edit distance: Levenshtein distance in Unicode code points between the engine's text and the
   text the person approved (an edited passage reopened since: its current text).
 """
@@ -38,8 +40,8 @@ from coglossa.schema.review_summary import (
     SetReviewSummary,
 )
 from coglossa.schema.views import ReviewAction
+from coglossa.store import corrections, runs
 from coglossa.store import review as review_store
-from coglossa.store import runs
 from coglossa.store.db import Database
 from coglossa.store.models import Document, FlagRow, ReviewEvent, RevisionRow, Run, SpanRow
 from coglossa.text import csv_cell
@@ -144,6 +146,7 @@ class _Flag:
     status: str
     reason: str | None
     created_at: datetime
+    corrected: bool = False  # answered by correcting the original (CGL-286)
     copied: bool = False  # came with a passage kept from an earlier version, not checked since
 
 
@@ -154,6 +157,7 @@ class _Passage:
     flags: list[_Flag] = field(default_factory=list)
     checked: bool = False
     carried: bool = False
+    original_corrected: bool = False  # CGL-286
     edits: list[datetime] = field(default_factory=list)  # when a person changed the text
     engine_text: str = ""
     reviewed_text: str = ""
@@ -193,13 +197,14 @@ async def _passages(s: AsyncSession, run_ids: Sequence[uuid.UUID]) -> list[_Pass
             FlagRow.status,
             FlagRow.dismiss_reason,
             FlagRow.created_at,
+            FlagRow.evidence.contains(corrections.RESOLVED_BY).label("corrected"),
         )
         .join(SpanRow, SpanRow.id == FlagRow.span_id)
         .where(in_runs)
         .order_by(FlagRow.id)
     ):
         by_span[flag.span_id].flags.append(
-            _Flag(flag.code, flag.status, flag.dismiss_reason, flag.created_at)
+            _Flag(flag.code, flag.status, flag.dismiss_reason, flag.created_at, flag.corrected)
         )
     # The texts only of passages a person edited: an unedited passage has no distance, so a
     # large set never holds every engine text in memory.
@@ -222,6 +227,9 @@ async def _passages(s: AsyncSession, run_ids: Sequence[uuid.UUID]) -> list[_Pass
         passage = by_span[revision.span_id]
         if revision.source == RevisionSource.USER.value:
             passage.edits.append(revision.created_at)
+        elif revision.source == RevisionSource.CORRECTED.value:
+            passage.edits.clear()
+            passage.engine_text = revision.after
         elif not passage.edited:
             passage.engine_text = revision.after
         current[revision.span_id] = revision.after
@@ -240,6 +248,10 @@ async def _passages(s: AsyncSession, run_ids: Sequence[uuid.UUID]) -> list[_Pass
     ):
         for copied in by_span[span_id].flags:
             copied.copied = copied.created_at <= at  # stored together (outputs._add_carried)
+    for span_id in await corrections.applied(s, run_ids):
+        by_span[span_id].original_corrected = True
+        for flag in by_span[span_id].flags:  # a person dealt with the kept passage's flag here
+            flag.copied = False
     for run_id in run_ids:
         for span_id, approval in (await review_store.approvals(s, run_id)).items():
             passage = by_span[span_id]
@@ -323,6 +335,7 @@ def _figures(passages: list[_Passage]) -> ReviewFigures:
         checked=checked,
         checked_share=_share(checked, total),
         carried=sum(p.carried for p in passages),
+        original_corrected=sum(p.original_corrected for p in passages),
         edited=len(edited),
         edited_share=_share(len(edited), total),
         edit_distance_total=distance,
@@ -417,6 +430,7 @@ CSV_HEADER = [
     "distance_estimated",
     "reviewers",
     "carried_over",  # CGL-244: after the older columns, so a sheet built on them still works
+    "original_corrected",  # CGL-286: the same
 ]
 
 
@@ -427,6 +441,13 @@ CSV_STATUS_WORDS: dict[FlagStatus, str] = {
     FlagStatus.DISMISSED: "not a problem",
     FlagStatus.RESOLVED: "fixed by the recheck",
 }
+FIXED_BY_CORRECTION = "fixed by correcting the original"  # CGL-286
+
+
+def _status_words(flag: _Flag) -> str:
+    if flag.corrected and flag.status == FlagStatus.RESOLVED.value:
+        return FIXED_BY_CORRECTION
+    return CSV_STATUS_WORDS.get(FlagStatus(flag.status), flag.status)
 
 
 def csv_flag(code: str) -> str:
@@ -446,9 +467,7 @@ def _csv(rows: list[tuple[_Counted, _Passage]]) -> bytes:
     writer = csv.writer(out)
     writer.writerow(CSV_HEADER)
     for counted, p in rows:
-        flags = "; ".join(
-            f"{csv_flag(f.code)} ({CSV_STATUS_WORDS.get(f.status, f.status)})" for f in p.flags
-        )
+        flags = "; ".join(f"{csv_flag(f.code)} ({_status_words(f)})" for f in p.flags)
         reasons = "; ".join(f"{csv_flag(f.code)}: {f.reason}" for f in p.flags if f.reason)
         cells = [
             counted.filename,
@@ -463,6 +482,7 @@ def _csv(rows: list[tuple[_Counted, _Passage]]) -> bytes:
             "" if p.exact else "yes",
             "; ".join(p.reviewers),
             _yes(p.carried),
+            _yes(p.original_corrected),
         ]
         writer.writerow([csv_cell(c) for c in cells])
     return out.getvalue().encode("utf-8-sig")

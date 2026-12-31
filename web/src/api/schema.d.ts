@@ -575,7 +575,10 @@ export interface paths {
          *     written back safely or was not all translated keeps its original words (`kept_in_same_file`),
          *     while html is a web page made new. epub (CGL-281) is for a run of an EPUB book: the original
          *     with the text of its chapters and its language changed, keeping original words as html-file
-         *     does, and those of a whole chapter that can't be changed safely.
+         *     does, and those of a whole chapter that can't be changed safely. md-file (CGL-280) is for a
+         *     run of a Markdown file (.md or .markdown): the original with its text translated, and the
+         *     language its front matter names changed, named `<name>.<language>.translated.md` (or as
+         *     uploaded), keeping original words as html-file does.
          */
         get: operations["export_api_runs__run_id__exports__kind__get"];
         put?: never;
@@ -924,6 +927,29 @@ export interface paths {
          * @description Accept the passage as it is: its open flags become accepted.
          */
         post: operations["accept_api_runs__run_id__spans__span_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/spans/{span_id}/correct-original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Original
+         * @description CGL-286: records what a person says the picture or the recording really says and queues
+         *     the passage's translation from it. Until that is done the passage's `correction` says
+         *     `translating` and it can't be changed; the original and the translation then change together.
+         *     Only a passage a model read from a picture or a recording has one (`can_correct_original`).
+         */
+        post: operations["correct_original_api_runs__run_id__spans__span_id__correct_original_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1372,6 +1398,20 @@ export interface components {
             /** Path */
             path: string;
         };
+        /**
+         * CorrectOriginal
+         * @description CGL-286: `text` is what the picture or the recording really says; `base` is the original
+         *     the person started from, corrected or as it was read.
+         */
+        CorrectOriginal: {
+            /**
+             * Base
+             * @description The passage text the change started from; if it is no longer current, the change is refused with 409 `passage_changed`.
+             */
+            base?: string | null;
+            /** Text */
+            text: string;
+        };
         /** CreateProject */
         CreateProject: {
             /** Name */
@@ -1630,7 +1670,7 @@ export interface components {
          * ExportKind
          * @enum {string}
          */
-        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file" | "html-file" | "epub";
+        ExportKind: "html" | "docx" | "bilingual-docx" | "json" | "tmx" | "pptx" | "xlsx" | "srt" | "vtt" | "xliff" | "odt" | "ods" | "odp" | "json-file" | "resx" | "xliff-file" | "docx-file" | "html-file" | "epub" | "md-file";
         /** Flag */
         Flag: {
             code: components["schemas"]["FlagCode"];
@@ -1702,7 +1742,7 @@ export interface components {
             raised: number;
             /**
              * Resolved
-             * @description Flags the consistency recheck fixed.
+             * @description Flags the consistency recheck fixed, or that correcting the original answered.
              */
             resolved: number;
         };
@@ -2107,7 +2147,7 @@ export interface components {
             edit_distance_total: number;
             /**
              * Edited
-             * @description Passages a person changed the text of at least once.
+             * @description Passages a person changed the text of at least once, since their original was last corrected.
              */
             edited: number;
             /**
@@ -2135,6 +2175,12 @@ export interface components {
              * @description The mean, over the edited passages, of each passage's edit distance divided by the length of the longer of its two texts, from 0 (unchanged) to 1 (rewritten); 0 when none was edited.
              */
             mean_edit_ratio: number;
+            /**
+             * Original Corrected
+             * @description Passages whose original a person corrected, because it was misread in a picture or a recording, and that were translated again from it.
+             * @default 0
+             */
+            original_corrected: number;
             /**
              * Passages
              * @description Passages in the translation.
@@ -2296,6 +2342,23 @@ export interface components {
             source_lang: string;
             /** Target Lang */
             target_lang: string;
+        };
+        /**
+         * OriginalCorrection
+         * @description CGL-286: a correction of a passage's original that its translation doesn't follow yet.
+         */
+        OriginalCorrection: {
+            /**
+             * State
+             * @description `translating`: the passage is being translated again and can't be changed meanwhile. `failed`: that didn't work, and the passage keeps the translation it had; the same correction can be sent again.
+             * @enum {string}
+             */
+            state: "translating" | "failed";
+            /**
+             * Text
+             * @description The original as the person corrected it.
+             */
+            text: string;
         };
         /**
          * PairedBy
@@ -2486,8 +2549,9 @@ export interface components {
         /**
          * RefusedPassage
          * @description CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in
-         *     Coglossa after the file was downloaded (CGL-36's `passage_changed`), or because Coglossa
-         *     leaves it as written, as code (`kept_as_written`, CGL-175).
+         *     Coglossa after the file was downloaded (CGL-36's `passage_changed`), because Coglossa
+         *     leaves it as written, as code (`kept_as_written`, CGL-175), or because it is being translated
+         *     again from a corrected original (`being_translated`, CGL-286).
          */
         RefusedPassage: {
             /**
@@ -2495,7 +2559,7 @@ export interface components {
              * @default passage_changed
              * @enum {string}
              */
-            code: "passage_changed" | "kept_as_written";
+            code: "passage_changed" | "kept_as_written" | "being_translated";
             /** Current Text */
             current_text: string;
             /** Number */
@@ -2633,6 +2697,11 @@ export interface components {
             /** Number */
             number: number;
             /**
+             * Original Corrected
+             * @default false
+             */
+            original_corrected: boolean;
+            /**
              * Picture Description
              * @default false
              */
@@ -2697,7 +2766,7 @@ export interface components {
          * RevisionSource
          * @enum {string}
          */
-        RevisionSource: "engine" | "sweep" | "refine" | "user" | "carried";
+        RevisionSource: "engine" | "sweep" | "refine" | "user" | "carried" | "corrected";
         /** RunDetail */
         RunDetail: {
             /** Guide Version */
@@ -2811,7 +2880,7 @@ export interface components {
             edit_distance_total: number;
             /**
              * Edited
-             * @description Passages a person changed the text of at least once.
+             * @description Passages a person changed the text of at least once, since their original was last corrected.
              */
             edited: number;
             /**
@@ -2841,6 +2910,12 @@ export interface components {
              * @description The mean, over the edited passages, of each passage's edit distance divided by the length of the longer of its two texts, from 0 (unchanged) to 1 (rewritten); 0 when none was edited.
              */
             mean_edit_ratio: number;
+            /**
+             * Original Corrected
+             * @description Passages whose original a person corrected, because it was misread in a picture or a recording, and that were translated again from it.
+             * @default 0
+             */
+            original_corrected: number;
             /**
              * Passages
              * @description Passages in the translation.
@@ -3057,6 +3132,8 @@ export interface components {
             chosen_from: string;
             /** Chunk Id */
             chunk_id: string;
+            /** Corrected Source */
+            corrected_source?: string | null;
             /** End */
             end: string;
             /** Flags */
@@ -3087,6 +3164,11 @@ export interface components {
             approved_before?: string | null;
             /** Back Translation */
             back_translation: string | null;
+            /**
+             * Can Correct Original
+             * @default false
+             */
+            can_correct_original: boolean;
             /** Candidates */
             candidates: components["schemas"]["Candidate"][];
             carried_from?: components["schemas"]["CarriedFrom"] | null;
@@ -3104,6 +3186,7 @@ export interface components {
              * @default false
              */
             comment: boolean;
+            correction?: components["schemas"]["OriginalCorrection"] | null;
             /**
              * Diagram Text
              * @default false
@@ -3126,6 +3209,13 @@ export interface components {
             kept?: components["schemas"]["KeepReason"] | null;
             /** Number */
             number: number;
+            /** Original As Read */
+            original_as_read?: string | null;
+            /**
+             * Original Corrected
+             * @default false
+             */
+            original_corrected: boolean;
             /**
              * Picture Description
              * @default false
@@ -4538,10 +4628,11 @@ export interface operations {
                     "application/xliff+xml": unknown;
                     "application/xml": unknown;
                     "text/html": unknown;
+                    "text/markdown": unknown;
                     "text/vtt": unknown;
                 };
             };
-            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file, html-file or epub of a run of another format, or a file that can't be written back. */
+            /** @description pptx, xlsx, odt, ods, odp, srt, vtt, json-file, resx, xliff-file, docx-file, html-file, epub or md-file of a run of another format, or a file that can't be written back. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5133,6 +5224,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpanDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_original_api_runs__run_id__spans__span_id__correct_original_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                span_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectOriginal"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpanDetail"];
+                };
+            };
+            /** @description Someone else changed the passage since `base` (code `passage_changed`, with `current_text`), or the run is not open for review. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Validation Error */

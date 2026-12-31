@@ -9,6 +9,7 @@ import { Loading } from "../components/Loading";
 import { languageName } from "../lib/languages";
 import { SummaryBanner } from "../set/SummaryBanner";
 import { SCORE_KEYS, scoreFilterFrom, type PassageFilter } from "./filters";
+import { FollowCorrection } from "./CorrectOriginal";
 import { FoundInSet } from "./FoundInSet";
 import { RunLanguages, runLanguages, type RunLanguagesValue } from "./languages";
 import { Marked } from "./Marked";
@@ -88,6 +89,7 @@ function PassageRow({
             {span.kept === "translated" ? "already translated" : "left as written"}
           </span>
         ) : null}
+        {span.original_corrected ? <span className="tag">original corrected</span> : null}
         {span.edited ? <span className="tag">edited</span> : null}
       </td>
     </tr>
@@ -175,6 +177,8 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
   const [prefill, setPrefill] = useState<{ spanId: string; text: string } | null>(null);
   const [lastNumber, setLastNumber] = useState<number | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // CGL-286: passages being translated again, followed until done though their panel is closed
+  const [again, setAgain] = useState<string[]>([]);
   const showId = useId();
   // The search's answer for screen readers, kept while the next search loads: a search that
   // finds what the last one found is not read out again.
@@ -356,6 +360,14 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
   }
   return (
     <RunLanguages.Provider value={languages}>
+      {again.map((id) => (
+        <FollowCorrection
+          key={id}
+          runId={runId}
+          spanId={id}
+          onDone={() => setAgain((ids) => ids.filter((other) => other !== id))}
+        />
+      ))}
       <SummaryBanner detail={detail} onNext={() => void goToFlag(true)} />
       <div className="row between doc-tools">
         <div className="row">
@@ -475,6 +487,7 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
             prefill={prefill?.spanId === selectedSpan.id ? prefill.text : ""}
             onNext={() => void goToFlag(true)}
             onClose={closePanel}
+            onTranslating={(id) => setAgain((ids) => (ids.includes(id) ? ids : [...ids, id]))}
           />
         ) : null}
       </div>

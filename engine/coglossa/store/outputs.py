@@ -30,7 +30,9 @@ from coglossa.schema import (
 )
 from coglossa.schema.views import ReviewAction
 from coglossa.stages.chunk import ChunkOutcome
+from coglossa.stages.correct import CorrectedPassage, earlier_text
 from coglossa.stages.sweep import SWEPT, SpanChange
+from coglossa.store import corrections
 from coglossa.store.models import (
     CandidateRow,
     FlagRow,
@@ -40,6 +42,7 @@ from coglossa.store.models import (
     SpanScoreRow,
     utcnow,
 )
+from coglossa.store.review import segment_number
 
 
 async def save_chunk_outcome(
@@ -214,13 +217,19 @@ async def carried_origins(
     s: AsyncSession, run_id: uuid.UUID, span_ids: Collection[uuid.UUID] | None = None
 ) -> dict[uuid.UUID, CarriedFrom]:
     """Where the run's passages kept from an earlier version came from (CGL-244), by span row
-    id; `span_ids`: only those."""
+    id; `span_ids`: only those. Not one whose original was corrected since (CGL-286): what it
+    was kept from says nothing about it any more."""
     query = select(ReviewEvent.span_id, ReviewEvent.payload).where(
         ReviewEvent.run_id == run_id, ReviewEvent.action == ReviewAction.CARRY_OVER.value
     )
     if span_ids is not None:
         query = query.where(ReviewEvent.span_id.in_(span_ids))
-    return {span_id: carried_origin(payload) for span_id, payload in (await s.execute(query)).all()}
+    again = await corrections.translated_again(s, run_id, span_ids)
+    return {
+        span_id: carried_origin(payload)
+        for span_id, payload in (await s.execute(query)).all()
+        if span_id not in again
+    }
 
 
 async def delete_chunk_outputs(s: AsyncSession, run_id: uuid.UUID, chunk_ids: list[str]) -> None:
@@ -290,6 +299,7 @@ async def load_spans(s: AsyncSession, run_id: uuid.UUID) -> StoredSpans:
         flags[f.span_id].append(f)
     latest = {span_id: after for span_id, after in (await s.execute(_latest(run_id))).all()}
     origins = await carried_origins(s, run_id)
+    corrected = await corrections.applied(s, [run_id])
     spans: list[Span] = []
     row_ids: dict[str, uuid.UUID] = {}
     proposed: list[GlossaryEntry] = []
@@ -337,6 +347,7 @@ async def load_spans(s: AsyncSession, run_id: uuid.UUID) -> StoredSpans:
                 ),
                 kept=KeepReason(row.kept) if row.kept is not None else None,
                 carried_from=origins.get(row.id),
+                corrected_source=corrected.get(row.id),
             )
         )
         proposed.extend(GlossaryEntry.model_validate(t) for t in row.proposed_terms)
@@ -395,7 +406,125 @@ async def apply_sweep(
     await s.flush()
 
 
+async def save_corrected(
+    s: AsyncSession, row: SpanRow, correction: corrections.Correction, done: CorrectedPassage
+) -> None:
+    """The passage's new translation, made from its corrected original (CGL-286), over the one
+    it has now, which stays in its history and among the versions to pick. The findings and flags
+    of the misread original go, whatever a person had decided about them: only the flag that asked
+    for a check of the reading stays, answered. The versions the translators made of the misread
+    original go too, except one that also covers a neighbouring passage."""
+    (span,), (terms,) = done.outcome.spans, done.outcome.proposed_terms
+    before = await s.scalar(
+        select(RevisionRow.after)
+        .where(RevisionRow.span_id == row.id)
+        .order_by(RevisionRow.id.desc())
+        .limit(1)
+    )
+    fixes = done.outcome.revisions
+    first = fixes[0].before if fixes and fixes[0].before is not None else span.text
+    s.add(
+        RevisionRow(
+            span_id=row.id,
+            source=RevisionSource.CORRECTED.value,
+            before=before,
+            after=first,
+            reason=CORRECTED_REASON,
+        )
+    )
+    await s.flush()
+    for r in fixes:
+        s.add(
+            RevisionRow(
+                span_id=row.id,
+                source=r.source.value,
+                before=r.before,
+                after=r.after,
+                reason=r.reason,
+            )
+        )
+    await _replace_candidates(s, row, done.outcome.candidates, before or "")
+    row.agreement = span.agreement.value
+    row.chosen_from = span.chosen_from
+    row.rationale = span.rationale
+    row.issues = list(span.issues)
+    row.judge_errors = (
+        [e.model_dump(mode="json") for e in span.judge_errors]
+        if span.judge_errors is not None
+        else None
+    )
+    row.back_translation = span.back_translation
+    row.proposed_terms = [t.model_dump(mode="json") for t in terms]
+    row.formatting = None  # the corrected original is plain text
+    score = await s.get_one(SpanScoreRow, row.id)
+    score.signals = dict(span.score.signals)
+    score.meaning, score.style = span.score.meaning, span.score.style
+    score.reliability = span.score.reliability.value
+    await s.execute(
+        delete(FlagRow).where(
+            FlagRow.span_id == row.id,
+            FlagRow.code.not_in([code.value for code in corrections.READING_FLAGS]),
+        )
+    )
+    for f in span.flags:
+        s.add(
+            FlagRow(
+                span_id=row.id,
+                code=f.code.value,
+                explanation=f.explanation,
+                evidence=f.model_dump(mode="json")["evidence"],
+                status=f.status.value,
+                dismiss_reason=f.dismiss_reason,
+            )
+        )
+    await s.flush()
+    await corrections.apply(s, row.id, correction)
+    await apply_sweep(s, {span.id: row.id}, done.changes, done.cleared)
+
+
+CORRECTED_REASON = "translated again after the original was corrected"
+
+
+async def _replace_candidates(
+    s: AsyncSession, row: SpanRow, candidates: Sequence[Candidate], before: str
+) -> None:
+    old = await s.scalars(
+        select(CandidateRow).where(
+            CandidateRow.run_id == row.run_id, CandidateRow.chunk_id == row.chunk_id
+        )
+    )
+    for c in old:
+        if covers(row, c.seg_start, c.seg_end):
+            await s.delete(c)
+    kept = (
+        [earlier_text(row.chunk_id, row.seg_start, row.seg_end, before)] if before.strip() else []
+    )
+    for c in [*candidates, *kept]:
+        s.add(
+            CandidateRow(
+                run_id=row.run_id,
+                chunk_id=row.chunk_id,
+                chunk_ordinal=row.chunk_ordinal,
+                translator=c.translator,
+                model=c.model,
+                seg_start=row.seg_start,
+                seg_end=row.seg_end,
+                text=c.text,
+                notes=c.notes,
+            )
+        )
+
+
+def covers(row: SpanRow, start: str, end: str) -> bool:
+    """Whether the segments from `start` to `end` are all the passage's own."""
+    return segment_number(row.seg_start) <= segment_number(start) and segment_number(
+        end
+    ) <= segment_number(row.seg_end)
+
+
 async def undo_sweep(s: AsyncSession, run_id: uuid.UUID) -> None:
+    """Takes the sweep's changes back, reopening the flags it resolved; not one a corrected
+    original answered (CGL-286)."""
     await s.execute(
         delete(RevisionRow).where(
             RevisionRow.span_id.in_(_run_spans(run_id)),
@@ -413,6 +542,7 @@ async def undo_sweep(s: AsyncSession, run_id: uuid.UUID) -> None:
         .where(
             FlagRow.span_id.in_(_run_spans(run_id)),
             FlagRow.status == FlagStatus.RESOLVED.value,
+            ~FlagRow.evidence.contains(corrections.RESOLVED_BY),
         )
         .values(status=FlagStatus.OPEN.value)
     )

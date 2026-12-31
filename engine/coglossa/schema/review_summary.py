@@ -19,7 +19,9 @@ class FlagReviewFigures(BaseModel):
     open: int = Field(description="Flags still waiting for a decision.")
     accepted: int = Field(description="Flags a reviewer accepted (the passage is fine as it is).")
     dismissed: int = Field(description="Flags a reviewer dismissed, with a reason.")
-    resolved: int = Field(description="Flags the consistency recheck fixed.")
+    resolved: int = Field(
+        description="Flags the consistency recheck fixed, or that correcting the original answered."
+    )
     edited_after: int = Field(
         description="Passages with a flag of this code that a person edited after the flag "
         "was raised."
@@ -51,7 +53,15 @@ class ReviewFigures(BaseModel):
         "them, and not checked again since. They are not in `checked`: nobody checked them in "
         "this version, and the flags copied with them are not in `flags` until someone does.",
     )
-    edited: int = Field(description="Passages a person changed the text of at least once.")
+    original_corrected: int = Field(
+        default=0,
+        description="Passages whose original a person corrected, because it was misread in a "
+        "picture or a recording, and that were translated again from it.",
+    )
+    edited: int = Field(
+        description="Passages a person changed the text of at least once, since their original "
+        "was last corrected."
+    )
     edited_share: float = Field(description="`edited / passages`, from 0 to 1; 0 with none.")
     edit_distance_total: int = Field(
         description="The sum of the edited passages' edit distances. A passage's edit distance "

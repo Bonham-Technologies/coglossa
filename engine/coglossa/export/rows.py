@@ -42,6 +42,9 @@ KIND_LABELS = {
     BlockKind.PICTURE_TEXT: "Text in a picture",  # CGL-241
 }
 
+# CGL-286: what a download says beside an original a person corrected, never who
+ORIGINAL_CORRECTED = "Original corrected by a person"
+
 # The plain title of each flag, as the web app's passage panel shows it (web/src/lib/flags.ts):
 # downloads never show an engine code to the people who read them.
 FLAG_TITLES: dict[FlagCode, str] = {
@@ -117,6 +120,7 @@ class ExportRow:
     picture: bool = False  # the passage is a picture's description or title (CGL-197)
     comment: bool = False  # the passage is a comment left on the file (CGL-202)
     label: str | None = None  # what kind of passage it is, when not body text (`KIND_LABELS`)
+    corrected: bool = False  # `source` is what a person corrected, not what was read (CGL-286)
 
     @property
     def open_flags(self) -> list[Flag]:
@@ -138,6 +142,7 @@ def export_rows(report: Report) -> list[ExportRow]:
                 picture=kind is BlockKind.ALT_TEXT,
                 comment=kind is BlockKind.COMMENT,
                 label=KIND_LABELS.get(kind) if kind is not None else None,
+                corrected=span.corrected_source is not None,
             )
         )
     return rows

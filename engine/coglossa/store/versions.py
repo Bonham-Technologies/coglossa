@@ -8,8 +8,9 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coglossa.schema import CarriedPassage, RevisionSource, RunState
+from coglossa.schema import CarriedPassage, RevisionSource, RunState, Segment
 from coglossa.schema.views import ReviewAction, VersionComparison
+from coglossa.segment.sentences import split_sentences
 from coglossa.store import outputs, runs
 from coglossa.store.models import Document, RevisionRow, Run, SpanRow, StageResult
 from coglossa.store.review import Approval, approvals, run_span_ids
@@ -68,7 +69,46 @@ async def earlier_version(s: AsyncSession, run: Run) -> EarlierVersion | None:
                 or (approval is not None and approval.text != scored.get(row_id)),
             )
         )
-    return EarlierVersion(version, str(source.id), passages, segments, blocks)
+    return EarlierVersion(
+        version, str(source.id), passages, _as_corrected(passages, segments), blocks
+    )
+
+
+def _as_corrected(
+    passages: Sequence[EarlierPassage], segments: Sequence[Segment]
+) -> Sequence[Segment]:
+    """CGL-286: the earlier version's originals as people corrected them, so a passage is kept
+    only when the new file says what the correction says. A corrected one is cut into sentences
+    as a file's text is, in the place of the ones that were read; their ids are their own, and
+    with no place in a block's text they have none of its formatting. The passages' spans are
+    pointed at them; the earlier run's stored segments stay as they were."""
+    corrected = {p.span.start: p.span for p in passages if p.span.corrected_source is not None}
+    if not corrected:
+        return segments
+    found: list[Segment] = []
+    until: str | None = None  # the last segment of the corrected passage being replaced
+    for segment in segments:
+        span = corrected.get(segment.id) if until is None else None
+        if span is not None:
+            until = span.end
+            text = span.corrected_source or ""
+            own = [
+                Segment(
+                    id=f"{segment.id}.{n}",
+                    block_id=segment.block_id,
+                    start=0,
+                    end=0,
+                    text=text[a:b],
+                )
+                for n, (a, b) in enumerate(split_sentences(text), start=1)
+            ]
+            span.start, span.end = own[0].id, own[-1].id
+            found += own
+        elif until is None:
+            found.append(segment)
+        if segment.id == until:
+            until = None
+    return found
 
 
 def _check(approval: Approval, version: int) -> Check:

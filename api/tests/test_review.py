@@ -54,6 +54,21 @@ async def test_a_stale_edit_answers_409_with_the_current_text(api, db):
     assert (await api.client.get(url)).json()["text"] == "The cat naps."
 
 
+async def test_only_a_passage_a_model_read_has_its_original_corrected(api, db):
+    # CGL-286: the seeded file is text, so nothing in it was misread
+    seeded = await seed_run(db)
+    url = f"/api/runs/{seeded.run_id}/spans/{seeded.span_ids[0]}"
+    assert (await api.client.get(url)).json()["can_correct_original"] is False
+    refused = await api.client.post(f"{url}/correct-original", json={"text": "Chapitre deux"})
+    assert refused.status_code == 422
+    assert "read from a picture or heard in a recording" in refused.json()["detail"]
+    blank = await api.client.post(f"{url}/correct-original", json={"text": " \u0000"})
+    assert (blank.status_code, blank.json()["detail"]) == (422, "the original must not be empty")
+    long = await api.client.post(f"{url}/correct-original", json={"text": "a" * 20_001})
+    assert long.status_code == 422 and "This original is too long" in long.text
+    assert api.queue.jobs == []
+
+
 async def test_control_characters_in_bodies_are_not_a_server_error(api, db):
     seeded = await seed_run(db)
     url = f"/api/runs/{seeded.run_id}/spans/{seeded.span_ids[0]}/edit"

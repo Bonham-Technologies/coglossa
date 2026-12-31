@@ -52,16 +52,19 @@ from coglossa.segment.chunking import chunk_segments, compute_run_budget
 from coglossa.segment.keep import kept_segment_ids, translatable
 from coglossa.segment.segmenter import segment_document
 from coglossa.service import (
+    TASK_CORRECT_PASSAGE,
     TASK_FINISH_RUN,
     TASK_PROCESS_CHUNK,
     TASK_START_RUN,
     TASK_TRANSLATE_RUN,
     JobQueue,
     ingest_pairing,
+    queue_correction,
     run_instructions,
 )
 from coglossa.stages.chunk import ChunkOutcome, engine_error_outcome, process_chunk
 from coglossa.stages.context import StageContext, StageError
+from coglossa.stages.correct import CorrectedPassage, corrected_input, translate_corrected
 from coglossa.stages.elsewhere import (
     check_chunk,
     given_translations,
@@ -81,10 +84,10 @@ from coglossa.stages.profile import run_profile
 from coglossa.stages.sweep import SpanChange, run_sweep
 from coglossa.stages.translate import ChunkInput, build_chunk_inputs, with_blocks
 from coglossa.storage import Storage, StorageError
+from coglossa.store import corrections, outputs, repeats, runs, subtitles, versions
 from coglossa.store import memory as memory_store
-from coglossa.store import outputs, repeats, runs, subtitles, versions
 from coglossa.store.db import Database
-from coglossa.store.models import Run, StageResult, utcnow
+from coglossa.store.models import Run, SpanRow, StageResult, utcnow
 from coglossa.text import entry_key
 from coglossa.versions import plan_carry
 
@@ -974,6 +977,10 @@ async def _sweep_and_finish(svc: WorkerServices, run_id: uuid.UUID, passes: int 
         # CGL-113: the same original translated two ways, in this file or a finished one of its
         # set; whether or not the sweep ran
         await repeats.refresh(s, run)
+        # CGL-286: a correction made just before a recheck waited for the run to finish
+        waiting = await corrections.translating(s, [run_id])
+    for span_id in sorted(waiting):
+        await queue_correction(svc.queue, run_id, span_id)
     log.info(
         "run finished after %d sweep pass%s",
         passes,
@@ -1022,6 +1029,162 @@ async def _save_sweep(
         runs.finish_stage(row, output)
 
 
+# ---------------------------------------------------------------- a corrected original (CGL-286)
+
+
+@_job
+async def correct_passage(svc: WorkerServices, run_id: uuid.UUID, span_id: uuid.UUID) -> None:
+    """Translates one passage again from the original a person corrected, in place of what the
+    model misread in its picture or recording. A run whose sweep is running again is left alone:
+    it queues the job once more when it finishes. A guide rule that changed while the passage was
+    translated has it translated once more, as often as a sweep would run again for one."""
+    for passes in range(1, MAX_SWEEP_PASSES + 1):
+        if not await _correct_once(svc, run_id, span_id, last=passes == MAX_SWEEP_PASSES):
+            break
+
+
+async def _correct_once(
+    svc: WorkerServices, run_id: uuid.UUID, span_id: uuid.UUID, *, last: bool
+) -> bool:
+    """Whether the guide changed meanwhile, so the passage must be translated once more; never on
+    the `last` try. Whatever fails here is recorded on the passage: it is locked until then."""
+    async with svc.db.session() as s, s.begin():
+        run = await runs.get_run(s, run_id, lock=True)
+        correction = await _waiting_correction(s, run, span_id)
+    if correction is None:
+        return False
+    calls = svc.call_log()
+    where = {"run_id": str(run_id), "span_id": str(span_id)}
+    done: CorrectedPassage | None = None
+    enforce: Guide | None = None
+    message = ""
+    try:
+        done, enforce = await _translate_corrected(svc, calls, run_id, span_id, correction.after)
+    except DB_ERRORS:
+        raise
+    except StageError as e:
+        message = str(e)
+        log.warning("a corrected passage was not translated: %s", message, extra=where)
+    except Exception as e:
+        log.exception("translating a corrected passage failed", extra=where)
+        message = _internal(e)
+    if done is not None:
+        try:
+            return await _save_correction(
+                svc,
+                run_id,
+                span_id,
+                correction,
+                calls.records,
+                done,
+                enforced=None if last else enforce,
+            )
+        except DB_ERRORS:
+            raise
+        except Exception as e:  # rolled back: the passage keeps what it had
+            log.exception("saving a corrected passage failed", extra=where)
+            message = _internal(e)
+
+    async def record(full: bool) -> None:
+        records = calls.records if full else []
+        await _save_correction(svc, run_id, span_id, correction, records, None, error=message)
+
+    await _record_failure(run_id, record)
+    return False
+
+
+async def _translate_corrected(
+    svc: WorkerServices, calls: CallLog, run_id: uuid.UUID, span_id: uuid.UUID, text: str
+) -> tuple[CorrectedPassage, Guide | None]:
+    """The passage translated from `text`, and the guide enforced in it (None: this run's files
+    are not swept)."""
+    async with svc.db.session() as s, s.begin():
+        run = await runs.get_run(s, run_id)
+        _, segments = await runs.load_source(s, run.document_id)
+        stored = await outputs.load_spans(s, run_id)
+        at = list(stored.row_ids.values()).index(span_id)
+        chunk_id = stored.spans[at].chunk_id
+        guide = await runs.load_guide(s, run.guide_version_id)
+        profile = DocumentProfile.model_validate(run.profile)
+        snapshot = CoglossaConfig.model_validate(run.config_snapshot)
+        swept = snapshot.profiles.sweep.get(profile.pipeline_profile, True)
+        enforce = await _sweep_guide(s, run) if swept else None
+        tier = Reliability(run.language_tier)
+        target_lang = run.target_lang
+        chosen = await runs.get_stage(s, run_id, "memory")
+        selection = MemorySelection.load(chosen.output if chosen is not None else None)
+        picked = [p.id for p in selection.chunks.get(chunk_id, [])]
+        memory_units = await memory_store.units_by_id(s, picked)
+        copied = await runs.get_stage(s, run_id, runs.INSTRUCTIONS)
+        instructions = run_instructions([copied] if copied is not None else [])
+    done = await translate_corrected(
+        svc.context(calls, target_lang, profile.source_lang, instructions=instructions),
+        svc.scorer,
+        profile,
+        guide,
+        corrected_input(
+            stored.spans,
+            segments,
+            at,
+            text,
+            source_lang=profile.source_lang,
+            memory=selection.examples(chunk_id, memory_units),
+        ),
+        tier=tier,
+        diverse=model_diversity(svc.cfg.for_pair(profile.source_lang, target_lang)),
+        enforce=enforce,
+    )
+    return done, enforce
+
+
+async def _waiting_correction(
+    s: AsyncSession, run: Run, span_id: uuid.UUID
+) -> corrections.Correction | None:
+    """The correction the passage waits to be translated from; None: nothing to do now."""
+    row = await runs.get_stage(s, run.id, runs.CORRECT, str(span_id))
+    if row is None or row.status != runs.RUNNING or run.state not in runs.FINISHED_STATES:
+        return None
+    return await corrections.newest(s, run.id, span_id)
+
+
+async def _save_correction(
+    svc: WorkerServices,
+    run_id: uuid.UUID,
+    span_id: uuid.UUID,
+    correction: corrections.Correction,
+    records: list[LLMCallRecord],
+    done: CorrectedPassage | None,
+    *,
+    error: str = "",
+    enforced: Guide | None = None,
+) -> bool:
+    """Saves the passage's new translation with the correction it follows, or that it failed, in
+    one transaction. A late copy of the job (another delivery finished it, a newer correction
+    came, or the run is being swept or retried) only logs its model calls. True: nothing is
+    saved, as the rules are no longer those of the guide `enforced` in it; a recheck that came
+    and went meanwhile saw only the old translation."""
+    async with svc.db.session() as s, s.begin():
+        run = await runs.get_run(s, run_id, lock=True)
+        await runs.save_llm_calls(s, run_id, records, stage=runs.CORRECT, chunk_id=str(span_id))
+        waiting = await _waiting_correction(s, run, span_id)
+        if waiting is None or waiting.event_id != correction.event_id:
+            log.info("late corrected passage discarded", extra={"run_id": str(run_id)})
+            return False
+        if enforced is not None and _rules(await _sweep_guide(s, run)) != _rules(enforced):
+            return True
+        row = await runs.get_stage(s, run_id, runs.CORRECT, str(span_id))
+        assert row is not None  # _waiting_correction read it
+        if done is None:
+            runs.fail_stage(row, error)
+            row.error_count = 0  # the passage keeps its translation: no error of the run
+            return False
+        await outputs.save_corrected(s, await s.get_one(SpanRow, span_id), correction, done)
+        runs.finish_stage(row, None)
+        await subtitles.refresh(s, run)  # CGL-148
+        await repeats.refresh(s, run)  # CGL-113
+    return False
+
+
 async def run_job(svc: WorkerServices, task: str, kwargs: dict[str, str]) -> None:
     run_id = uuid.UUID(kwargs["run_id"])
     if task == TASK_START_RUN:
@@ -1032,5 +1195,7 @@ async def run_job(svc: WorkerServices, task: str, kwargs: dict[str, str]) -> Non
         await process_chunk_job(svc, run_id, kwargs["chunk_id"])
     elif task == TASK_FINISH_RUN:
         await finish_run(svc, run_id)
+    elif task == TASK_CORRECT_PASSAGE:
+        await correct_passage(svc, run_id, uuid.UUID(kwargs["span_id"]))
     else:
         raise ValueError(f"unknown job '{task}'")

@@ -126,6 +126,16 @@ export const FLAG_STATUS_WORDS: Record<FlagStatus, string> = {
   resolved: "fixed by the recheck",
 };
 
+/** CGL-286: the note that a passage was read by a model is answered by correcting its original,
+ * never by the recheck. */
+const READ_BY_A_MODEL = new Set(["read_from_picture", "transcribed_from_audio"]);
+
+export function flagStatusWords(flag: { code: string; status: FlagStatus }): string {
+  return flag.status === "resolved" && READ_BY_A_MODEL.has(flag.code)
+    ? "fixed by correcting the original"
+    : FLAG_STATUS_WORDS[flag.status];
+}
+
 export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }

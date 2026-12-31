@@ -4,7 +4,7 @@ import hashlib
 import re
 import zipfile
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -192,7 +192,18 @@ def strip_nul(text: str) -> str:
 
 def split_paragraphs(text: str) -> list[str]:
     normalized = strip_nul(text).replace("\r\n", "\n").replace("\r", "\n")
-    return [p.strip() for p in _BLANK_LINES_RE.split(normalized) if p.strip()]
+    return [paragraph for paragraph, _ in paragraph_places(normalized)]
+
+
+def paragraph_places(text: str) -> Iterator[tuple[str, int]]:
+    """The paragraphs of a text whose line ends are line feeds, each with where it starts."""
+    at = 0
+    for end, after in [*(m.span() for m in _BLANK_LINES_RE.finditer(text)), (len(text), 0)]:
+        paragraph = text[at:end]
+        lead = len(paragraph) - len(paragraph.lstrip())
+        if lead < len(paragraph):
+            yield paragraph.strip(), at + lead
+        at = after
 
 
 def trim_blank_lines(lines: Sequence[str]) -> str:

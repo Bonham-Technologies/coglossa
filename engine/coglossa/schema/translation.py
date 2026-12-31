@@ -101,7 +101,9 @@ class FlagStatus(StrEnum):
     OPEN = "open"
     ACCEPTED = "accepted"  # a reviewer confirmed the passage is fine as it is
     DISMISSED = "dismissed"  # a reviewer rejected the flag; dismiss_reason says why
-    RESOLVED = "resolved"  # the sweep fixed it (a Revision) or the guide no longer requires it
+    # the sweep fixed it (a Revision) or the guide no longer requires it; or a person corrected
+    # the misread original (CGL-286)
+    RESOLVED = "resolved"
 
 
 class Flag(BaseModel):
@@ -231,6 +233,9 @@ class Span(BaseModel):
     # CGL-244: kept from an earlier version of the file, where a person checked it. Left out of
     # dumps for every other passage, so a report is what it was without versions.
     carried_from: CarriedFrom | None = Field(default=None, exclude_if=lambda v: v is None)
+    # CGL-286: the original a person corrected and the passage was translated from; the run's
+    # segments keep the text as it was read. Left out of dumps for every other passage.
+    corrected_source: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class CarriedPassage(BaseModel):
@@ -265,6 +270,7 @@ class RevisionSource(StrEnum):
     REFINE = "refine"  # a correction that checked out better than the reviewed text (CGL-159)
     USER = "user"  # edits in the review view (M4)
     CARRIED = "carried"  # kept from an earlier version of the file (CGL-244)
+    CORRECTED = "corrected"  # translated again after a person corrected the original (CGL-286)
 
 
 class Revision(BaseModel):

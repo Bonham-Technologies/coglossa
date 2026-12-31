@@ -343,6 +343,6 @@ def _assemble(
                 some_elsewhere=holds_given(doc.blocks),  # CGL-203
             ),
             *subtitle_notices(doc.format, doc.blocks, segments, spans),
-            *kept_notices(doc.format, doc.blocks, segments, spans),
+            *kept_notices(doc.format, doc.blocks, segments, spans, profile.target_lang),
         ],
     )

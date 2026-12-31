@@ -69,7 +69,7 @@ from coglossa.scoring.aggregate import any_scored, document_notices
 from coglossa.stages.elsewhere import holds_given
 from coglossa.stages.sweep import resolve_proposals
 from coglossa.storage import Storage, StorageError, display_name, safe_filename
-from coglossa.store import outputs, runs, versions
+from coglossa.store import corrections, outputs, runs, versions
 from coglossa.store.db import Database
 from coglossa.store.models import Document, GuideVersion, Project, Run, StageResult, utcnow
 from coglossa.text import clean_guide, tidy_instructions
@@ -80,6 +80,7 @@ TASK_START_RUN = "coglossa.start_run"
 TASK_TRANSLATE_RUN = "coglossa.translate_run"
 TASK_PROCESS_CHUNK = "coglossa.process_chunk"
 TASK_FINISH_RUN = "coglossa.finish_run"
+TASK_CORRECT_PASSAGE = "coglossa.correct_passage"
 _LOCK_SUFFIX = {TASK_START_RUN: "start", TASK_TRANSLATE_RUN: "translate", TASK_FINISH_RUN: "finish"}
 
 
@@ -122,6 +123,19 @@ class PassageChangedError(ConflictError):
             "compare their text with yours and save the one to keep"
         )
         self.current_text = current_text
+
+
+class BeingTranslatedError(ConflictError):
+    """The passage is being translated again from a corrected original (CGL-286), so a change to it
+    would be about a text that is on its way out."""
+
+    code = "being_translated"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this passage is being translated again from its corrected original; "
+            "try again when it is done"
+        )
 
 
 class InvalidRequestError(ValueError):
@@ -192,6 +206,16 @@ class RunOptions:
 @dataclass(frozen=True)
 class SubmitOptions(RunOptions):
     project: str = "default"  # documents in a project share one guide per language
+
+
+async def queue_correction(queue: JobQueue, run_id: uuid.UUID, span_id: uuid.UUID) -> None:
+    """CGL-286: the job that translates a passage again from its newest corrected original."""
+    await queue.defer(
+        TASK_CORRECT_PASSAGE,
+        lock=f"{run_id}:correct:{span_id}",
+        run_id=str(run_id),
+        span_id=str(span_id),
+    )
 
 
 async def _queue_run_job(queue: JobQueue, task: str, run_id: uuid.UUID) -> None:
@@ -876,6 +900,7 @@ async def retry_run(db: Database, queue: JobQueue, run_id: uuid.UUID) -> str:
                     "re-run: submit the document again for a new run"
                 )
             if failed:
+                await corrections.delete_jobs(s, run_id, failed)
                 await outputs.delete_chunk_outputs(s, run_id, failed)
                 await runs.delete_stages(s, run_id, chunk_ids=failed)
                 await outputs.undo_sweep(s, run_id)
@@ -1064,7 +1089,7 @@ async def build_report(
                 pairing=counts,
             ),
             *subtitle_notices(doc.format, blocks, segments, stored.spans),
-            *kept_notices(doc.format, blocks, segments, stored.spans),
+            *kept_notices(doc.format, blocks, segments, stored.spans, profile.target_lang),
         ],
         errors=errors,
         usage=usage,

@@ -28,7 +28,8 @@ from coglossa.text import csv_cell
 
 
 async def _passages(db: Database, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[Passage]]:
-    """Each run's passages, from three queries whatever the number of runs or passages."""
+    """Each run's passages, from three queries whatever the number of runs or passages. The words
+    are those of the original as it was read, also where a person corrected it (CGL-286)."""
     by_run: dict[uuid.UUID, list[Passage]] = {run_id: [] for run_id in run_ids}
     if not run_ids:
         return by_run

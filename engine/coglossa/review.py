@@ -13,6 +13,7 @@ from coglossa import service
 from coglossa.catalog import guide_view
 from coglossa.export.xliff import XliffFile, text_digest
 from coglossa.export.xliff import passages as xliff_passages
+from coglossa.ingest.pairs import made_elsewhere
 from coglossa.schema import (
     Agreement,
     BlockKind,
@@ -32,10 +33,12 @@ from coglossa.schema import (
     SpanScore,
 )
 from coglossa.schema.guide import tidy_forms
+from coglossa.schema.translation import ELSEWHERE
 from coglossa.schema.views import (
     FoundFile,
     FoundPassage,
     GuideView,
+    OriginalCorrection,
     RefusedPassage,
     ReviewAction,
     ReviewFlag,
@@ -50,8 +53,8 @@ from coglossa.schema.views import (
 from coglossa.scoring.aggregate import terminology_explanation
 from coglossa.scoring.rules import guide_check, term_in
 from coglossa.stages.repeats import compared, normalise, same_ending_as
+from coglossa.store import corrections, outputs, repeats, runs, subtitles
 from coglossa.store import memory as memory_store
-from coglossa.store import outputs, repeats, runs, subtitles
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, Run, SpanRow
@@ -87,6 +90,7 @@ async def _review_spans(
     texts = await review_store.latest_texts(s, ids)
     edited = await review_store.edited_spans(s, ids)
     origins = await outputs.carried_origins(s, records[0].span.run_id, ids) if records else {}
+    corrected = await corrections.applied(s, {r.span.run_id for r in records}, ids)
     wanted = {seg for r in records for seg in segment_range(r.span.seg_start, r.span.seg_end)}
     sources = await review_store.segment_texts(s, document_id, wanted)
     starts = {r.span.seg_start for r in records}
@@ -102,7 +106,8 @@ async def _review_spans(
                 chunk_id=span.chunk_id,
                 start=span.seg_start,
                 end=span.seg_end,
-                source=SOURCE_JOIN.join(sources[i] for i in segment_ids if i in sources),
+                source=corrected.get(span.id)
+                or SOURCE_JOIN.join(sources[i] for i in segment_ids if i in sources),
                 text=texts[span.id],
                 agreement=Agreement(span.agreement),
                 score=SpanScore(
@@ -122,6 +127,7 @@ async def _review_spans(
                 chart_text=kinds.get(span.seg_start) is BlockKind.CHART_TEXT,
                 diagram_text=kinds.get(span.seg_start) is BlockKind.DIAGRAM_TEXT,
                 comment=kinds.get(span.seg_start) is BlockKind.COMMENT,
+                original_corrected=span.id in corrected,
             )
         )
     return spans
@@ -191,11 +197,31 @@ def _overlaps(candidate: CandidateRow, span: SpanRow) -> bool:
     ) >= segment_number(span.seg_start)
 
 
+async def _versions(
+    s: AsyncSession, run_id: uuid.UUID, span: SpanRow, *, again: bool
+) -> list[CandidateRow]:
+    """The translators' versions over the passage's text. `again`: it follows a corrected
+    original (CGL-286), so one that also covers a neighbour translates what was misread and is
+    left out."""
+    return [
+        c
+        for c in await review_store.chunk_candidates(s, run_id, span.chunk_id)
+        if (outputs.covers(span, c.seg_start, c.seg_end) if again else _overlaps(c, span))
+    ]
+
+
 async def _detail(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> SpanDetail:
     run = await runs.get_run(s, run_id)
     record = await review_store.span_record(s, run_id, span_id)
     (base,) = await _review_spans(s, run.document_id, [record])
     span = record.span
+    correction = await corrections.newest(s, run_id, span_id)
+    waiting = None
+    if correction is not None and not correction.applied:
+        busy = span_id in await corrections.translating(s, [run_id])
+        waiting = OriginalCorrection(
+            state="translating" if busy else "failed", text=correction.after
+        )
     candidates = [
         Candidate(
             chunk_id=c.chunk_id,
@@ -206,8 +232,7 @@ async def _detail(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> Spa
             text=c.text,
             notes=c.notes,
         )
-        for c in await review_store.chunk_candidates(s, run_id, span.chunk_id)
-        if _overlaps(c, span)
+        for c in await _versions(s, run_id, span, again=await _again(s, run_id, span_id))
     ]
     revisions = [
         RevisionEntry(
@@ -231,7 +256,15 @@ async def _detail(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> Spa
         candidates=candidates,
         revisions=revisions,
         approved_before=await _approved_before(s, run, base.source) if base.kept is None else None,
+        can_correct_original=RunState(run.state) in _REVIEWABLE
+        and await _can_correct(s, run, span),
+        original_as_read=await _as_read(s, run, span) if base.original_corrected else None,
+        correction=waiting,
     )
+
+
+async def _again(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> bool:
+    return bool(await corrections.translated_again(s, run_id, [span_id]))
 
 
 async def _approved_before(s: AsyncSession, run: Run, source: str) -> str | None:
@@ -267,6 +300,24 @@ async def _writable(s: AsyncSession, run_id: uuid.UUID) -> Run:
             f"run {run_id} is {state}; review actions are available once the run is complete"
         )
     return run
+
+
+async def _free(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> None:
+    """Refuses a change to a passage being translated again from a corrected original
+    (CGL-286): it would be about a text that is on its way out."""
+    if span_id in await corrections.translating(s, [run_id]):
+        raise service.BeingTranslatedError()
+
+
+async def _follow_correction(s: AsyncSession, run_id: uuid.UUID, span_id: uuid.UUID) -> bool:
+    """CGL-286: when translating the passage again from its corrected original failed, a person's
+    own translation, choice or acceptance is the one that follows it, so the correction is in
+    force from now on. False: there is none waiting for that."""
+    correction = await corrections.newest(s, run_id, span_id)
+    if correction is None or correction.applied:
+        return False
+    await corrections.apply(s, span_id, correction)
+    return True
 
 
 def _payload(user: str | None, **data: Any) -> dict[str, Any]:
@@ -330,9 +381,11 @@ async def edit_span(
     async with db.session() as s, s.begin():
         run = await _writable(s, run_id)
         await review_store.span_record(s, run_id, span_id)
+        await _free(s, run_id, span_id)
         current = await _current_text(s, span_id)
         _check_base(base, current, text)
         if text != current:
+            await _follow_correction(s, run_id, span_id)
             note = clean_text(reason or "").strip() or "edited by a reviewer"
             await _record_edit(
                 s, run_id, span_id, before=current, after=text, reason=note, user=user
@@ -364,12 +417,10 @@ async def use_candidate(
     async with db.session() as s, s.begin():
         run = await _writable(s, run_id)
         span = (await review_store.span_record(s, run_id, span_id)).span
+        await _free(s, run_id, span_id)
+        offered = await _versions(s, run_id, span, again=await _again(s, run_id, span_id))
         pieces = sorted(
-            (
-                c
-                for c in await review_store.chunk_candidates(s, run_id, span.chunk_id)
-                if c.translator == translator and _overlaps(c, span)
-            ),
+            (c for c in offered if c.translator == translator),
             key=lambda c: segment_number(c.seg_start),
         )
         if not pieces:
@@ -384,11 +435,13 @@ async def use_candidate(
             raise service.InvalidRequestError(_EMPTY)
         current = await _current_text(s, span_id)
         _check_base(base, current, text)
+        followed = await _follow_correction(s, run_id, span_id)
         if text != current:
             await review_store.add_revision(
                 s, span_id, before=current, after=text, reason=f"used the {translator} candidate"
             )
             await review_store.refresh_formatting(s, [span_id])  # CGL-169
+        if text != current or followed:
             await subtitles.refresh(s, run)  # CGL-148
             await repeats.refresh(s, run)
         await review_store.add_event(
@@ -405,8 +458,12 @@ async def accept_span(
     db: Database, run_id: uuid.UUID, span_id: uuid.UUID, *, user: str | None = None
 ) -> SpanDetail:
     async with db.session() as s, s.begin():
-        await _writable(s, run_id)
+        run = await _writable(s, run_id)
         await review_store.span_record(s, run_id, span_id)
+        await _free(s, run_id, span_id)
+        if await _follow_correction(s, run_id, span_id):
+            await subtitles.refresh(s, run)  # CGL-148
+            await repeats.refresh(s, run)  # CGL-113
         accepted = await review_store.set_open_flags(s, span_id, FlagStatus.ACCEPTED)
         # the text accepted, so a checked-only memory (CGL-89) need not date it by the clock
         text = await _current_text(s, span_id)
@@ -414,6 +471,75 @@ async def accept_span(
             s, run_id, span_id, ReviewAction.ACCEPT, _payload(user, flags=accepted, text=text)
         )
         return await _detail(s, run_id, span_id)
+
+
+_NOT_READ = (
+    "only an original that was read from a picture or heard in a recording, and translated here, "
+    "can be corrected"
+)
+
+
+async def _can_correct(s: AsyncSession, run: Run, span: SpanRow) -> bool:
+    """CGL-286: whether a person can correct the passage's original: a model read it, so it may
+    be misread, and its translation was made here, so it can be made again."""
+    if span.kept is not None or span.chosen_from == ELSEWHERE:
+        return False
+    doc = await runs.get_document(s, run.document_id)
+    return not made_elsewhere(doc.format) and await corrections.read_by_model(
+        s, doc.id, segment_range(span.seg_start, span.seg_end)
+    )
+
+
+def _spaced(text: str) -> str:
+    return " ".join(text.split())
+
+
+async def correct_original(
+    db: Database,
+    queue: service.JobQueue,
+    run_id: uuid.UUID,
+    span_id: uuid.UUID,
+    text: str,
+    *,
+    base: str | None = None,
+    user: str | None = None,
+) -> SpanDetail:
+    """CGL-286: a person writes what the picture or the recording really says, and the passage is
+    translated again from that. The correction is recorded apart from the text as it was read,
+    which stays as it is, and takes effect with the new translation (store.corrections); until
+    then the passage can't be changed. The same correction sent again after a failure, or while
+    one waits, only queues the work again. `base`: the original the person started from."""
+    text = clean_text(text).strip()
+    if not text:
+        raise service.InvalidRequestError("the original must not be empty")
+    async with db.session() as s, s.begin():
+        run = await _writable(s, run_id)
+        span = (await review_store.span_record(s, run_id, span_id)).span
+        if not await _can_correct(s, run, span):
+            raise service.InvalidRequestError(_NOT_READ)
+        last = await corrections.newest(s, run_id, span_id)
+        waiting = last if last is not None and not last.applied else None
+        same = waiting is not None and waiting.after == text
+        if not same:
+            await _free(s, run_id, span_id)
+            current = await _span_source(s, run, span_id)
+            _check_base(base, current, text)
+            if waiting is None and text == current.strip():
+                raise service.InvalidRequestError("the original already says this")
+            as_read = _spaced(text) == _spaced(await _as_read(s, run, span))
+            await review_store.add_event(
+                s,
+                run_id,
+                span_id,
+                ReviewAction.CORRECT_ORIGINAL,
+                corrections.payload(user, before=current, after=text, as_read=as_read),
+            )
+            await corrections.ask_again(s, span_id)
+        if span_id not in await corrections.translating(s, [run_id]):
+            await runs.begin_stage(s, run_id, runs.CORRECT, str(span_id))
+        detail = await _detail(s, run_id, span_id)
+    await service.queue_correction(queue, run_id, span_id)
+    return detail
 
 
 async def use_everywhere(
@@ -450,6 +576,8 @@ async def use_everywhere(
         if all(m.run_id != run_id for m in found):  # a superseded run changes no file (CGL-153)
             raise service.InvalidRunStateError(SUPERSEDED)
         loaded = await repeats.load(s, found)
+        await _free(s, run_id, span_id)
+        busy = await corrections.translating(s, [m.run_id for m in found])  # CGL-286: left alone
         mine = next((p for p in loaded.passages if p.key == span_id), None)  # None: left as written
         same = [
             p
@@ -457,6 +585,7 @@ async def use_everywhere(
             if mine is not None
             and compared(mine)
             and p.key != span_id
+            and p.key not in busy
             and compared(p)
             and normalise(p.source) == normalise(mine.source)
             and normalise(p.text) != normalise(current)
@@ -517,6 +646,7 @@ async def set_flag_status(
     async with db.session() as s, s.begin():
         await _writable(s, run_id)
         flag = await review_store.get_flag(s, run_id, flag_id)
+        await _free(s, run_id, flag.span_id)
         before = flag.status
         flag.status = status.value
         flag.dismiss_reason = reason if status is FlagStatus.DISMISSED else None
@@ -654,6 +784,7 @@ async def accept_form(
     async with db.session() as s, s.begin():
         run = await _writable(s, run_id)
         flag = await review_store.get_flag(s, run_id, flag_id)
+        await _free(s, run_id, flag.span_id)
         open_flag = flag.status == FlagStatus.OPEN.value
         if flag.code != FlagCode.TERMINOLOGY_VIOLATION.value or not open_flag:
             raise service.InvalidRequestError("only an open terminology flag takes a form")
@@ -717,9 +848,16 @@ async def accept_form(
 
 
 async def _span_source(s: AsyncSession, run: Run, span_id: uuid.UUID) -> str:
-    """The source text a span translates, its segments joined as the scorer and sweep join them."""
+    """The source text a span translates: the original a person corrected (CGL-286), or its
+    segments joined as the scorer and sweep join them."""
     span = await s.get(SpanRow, span_id)
     assert span is not None  # the flag's span
+    corrected = await corrections.applied(s, [run.id], [span_id])
+    return corrected.get(span_id) or await _as_read(s, run, span)
+
+
+async def _as_read(s: AsyncSession, run: Run, span: SpanRow) -> str:
+    """The original as the file was read, whatever a person corrected."""
     segment_ids = segment_range(span.seg_start, span.seg_end)
     sources = await review_store.segment_texts(s, run.document_id, segment_ids)
     return SOURCE_JOIN.join(sources[i] for i in segment_ids if i in sources)
@@ -773,6 +911,7 @@ async def import_xliff(
                 )
             )
         )
+        busy = await corrections.translating(s, [run_id])
         changed = unchanged = 0
         edited: list[uuid.UUID] = []
         refused: list[RefusedPassage] = []
@@ -785,12 +924,14 @@ async def import_xliff(
                 # unit the file left alone keeps an edit made in Coglossa since the download
                 unchanged += 1
                 continue
-            if span_id in kept:  # CGL-175: left as written, so a tool's edit is not taken back
+            # CGL-175: left as written, so a tool's edit is not taken back; CGL-286: about to be
+            # replaced by the translation of its corrected original
+            if span_id in kept or span_id in busy:
                 refused.append(
                     RefusedPassage(
                         span_id=str(span_id),
                         number=number,
-                        code="kept_as_written",
+                        code="kept_as_written" if span_id in kept else "being_translated",
                         text=text,
                         current_text=current,
                     )
@@ -808,6 +949,8 @@ async def import_xliff(
                     )
                 )
                 continue
+            # it translates the original the file showed, so it puts no correction in force whose
+            # own translation failed (CGL-286): the passage still offers to try that again
             await _record_edit(
                 s, run_id, span_id, before=current, after=text, reason=XLIFF_REASON, user=user
             )

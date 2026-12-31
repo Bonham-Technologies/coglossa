@@ -1,5 +1,12 @@
 import { FLAG_CODES } from "../review/filters";
-import { FLAG_STATUS_WORDS, FLAG_TITLES, flagExplanation, flagTitle, plural } from "./flags";
+import {
+  FLAG_STATUS_WORDS,
+  FLAG_TITLES,
+  flagExplanation,
+  flagStatusWords,
+  flagTitle,
+  plural,
+} from "./flags";
 
 it("keeps the engine's text when a score flag lacks its score or threshold", () => {
   const base = { code: "low_meaning", explanation: "Engine text.", evidence: {} };
@@ -88,6 +95,16 @@ it("words flag statuses and counts", () => {
   });
   expect(plural(1, "passage")).toBe("1 passage");
   expect(plural(3, "file")).toBe("3 files");
+});
+
+it("says a misread original was corrected, not rechecked (CGL-286)", () => {
+  expect(flagStatusWords({ code: "read_from_picture", status: "resolved" })).toBe(
+    "fixed by correcting the original",
+  );
+  expect(flagStatusWords({ code: "transcribed_from_audio", status: "accepted" })).toBe("checked");
+  expect(flagStatusWords({ code: "avoided_term", status: "resolved" })).toBe(
+    "fixed by the recheck",
+  );
 });
 
 it("names a subtitle too long to read in plain words and keeps the engine's measurements", () => {

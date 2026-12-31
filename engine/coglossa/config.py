@@ -1000,6 +1000,9 @@ def read_by_transcribe(cfg: CoglossaConfig, blocks: list[Any]) -> str | None:
 # The name of the earlier, reviewed text a kept refine fix leaves as a version to pick
 # (CGL-159); no translator may have it while refine is on.
 REFINE_ALTERNATIVE = "reviewer"
+# The name of the translation a passage had before a person corrected its original (CGL-286),
+# left as a version to pick; no translator may have it.
+CORRECTION_ALTERNATIVE = "before-correction"
 
 
 class ConfigIssue(BaseModel):
@@ -1142,6 +1145,12 @@ def _role_issues(cfg: CoglossaConfig) -> list[ConfigIssue]:
             diversity_level,
             "roundtrip must use a model that no translator uses "
             "(scores are less reliable otherwise)",
+        )
+    if any(t.name == CORRECTION_ALTERNATIVE for t in cfg.roles.translators()):
+        add(
+            "error",
+            f"translator name '{CORRECTION_ALTERNATIVE}' is kept for the translation a passage "
+            "had before its original was corrected; rename the translator",
         )
     add_all("error", _refine_errors(cfg))
     add_all("warning", _refine_warnings(cfg))

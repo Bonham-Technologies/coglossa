@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v102. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v106. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -46,7 +46,7 @@ coverage report. Where the environment allows, run the app and look at it.
 ### Legacy tickets
 
 Tickets from before autopilot may carry no class label. Find them every run:
-`project = CGL AND statusCategory != Done AND (labels is EMPTY OR labels not in (ap-auto, ap-owner-merge, ap-decision, ap-watch, needs-operator, ap-steward-log, agent-room, ap-triage))`.
+`project = CGL AND statusCategory != Done AND (labels is EMPTY OR labels not in (ap-auto, ap-owner-merge, ap-decision, ap-watch, needs-operator, ap-steward-log, agent-room, ap-triage, idea, "idea-agent", ap-idea))`.
 
 - **If it returns tickets and no open ticket carries `ap-triage`,** file ONE ticket:
   summary `Classify <N> pre-autopilot tickets`, labels `ap-decision`, `ap-asked` and
@@ -147,13 +147,14 @@ The digest covers:
 - what's in flight, with each open feature (`ap-feature-<slug>`) and its PRs in merge order, and, as "review pending: #n" and "re-arm refused: #n", each open PR whose newest `<!-- autopilot:review-pending -->` or `<!-- autopilot:rearm-refused -->` comment still stands (for the second, while its `auto_merge` is null);
 - **Waiting on you**, with links (and, as "review stuck: #n", each open PR with three or more `<!-- autopilot:review-pending -->` comments on its current head and no later review of it):
   - `ap-decision` tickets;
-  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>"; room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room, not only **Read first**'s 72 hours (BORG-212);
+  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>"; room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room and every room of the project closed in the last 31 days (`labels = agent-room AND (labels = "room:CGL" OR project = CGL) ORDER BY created DESC`), not only **Read first**'s 72 hours (BORG-212);
   - PRs labelled `needs-owner`, split into **mergeable now** (base `main`, `behind_by` 0
     and `ci-status` passed on the head), with its count, and **needs attention** (every
     other: behind, pending, failing, stacked, or a `keep-fresh-conflict` comment naming
     its head), and any waiting ticket's PR closed without merging;
   - open PRs whose merge was refused (a `<!-- autopilot:merge-refused -->` comment),
     each as "merge refused: #n"; each open ticket with a `<!-- autopilot:merged-off-main -->` comment and no merged carry PR, as "merged off main: #n";
+  - in a repo with a **Gated release** section (builder, **Releases**), each release waiting for approval (`gh api 'repos/{owner}/{repo}/actions/workflows/<release workflow file>/runs?status=waiting&per_page=100' --jq '.workflow_runs[] | {id, head_sha, created_at, html_url}'`) as "release waiting: v<version>" with the run's link, and each version on `main` with no tag whose run was rejected, expired or failed (`gh api 'repos/{owner}/{repo}/actions/workflows/<release workflow file>/runs?status=completed&per_page=100' --jq '.workflow_runs[] | select(.conclusion != "success" and .conclusion != "skipped") | {id, conclusion, head_sha, created_at, html_url}'`); a list you can't read as "releases: not read", never as none;
   - watch triggers that fired, and watch pages that couldn't be reached;
   - external PRs (**External PRs**), each with its agent: the `needs-review` PRs open more than 2 days,
     every one whose review comment says `Verdict: block`, one that names no ticket, and each

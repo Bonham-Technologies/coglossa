@@ -14,6 +14,7 @@ from coglossa_api.auth import User
 from coglossa_api.context import Ctx
 from coglossa_api.models import (
     AcceptForm,
+    CorrectOriginal,
     EditSpan,
     ErrorBody,
     FlagUpdate,
@@ -100,6 +101,19 @@ async def edit(
 ) -> SpanDetail:
     return await review.edit_span(
         ctx.db, run_id, span_id, body.text, reason=body.reason, base=body.base, user=user
+    )
+
+
+@router.post("/runs/{run_id}/spans/{span_id}/correct-original", responses=_STALE)
+async def correct_original(
+    run_id: uuid.UUID, span_id: uuid.UUID, body: CorrectOriginal, ctx: Ctx, user: User
+) -> SpanDetail:
+    """CGL-286: records what a person says the picture or the recording really says and queues
+    the passage's translation from it. Until that is done the passage's `correction` says
+    `translating` and it can't be changed; the original and the translation then change together.
+    Only a passage a model read from a picture or a recording has one (`can_correct_original`)."""
+    return await review.correct_original(
+        ctx.db, ctx.queue, run_id, span_id, body.text, base=body.base, user=user
     )
 
 

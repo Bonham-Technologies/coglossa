@@ -127,6 +127,56 @@ async def test_scanned_pdfs_and_pictures_are_read_by_the_vision_model(
     assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
 
 
+async def test_a_misread_original_is_corrected_and_its_passage_translated_again(
+    db, tmp_path, monkeypatch, pg_url
+):
+    # CGL-286
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    with (
+        FakeOpenAIServer(models=("fake-model", "fake-vision"), pictures=read_colour) as llm,
+        FakeScorerServer() as scorer,
+    ):
+        data = _config(tmp_path, llm, scorer)
+        data["models"]["eyes"] = {"backend": "local", "name": "fake-vision", "context_window": 8192}
+        data["roles"]["ocr"] = {"model": "eyes"}
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = await client.post(
+                "/api/projects", json={"name": "scans", "target_lang": "en", "source_lang": "fr"}
+            )
+            uploaded = await client.post(
+                f"/api/projects/{project.json()['id']}/runs",
+                files={"file": ("page.png", solid(RED), "image/png")},
+            )
+            run = f"/api/runs/{uploaded.json()['id']}"
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+            (page,) = (await client.get(f"{run}/spans")).json()["spans"]
+            url = f"{run}/spans/{page['id']}"
+            detail = (await client.get(url)).json()
+            assert detail["can_correct_original"] and not detail["original_corrected"]
+
+            body = {"text": "Le rat dort.", "base": PAGE_TEXTS[RED]}
+            asked = await client.post(f"{url}/correct-original", json=body)
+            assert asked.status_code == 200, asked.text
+            assert asked.json()["correction"] == {"state": "translating", "text": "Le rat dort."}
+            assert asked.json()["source"] == PAGE_TEXTS[RED]  # both change together
+            refused = await client.post(f"{url}/edit", json={"text": "Mine."})
+            assert (refused.status_code, refused.json()["code"]) == (409, "being_translated")
+            assert "being translated again" in refused.json()["detail"]
+
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+            after = (await client.get(url)).json()
+            assert (after["source"], after["text"]) == ("Le rat dort.", "[en] Le rat dort.")
+            assert after["correction"] is None and after["original_corrected"]
+            assert after["original_as_read"] == PAGE_TEXTS[RED]
+            assert after["revisions"][-1]["source"] == "corrected"
+            stale = await client.post(f"{url}/correct-original", json=body | {"text": "Le chat."})
+            assert (stale.status_code, stale.json()["code"]) == (409, "passage_changed")
+            assert stale.json()["current_text"] == "Le rat dort."
+
+
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 

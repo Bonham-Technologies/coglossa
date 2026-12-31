@@ -218,7 +218,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
                               ├─ candidate    (seg_start, seg_end, role, model, text, notes)
                               └─ span ─┬─ span_score   (signals JSONB, meaning, style, reliability)
                                        ├─ flag         (code, explanation, evidence JSONB, status open|accepted|dismissed, dismiss_reason)
-                                       ├─ revision     (append-only; source engine|sweep|refine|user; before, after, reason)
+                                       ├─ revision     (append-only; source engine|sweep|refine|user|carried|corrected; before, after, reason)
                                        └─ review_event (action, payload, at) — feedback log
 ```
 
@@ -276,6 +276,7 @@ Flag codes:
 - `kept_in_same_file` (CGL-273): the same notice for a PowerPoint, Excel or OpenDocument run, naming the paragraphs and cells its same-file download leaves in the original language because a passage in them has no translation, and those that share a passage with one; since CGL-270 also for a run of an HTML file, whose text can also stay because a translation can't be written back into it safely (a tag that is not closed, or, in a file read before CGL-282, a link to another page of the site); since CGL-277 also for a JSON or RESX run, naming the strings its download keeps whole for the same reason
 - `unscored` (document-level notice: no scorer or judge produced any score, so every passage needs review; replaces `low_reliability_language`)
 - `kept_in_same_file` for an EPUB book (CGL-281): the same notice as for an HTML file, where a whole chapter can also stay (its source can't be followed, or it is in the reading order twice)
+- `kept_in_same_file` for a Markdown file (CGL-280): the same notice, for the front matter, HTML blocks, link and footnote definitions and code by its indent, and for a block whose translation would read as something else there or lost a link, a label, a tag or a code span (`coglossa/export/md_text.py`)
 
 ### 6.3 Aggregation (v1)
 
@@ -309,7 +310,7 @@ A span's reliability drops one tier when two or more signals are `null`, or when
 
 ### 6.5 Feedback capture
 
-Every accept, edit, candidate selection, flag dismissal (with a reason) and guide addition is written to `review_event`. v1 stores this data and does not use it yet.
+Every accept, edit, candidate selection, flag dismissal (with a reason), guide addition and correction of a misread original (CGL-286) is written to `review_event`. v1 stores this data and does not use it yet.
 
 ## 7. Jobs and operations
 

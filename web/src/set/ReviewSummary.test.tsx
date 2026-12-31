@@ -10,6 +10,7 @@ const zero: Omit<LanguageReviewSummary, "target_lang" | "run_ids"> = {
   checked: 0,
   checked_share: 0,
   carried: 0,
+  original_corrected: 0,
   edited: 0,
   edited_share: 0,
   edit_distance_total: 0,
@@ -128,6 +129,22 @@ it("counts passages carried over from an earlier version apart from the checked 
     ),
   ).toBeVisible();
   expect(screen.getByText(/10 of 40 passages checked/)).toBeVisible();
+});
+
+it("counts passages whose misread original a person corrected (CGL-286)", async () => {
+  const languages = [{ ...setSummary.languages[0]!, original_corrected: 1 }];
+  server.use(
+    http.get("*/api/projects/p-1/review-summary", () =>
+      HttpResponse.json({ ...setSummary, languages }),
+    ),
+  );
+  const { user } = renderAt(<ReviewSummary projectId="p-1" lang="es" runId="r-1" />);
+  await user.click(screen.getByText("Technical details"));
+  expect(
+    await screen.findByText(
+      "1 passage translated again because a person corrected its misread original.",
+    ),
+  ).toBeVisible();
 });
 
 it("says when a language has nothing to review yet", async () => {

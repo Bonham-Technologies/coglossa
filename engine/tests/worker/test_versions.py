@@ -702,7 +702,8 @@ async def test_kept_passages_are_no_ones_work_in_the_review_figures(judged, db, 
     assert figures.flags == [] and figures.edited == 0
     _, data = await review_summary.run_csv(db, second)
     header, *rows = [line.split(",") for line in data.decode("utf-8-sig").splitlines()]
-    assert header[-1] == "carried_over" and [r[-1] for r in rows] == ["yes", "yes", "no"]
+    assert header[-2:] == ["carried_over", "original_corrected"]  # the newest column comes last
+    assert [r[-2] for r in rows] == ["yes", "yes", "no"]
     assert "ana" not in data.decode("utf-8-sig")
     card = await scorecard.run_scorecard(db, second)
     assert (card.passages, card.judged, card.not_checked, card.carried) == (3, 1, 0, 2)
