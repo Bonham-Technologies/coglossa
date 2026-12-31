@@ -413,7 +413,7 @@ roles:
 
 Then a picture upload (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`; each page of a TIFF) and every PDF page with no text layer are drawn as a picture on the server and sent to that model, one page per request, with the prompt `ocr` (override it like any prompt, below). Nothing leaves your network: the pictures are drawn by the engine itself (Pillow and pdfminer, both in the app image), and the only request goes to the backend you configured. PDF pages that have text are read as before.
 
-- Every passage read from a picture carries the note "Read from a picture of the page; check it against the original." Reviewers see it as a flag they can accept once they have checked it.
+- Every passage read from a picture carries the note "Read from a picture of the page; check it against the original." Reviewers see it as a flag they can accept once they have checked it, or answer by correcting the original (see "Correcting a misread original" below).
 - A page the model can't read (it answers that it sees no text, its answer fails, or the page's picture can't be decoded) is never skipped silently: the translation lists it, by page number, among the parts of the file that couldn't be read. A file with no page that could be read is refused. If the model doesn't answer at all (after the usual retries), the run fails and says so; retry it once the server is back.
 - Limits, so a picture can't exhaust the server's memory: a picture of more than 40 million pixels (an A4 page scanned at 600 dpi is 35 million) is not decoded, a compressed picture is refused when it unpacks to more than its size allows, and one file can have at most 500 pages to read from pictures. The upload limit (`api.max_upload_mb`) applies as to any file. Pages are sent at most 1600 pixels on their longest side.
 - Some scanners store pages as JBIG2, a format the engine can't decode; such pages are listed as unreadable. Print the PDF to a new PDF, or save its pages as PNG or TIFF, to work around it.
@@ -448,7 +448,7 @@ roles:
 
 Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to that model's server, asking for timed segments (`response_format: verbose_json`, `timestamp_granularities[]: segment`). The engine never decodes the recording and needs no other program; the only request goes to the backend you configured. Each segment the model hears becomes a subtitle cue with the times it was heard, and from there the run is a subtitle run: the reading-speed check below applies, and the translation downloads as an SRT or WebVTT file (`exports/srt`, `exports/vtt`), one cue per segment, written as UTF-8.
 
-- Every passage made from a recording carries the note "Transcribed from the recording by a speech model, which can mishear words; check it against the recording." Reviewers see it as a flag they can accept once they have checked it.
+- Every passage made from a recording carries the note "Transcribed from the recording by a speech model, which can mishear words; check it against the recording." Reviewers see it as a flag they can accept once they have checked it, or answer by correcting the original (see "Correcting a misread original" below).
 - A recording in which the model hears no speech is refused. If the model doesn't answer at all (after the usual retries: the server can't be reached, is busy or gives a server error), or fails in some other way, the run fails and says so; retry it once the server is back or set up again.
 - If the server takes longer than the backend's `timeout_s` to hear a recording, the recording is not sent again, since it would only take as long again: the run fails at once, says the recording took longer than the speech model's time limit, names the limit ("120 seconds"), and asks the user to have the limit raised or to use a shorter recording. It is not offered as a retry; once the limit is raised, add the recording to a new translation (CGL-251).
 - If the server refuses the recording as too large (HTTP 413, or a 400 that speaks of size, such as vLLM's "Maximum file size exceeded"), the run fails, says the recording is too large for the speech model's server, with the server's words in brackets, and asks the user to have the server's file size limit raised or to use a smaller or shorter recording. It is not offered as a retry: the same file is as large again (CGL-251).
@@ -458,6 +458,19 @@ Then a recording (`.wav`, `.mp3`, `.m4a`) is sent as it is, in one request, to t
 - Video files (`.mp4`, `.mov`, `.mkv`, `.webm` and the like) are never read: the message asks for the sound saved as an audio file instead.
 
 `coglossa doctor` sends the `transcribe` model a one-second silent WAV, made in memory, and checks that its server answers with a transcript. When the server refuses it (for example because the model is not a speech model), the check fails and says so. A model used only by the `transcribe` role gets no chat test completion, JSON check or context probe.
+
+### Correcting a misread original
+
+A model that reads a picture or hears a recording can get a word wrong, and the translation then says the wrong thing correctly. On a passage made that way, in a finished translation, the review screen offers **Correct the original** (CGL-286): the reviewer types what the page or the recording really says, and that passage alone is translated again from it, by every translator, the reviewer model and whichever checks the configuration has (the judge, the back translation, the scorer), with the passages around it as context.
+
+- Until that is done the passage shows the text it had and can't be changed; the rest of the file can. The original and its translation then change together, so no download ever pairs a corrected original with a translation of the misread one. If it fails (a model server is down, say), the passage keeps what it had and says so: the reviewer can send the correction again, or translate the passage themselves. A change or an acceptance of theirs in the review then puts the corrected original beside it; a translation brought in with an XLIFF file or "Use this version everywhere" does not, as it was made for the original as it was read. If it takes more than two minutes, the review also offers **Ask again**, in case the work was lost (a server that went down at the wrong moment); asking twice does no harm. Retrying a run that had problems translates the parts that had them from the start, and forgets their corrections, as it does their edits.
+- The new translation is a new entry in the passage's history. The translation it had stays among the versions to pick from, and so do the new ones.
+- The checks of the passage (numbers, links and other text to keep, the guide's terms, repeats, subtitle length, scores) run again and their old flags go, so the review summary's counts can change. The note to check the passage against the original is answered, and shows as "fixed by correcting the original"; putting back exactly what was read leaves the note open.
+- What the model read is never overwritten: the correction is a record of its own, with who made it and when, and the review shows both. The side-by-side Word file, the web page download, the translation memory (TMX) and the XLIFF file give the corrected original, marked "Original corrected by a person". Subtitle times stay as they were.
+- The review summary counts these passages, and both its CSVs end with a column `original_corrected`.
+- When a new version of the file is added, a corrected passage is kept only if the new file's text is read as the correction says; otherwise it is translated like any changed passage.
+
+It takes no setting and stores nothing in a new table. The API is `POST /api/runs/{id}/spans/{span}/correct-original` with `text` and, to refuse a correction made over someone else's, `base`, the original it started from. It answers with the passage, whose `correction` says `translating`, then nothing once it is done, or `failed`.
 
 ### Subtitles too long to read
 
@@ -823,7 +836,7 @@ earlier version has no finished translation, so let that finish first.
 
 In the review summary, kept passages have their own count: nobody checked them in this version.
 The flags that came with one count once a person checks it again in this version. The scorecard
-doesn't count their errors again. Both CSVs have a last column, `carried_over`. The figures for a
+doesn't count their errors again. Both CSVs have a column for them, `carried_over`. The figures for a
 whole set count only the newest version of each file, as do the set's counts in the list of
 translations; an earlier version keeps its own review summary and scorecard. Rechecking a set
 after a change to its guide leaves earlier versions as they are; to recheck one, use

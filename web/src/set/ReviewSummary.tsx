@@ -76,6 +76,12 @@ function Figures({ summary, lang }: { summary: LanguageReviewSummary; lang: stri
           {summary.edited} of {plural(summary.passages, "passage")} changed by a reviewer (
           {percent(summary.edited_share)}).
         </li>
+        {summary.original_corrected > 0 ? (
+          <li>
+            {plural(summary.original_corrected, "passage")} translated again because a person
+            corrected {summary.original_corrected === 1 ? "its" : "their"} misread original.
+          </li>
+        ) : null}
         {summary.edited > 0 ? <li>{changeSize(summary)}</li> : null}
         {summary.estimated_distances > 0 ? (
           <li className="muted">

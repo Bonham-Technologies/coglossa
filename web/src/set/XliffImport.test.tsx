@@ -133,3 +133,29 @@ it("says a passage left as written was not saved, apart from one someone changed
     "Passage 2: yours “print('salut') EDIT”, still “print('salut')”",
   );
 });
+
+it("says a passage being translated again was not saved (CGL-286)", async () => {
+  const result: XliffImport = {
+    changed: 0,
+    unchanged: 1,
+    refused: [
+      {
+        span_id: "s-2",
+        number: 2,
+        code: "being_translated",
+        text: "The cat sleeps on.",
+        current_text: "The cat sleeps.",
+      },
+    ],
+  };
+  answer(() => HttpResponse.json(result));
+  const { user, dialog } = await openDialog();
+  await user.upload(within(dialog).getByLabelText("Choose an XLIFF file"), xlf());
+  expect(
+    await within(dialog).findByText(/this passage is being translated again from a corrected/),
+  ).toBeInTheDocument();
+  expect(within(dialog).queryByText(/someone changed|left as written/)).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("list")).toHaveTextContent(
+    "Passage 2: yours “The cat sleeps on.”",
+  );
+});

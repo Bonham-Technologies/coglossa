@@ -1141,7 +1141,8 @@
         "sweep",
         "refine",
         "user",
-        "carried"
+        "carried",
+        "corrected"
       ],
       "title": "RevisionSource",
       "type": "string"
@@ -1307,6 +1308,18 @@
         "chunk_id": {
           "title": "Chunk Id",
           "type": "string"
+        },
+        "corrected_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Corrected Source"
         },
         "end": {
           "title": "End",

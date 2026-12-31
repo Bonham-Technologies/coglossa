@@ -36,6 +36,7 @@ from coglossa.store.models import (
 
 RUNNING, COMPLETE, FAILED = "running", "complete", "failed"
 CARRIED = "carried"  # the stage row of the passages kept from an earlier version (CGL-271)
+CORRECT = "correct"  # the stage row of a passage whose original was corrected (CGL-286)
 UNREADABLE = "unreadable"  # a failed stage's output: its file can't be read (CGL-170)
 DRAFT, APPROVED = "draft", "approved"
 ENGINE, USER = "engine", "user"
@@ -599,10 +600,11 @@ async def delete_stages(
 
 async def stage_rows(s: AsyncSession, run_id: uuid.UUID) -> list[StageResult]:
     """The run's stages, in the order they began; without the text of the passages kept from an
-    earlier version of the file (CARRIED), which nothing that lists the stages shows."""
+    earlier version of the file (CARRIED) and without corrected passages (CORRECT, CGL-286), which
+    nothing that lists the stages shows: a correction that failed is no error of the run."""
     rows = await s.scalars(
         select(StageResult)
-        .where(StageResult.run_id == run_id, StageResult.stage != CARRIED)
+        .where(StageResult.run_id == run_id, StageResult.stage.not_in((CARRIED, CORRECT)))
         .order_by(StageResult.id)
     )
     return list(rows)
@@ -614,6 +616,7 @@ async def chunk_progress(s: AsyncSession, run_id: uuid.UUID) -> dict[str, int]:
         .where(
             StageResult.run_id == run_id,
             StageResult.chunk_id != "",
+            StageResult.stage != CORRECT,  # its rows are passages, not chunks (CGL-286)
             StageResult.status == COMPLETE,
         )
         .group_by(StageResult.stage)

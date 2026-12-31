@@ -185,7 +185,12 @@ def _cue_texts(
         covered = segments[position[span.start] : position[span.end] + 1]
         groups = [list(g) for _, g in itertools.groupby(covered, key=lambda s: s.block_id)]
         translated = bool(clean_text(span.text).strip())
-        if not translated:
+        weights = [sum(len(s.text) for s in g) for g in groups]
+        if not translated and span.corrected_source is not None:
+            # CGL-286: the original a person corrected, never the misheard one
+            shares = split_marked(clean_text(span.corrected_source), [], weights)
+            translated = True
+        elif not translated:
             # CGL-136: a passage translated to nothing keeps its source text, formatting and all
             shares = [_source(by_block[g[0].block_id], g[0].start, g[-1].end) for g in groups]
         else:
@@ -194,7 +199,6 @@ def _cue_texts(
             if len(groups) == 1:
                 shares = [strip_marked(span.text, marks)]
             else:
-                weights = [sum(len(s.text) for s in g) for g in groups]
                 shares = split_marked(span.text, marks, weights)
         for group, (text, own) in zip(groups, shares, strict=True):
             part = (group[0], group[-1], text, own, translated)

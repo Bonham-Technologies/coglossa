@@ -44,10 +44,12 @@ export function XliffImportDialog({
   const input = useRef<HTMLInputElement>(null);
   const refusedId = useId();
   const writtenId = useId();
+  const translatingId = useId();
   const upload = useImportXliff(runId);
   const result = upload.data;
   const changedHere = result?.refused.filter((p) => p.code === "passage_changed") ?? [];
   const asWritten = result?.refused.filter((p) => p.code === "kept_as_written") ?? [];
+  const translating = result?.refused.filter((p) => p.code === "being_translated") ?? []; // CGL-286
   const close = () => {
     upload.reset();
     onClose();
@@ -109,6 +111,22 @@ export function XliffImportDialog({
                   <li key={p.span_id}>
                     Passage {p.number}: yours “<span dir="auto">{p.text}</span>”, still “
                     <span dir="auto">{p.current_text}</span>”
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {translating.length > 0 ? (
+            <>
+              <p id={translatingId}>
+                Not saved: {translating.length === 1 ? "this passage is" : "these passages are"}{" "}
+                being translated again from a corrected original. Compare the texts when that is
+                done, and make your change in the review.
+              </p>
+              <ul aria-labelledby={translatingId}>
+                {translating.map((p) => (
+                  <li key={p.span_id}>
+                    Passage {p.number}: yours “<span dir="auto">{p.text}</span>”
                   </li>
                 ))}
               </ul>

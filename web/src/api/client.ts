@@ -39,6 +39,17 @@ export function passageChangedTo(error: unknown): string | null {
     : null;
 }
 
+/** Whether what was asked for no longer exists. */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/** The passage is being translated again from a corrected original (CGL-286), so it can't be
+ * changed until that is done. */
+export function isBeingTranslated(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "being_translated";
+}
+
 /** The project guide changed under an edit or a draft: the answer is to reload it. */
 export function isGuideChanged(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === "guide_changed";

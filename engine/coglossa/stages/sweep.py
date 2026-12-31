@@ -77,10 +77,13 @@ class SweepResult:
 
 def span_sources(spans: list[Span], segments: list[Segment], lang: str = "") -> list[str]:
     """The source text of each span: its segments joined as sentences of `lang`, the source
-    language (CGL-118), or with a space when it isn't given."""
+    language (CGL-118), or with a space when it isn't given; or the original a person corrected
+    (CGL-286)."""
     positions = {s.id: i for i, s in enumerate(segments)}
     return [
-        passage_source(
+        sp.corrected_source
+        if sp.corrected_source is not None
+        else passage_source(
             (seg.text for seg in segments[positions[sp.start] : positions[sp.end] + 1]), lang
         )
         for sp in spans
