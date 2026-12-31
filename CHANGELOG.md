@@ -5,6 +5,35 @@ All notable changes to this project are recorded here. The format follows
 
 ## Unreleased
 
+## 0.2.1 — 2026-12-29
+
+**Upgrade if you use the downloads that keep your file's own design.** When part of a translation was missing, for example because a passage failed, some of these downloads lost the original words too:
+
+- In 0.2.0, the "Same file (Word)" download could leave a paragraph empty or cut short.
+- In 0.2.0 and earlier, the PowerPoint, Excel and OpenDocument downloads could leave a paragraph or a cell empty or cut short.
+- In 0.2.0, the JSON and RESX downloads could cut a string short.
+
+In 0.2.1 such a paragraph, cell or string keeps its original words whole, and the run's notices name it. The translation in Coglossa was not affected: after the upgrade, download the file again. That brings the original words back; it does not translate the missing part.
+
+This release also adds features: the same-file download for web pages and EPUB books, instructions for the translators, and checking a translation against its original as two files.
+
+Upgrading from 0.2.0 needs no database migration and no change to the configuration. To go back to 0.2.0 afterwards, restore the backup you took before the upgrade: 0.2.0 cannot open a check of two files in which 0.2.1 flagged a pair that may not match. Also take out two things that 0.2.0 refuses, if you added them: the new `scoring.alignment_floor` setting, and `{{ instructions }}` in a prompt template of your own.
+
+- "Check a translation" now also takes the original and its translation as two files: Coglossa finds which passages belong together, checks each pair, flags a pair that may not match, and lists the passages of either file that the other lacks. (CGL-285)
+- You can write instructions for the translators, such as "use polite forms", under More options in a new translation or in the Style tab of a set's translation guide. Each language of a set has its own; the translators and the reviewer get them word for word, no model changes them, and the report records them. `coglossa doctor` warns when a prompt template of your own leaves them out. (CGL-284)
+- A web page (HTML) can now be downloaded as the same file, translated: its design, links and scripts stay as they were. A paragraph that can't be changed safely keeps its original words, and the run names it. (CGL-270)
+- An EPUB book can now be downloaded as the same book, translated: its styles, pictures and links stay as they were, and its language is set. Text that can't be changed safely keeps its original words, and the run names it. (CGL-281)
+- Web pages and EPUB books downloaded as the same file now keep links to another page or to a place in the text, such as a numbered link to a note, on the translated words. Paragraphs with one used to keep their original words. (CGL-282)
+- In the "Same file (Word)" download, note marks, pictures and page breaks stay at the sentence they were at; a paragraph with a part that was not translated keeps its original words and is named in the run's notices, which now also say when a table cell is meant; a right-to-left paragraph is set left to right for a translation read that way; and a link made with a field keeps its tooltip. (CGL-267)
+- In PowerPoint, Excel and OpenDocument downloads, text with a part that was not translated keeps its original words instead of being left empty, and the run's notices name it; and two lines of one paragraph stay on two lines. (CGL-273)
+- A string of a JSON or RESX file with a part that was not translated keeps its original text whole in the download instead of coming out cut short, and the run's notices name it. (CGL-277)
+- Word downloads into Arabic, Hebrew and other right-to-left languages set each translated paragraph right to left, with its alignment on the matching side, not only its words. (CGL-274)
+- A file's earlier versions no longer count in the figures of a set (its counts in the list of translations, the review summary and the quality scorecard), and updating the translations after a change to the guide leaves them as they are. A new version no longer stops when the earlier one is being retried at that moment, and flags that came with a kept passage count in the review summary once a person checks it again. (CGL-271)
+- `coglossa doctor` now notices a model server that accepts a long text but quietly drops part of it. Before, such a server passed the check. (CGL-278)
+- The user docs explain the same-file Word download (what stays as it was, and which paragraphs keep their original words) and adding a new version of a file. (CGL-268)
+- The images and the hosted preview's build now install dependencies with uv 0.14.0, up from 0.13.14. (CGL-264)
+- Another test of live run progress no longer depends on how fast the test machine is, so it no longer fails at random. (CGL-279)
+
 ## 0.2.0 — 2026-12-23
 
 - A file in a set can get a new version ("Add a new version…" in its menu, `coglossa new-version`, or `POST /documents/{id}/versions`): passages a person checked whose original hasn't changed and that still follow the translation guide are kept with their text, scores and notes and no model call, the rest is translated, and the file says how many passages were kept, translated, and removed or changed. (CGL-244)

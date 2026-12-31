@@ -118,7 +118,7 @@ formats the engine reads (an engine test fails until you do), and when a release
 ```bash
 cd engine
 uv run python ../site/tools/release_formats.py                  # updates "main"
-uv run python ../site/tools/release_formats.py --release 0.2.0  # also copies it to the version being released
+uv run python ../site/tools/release_formats.py --release 0.2.1  # also copies it to the version being released
 ```
 
 A new format needs a line in `"formats"` first: its extensions, and the words the docs use for it.
