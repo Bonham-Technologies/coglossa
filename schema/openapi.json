@@ -665,6 +665,33 @@
         "title": "ConfigView",
         "type": "object"
       },
+      "CorrectOriginal": {
+        "description": "CGL-286: `text` is what the picture or the recording really says; `base` is the original\nthe person started from, corrected or as it was read.",
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The passage text the change started from; if it is no longer current, the change is refused with 409 `passage_changed`.",
+            "title": "Base"
+          },
+          "text": {
+            "maxLength": 20000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CorrectOriginal",
+        "type": "object"
+      },
       "CreateProject": {
         "properties": {
           "name": {
@@ -1419,7 +1446,7 @@
             "type": "integer"
           },
           "resolved": {
-            "description": "Flags the consistency recheck fixed.",
+            "description": "Flags the consistency recheck fixed, or that correcting the original answered.",
             "title": "Resolved",
             "type": "integer"
           }
@@ -2291,7 +2318,7 @@
             "type": "integer"
           },
           "edited": {
-            "description": "Passages a person changed the text of at least once.",
+            "description": "Passages a person changed the text of at least once, since their original was last corrected.",
             "title": "Edited",
             "type": "integer"
           },
@@ -2322,6 +2349,12 @@
             "description": "The mean, over the edited passages, of each passage's edit distance divided by the length of the longer of its two texts, from 0 (unchanged) to 1 (rewritten); 0 when none was edited.",
             "title": "Mean Edit Ratio",
             "type": "number"
+          },
+          "original_corrected": {
+            "default": 0,
+            "description": "Passages whose original a person corrected, because it was misread in a picture or a recording, and that were translated again from it.",
+            "title": "Original Corrected",
+            "type": "integer"
           },
           "passages": {
             "description": "Passages in the translation.",
@@ -2632,6 +2665,31 @@
           "removed"
         ],
         "title": "MemoryRemoveResult",
+        "type": "object"
+      },
+      "OriginalCorrection": {
+        "description": "CGL-286: a correction of a passage's original that its translation doesn't follow yet.",
+        "properties": {
+          "state": {
+            "description": "`translating`: the passage is being translated again and can't be changed meanwhile. `failed`: that didn't work, and the passage keeps the translation it had; the same correction can be sent again.",
+            "enum": [
+              "translating",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "description": "The original as the person corrected it.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "text"
+        ],
+        "title": "OriginalCorrection",
         "type": "object"
       },
       "PairedBy": {
@@ -3092,13 +3150,14 @@
         "type": "object"
       },
       "RefusedPassage": {
-        "description": "CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in\nCoglossa after the file was downloaded (CGL-36's `passage_changed`), or because Coglossa\nleaves it as written, as code (`kept_as_written`, CGL-175).",
+        "description": "CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in\nCoglossa after the file was downloaded (CGL-36's `passage_changed`), because Coglossa\nleaves it as written, as code (`kept_as_written`, CGL-175), or because it is being translated\nagain from a corrected original (`being_translated`, CGL-286).",
         "properties": {
           "code": {
             "default": "passage_changed",
             "enum": [
               "passage_changed",
-              "kept_as_written"
+              "kept_as_written",
+              "being_translated"
             ],
             "title": "Code",
             "type": "string"
@@ -3448,6 +3507,11 @@
             "title": "Number",
             "type": "integer"
           },
+          "original_corrected": {
+            "default": false,
+            "title": "Original Corrected",
+            "type": "boolean"
+          },
           "picture_description": {
             "default": false,
             "title": "Picture Description",
@@ -3606,7 +3670,8 @@
           "sweep",
           "refine",
           "user",
-          "carried"
+          "carried",
+          "corrected"
         ],
         "title": "RevisionSource",
         "type": "string"
@@ -3917,7 +3982,7 @@
             "type": "integer"
           },
           "edited": {
-            "description": "Passages a person changed the text of at least once.",
+            "description": "Passages a person changed the text of at least once, since their original was last corrected.",
             "title": "Edited",
             "type": "integer"
           },
@@ -3952,6 +4017,12 @@
             "description": "The mean, over the edited passages, of each passage's edit distance divided by the length of the longer of its two texts, from 0 (unchanged) to 1 (rewritten); 0 when none was edited.",
             "title": "Mean Edit Ratio",
             "type": "number"
+          },
+          "original_corrected": {
+            "default": 0,
+            "description": "Passages whose original a person corrected, because it was misread in a picture or a recording, and that were translated again from it.",
+            "title": "Original Corrected",
+            "type": "integer"
           },
           "passages": {
             "description": "Passages in the translation.",
@@ -4467,6 +4538,17 @@
             "title": "Chunk Id",
             "type": "string"
           },
+          "corrected_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrected Source"
+          },
           "end": {
             "title": "End",
             "type": "string"
@@ -4580,6 +4662,11 @@
             ],
             "title": "Back Translation"
           },
+          "can_correct_original": {
+            "default": false,
+            "title": "Can Correct Original",
+            "type": "boolean"
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/Candidate"
@@ -4614,6 +4701,16 @@
             "default": false,
             "title": "Comment",
             "type": "boolean"
+          },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OriginalCorrection"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "diagram_text": {
             "default": false,
@@ -4684,6 +4781,22 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "original_as_read": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original As Read"
+          },
+          "original_corrected": {
+            "default": false,
+            "title": "Original Corrected",
+            "type": "boolean"
           },
           "picture_description": {
             "default": false,
@@ -8190,6 +8303,80 @@
           }
         },
         "summary": "Accept",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/spans/{span_id}/correct-original": {
+      "post": {
+        "description": "CGL-286: records what a person says the picture or the recording really says and queues\nthe passage's translation from it. Until that is done the passage's `correction` says\n`translating` and it can't be changed; the original and the translation then change together.\nOnly a passage a model read from a picture or a recording has one (`can_correct_original`).",
+        "operationId": "correct_original_api_runs__run_id__spans__span_id__correct_original_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "span_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Span Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectOriginal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpanDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Someone else changed the passage since `base` (code `passage_changed`, with `current_text`), or the run is not open for review."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Correct Original",
         "tags": [
           "review"
         ]

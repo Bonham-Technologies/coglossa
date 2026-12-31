@@ -26,6 +26,7 @@ from coglossa.schema import ScorerHealth
 from coglossa.scoring.client import Scorer, build_scorer, probe_scorer, scorer_location
 from coglossa.scoring.tiers import LanguageTiers
 from coglossa.service import (
+    TASK_CORRECT_PASSAGE,
     TASK_FINISH_RUN,
     TASK_PROCESS_CHUNK,
     TASK_START_RUN,
@@ -77,6 +78,11 @@ async def process_chunk_task(context: JobContext, run_id: str, chunk_id: str) ->
 @app.task(name=TASK_FINISH_RUN, queue=QUEUE, pass_context=True, retry=_DB_RETRY)
 async def finish_run_task(context: JobContext, run_id: str) -> None:
     await run_job(_services(context), TASK_FINISH_RUN, {"run_id": run_id})
+
+
+@app.task(name=TASK_CORRECT_PASSAGE, queue=QUEUE, pass_context=True, retry=_DB_RETRY)
+async def correct_passage_task(context: JobContext, run_id: str, span_id: str) -> None:
+    await run_job(_services(context), TASK_CORRECT_PASSAGE, {"run_id": run_id, "span_id": span_id})
 
 
 @dataclass(frozen=True)

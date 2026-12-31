@@ -103,7 +103,7 @@ class ReviewStats(BaseModel):
     spans: int
     open_flags: int
     flags_by_code: dict[str, int]  # open flags only
-    edited_spans: int  # spans with at least one user revision
+    edited_spans: int  # spans a person edited, unless translated again since (CGL-286)
     # CGL-121: spans a person accepted, edited or chose a text for, as the "only passages a person
     # checked" translation memory counts them (coglossa.review.approved_texts)
     approved_spans: int = 0
@@ -288,6 +288,8 @@ class ReviewSpan(BaseModel):
     diagram_text: bool = False
     # CGL-202: the passage is a comment (or a reply) someone left on the file, likewise
     comment: bool = False
+    # CGL-286: `source` is the original as a person corrected it, not as it was read
+    original_corrected: bool = False
 
 
 class SpanPage(BaseModel):
@@ -329,6 +331,17 @@ class RevisionEntry(BaseModel):
     created_at: datetime
 
 
+class OriginalCorrection(BaseModel):
+    """CGL-286: a correction of a passage's original that its translation doesn't follow yet."""
+
+    state: Literal["translating", "failed"] = Field(
+        description="`translating`: the passage is being translated again and can't be changed "
+        "meanwhile. `failed`: that didn't work, and the passage keeps the translation it had; "
+        "the same correction can be sent again."
+    )
+    text: str = Field(description="The original as the person corrected it.")
+
+
 class SpanDetail(ReviewSpan):
     chosen_from: str
     rationale: str
@@ -340,16 +353,22 @@ class SpanDetail(ReviewSpan):
     # CGL-92: the newest translation in the set's memory whose original is exactly this
     # passage's (spacing aside); None: there is none
     approved_before: str | None = None
+    # CGL-286: whether a person can correct this passage's original: a model read it from a
+    # picture or a recording, and its translation was made here
+    can_correct_original: bool = False
+    original_as_read: str | None = None  # with `original_corrected`: the text as it was read
+    correction: OriginalCorrection | None = None  # one that isn't in the translation yet
 
 
 class RefusedPassage(BaseModel):
     """CGL-90: a passage an uploaded XLIFF file changed, refused because someone changed it in
-    Coglossa after the file was downloaded (CGL-36's `passage_changed`), or because Coglossa
-    leaves it as written, as code (`kept_as_written`, CGL-175)."""
+    Coglossa after the file was downloaded (CGL-36's `passage_changed`), because Coglossa
+    leaves it as written, as code (`kept_as_written`, CGL-175), or because it is being translated
+    again from a corrected original (`being_translated`, CGL-286)."""
 
     span_id: str
     number: int  # 1-based reading-order position (p<number>)
-    code: Literal["passage_changed", "kept_as_written"] = "passage_changed"
+    code: Literal["passage_changed", "kept_as_written", "being_translated"] = "passage_changed"
     text: str  # the file's text, which was not saved
     current_text: str  # what the passage says now
 
@@ -384,6 +403,9 @@ class ReviewAction(StrEnum):
     # CGL-244: a passage a person checked in the file's earlier version was kept in the new one;
     # written by the run, so its payload names no user, only who checked it there
     CARRY_OVER = "carry_over"
+    # CGL-286: a person corrected an original a model misread. The payload keeps the original
+    # before and after; `applied` once the passage's translation follows it
+    CORRECT_ORIGINAL = "correct_original"
 
 
 class TierTable(BaseModel):

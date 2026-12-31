@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useAcceptSpan, useChooseCandidate, useEditSpan, useSpanDetail } from "../api/review";
-import { passageChangedTo } from "../api/client";
+import { isBeingTranslated, passageChangedTo } from "../api/client";
 import type { SpanDetail } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
@@ -8,6 +8,13 @@ import { flagExplanation, flagTitle } from "../lib/flags";
 import { AlwaysTranslate } from "./AlwaysTranslate";
 import { byTranslator, type Choice } from "./byTranslator";
 import { CarriedNote } from "./CarriedNote";
+import {
+  AsRead,
+  CorrectOriginal,
+  focusIsLost,
+  TRANSLATED_AGAIN,
+  TranslatingAgain,
+} from "./CorrectOriginal";
 import {
   CHART_TEXT_NOTE,
   COMMENT_NOTE,
@@ -294,12 +301,15 @@ function EditText({
   runId,
   detail,
   busy,
+  translating,
   success,
   onChange,
 }: {
   runId: string;
   detail: SpanDetail;
   busy: boolean;
+  /** CGL-286: nothing can be saved until the passage is translated again; an open box stays. */
+  translating: boolean;
   success: Success;
   onChange: Change;
 }) {
@@ -336,6 +346,7 @@ function EditText({
     if (saved) finish();
   };
   if (!editing) {
+    if (translating) return null;
     return (
       <button
         ref={editButton}
@@ -379,7 +390,7 @@ function EditText({
           type="button"
           className="primary"
           aria-label="Save edit"
-          disabled={!changed || busy || edit.isPending}
+          disabled={!changed || busy || translating || edit.isPending}
           onClick={() => void save(base)}
         >
           Save
@@ -399,7 +410,7 @@ function EditText({
           }}
           onUseTheirs={finish}
         />
-      ) : edit.isError ? (
+      ) : edit.isError && !isBeingTranslated(edit.error) ? ( // the panel says that one itself
         <ErrorMessage error={edit.error} />
       ) : null}
     </div>
@@ -413,10 +424,20 @@ type Props = {
   prefill: string;
   onNext: () => void;
   onClose: () => void;
+  /** CGL-286: this passage is being translated again; the document follows it until that is done. */
+  onTranslating?: (spanId: string) => void;
 };
 
 /** Spec §5.4. */
-export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClose }: Props) {
+export function PassagePanel({
+  runId,
+  projectId,
+  spanId,
+  prefill,
+  onNext,
+  onClose,
+  onTranslating,
+}: Props) {
   const detail = useSpanDetail(runId, spanId);
   const accept = useAcceptSpan(runId);
   const [status, setStatus] = useState<string | null>(null);
@@ -430,6 +451,26 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
   const [working, setWorking] = useState(false);
   const [success, setSuccess] = useState<Success>(null);
   const succeeded = (from: Action) => setSuccess((s) => ({ from, n: (s?.n ?? 0) + 1 }));
+  // CGL-286: a corrected original's translation arrives while the panel is open
+  const translating = detail.data?.correction?.state === "translating";
+  const [wasTranslating, setWasTranslating] = useState(false);
+  const [sent, setSent] = useState(false); // from this panel, whose form had the focus
+  const [arrived, setArrived] = useState(0); // what was sent from here is done, or failed
+  useEffect(() => {
+    if (arrived && focusIsLost()) nextButton.current?.focus();
+  }, [arrived]);
+  if (translating !== wasTranslating) {
+    setWasTranslating(translating);
+    if (!translating) {
+      setSent(false);
+      if (sent) setArrived((n) => n + 1);
+      if (detail.data?.correction == null) setStatus(TRANSLATED_AGAIN);
+    }
+  }
+  const follow = useEffectEvent(() => {
+    if (translating) onTranslating?.(spanId);
+  });
+  useEffect(() => follow(), [translating]);
   if (detail.isPending || detail.isError) {
     return (
       <aside className="passage-panel" aria-label="Passage">
@@ -498,7 +539,7 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
                     {note}
                   </p>
                 ) : null}
-                {flag.code === "inconsistent_repeat" ? (
+                {flag.code === "inconsistent_repeat" && !translating ? (
                   <UseEverywhere
                     runId={runId}
                     detail={d}
@@ -542,7 +583,24 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
           {COMMENT_NOTE}
         </p>
       ) : null}
-      {d.approved_before ? (
+      {d.original_as_read ? <AsRead text={d.original_as_read} /> : null}
+      {translating && d.correction ? (
+        <TranslatingAgain runId={runId} spanId={d.id} text={d.correction.text} takeFocus={sent} />
+      ) : null}
+      {d.can_correct_original && !translating ? (
+        <CorrectOriginal
+          runId={runId}
+          detail={d}
+          busy={busy}
+          takeFocus={arrived > 0}
+          onSent={() => {
+            accept.reset();
+            setStatus(null);
+            setSent(true);
+          }}
+        />
+      ) : null}
+      {d.approved_before && !translating ? (
         <ApprovedBefore
           runId={runId}
           detail={d}
@@ -554,16 +612,25 @@ export function PassagePanel({ runId, projectId, spanId, prefill, onNext, onClos
           onUsed={() => setUsedEverywhere((n) => n + 1)}
         />
       ) : null}
-      <Versions runId={runId} detail={d} busy={busy} success={success} onChange={changeThenCheck} />
-      <div className="row">
-        <EditText
+      {translating ? null : (
+        <Versions
           runId={runId}
           detail={d}
           busy={busy}
           success={success}
           onChange={changeThenCheck}
         />
-        {open.length > 0 ? (
+      )}
+      <div className="row">
+        <EditText
+          runId={runId}
+          detail={d}
+          busy={busy}
+          translating={translating}
+          success={success}
+          onChange={changeThenCheck}
+        />
+        {open.length > 0 && !translating ? (
           <button
             type="button"
             className="primary"

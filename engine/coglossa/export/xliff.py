@@ -13,7 +13,8 @@ The contract, version 1 of Coglossa's extension namespace (`COGLOSSA_NS`):
   report's span id. `cg:base` is the SHA-256 of the passage's text when the file was made: the
   import compares it with the text now, to refuse an edit to a passage someone changed in
   Coglossa meanwhile (CGL-36). The unit holds `<notes>` with the passage's open flags, one
-  `<note category="<flag code>" appliesTo="target">` each, then one `<segment>` with the
+  `<note category="<flag code>" appliesTo="target">` each, and first a `<note appliesTo="source">`
+  when a person corrected the original (CGL-286), then one `<segment>` with the
   `<source>` and `<target>` and a `state`: `reviewed` when a person checked exactly this text,
   `translated` otherwise, `initial` (and no target) when the passage is blank.
 
@@ -27,7 +28,7 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from coglossa.export.rows import export_rows, flag_wording, source_name
+from coglossa.export.rows import ORIGINAL_CORRECTED, export_rows, flag_wording, source_name
 from coglossa.export.tmx import tmx_lang
 from coglossa.schema import Report
 from coglossa.text import clean_text
@@ -100,8 +101,11 @@ def xliff_bytes(report: Report, *, run_id: str, checked: Mapping[str, str]) -> b
         unit = etree.SubElement(file, f"{x}unit", {"id": span.id, _BASE: text_digest(span.text)})
         if span.kept is not None:
             unit.set("translate", "no")  # left as written (code…): not for a translator (CGL-175)
-        if row.open_flags:
+        if row.open_flags or row.corrected:
             notes = etree.SubElement(unit, f"{x}notes")
+            if row.corrected:
+                note = etree.SubElement(notes, f"{x}note", appliesTo="source")
+                note.text = ORIGINAL_CORRECTED
             for flag in row.open_flags:
                 note = etree.SubElement(
                     notes, f"{x}note", category=flag.code.value, appliesTo="target"

@@ -38,6 +38,7 @@ from docx.text.run import Run
 
 from coglossa.export.rows import (
     BREAK_MARKER,
+    ORIGINAL_CORRECTED,
     TranslatedBlock,
     export_basename,
     export_rows,
@@ -160,6 +161,8 @@ def bilingual_docx(report: Report, *, comments: bool = True) -> bytes:
         cells[0].text = str(row.number)
         if row.label:  # CGL-197, CGL-201, CGL-202
             cells[1].paragraphs[0].add_run(f"{row.label}: ").italic = True
+        if row.corrected:  # CGL-286
+            cells[1].paragraphs[0].add_run(f"{ORIGINAL_CORRECTED}: ").italic = True
         for cell, rtl in ((cells[1], source_rtl), (cells[2], target_rtl)):
             if rtl:
                 set_bidi(cell.paragraphs[0]._p, rtl)

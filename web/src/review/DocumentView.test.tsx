@@ -1,9 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { delay, http, HttpResponse } from "msw";
+import { CORRECTION_POLL_MS } from "../api/review";
 import type { ReviewSpan, RunDetail } from "../api/types";
 import { documentSummary, reviewSpans, runDetail, spanDetail } from "../test/fixtures";
 import { renderAt } from "../test/render";
 import { server } from "../test/server";
+import { TRANSLATING_AGAIN } from "./CorrectOriginal";
 import { DocumentView } from "./DocumentView";
 import { fold } from "./search";
 
@@ -140,6 +142,41 @@ it("marks a chart's and a diagram's text in plain words", async () => {
   expect(third).not.toHaveTextContent("chart text");
   expect(third).not.toHaveTextContent("diagram text");
   expect(document.body).not.toHaveTextContent("chart_text");
+});
+
+it("shows a passage again once it was translated from its corrected original (CGL-286)", async () => {
+  const misread = { ...plain(1), text: "The cat sleeps." };
+  const all: ReviewSpan[] = [misread, plain(2)];
+  serveSpans(all);
+  let waiting = true;
+  server.use(
+    http.get("*/api/runs/r-1/spans/s-1", () =>
+      HttpResponse.json({
+        ...spanDetail,
+        ...all[0]!,
+        can_correct_original: true,
+        correction: waiting ? { state: "translating", text: "Le chien dort." } : null,
+      }),
+    ),
+  );
+  const { user } = renderAt(<DocumentView detail={complete} />);
+  await screen.findByRole("table", { name: "Document" });
+  await user.click(rows()[0]!);
+  await screen.findByText(TRANSLATING_AGAIN);
+  // the reader moves on: the row still changes when the translation is there
+  await user.click(rows()[1]!);
+  await screen.findByRole("complementary", { name: "Passage 2" });
+  all[0] = {
+    ...misread,
+    source: "Le chien dort.",
+    text: "The dog sleeps.",
+    original_corrected: true,
+  };
+  waiting = false;
+  await waitFor(() => expect(rows()[0]!).toHaveTextContent("The dog sleeps."), {
+    timeout: CORRECTION_POLL_MS + 1500,
+  });
+  expect(rows()[0]!).toHaveTextContent("original corrected");
 });
 
 it("marks a comment in plain words", async () => {

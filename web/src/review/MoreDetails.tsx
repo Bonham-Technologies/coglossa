@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useFlagStatus } from "../api/review";
 import type { SpanDetail } from "../api/types";
 import { ErrorMessage } from "../components/ErrorMessage";
-import { FLAG_STATUS_WORDS, flagTitle } from "../lib/flags";
+import { flagStatusWords, flagTitle } from "../lib/flags";
 import { formatScore } from "../lib/format";
 import { RecheckPrompt } from "../guide/RecheckPrompt";
 import { AcceptForm, flagRules } from "./AcceptForm";
@@ -35,7 +35,7 @@ function FlagStatusList({
           const title = flagTitle(flag.code);
           return (
             <li key={flag.id}>
-              {title}: {FLAG_STATUS_WORDS[flag.status]}
+              {title}: {flagStatusWords(flag)}
               {flag.dismiss_reason ? (
                 <>
                   {" "}

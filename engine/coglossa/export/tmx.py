@@ -15,7 +15,7 @@ from lxml import etree
 
 import coglossa
 from coglossa.export.office import ExportError
-from coglossa.export.rows import export_rows
+from coglossa.export.rows import ORIGINAL_CORRECTED, export_rows
 from coglossa.ingest.two_files import unlikely
 from coglossa.schema import Report
 
@@ -127,6 +127,8 @@ def tmx_bytes(report: Report, *, approved: Mapping[str, str] | None = None) -> b
         if segtype == "block":
             header.set("segtype", "block")
         tu = etree.SubElement(body, "tu", tuid=row.span.id, segtype=segtype)
+        if row.corrected:  # CGL-286; TMX puts a unit's notes before its texts
+            etree.SubElement(tu, "note").text = ORIGINAL_CORRECTED
         _tuv(tu, source_lang, source)
         _tuv(tu, target_lang, target)
     if sure is not None and len(body) == 0:

@@ -201,6 +201,7 @@ export const reviewSpans: ReviewSpan[] = [
     text: "Chapter One",
     agreement: "agree",
     edited: false,
+    original_corrected: false,
     picture_description: false,
     chart_text: false,
     diagram_text: false,
@@ -218,6 +219,7 @@ export const reviewSpans: ReviewSpan[] = [
     text: "The cat sleeps. It rains.",
     agreement: "minor",
     edited: false,
+    original_corrected: false,
     picture_description: false,
     chart_text: false,
     diagram_text: false,
@@ -252,6 +254,7 @@ export const reviewSpans: ReviewSpan[] = [
     text: "Hello",
     agreement: "agree",
     edited: true,
+    original_corrected: false,
     picture_description: false,
     chart_text: false,
     diagram_text: false,
@@ -287,6 +290,7 @@ export const spanDetail: SpanDetail = {
   chosen_from: "literal",
   rationale: "Kept the literal tense.",
   issues: ["tense of 'dort'"],
+  can_correct_original: false,
   back_translation: "Le chat dort. Il pleut.",
   judge_errors: [
     {

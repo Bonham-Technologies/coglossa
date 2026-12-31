@@ -192,6 +192,14 @@ class EditSpan(BaseModel):
     base: BaseText = None
 
 
+class CorrectOriginal(BaseModel):
+    """CGL-286: `text` is what the picture or the recording really says; `base` is the original
+    the person started from, corrected or as it was read."""
+
+    text: _limited(PASSAGE_MAX, "This original is")
+    base: BaseText = None
+
+
 class UseCandidate(BaseModel):
     translator: str = Field(min_length=1)  # a translator name, e.g. "literal"
     base: BaseText = None

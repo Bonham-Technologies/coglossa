@@ -16,6 +16,7 @@ from sqlalchemy import (
     Integer,
     Select,
     String,
+    and_,
     cast,
     exists,
     func,
@@ -30,12 +31,14 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from coglossa.schema import BlockKind, FlagCode, FlagStatus, RevisionSource, SpanFormatting
 from coglossa.schema.views import ReviewAction, ReviewStats
 from coglossa.segment.markup import formatting_flag
 from coglossa.segment.segmenter import SEGMENT_PREFIX, segment_id
 from coglossa.stages.sweep import SWEPT
+from coglossa.store import corrections
 from coglossa.store.models import (
     BlockRow,
     CandidateRow,
@@ -57,6 +60,18 @@ def run_span_ids(run_id: uuid.UUID) -> Select[tuple[uuid.UUID]]:
     return select(SpanRow.id).where(SpanRow.run_id == run_id)
 
 
+def _by_a_person() -> ColumnElement[bool]:
+    """Whether a revision is a person's, and no translation from a corrected original has
+    replaced its text since (CGL-286)."""
+    later = aliased(RevisionRow)
+    replaced = exists().where(
+        later.span_id == RevisionRow.span_id,
+        later.source == RevisionSource.CORRECTED.value,
+        later.id > RevisionRow.id,
+    )
+    return and_(RevisionRow.source == RevisionSource.USER.value, ~replaced)
+
+
 async def review_stats(s: AsyncSession, run_id: uuid.UUID) -> ReviewStats:
     spans = await s.scalar(select(func.count()).where(SpanRow.run_id == run_id))
     open_by_code = dict(
@@ -73,8 +88,7 @@ async def review_stats(s: AsyncSession, run_id: uuid.UUID) -> ReviewStats:
     )
     edited = await s.scalar(
         select(func.count(func.distinct(RevisionRow.span_id))).where(
-            RevisionRow.span_id.in_(run_span_ids(run_id)),
-            RevisionRow.source == RevisionSource.USER.value,
+            RevisionRow.span_id.in_(run_span_ids(run_id)), _by_a_person()
         )
     )
     return ReviewStats(
@@ -166,16 +180,17 @@ def _segment_number_sql(column: Any) -> ColumnElement[int]:
     return cast(func.substring(column, _SEGMENT_NUMBER), Integer)
 
 
-def source_text() -> ColumnElement[str]:
-    """A span's original, correlated with SpanRow: its segments by position, joined by
-    SOURCE_JOIN. A segment whose id is not the one its position gives is left out, so text out of
-    step is never searched as another passage's."""
+def source_text(run_ids: Collection[uuid.UUID]) -> ColumnElement[str]:
+    """A span's original, correlated with SpanRow, for spans of `run_ids`: the one a person
+    corrected (CGL-286), or its segments by position, joined by SOURCE_JOIN. A segment whose id is
+    not the one its position gives is left out, so text out of step is never searched as another
+    passage's."""
     first = _segment_number_sql(SpanRow.seg_start)
     last = _segment_number_sql(SpanRow.seg_end)
     joined = func.string_agg(
         SegmentRow.text, aggregate_order_by(literal(SOURCE_JOIN), SegmentRow.ordinal)
     )
-    return (
+    as_read = (
         select(joined)
         .where(
             Run.id == SpanRow.run_id,
@@ -185,6 +200,7 @@ def source_text() -> ColumnElement[str]:
         )
         .scalar_subquery()
     )
+    return func.coalesce(corrections.applied_text(run_ids), as_read)
 
 
 def latest_text() -> ColumnElement[str]:
@@ -195,10 +211,10 @@ def latest_text() -> ColumnElement[str]:
     return select(newest).where(RevisionRow.span_id == SpanRow.id).scalar_subquery()
 
 
-def _contains(needle: str) -> ColumnElement[bool]:
+def _contains(needle: str, run_ids: Collection[uuid.UUID]) -> ColumnElement[bool]:
     wanted = func.btrim(_fold(literal(needle)))
     return or_(
-        func.strpos(_fold(source_text()), wanted) > 0,
+        func.strpos(_fold(source_text(run_ids)), wanted) > 0,
         func.strpos(_fold(latest_text()), wanted) > 0,
     )
 
@@ -223,7 +239,7 @@ def _has_open_flag(code: FlagCode | None = None) -> ColumnElement[bool]:
     return condition
 
 
-def _conditions(f: SpanFilter) -> list[ColumnElement[bool]]:
+def _conditions(f: SpanFilter, run_ids: Collection[uuid.UUID]) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if f.flagged is not None:
         conditions.append(_has_open_flag() if f.flagged else ~_has_open_flag())
@@ -238,7 +254,7 @@ def _conditions(f: SpanFilter) -> list[ColumnElement[bool]]:
     if f.max_style is not None:
         conditions.append(SpanScoreRow.style <= f.max_style)
     if (needle := search_needle(f.text)) is not None:
-        conditions.append(_contains(needle))
+        conditions.append(_contains(needle, run_ids))
     return conditions
 
 
@@ -246,14 +262,14 @@ def _conditions(f: SpanFilter) -> list[ColumnElement[bool]]:
 TO_CHECK = SpanFilter(flagged=True)
 
 
-def _matching(*columns: Any, filt: SpanFilter) -> Select[Any]:
-    """`columns` over the spans `filt` matches. A span without a score row never matches, as in
-    the passage list."""
+def _matching(*columns: Any, filt: SpanFilter, run_ids: Collection[uuid.UUID]) -> Select[Any]:
+    """`columns` over the spans of `run_ids` that `filt` matches. A span without a score row
+    never matches, as in the passage list."""
     return (
         select(*columns)
         .select_from(SpanRow)
         .join(SpanScoreRow, SpanScoreRow.span_id == SpanRow.id)
-        .where(*_conditions(filt))
+        .where(SpanRow.run_id.in_(run_ids), *_conditions(filt, run_ids))
     )
 
 
@@ -300,9 +316,9 @@ async def to_check_counts(s: AsyncSession, run_ids: Collection[uuid.UUID]) -> di
     if not run_ids:
         return {}
     rows = await s.execute(
-        _matching(SpanRow.run_id, func.count(), filt=TO_CHECK)
-        .where(SpanRow.run_id.in_(run_ids))
-        .group_by(SpanRow.run_id)
+        _matching(SpanRow.run_id, func.count(), filt=TO_CHECK, run_ids=run_ids).group_by(
+            SpanRow.run_id
+        )
     )
     return {run_id: count for run_id, count in rows.all()}
 
@@ -331,15 +347,15 @@ async def found_in(
             SpanRow.run_id,
             SpanRow.id.label("span_id"),
             numbered.c.number,
-            func.coalesce(source_text(), "").label("source"),
+            func.coalesce(source_text(run_ids), "").label("source"),
             latest_text().label("text"),
             func.row_number()
             .over(partition_by=SpanRow.run_id, order_by=numbered.c.number)
             .label("rank"),
             filt=filt,
+            run_ids=run_ids,
         )
         .join(numbered, numbered.c.span_id == SpanRow.id)
-        .where(SpanRow.run_id.in_(run_ids))
         .subquery()
     )
     passage = func.jsonb_build_object(
@@ -375,7 +391,7 @@ class SpanRecord:
 async def span_records(
     s: AsyncSession, run_id: uuid.UUID, filt: SpanFilter, *, offset: int, limit: int
 ) -> tuple[int, list[SpanRecord]]:
-    conditions = _conditions(filt)
+    conditions = _conditions(filt, [run_id])
     numbered = (
         select(
             SpanRow.id.label("span_id"),
@@ -388,7 +404,7 @@ async def span_records(
     )
     await _without_jit(s, filt)
     with _search_kept_private(filt):
-        total = await s.scalar(_matching(func.count(), filt=filt).where(SpanRow.run_id == run_id))
+        total = await s.scalar(_matching(func.count(), filt=filt, run_ids=[run_id]))
         rows = await s.execute(
             select(numbered.c.number, SpanRow, SpanScoreRow)
             .join(numbered, numbered.c.span_id == SpanRow.id)
@@ -447,7 +463,7 @@ async def latest_texts(s: AsyncSession, span_ids: Sequence[uuid.UUID]) -> dict[u
 async def edited_spans(s: AsyncSession, span_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
     rows = await s.scalars(
         select(RevisionRow.span_id)
-        .where(RevisionRow.span_id.in_(span_ids), RevisionRow.source == RevisionSource.USER.value)
+        .where(RevisionRow.span_id.in_(span_ids), _by_a_person())
         .distinct()
     )
     return set(rows)
@@ -582,7 +598,8 @@ async def add_event(
 
 # CGL-89: the actions by which a person approves a passage's text. Accepting or dismissing one
 # flag is a decision about that flag, not about the text, so it does not count; reopening one
-# after the latest approval puts the passage back among those to check, so it withdraws it.
+# after the latest approval puts the passage back among those to check, so it withdraws it, as
+# does correcting its original (CGL-286): what was approved translates another text.
 # A passage kept from an earlier version of its file was approved there (CGL-244).
 APPROVALS = (
     ReviewAction.ACCEPT,
@@ -590,7 +607,7 @@ APPROVALS = (
     ReviewAction.USE_CANDIDATE,
     ReviewAction.CARRY_OVER,
 )
-_WITHDRAWS = ReviewAction.REOPEN_FLAG
+_WITHDRAWS = (ReviewAction.REOPEN_FLAG, ReviewAction.CORRECT_ORIGINAL)
 
 
 @dataclass(frozen=True)
@@ -610,7 +627,8 @@ async def approved_texts(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, 
 
 async def approvals(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, Approval]:
     """The text a person approved, by span row id, for every span a person accepted, edited or
-    chose a candidate for, and has not reopened a flag on since. The latest such action counts:
+    chose a candidate for, and has neither reopened a flag on nor corrected the original of
+    since. The latest such action counts:
     an edit or a choice approves the text it wrote (its event's `after`), as does keeping a
     passage checked in an earlier version of the file (CGL-244); an accept approves the
     text the passage had then (its event's `text`, or, for an accept recorded before accepts
@@ -621,13 +639,13 @@ async def approvals(s: AsyncSession, run_id: uuid.UUID) -> dict[uuid.UUID, Appro
         .where(
             ReviewEvent.run_id == run_id,
             ReviewEvent.span_id.is_not(None),
-            ReviewEvent.action.in_([a.value for a in (*APPROVALS, _WITHDRAWS)]),
+            ReviewEvent.action.in_([a.value for a in (*APPROVALS, *_WITHDRAWS)]),
         )
         .order_by(ReviewEvent.id)
     )
     latest: dict[uuid.UUID, ReviewEvent] = {}
     for event in events:  # in the order they happened, per passage
-        if event.action == _WITHDRAWS.value:
+        if event.action in _WITHDRAWS:
             latest.pop(event.span_id, None)
         else:
             latest[event.span_id] = event

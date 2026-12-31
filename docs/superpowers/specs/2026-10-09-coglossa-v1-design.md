@@ -218,7 +218,7 @@ project ─┬─ guide_version            (append-only; status draft|approved; 
                               ├─ candidate    (seg_start, seg_end, role, model, text, notes)
                               └─ span ─┬─ span_score   (signals JSONB, meaning, style, reliability)
                                        ├─ flag         (code, explanation, evidence JSONB, status open|accepted|dismissed, dismiss_reason)
-                                       ├─ revision     (append-only; source engine|sweep|refine|user; before, after, reason)
+                                       ├─ revision     (append-only; source engine|sweep|refine|user|carried|corrected; before, after, reason)
                                        └─ review_event (action, payload, at) — feedback log
 ```
 
@@ -309,7 +309,7 @@ A span's reliability drops one tier when two or more signals are `null`, or when
 
 ### 6.5 Feedback capture
 
-Every accept, edit, candidate selection, flag dismissal (with a reason) and guide addition is written to `review_event`. v1 stores this data and does not use it yet.
+Every accept, edit, candidate selection, flag dismissal (with a reason), guide addition and correction of a misread original (CGL-286) is written to `review_event`. v1 stores this data and does not use it yet.
 
 ## 7. Jobs and operations
 

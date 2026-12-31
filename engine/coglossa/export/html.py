@@ -5,7 +5,7 @@ has dir="auto" so right-to-left scripts display correctly (spec §8)."""
 
 from html import escape
 
-from coglossa.export.rows import FLAG_TITLES, export_rows, source_name
+from coglossa.export.rows import FLAG_TITLES, ORIGINAL_CORRECTED, export_rows, source_name
 from coglossa.schema import Report, Unmatched
 
 # CGL-285: what the review page calls the passages one of two files has and the other doesn't
@@ -99,6 +99,8 @@ def render_html(report: Report) -> str:
         # a picture's description (CGL-197), a chart's or diagram's text (CGL-201) or a
         # comment (CGL-202) says so
         kind = f'<span class="kind">{escape(row.label)}:</span> ' if row.label else ""
+        if row.corrected:
+            kind += f'<span class="kind">{ORIGINAL_CORRECTED}:</span> '
         parts.append(
             f'<tr id="p{row.number}"{flagged}><td>{row.number}</td>'
             f'<td dir="auto" lang="{src}"{kept}>{kind}{_text(row.source)}</td>'

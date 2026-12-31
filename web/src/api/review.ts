@@ -6,7 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { type PassageFilter } from "../review/filters";
-import { client, formData, passageChangedTo, unwrap } from "./client";
+import { client, formData, isBeingTranslated, isGone, passageChangedTo, unwrap } from "./client";
 import { guideChanged, guideSaved } from "./guide";
 import { isDocumentsKey, projectKeys } from "./projects";
 import { runKeys } from "./runs";
@@ -21,6 +21,9 @@ import type {
   XliffImport,
 } from "./types";
 
+/** How often a passage being translated again from a corrected original is asked for (CGL-286). */
+export const CORRECTION_POLL_MS = 2_000;
+
 export function useSpanDetail(runId: string, spanId: string) {
   return useQuery({
     queryKey: runKeys.span(runId, spanId),
@@ -30,6 +33,11 @@ export function useSpanDetail(runId: string, spanId: string) {
           params: { path: { run_id: runId, span_id: spanId } },
         }),
       ),
+    // until it is translated, or gone: retrying a part of the file makes its passages anew
+    refetchInterval: (query) =>
+      query.state.data?.correction?.state === "translating" && !isGone(query.state.error)
+        ? CORRECTION_POLL_MS
+        : false,
   });
 }
 
@@ -37,8 +45,18 @@ export function useSpanDetail(runId: string, spanId: string) {
  * run's statistics change with it. */
 function useSpanChanged(runId: string) {
   const queryClient = useQueryClient();
+  const refresh = useRefreshPassages(runId);
   return (detail: SpanDetail) => {
     queryClient.setQueryData(runKeys.span(runId, detail.id), detail);
+    refresh();
+  };
+}
+
+/** Everything that shows a run's passages or counts them, fetched again after one changed: by a
+ * review action, or because it was translated again from a corrected original (CGL-286). */
+export function useRefreshPassages(runId: string) {
+  const queryClient = useQueryClient();
+  return () => {
     // The server filters before it pages, so a page's offset moves with every flag resolved:
     // the pages are fetched again (ReviewPage pins the selected passage meanwhile).
     void queryClient.invalidateQueries({ queryKey: runKeys.pages(runId) });
@@ -50,12 +68,12 @@ function useSpanChanged(runId: string) {
   };
 }
 
-/** A change refused because someone else changed the passage: fetch the passage again, so the
- * panel shows their text (CGL-36). */
+/** A change refused because someone else changed the passage, or corrected its original
+ * (CGL-286): fetch the passage again, so the panel shows their text (CGL-36). */
 function useSpanStale(runId: string) {
   const queryClient = useQueryClient();
   return (error: unknown, { spanId }: { spanId: string }) => {
-    if (passageChangedTo(error) !== null) {
+    if (passageChangedTo(error) !== null || isBeingTranslated(error)) {
       void queryClient.invalidateQueries({ queryKey: runKeys.span(runId, spanId) });
       void queryClient.invalidateQueries({ queryKey: runKeys.pages(runId) });
     }
@@ -87,6 +105,24 @@ export function useEditSpan(runId: string) {
         client.POST("/api/runs/{run_id}/spans/{span_id}/edit", {
           ...spanPath(runId, spanId),
           body: { text, reason, base },
+        }),
+      ),
+    onSuccess,
+    onError,
+  });
+}
+
+/** CGL-286: `text` is what the picture or the recording really says, `base` the original the
+ * correction started from. The answer says the passage is being translated again. */
+export function useCorrectOriginal(runId: string) {
+  const onSuccess = useSpanChanged(runId);
+  const onError = useSpanStale(runId);
+  return useMutation({
+    mutationFn: ({ spanId, text, base }: { spanId: string; text: string; base?: string }) =>
+      unwrap(
+        client.POST("/api/runs/{run_id}/spans/{span_id}/correct-original", {
+          ...spanPath(runId, spanId),
+          body: { text, base },
         }),
       ),
     onSuccess,

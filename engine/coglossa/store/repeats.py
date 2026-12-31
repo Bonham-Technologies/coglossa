@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.schema import Flag, FlagCode, FlagStatus
 from coglossa.stages.repeats import Passage, repeat_flags
-from coglossa.store import runs
+from coglossa.store import corrections, runs
 from coglossa.store.models import Document, FlagRow, RevisionRow, Run, SegmentRow, SpanRow
 from coglossa.store.review import segment_range
 
@@ -103,6 +103,7 @@ async def load(s: AsyncSession, found: list[Member]) -> SetPassages:
         )
     ):
         segments[document_id][segment_id] = text
+    corrected = await corrections.applied(s, run_ids)  # CGL-286
     flags: dict[uuid.UUID, list[FlagRow]] = defaultdict(list)
     for flag in await s.scalars(
         select(FlagRow)
@@ -132,7 +133,8 @@ async def load(s: AsyncSession, found: list[Member]) -> SetPassages:
         passages.append(
             Passage(
                 key=span_id,
-                source=" ".join(source[i] for i in segment_range(start, end) if i in source),
+                source=corrected.get(span_id)
+                or " ".join(source[i] for i in segment_range(start, end) if i in source),
                 text=texts[span_id],
                 place={"number": numbers[run_id], "span_id": str(span_id), "run_id": str(run_id)},
                 origin=run_id,
