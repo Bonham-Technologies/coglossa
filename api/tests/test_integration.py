@@ -604,6 +604,77 @@ async def test_a_word_file_comes_back_as_the_same_file(db, tmp_path, monkeypatch
             assert a.read(name) == b.read(name)
 
 
+MARKDOWN_PAGE = """---
+title: Le guide
+lang: fr
+---
+
+# Le chat **noir**
+
+Voir [nos prix](prix.html), dit le chat.
+
+* Un chat
+* Un chien
+
+```sh
+echo "Le chat"
+```
+
+<p>Il dort.</p>
+"""
+
+
+async def test_a_markdown_file_comes_back_as_the_same_file(db, tmp_path, monkeypatch, pg_url):
+    """CGL-280: a .markdown is uploaded, translated and downloaded as the same file, only its text
+    and language changed; the run page names what keeps its original words there, and a run of
+    another format has no such download."""
+    monkeypatch.setenv("COGLOSSA_DATABASE_URL", pg_url)
+    with FakeOpenAIServer() as llm, FakeScorerServer() as scorer:
+        path = tmp_path / "coglossa.yaml"
+        path.write_text(yaml.safe_dump(_config(tmp_path, llm, scorer)), encoding="utf-8")
+        cfg, _ = load_config(path)
+        async with serve(create_app(cfg, path)) as client:
+            project = (
+                await client.post(
+                    "/api/projects",
+                    json={"name": "docs", "target_lang": "en", "source_lang": "fr"},
+                )
+            ).json()
+            runs = {}
+            files = (("Guide.markdown", MARKDOWN_PAGE.encode()), ("notes.txt", b"Le chat."))
+            for name, content in files:
+                uploaded = await client.post(
+                    f"/api/projects/{project['id']}/runs", files={"file": (name, content)}
+                )
+                assert uploaded.status_code == 202, uploaded.text
+                runs[name] = uploaded.json()["id"]
+            await run_worker(cfg, burst=True, install_signal_handlers=False)
+
+            got = await client.get(f"/api/runs/{runs['Guide.markdown']}/exports/md-file")
+            assert got.status_code == 200, got.text
+            assert got.headers["content-type"] == "text/markdown; charset=utf-8"
+            assert got.headers["content-disposition"] == content_disposition(
+                "Guide.en.translated.markdown"
+            )
+            detail = (await client.get(f"/api/runs/{runs['Guide.markdown']}")).json()
+            report = (await client.get(f"/api/runs/{runs['Guide.markdown']}/report")).json()
+            for notices in (detail["notices"], report["notices"]):
+                [kept] = [n for n in notices if n["code"] == "kept_in_same_file"]
+                assert kept["explanation"].startswith(
+                    "In the Same file (Markdown) download, 2 paragraphs keep their original words: "
+                    '"--- title: Le guide lang: fr ---"; "<p>Il dort.</p>". Each holds the settings'
+                )
+
+            refused = await client.get(f"/api/runs/{runs['notes.txt']}/exports/md-file")
+            assert refused.status_code == 422
+            assert refused.json()["detail"] == (
+                "only a translation of a Markdown file can be downloaded as one"
+            )
+    expected = MARKDOWN_PAGE.replace("lang: fr", "lang: en").replace("# Le", "# [en] Le")
+    expected = expected.replace("Voir", "[en] Voir").replace("* Un", "* [en] Un")
+    assert got.text == expected
+
+
 WEB_PAGE = """<!DOCTYPE html>
 <html lang="fr" class=site><head><meta charset="utf-8"><title>Accueil</title>
 <script>track("a < b")</script></head>

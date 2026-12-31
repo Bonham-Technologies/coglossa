@@ -32,6 +32,7 @@ from coglossa.glossary_import import (
     parse_glossary,
     plan_import,
 )
+from coglossa.ingest.markdown import MARKDOWN_FORMATS
 from coglossa.ingest.pairs import made_elsewhere
 from coglossa.ingest.subtitles import is_timed
 from coglossa.ingest.xliff import is_xliff_format
@@ -510,6 +511,8 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
         # original language; from the current passages
         if RunState(run.state) in _REPORTABLE and (
             is_timed(doc.format)
+            or doc.format
+            in MARKDOWN_FORMATS  # whether one is kept shows only in its text (CGL-280)
             or doc.format in KEPT_FORMATS
             and (
                 await runs.holds_word_kept(s, doc.id) or await outputs.holds_untranslated(s, run_id)
@@ -519,7 +522,7 @@ async def run_detail(db: Database, run_id: uuid.UUID) -> RunDetail:
             spans = (await outputs.load_spans(s, run_id)).spans
             downloads = [
                 *subtitle_notices(doc.format, blocks, segments, spans),
-                *kept_notices(doc.format, blocks, segments, spans),
+                *kept_notices(doc.format, blocks, segments, spans, run.target_lang),
             ]
     progress = await service.run_progress(db, run_id)
     profile = DocumentProfile.model_validate(run.profile) if run.profile else None

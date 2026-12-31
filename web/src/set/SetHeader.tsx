@@ -22,6 +22,7 @@ type OwnFormat = {
   kind:
     | "docx-file"
     | "html-file"
+    | "md-file"
     | "epub"
     | "pptx"
     | "xlsx"
@@ -39,9 +40,9 @@ type OwnFormat = {
 /** CGL-198: a recording, translated as subtitles, downloads as either kind of subtitle file. */
 const RECORDING = /\.(wav|mp3|m4a)$/;
 
-/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195, CGL-198, CGL-240, CGL-270, CGL-281: a Word,
- * PowerPoint, Excel, OpenDocument, web page, EPUB, subtitle, app text or translation tool (XLIFF) file also downloads in its own format, translated
- * in place; a recording, as subtitles. */
+/** CGL-110, CGL-131, CGL-146, CGL-163, CGL-195, CGL-198, CGL-240, CGL-270, CGL-280, CGL-281: a
+ * Word, PowerPoint, Excel, OpenDocument, web page, Markdown, EPUB, subtitle, app text or
+ * translation tool (XLIFF) file also downloads in its own format, translated in place; a recording, as subtitles. */
 function ownFormats(filename: string): OwnFormat[] {
   if (RECORDING.test(filename.toLowerCase())) {
     return [
@@ -57,6 +58,7 @@ function ownFormat(filename: string): OwnFormat | null {
   const name = filename.toLowerCase();
   if (name.endsWith(".docx")) return { kind: "docx-file", label: "Same file (Word)" };
   if (/\.(html?|xhtml)$/.test(name)) return { kind: "html-file", label: "Same file (web page)" };
+  if (/\.(md|markdown)$/.test(name)) return { kind: "md-file", label: "Same file (Markdown)" };
   if (name.endsWith(".epub")) return { kind: "epub", label: "EPUB book" };
   if (name.endsWith(".pptx")) return { kind: "pptx", label: "PowerPoint file" };
   if (name.endsWith(".xlsx")) return { kind: "xlsx", label: "Excel file" };

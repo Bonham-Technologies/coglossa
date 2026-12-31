@@ -988,6 +988,36 @@ encoding) stays as it was. "Web page", lower in the menu, is still a new page ma
   paragraph with one in the middle keeps its original words in this download, as it did then. Upload
   the file again to have it translated.
 
+### Markdown files returned as the same file
+
+For a Markdown file (`.md` or `.markdown`) the Download menu offers "Same file (Markdown)" first
+(`GET /api/runs/{id}/exports/md-file`, CGL-280): a copy of the uploaded file in which only the
+translated text changes, and the language its front matter names (`lang`, `language` or `locale`), if
+any. Heading and list markers, tables, code blocks, blank lines, line ends and the byte order mark
+stay as they were.
+
+- Bold, italics, links and `code` are part of a Markdown text, so they come back as the translation
+  has them. A translation is written only when it has the original's link addresses, pictures, notes,
+  HTML tags and code, and the same lines of lists, quotes and tables; if not, the paragraph keeps its
+  original words.
+- These always keep their original words: the front matter, blocks of HTML and comments, the
+  definitions of links and footnotes (`[1]: https://…`, `[^1]: …`), and code marked only by its
+  indent, fenced on a list marker's line or coming after such a fence. So does a paragraph with a
+  part that was not translated, and every one that shares a sentence with one that keeps its words.
+  When sentences of two plain paragraphs were translated together, the translation is in the first
+  and the second is left empty.
+- A code block is recognised by its fence: three or more backticks, or tildes with a language
+  (`~~~python`), and a closing line. What stands under tildes without a language, or a fence with no
+  closing line anywhere after it, is translated as text, as in every other download.
+- The run page, the web page download and `coglossa report` name the first ten and count the rest
+  (`kept_in_same_file`), leaving out those whose translation is the same as the original; the other
+  downloads have what was translated. The run of a Markdown file translated before this download
+  existed can have the notice too, for what its translation changed; upload the file again to have
+  the rest named.
+- The finished file is read again before it is given. If it would no longer read as it should, the
+  download is refused with a message. So is one whose stored original is no longer the file that was
+  translated.
+
 ### EPUB books returned as the same file
 
 For an EPUB book (`.epub`) the Download menu offers "EPUB book" first
