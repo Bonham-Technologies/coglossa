@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import coglossa
+from coglossa.concordance import GuideMemory
 from coglossa.config import (
     CoglossaConfig,
     ConfigError,
@@ -161,8 +162,13 @@ async def run_document(
         guide = opts.guide
         say("guide: using approved guide")
     else:
+        past = None
+        if with_memory:  # CGL-287: newest first
+            rows = [(u.id, u.source, u.target) for u in reversed(memory or [])]
+            texts = [x.text for x in readable]
+            past = await asyncio.to_thread(GuideMemory.build, rows, texts)
         guide, guide_errors = await run_guide(
-            ctx, profile, readable, readable_chunks, prior=opts.guide
+            ctx, profile, readable, readable_chunks, prior=opts.guide, memory=past
         )
         errors.extend(guide_errors)
         checkpoint = guide_was_built(guide_errors) and (

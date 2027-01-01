@@ -94,7 +94,10 @@ async def test_translators_and_the_reviewer_get_the_closest_units(tmp_path, cfg)
             ]
     used = {c.role: c.memory_units for c in report.llm_calls}
     assert all(used[role] == ["1", "2"] for role in WRITERS)
-    assert all(c.memory_units is None for c in report.llm_calls if c.role not in WRITERS)
+    assert set(used.pop("guide")) == {"1", "2"}  # those sharing a term with the text (CGL-287)
+    assert all(
+        c.memory_units is None for c in report.llm_calls if c.role not in (*WRITERS, "guide")
+    )
     assert "memory: 2 past translation(s) given as examples" in lines
     # the units' text never goes to the call log's own fields
     assert all(
@@ -107,7 +110,8 @@ async def test_without_a_memory_a_run_is_what_it_was(tmp_path, cfg):
     report, backend, _ = await _run(tmp_path, cfg, memory=None, scorer=FakeScorer())
     _, empty_backend, _ = await _run(tmp_path, cfg, memory=[], scorer=FakeScorer())
     for b in (backend, empty_backend):
-        for system, payload in _requests(b, "translate") + _requests(b, "reconcile"):
+        sent = [r for task in ("guide", "translate", "reconcile") for r in _requests(b, task)]
+        for system, payload in sent:
             assert "memory" not in payload and MEMORY_TEXT not in system
     assert all(c.memory_units is None for c in report.llm_calls)
     assert all("memory_units" not in c.model_dump() for c in report.llm_calls)
@@ -117,6 +121,7 @@ async def test_examples_turned_off_give_none(tmp_path, make_config):
     cfg = make_config(memory={"examples": 0})
     _, backend, _ = await _run(tmp_path, cfg, scorer=FakeScorer(vectors=VECTORS))
     assert all("memory" not in p for _, p in _requests(backend, "translate"))
+    assert all("memory" not in p for _, p in _requests(backend, "guide"))
 
 
 @pytest.mark.parametrize(

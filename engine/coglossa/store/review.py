@@ -3,11 +3,9 @@ the review_event feedback log (spec §6.5). Functions take an AsyncSession and n
 the caller owns the transaction."""
 
 import re
-import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,15 +19,12 @@ from sqlalchemy import (
     exists,
     func,
     literal,
-    literal_column,
     or_,
     select,
     tuple_,
     update,
 )
-from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import aggregate_order_by
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -51,6 +46,10 @@ from coglossa.store.models import (
     SpanScoreRow,
 )
 from coglossa.store.runs import NotFoundError
+from coglossa.store.search import MAX_SEARCH as MAX_SEARCH
+from coglossa.store.search import InvalidSearchError as InvalidSearchError
+from coglossa.store.search import check_storable as check_storable
+from coglossa.store.search import fold, folded_needle, kept_private, search_needle, without_jit
 
 # A passage's original is its segments' texts joined by this, here, in the search and on screen.
 SOURCE_JOIN = " "
@@ -125,54 +124,8 @@ def segment_range(start: str, end: str) -> list[str]:
     return [segment_id(n) for n in range(segment_number(start), segment_number(end) + 1)]
 
 
-# CGL-151 search. Longest search, in characters.
-MAX_SEARCH = 200
-# Passages listed for each file of a set; the count covers them all.
+# CGL-151: passages listed for each file of a set; the count covers them all.
 PER_FILE = 20
-# The combining accents a search ignores (Latin, Greek, Cyrillic diacritics): never the vowel
-# signs of Indic or other scripts, which change the letter.
-_MARKS = ((0x0300, 0x036F), (0x1AB0, 0x1AFF), (0x1DC0, 0x1DFF), (0x20D0, 0x20FF), (0xFE20, 0xFE2F))
-_MARKS_SQL = "[" + "".join(f"\\u{a:04x}-\\u{b:04x}" for a, b in _MARKS) + "]"
-_MARKS_RE = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in _MARKS) + "]")
-
-
-def _fold_text(text: str) -> str:
-    """The Python side of _fold, used only to tell whether a search has anything to find."""
-    return _MARKS_RE.sub("", unicodedata.normalize("NFKD", text)).lower().replace("ς", "σ")
-
-
-# What a database text value cannot hold: NUL, and halves of a UTF-16 pair standing alone.
-_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
-
-
-class InvalidSearchError(ValueError):
-    """A search holding a character no text can hold (_UNSTORABLE). The message never quotes it."""
-
-
-def check_storable(text: str | None) -> None:
-    if text is not None and _UNSTORABLE.search(text):
-        raise InvalidSearchError(
-            "a search can't hold a NUL character or half of a UTF-16 surrogate pair"
-        )
-
-
-def search_needle(text: str | None) -> str | None:
-    """The search as typed, without the spaces around it; None when nothing is left to find once
-    accents and spaces are set aside (no search at all). InvalidSearchError for a search no text
-    can hold."""
-    check_storable(text)
-    if text is None or not _fold_text(text).strip():
-        return None
-    return text.strip()
-
-
-def _fold(value: Any) -> ColumnElement[str]:
-    """Compatibility forms decomposed (ﬁ: fi), accents dropped, then lower case (the database's
-    ctype: a UTF-8 database with a non-C ctype folds every script, as the shipped image does),
-    with Greek's final sigma as any other."""
-    decomposed = func.normalize(value, literal_column("NFKD"))
-    lower = func.lower(func.regexp_replace(decomposed, _MARKS_SQL, "", "g"))
-    return func.translate(lower, "ς", "σ")
 
 
 def _segment_number_sql(column: Any) -> ColumnElement[int]:
@@ -212,10 +165,10 @@ def latest_text() -> ColumnElement[str]:
 
 
 def _contains(needle: str, run_ids: Collection[uuid.UUID]) -> ColumnElement[bool]:
-    wanted = func.btrim(_fold(literal(needle)))
+    wanted = folded_needle(needle)
     return or_(
-        func.strpos(_fold(source_text(run_ids)), wanted) > 0,
-        func.strpos(_fold(latest_text()), wanted) > 0,
+        func.strpos(fold(source_text(run_ids)), wanted) > 0,
+        func.strpos(fold(latest_text()), wanted) > 0,
     )
 
 
@@ -273,43 +226,6 @@ def _matching(*columns: Any, filt: SpanFilter, run_ids: Collection[uuid.UUID]) -
     )
 
 
-class _HiddenDriverError(Exception):
-    """Stands in for the driver's error of a failed search: its class and SQLSTATE only."""
-
-    def __init__(self, error: BaseException) -> None:
-        self.sqlstate = getattr(error, "sqlstate", None)
-        super().__init__(f"{type(error).__name__} (SQLSTATE {self.sqlstate or 'unknown'})")
-
-
-@contextmanager
-def _search_kept_private(filt: SpanFilter) -> Iterator[None]:
-    """CGL-151: what a person searches for stays out of the server log. A failed statement's
-    error carries the statement, its bound parameters (the search) and the driver's message,
-    which may quote a parameter too; a search's error is raised again as the same kind of error
-    (so a lost connection still answers 503) with none of them and no chained original."""
-    if search_needle(filt.text) is None:
-        yield
-        return
-    try:
-        yield
-    except DBAPIError as e:
-        hidden = type(e)(
-            None,
-            None,
-            _HiddenDriverError(e.orig),
-            connection_invalidated=e.connection_invalidated,
-        )
-        raise hidden from None
-
-
-async def _without_jit(s: AsyncSession, filt: SpanFilter) -> None:
-    """A search folds every passage's text through subqueries, which the planner prices high
-    enough to compile the query first; compiling costs far more than the search on a file of
-    thousands of passages. For this transaction only."""
-    if search_needle(filt.text) is not None:
-        await s.execute(sql_text("SET LOCAL jit = off"))
-
-
 async def to_check_counts(s: AsyncSession, run_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
     """How many passages each run still has to check, in one query (CGL-73); a run with none is
     left out."""
@@ -331,7 +247,7 @@ async def found_in(
     per run. Nothing for a filter with no search."""
     if not run_ids or search_needle(filt.text) is None:
         return {}
-    await _without_jit(s, filt)
+    await without_jit(s, search_needle(filt.text))
     numbered = (
         select(
             SpanRow.id.label("span_id"),
@@ -368,7 +284,7 @@ async def found_in(
         "text",
         matched.c.text,
     )
-    with _search_kept_private(filt):
+    with kept_private(search_needle(filt.text)):
         rows = await s.execute(
             select(
                 matched.c.run_id,
@@ -402,8 +318,8 @@ async def span_records(
         .where(SpanRow.run_id == run_id)
         .subquery()
     )
-    await _without_jit(s, filt)
-    with _search_kept_private(filt):
+    await without_jit(s, search_needle(filt.text))
+    with kept_private(search_needle(filt.text)):
         total = await s.scalar(_matching(func.count(), filt=filt, run_ids=[run_id]))
         rows = await s.execute(
             select(numbered.c.number, SpanRow, SpanScoreRow)

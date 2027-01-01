@@ -296,10 +296,10 @@ async def test_a_failed_search_stays_out_of_the_server_log(api, db, caplog, monk
     error, and the log has the error's kind but not the search."""
     import logging
 
-    from coglossa.store import review as review_store
+    from coglossa.store import search
 
     seeded = await seed_run(db)
-    monkeypatch.setattr(review_store, "_MARKS_SQL", "[")
+    monkeypatch.setattr(search, "_MARKS_SQL", "[")
     with caplog.at_level(logging.DEBUG):
         for path in ("spans", "found"):
             url = f"/api/runs/{seeded.run_id}/{path}"

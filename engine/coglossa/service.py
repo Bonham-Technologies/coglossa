@@ -72,6 +72,7 @@ from coglossa.storage import Storage, StorageError, display_name, safe_filename
 from coglossa.store import corrections, outputs, runs, versions
 from coglossa.store.db import Database
 from coglossa.store.models import Document, GuideVersion, Project, Run, StageResult, utcnow
+from coglossa.store.search import MAX_SEARCH, InvalidSearchError, check_storable
 from coglossa.text import clean_guide, tidy_instructions
 
 log = logging.getLogger("coglossa.service")
@@ -140,6 +141,17 @@ class BeingTranslatedError(ConflictError):
 
 class InvalidRequestError(ValueError):
     """The request itself is invalid; the message says why (HTTP 422)."""
+
+
+def check_search(text: str | None) -> None:
+    """A search the API or a page sent: at most MAX_SEARCH characters, each one a text can hold.
+    The message never quotes it (CGL-151)."""
+    if text is not None and len(text) > MAX_SEARCH:
+        raise InvalidRequestError(f"a search is at most {MAX_SEARCH} characters")
+    try:
+        check_storable(text)
+    except InvalidSearchError as e:
+        raise InvalidRequestError(str(e)) from None
 
 
 def check_avoid(guide: Guide) -> None:

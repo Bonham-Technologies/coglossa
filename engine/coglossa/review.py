@@ -59,7 +59,6 @@ from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import CandidateRow, FlagRow, GuideVersion, Run, SpanRow
 from coglossa.store.review import (
-    MAX_SEARCH,
     SOURCE_JOIN,
     SpanFilter,
     SpanRecord,
@@ -144,7 +143,7 @@ async def span_page(
     if offset < 0 or not 1 <= limit <= MAX_PAGE:
         raise service.InvalidRequestError(f"offset must be ≥ 0 and limit between 1 and {MAX_PAGE}")
     filt = filt or SpanFilter()
-    _check_search(filt)
+    service.check_search(filt.text)
     async with db.session() as s:
         run = await runs.get_run(s, run_id)
         total, records = await review_store.span_records(
@@ -154,21 +153,12 @@ async def span_page(
     return SpanPage(total=total, offset=offset, limit=limit, spans=spans)
 
 
-def _check_search(filt: SpanFilter) -> None:
-    if filt.text is not None and len(filt.text) > MAX_SEARCH:
-        raise service.InvalidRequestError(f"a search is at most {MAX_SEARCH} characters")
-    try:
-        review_store.check_storable(filt.text)
-    except review_store.InvalidSearchError as e:
-        raise service.InvalidRequestError(str(e)) from None
-
-
 async def find_in_set(db: Database, run_id: uuid.UUID, filt: SpanFilter) -> SetFound:
     """CGL-151: the files of the run's set in its language (each file's newest finished run, as
     the set shows them) with passages `filt` matches: how many, and the first of them. A run that
     is not one of those files (still translating, or superseded) is searched on its own. Files
     with no match are left out; a filter with no search finds nothing."""
-    _check_search(filt)
+    service.check_search(filt.text)
     async with db.session() as s:
         run = await runs.get_run(s, run_id)
         found = await repeats.members(s, run)

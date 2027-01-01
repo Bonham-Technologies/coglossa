@@ -36,6 +36,7 @@ from coglossa.prompts.library import PromptLibrary, RenderedPrompt
 from coglossa.schema.common import LLMCallRecord, Usage
 
 MEMORY_PROMPT = "memory"  # CGL-92: added to a prompt given past translations
+GUIDE_MEMORY_PROMPT = "guide_memory"  # CGL-287: to the guide's, given them for its terms
 # CGL-198: a speech model is sent the recording alone, with no prompt; its call records name
 # this in place of a prompt, with version 0
 NO_PROMPT = "none"
@@ -159,18 +160,19 @@ class AgentRunner:
         normalize: Callable[[M], M] | None = None,
         max_output_tokens: int | None = None,
         memory_units: list[str] | None = None,
+        memory_prompt: str = MEMORY_PROMPT,
     ) -> M:
         """max_output_tokens: this call's output limit (a role's, cfg.output_limit); None: the
         model's. memory_units: the ids of the past translations in `payload["memory"]`
-        (CGL-92); the `memory` prompt is added to the system prompt and the call log names
-        them. None or empty: no memory, and the prompt is what it was without one."""
+        (CGL-92); `memory_prompt` is added to the system prompt and the call log names them.
+        None or empty: no memory, and the prompt is what it was without one."""
         model = self.cfg.models[model_key]
         backend = self._backends[model.backend]
         prompt = self.prompts.render(prompt_id, **prompt_vars)
         schema = output_type.model_json_schema()
         system = prompt.text
         if memory_units:
-            system += "\n\n" + self.prompts.render(MEMORY_PROMPT).text
+            system += "\n\n" + self.prompts.render(memory_prompt).text
         if model.structured_output is not StructuredOutput.JSON_SCHEMA:
             system += (
                 "\n\nRespond with one JSON object that matches this JSON Schema:\n"

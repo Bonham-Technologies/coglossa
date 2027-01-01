@@ -2,6 +2,7 @@
 one short session each; writes take the locks the run lifecycle uses."""
 
 import asyncio
+import dataclasses
 import tempfile
 import uuid
 from collections import Counter, defaultdict
@@ -16,6 +17,7 @@ from sqlalchemy.orm import defer
 
 from coglossa import access, service
 from coglossa.access import EVERYONE, Viewer
+from coglossa.concordance import OTHERS, TermView
 from coglossa.export.glossary import (
     GlossaryDownloadFormat,
     glossary_csv,
@@ -55,13 +57,17 @@ from coglossa.schema.views import (
     GlossaryImportTerm,
     GuideVersionInfo,
     GuideView,
+    MemoryFound,
     MemoryImportResult,
     MemoryPair,
     MemoryRemoveResult,
+    MemoryTerm,
+    MemoryUnitView,
     ProjectInfo,
     RunDetail,
     RunSummary,
     SetLanguage,
+    TermRendering,
 )
 from coglossa.scoring.aggregate import document_notices, elsewhere_notices, unread_notices
 from coglossa.store import memory as memory_store
@@ -69,6 +75,7 @@ from coglossa.store import outputs, runs, versions
 from coglossa.store import review as review_store
 from coglossa.store.db import Database
 from coglossa.store.models import Document, FlagRow, GuideVersion, Project, Run, SpanRow
+from coglossa.store.search import search_needle
 from coglossa.text import clean_guide, clean_text
 
 MAX_PROJECT_NAME = 200
@@ -889,6 +896,78 @@ async def memory_pairs(db: Database, project_id: uuid.UUID) -> list[MemoryPair]:
             MemoryPair(source_lang=p.source_lang, target_lang=p.target_lang, units=p.units)
             for p in await memory_store.memory_pairs(s, project_id)
         ]
+
+
+FOUND_PAIRS = 20  # past translations a search lists; its count is of all of them
+TERM_UNITS = 10_000  # the newest past translations a term is looked for in once it may be there
+
+
+def _unit_views(rows: list[memory_store.Texts]) -> list[MemoryUnitView]:
+    return [MemoryUnitView(id=i, source=source, target=target) for i, source, target in rows]
+
+
+async def found_in_memory(
+    db: Database,
+    project_id: uuid.UUID,
+    text: str | None,
+    *,
+    source_lang: str | None,
+    target_lang: str,
+) -> MemoryFound:
+    """CGL-287: the set's past translations whose original or translation has `text`, whatever
+    its case and accents; without one, only how many the set has for the languages.
+    InvalidRequestError for a search too long, or that no text can hold."""
+    service.check_search(text)
+    needle = search_needle(text)
+    async with db.session() as s:
+        await runs.get_project(s, project_id)
+        held = await memory_store.held_for(s, project_id, source_lang, target_lang)
+        if held is None or needle is None:
+            return MemoryFound(units=held.units if held is not None else 0)
+        pair = (held.source_lang, held.target_lang)
+        count, rows = await memory_store.found_units(s, project_id, pair, needle, limit=FOUND_PAIRS)
+    return MemoryFound(units=held.units, count=count, pairs=_unit_views(rows))
+
+
+async def term_in_memory(
+    db: Database,
+    project_id: uuid.UUID,
+    term: str,
+    *,
+    source_lang: str | None,
+    target_lang: str,
+) -> MemoryTerm:
+    """CGL-287: how often the set's past translations have `term` in their original, and how
+    they most often translate it. Nothing is added to the guide. InvalidRequestError as above."""
+    service.check_search(term)
+    needle = search_needle(term)
+    async with db.session() as s:
+        await runs.get_project(s, project_id)
+        held = await memory_store.held_for(s, project_id, source_lang, target_lang)
+        if held is None or needle is None:
+            return MemoryTerm(units=held.units if held is not None else 0)
+        pair = (held.source_lang, held.target_lang)
+        view = TermView(needle)
+        looked_at = 0
+        # the text work is done off the event loop, a batch at a time
+        async for rows in memory_store.units_with_term(
+            s, project_id, pair, needle, limit=TERM_UNITS
+        ):
+            looked_at += len(rows)
+            await asyncio.to_thread(view.add, rows)
+        if view.count:
+            async for rows in memory_store.units_with_term(
+                s, project_id, pair, needle, limit=OTHERS, without=True
+            ):
+                await asyncio.to_thread(view.compare, rows)
+    rendering = view.rendering()
+    return MemoryTerm(
+        units=held.units,
+        count=view.count,
+        at_least=looked_at == TERM_UNITS,
+        rendering=TermRendering(**dataclasses.asdict(rendering)) if rendering else None,
+        pairs=_unit_views(view.pairs),
+    )
 
 
 async def remove_memory(

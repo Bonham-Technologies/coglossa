@@ -135,10 +135,17 @@ async def test_only_those_who_see_the_set_import_or_list_its_memory(people, make
         )
         pair = {"source_lang": "fr", "target_lang": "en"}
         outsider.append(await api.client.delete(url, params=pair, headers=as_("maria", "spanish")))
+        looks = [(f"{url}/found", {**pair, "q": "a"}), (f"{url}/term", {**pair, "q": "a"})]
+        for look, params in looks:
+            outsider.append(
+                await api.client.get(look, params=params, headers=as_("maria", "spanish"))
+            )
+            seen = await api.client.get(look, params=params, headers=as_("tevita"))
+            assert (seen.status_code, seen.json()["count"]) == (200, 1)
         pairs = await api.client.get(url, headers=as_("tevita"))
         removed = await api.client.delete(url, params=pair, headers=as_("tevita"))
         after = await api.client.get(url, headers=as_("tevita"))
-    assert [r.status_code for r in outsider] == [404, 404, 404]
+    assert [r.status_code for r in outsider] == [404] * 5
     assert all(r.json()["detail"].startswith("project ") for r in outsider)
     assert member.status_code == 200, member.text
     assert pairs.json() == [{"source_lang": "fr", "target_lang": "en", "units": 1}]
@@ -176,3 +183,52 @@ async def test_remove_a_pair_and_say_how_many(api, db):
     gone = await api.client.delete(missing, params={"source_lang": "fr", "target_lang": "en"})
     assert gone.status_code == 404
     assert len((await api.client.get(url)).json()) == 2
+
+
+async def test_look_for_words_and_for_a_term(api, db):
+    """CGL-287"""
+    seeded = await seed_run(db)
+    url = f"/api/projects/{seeded.project_id}/memory"
+    pair = {"target_lang": "en", "source_lang": "fr"}
+    none = await api.client.get(f"{url}/found", params={**pair, "q": "chat"})
+    assert none.json() == {"units": 0, "count": 0, "pairs": []}
+    cats = [("Le chat dort", "The cat sleeps"), ("Un CHAT noir", "A black cat")]
+    others = [("Eau", "Tea"), ("Il est tard", "It is late"), ("Pain", "Bread"), ("Vin", "Wine")]
+    data = _tmx(*cats, *others)
+    await api.client.post(url, files=_upload(data), data={"source_lang": "fr"})
+    found = (await api.client.get(f"{url}/found", params={**pair, "q": "cát"})).json()
+    assert (found["units"], found["count"]) == (6, 2)
+    assert [set(p) for p in found["pairs"]] == [{"id", "source", "target"}] * 2
+    assert found["pairs"][0]["target"] == "A black cat"
+    assert (await api.client.get(f"{url}/found", params={"target_lang": "en"})).json() == {
+        "units": 6,
+        "count": 0,
+        "pairs": [],
+    }
+    term = (await api.client.get(f"{url}/term", params={**pair, "q": "chat"})).json()
+    assert (term["units"], term["count"], term["at_least"]) == (6, 2, False)
+    assert term["rendering"] == {"text": "cat", "count": 2, "of": 2, "exact": False}
+    assert len(term["pairs"]) == 2
+
+
+@pytest.mark.parametrize("path", ["found", "term"])
+async def test_a_bad_look_is_refused_without_repeating_the_words(api, db, path):
+    seeded = await seed_run(db)
+    url = f"/api/projects/{seeded.project_id}/memory/{path}"
+    for params in (
+        {"q": "zzsecret" * 30, "target_lang": "en"},
+        {"q": "zzsecret\x00", "target_lang": "en"},
+        {"q": "zzsecret"},
+        {"q": "zzsecret", "target_lang": "not a code"},
+    ):
+        refused = await api.client.get(url, params=params)
+        assert refused.status_code == 422
+        assert "zzsecret" not in refused.text
+
+
+async def test_the_words_looked_for_stay_out_of_the_access_log():
+    from coglossa_api.access_log import hide_search
+
+    for path in ("found?target_lang=en&q=zzsecret", "term?q=zzsecret&target_lang=en"):
+        hidden = hide_search(f"/api/projects/x/memory/{path}")
+        assert "zzsecret" not in hidden and "target_lang=en" in hidden

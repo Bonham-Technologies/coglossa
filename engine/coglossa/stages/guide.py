@@ -4,7 +4,13 @@ import asyncio
 import json
 from typing import Any
 
-from coglossa.llm.agent import AGENT_FAILURES, UNUSABLE_OUTPUT, StructuredOutputError
+from coglossa.concordance import EXCERPT_CHARS, EXCERPT_TERMS, GuideExample, GuideMemory
+from coglossa.llm.agent import (
+    AGENT_FAILURES,
+    GUIDE_MEMORY_PROMPT,
+    UNUSABLE_OUTPUT,
+    StructuredOutputError,
+)
 from coglossa.llm.types import OVERSIZE_ERRORS, OutputTruncatedError
 from coglossa.schema import Chunk, DocumentProfile, Guide, PipelineProfile, RunError, Segment
 from coglossa.segment.text_metrics import estimate_tokens
@@ -19,7 +25,11 @@ async def run_guide(
     chunks: list[Chunk],
     *,
     prior: Guide | None,
+    memory: GuideMemory | None = None,
 ) -> tuple[Guide, list[RunError]]:
+    """memory: the past translations that share words with the text (CGL-287); each call that
+    reads the text is given a few for its terms, and the guide's entries are never locked by
+    them. None, or none that share any: the calls are what they were without."""
     model_key = ctx.cfg.roles.profiler_guide.model
     model = ctx.cfg.models[model_key]
     budget = model.context_window - ctx.cfg.chunking.reserve_tokens
@@ -40,22 +50,27 @@ async def run_guide(
     try:
         if not by_excerpts(ctx, profile, segments):
             depth = "light" if profile.pipeline_profile is PipelineProfile.SHORT else "full"
+            past = await _past(ctx, text, prior, memory)
             try:
-                guide = await _guide_call(ctx, profile, text, depth, prior)
+                guide = await _guide_call(ctx, profile, text, depth, prior, past)
             except (StructuredOutputError, OutputTruncatedError) as e:
                 if depth == "light":
                     raise
                 # A text with many names can outgrow the model's output limit; a light guide
                 # still carries the terms that matter, where failing would stop the whole run.
                 note(f"the full guide could not be built ({e}); {LIGHT_INSTEAD}")
-                guide = await _guide_call(ctx, profile, text, "light", prior)
+                guide = await _guide_call(ctx, profile, text, "light", prior, past)
         else:
             if not chunks:
                 raise StageError("guide failed: document has no excerpts")
             by_id = {s.id: s for s in segments}
             texts = ["\n".join(by_id[i].text for i in c.segment_ids) for c in chunks]
+            given = [await _past(ctx, t, prior, memory, excerpt=True) for t in texts]
             results = await asyncio.gather(
-                *(_guide_call(ctx, profile, t, "partial", prior) for t in texts),
+                *(
+                    _guide_call(ctx, profile, t, "partial", prior, past)
+                    for t, past in zip(texts, given, strict=True)
+                ),
                 return_exceptions=True,
             )
             partials: list[Guide] = []
@@ -156,8 +171,44 @@ def combine_partials(partials: list[Guide]) -> Guide:
     )
 
 
+async def _past(
+    ctx: StageContext,
+    text: str,
+    prior: Guide | None,
+    memory: GuideMemory | None,
+    *,
+    excerpt: bool = False,
+) -> list[GuideExample]:
+    """The past translations a guide call for `text` is given (CGL-287): as many as fit beside
+    twice the text, which is what the call is given room for, and the earlier guide."""
+    if memory is None:
+        return []
+    model = ctx.cfg.models[ctx.cfg.roles.profiler_guide.model]
+    known = [] if prior is None else [g.term for g in prior.glossary]
+    known += [] if prior is None else [e.name for e in prior.entities]
+    room = model.context_window - ctx.cfg.chunking.reserve_tokens
+    room -= 2 * estimate_tokens(text, model.bytes_per_token)
+    room -= estimate_tokens(_json(_dump(prior)), model.bytes_per_token)
+
+    def fits(pairs: list[GuideExample]) -> bool:
+        given = _json([p.prompt_dump() for p in pairs])
+        return estimate_tokens(given, model.bytes_per_token) <= room
+
+    limits = {"terms": EXCERPT_TERMS, "chars": EXCERPT_CHARS} if excerpt else {}
+    return await asyncio.to_thread(memory.examples, text, known, fits=fits, **limits)
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
 async def _guide_call(
-    ctx: StageContext, profile: DocumentProfile, text: str, depth: str, prior: Guide | None
+    ctx: StageContext,
+    profile: DocumentProfile,
+    text: str,
+    depth: str,
+    prior: Guide | None,
+    past: list[GuideExample],
 ) -> Guide:
     return await ctx.runner.run(
         role="guide",
@@ -178,8 +229,11 @@ async def _guide_call(
             "register": profile.tone_register,
             "text": text,
             "prior_guide": _dump(prior),
+            **({"memory": [p.prompt_dump() for p in past]} if past else {}),
         },
         output_type=Guide,
+        memory_units=[p.id for p in past],
+        memory_prompt=GUIDE_MEMORY_PROMPT,
     )
 
 

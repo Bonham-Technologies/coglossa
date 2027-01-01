@@ -146,6 +146,16 @@
   font-weight: 600;
 }
 
+/* CGL-287: past translations found by a search, or for a term of the guide */
+.past-pairs {
+  margin: var(--space-2) 0;
+  padding-inline-start: var(--space-4);
+}
+
+.past-term p {
+  margin: var(--space-2) 0;
+}
+
 .review {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
