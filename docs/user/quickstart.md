@@ -78,8 +78,8 @@ confirm. That deletes the version: its file, its translation in every language a
 decision made in it. It can't be undone. The version before it is the newest again, with the
 passages you had checked, so you can add the right file. Only the newest version can be removed,
 never the first one. A language you added while the removed version was the newest goes with it.
-To get it back, open the file in that language and translate it from there, or use **Translate into
-another language…** when no other file of the set is in that language.
+To get it back, open the file in that language and translate it from there, or use
+**Translate into another language…** when no other file of the set is in that language.
 
 A file has one next version: add the one after that to the newest version. Files of existing
 translations (TMX, CSV, Excel) and XLIFF files can't have versions. On the computer that runs
