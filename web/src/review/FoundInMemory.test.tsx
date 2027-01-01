@@ -55,6 +55,19 @@ it("lists past translations with the words, marked, apart from the passages", as
   expect(row.querySelector("[lang='en']")).toHaveTextContent("The black cat.");
 });
 
+it("shows the newest five first, and the rest when asked", async () => {
+  const pairs = Array.from({ length: 20 }, (_, i) => ({ ...pair, id: `u-${i}` }));
+  serve({ units: 900, count: 64, pairs });
+  const { user } = open("?q=chat");
+  const section = await region();
+  expect(within(section).getAllByRole("listitem")).toHaveLength(5);
+  expect(section).toHaveTextContent("Showing the newest 5.");
+  await user.click(within(section).getByRole("button", { name: "Show 15 more" }));
+  expect(within(section).getAllByRole("listitem")).toHaveLength(20);
+  expect(section).toHaveTextContent("Found in 64 past translations. Showing the newest 20.");
+  expect(within(section).queryByRole("button")).toBeNull();
+});
+
 it("says when all of them are shown, and when none has the words", async () => {
   serve({ units: 9, count: 1, pairs: [pair] });
   const first = open("?q=chat");

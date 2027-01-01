@@ -130,8 +130,8 @@ async def term_in_memory(
     """How the set's past translations for the languages translate a term: how many have it in
     their original, as the guide's checks find a term (case ignored, accents kept, nothing that
     only starts inside another word), its most common translation if one stands out, and up to
-    five of them, newest first. `at_least`: only the newest 10,000 that may have it were looked
-    through. It changes nothing in the guide."""
+    five of them: first those whose original is the term alone, then the newest. `at_least`: only
+    the newest 10,000 that may have it were looked through. It changes nothing in the guide."""
     return await catalog.term_in_memory(
         ctx.db, project_id, q, source_lang=source_lang, target_lang=target_lang
     )

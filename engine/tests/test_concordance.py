@@ -115,6 +115,17 @@ def test_words_common_everywhere_or_seen_once_render_nothing():
     assert view("contrat", rows(("le contrat ici", "the deal"))).rendering() is None
 
 
+def test_too_few_other_translations_to_compare_with_render_nothing():
+    """Nothing then tells the term's own words from everyday ones such as "the"."""
+    pairs = rows(("le contrat", "the agreement"), ("le contrat ici", "the deal here"))
+    few = rows(*[("Eau", "Water")] * (concordance.MIN_OTHERS - 1))
+    for others in ([], few):
+        assert view("contrat", pairs, others).rendering() is None
+    # the term alone needs no comparison
+    alone = rows(("contrat", "agreement"))
+    assert view("contrat", alone, []).rendering() == Rendering("agreement", 1, 1, True)
+
+
 def test_a_term_is_found_as_the_guides_checks_find_it():
     pairs = rows(
         ("L'été arrive", "Summer comes"),
@@ -132,7 +143,7 @@ def test_a_script_without_spaces():
         ("sign the contract", "签署合同"),
         ("contract law", "合同法"),
     )
-    assert view("contract", pairs, rows(("Hello", "你好"))).rendering() == Rendering(
+    assert view("contract", pairs, rows(*[("Hello", "你好")] * 4)).rendering() == Rendering(
         "合同", 3, 3, False
     )
 
@@ -140,7 +151,7 @@ def test_a_script_without_spaces():
 def test_only_the_newest_are_looked_at(monkeypatch):
     monkeypatch.setattr(concordance, "LOOKED_AT", 3)
     monkeypatch.setattr(concordance, "CANDIDATES_FROM", 2)
-    monkeypatch.setattr(concordance, "OTHERS", 2)
+    monkeypatch.setattr(concordance, "OTHERS", 4)
     pairs = rows(
         ("contrat un", "contract one"),
         ("contrat deux", "contract two"),
@@ -148,7 +159,7 @@ def test_only_the_newest_are_looked_at(monkeypatch):
         ("contrat quatre", "pact pact"),
         ("contrat cinq", "pact"),
     )
-    others = rows(("x", "a b"), ("contrat", "contract"), ("y", "c d"), ("z", "contract"))
+    others = rows(("x", "a b"), ("contrat", "contract"), *[("y", "c d")] * 3, ("z", "contract"))
     v = view("contrat", pairs, others)
     assert v.count == 5
     assert v.rendering() == Rendering("contract", count=3, of=3, exact=False)

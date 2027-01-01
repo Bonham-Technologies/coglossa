@@ -192,19 +192,21 @@ async def test_look_for_words_and_for_a_term(api, db):
     pair = {"target_lang": "en", "source_lang": "fr"}
     none = await api.client.get(f"{url}/found", params={**pair, "q": "chat"})
     assert none.json() == {"units": 0, "count": 0, "pairs": []}
-    data = _tmx(("Le chat dort", "The cat sleeps"), ("Un CHAT noir", "A black cat"), ("Eau", "Tea"))
+    cats = [("Le chat dort", "The cat sleeps"), ("Un CHAT noir", "A black cat")]
+    others = [("Eau", "Tea"), ("Il est tard", "It is late"), ("Pain", "Bread"), ("Vin", "Wine")]
+    data = _tmx(*cats, *others)
     await api.client.post(url, files=_upload(data), data={"source_lang": "fr"})
     found = (await api.client.get(f"{url}/found", params={**pair, "q": "cát"})).json()
-    assert (found["units"], found["count"]) == (3, 2)
+    assert (found["units"], found["count"]) == (6, 2)
     assert [set(p) for p in found["pairs"]] == [{"id", "source", "target"}] * 2
     assert found["pairs"][0]["target"] == "A black cat"
     assert (await api.client.get(f"{url}/found", params={"target_lang": "en"})).json() == {
-        "units": 3,
+        "units": 6,
         "count": 0,
         "pairs": [],
     }
     term = (await api.client.get(f"{url}/term", params={**pair, "q": "chat"})).json()
-    assert (term["units"], term["count"], term["at_least"]) == (3, 2, False)
+    assert (term["units"], term["count"], term["at_least"]) == (6, 2, False)
     assert term["rendering"] == {"text": "cat", "count": 2, "of": 2, "exact": False}
     assert len(term["pairs"]) == 2
 

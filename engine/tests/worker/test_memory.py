@@ -406,7 +406,7 @@ async def test_another_sets_past_translations_are_never_found(db):
 
 
 async def test_a_term_its_count_its_rendering_and_some_pairs(db):
-    project_id = await _look_set(db)
+    project_id = await _look_set(db, [("Il est tard.", "It is late."), *LOOK])
     term = await catalog.term_in_memory(db, project_id, "contrat", **FR_EN)
     assert (term.count, term.at_least) == (3, False)
     assert term.rendering.model_dump() == {
@@ -445,7 +445,7 @@ async def test_a_term_whose_originals_are_exactly_it(db):
 async def test_only_the_newest_that_may_have_a_term_are_looked_through(db, monkeypatch):
     monkeypatch.setattr(catalog, "TERM_UNITS", 2)
     monkeypatch.setattr(memory_store, "_LOOK_BATCH", 1)
-    project_id = await _look_set(db)
+    project_id = await _look_set(db, [("Il est tard.", "It is late."), *LOOK])
     term = await catalog.term_in_memory(db, project_id, "contrat", **FR_EN)
     assert (term.count, term.at_least) == (2, True)
     assert term.rendering.of == 2

@@ -6871,7 +6871,7 @@
     },
     "/api/projects/{project_id}/memory/term": {
       "get": {
-        "description": "How the set's past translations for the languages translate a term: how many have it in\ntheir original, as the guide's checks find a term (case ignored, accents kept, nothing that\nonly starts inside another word), its most common translation if one stands out, and up to\nfive of them, newest first. `at_least`: only the newest 10,000 that may have it were looked\nthrough. It changes nothing in the guide.",
+        "description": "How the set's past translations for the languages translate a term: how many have it in\ntheir original, as the guide's checks find a term (case ignored, accents kept, nothing that\nonly starts inside another word), its most common translation if one stands out, and up to\nfive of them: first those whose original is the term alone, then the newest. `at_least`: only\nthe newest 10,000 that may have it were looked through. It changes nothing in the guide.",
         "operationId": "term_in_memory_api_projects__project_id__memory_term_get",
         "parameters": [
           {

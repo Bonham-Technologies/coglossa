@@ -122,6 +122,18 @@ it("offers nothing when the set has no past translations for the languages", asy
   expect(within(form).queryByRole("button", { name: "Past translations" })).toBeNull();
 });
 
+it("asks again after a failure when the button is pressed again", async () => {
+  serve(null);
+  const { user, form } = await openTerm();
+  const button = await within(form).findByRole("button", { name: "Past translations" });
+  await user.click(button);
+  await within(form).findByRole("alert");
+  serve(often);
+  await user.click(button);
+  expect(await within(form).findByText(/Most often translated as/)).toBeVisible();
+  expect(within(form).queryByRole("alert")).toBeNull();
+});
+
 it("needs a term, and says when the question failed", async () => {
   serve(null);
   const { user, form } = await openTerm();

@@ -92,6 +92,7 @@ OTHERS = 2_000  # the newest other units it is compared with
 # A phrase is the term's rendering when it is in this many of the units looked at, in this share
 # of them, and that share is this many times its share of the other units' translations
 MIN_UNITS, MIN_SHARE, TIMES_RARER = 2, 1 / 3, 4
+MIN_OTHERS = 4  # with fewer other units, nothing tells the term's words from ones such as "the"
 # A longer phrase the best one is part of is preferred, up to the term's own length, when it is
 # in nearly as many of the units
 NEARLY = 0.8
@@ -196,13 +197,15 @@ class TermView:
         return Rendering(self._alone_written[key], count, self._alone.total(), exact=True)
 
     def _share_elsewhere(self, key: str) -> float:
-        return self._elsewhere[key] / self._others if self._others else 0.0
+        return self._elsewhere[key] / self._others
 
     def _stands_out(self, key: str) -> bool:
         share = self._found[key].count / self._looked_at
         return share >= TIMES_RARER * self._share_elsewhere(key)
 
     def _rendering_within(self) -> Rendering | None:
+        if self._others < MIN_OTHERS:
+            return None
         self._often()
         found = {
             k: f.count / self._looked_at - self._share_elsewhere(k)

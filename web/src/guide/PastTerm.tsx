@@ -43,10 +43,14 @@ export function PastTerm({ projectId, languages, term }: PastTranslations & { te
   const [asked, setAsked] = useState<string | null>(null);
   const found = useTermInMemory(projectId, languages, asked);
   const words = term.trim();
+  const ask = () => {
+    if (words === asked && found.isError) void found.refetch();
+    else setAsked(words);
+  };
   if (!held.data?.units) return null;
   return (
     <div className="past-term">
-      <button type="button" disabled={words === ""} onClick={() => setAsked(words)}>
+      <button type="button" disabled={words === ""} onClick={ask}>
         Past translations
       </button>
       {/* There before it is asked for, so the answer is announced when it comes. */}
