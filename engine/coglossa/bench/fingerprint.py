@@ -9,7 +9,7 @@ from pathlib import Path
 from coglossa.bench.config import SystemConfig
 from coglossa.bench.units import SOURCE_VERSION
 from coglossa.config import CoglossaConfig, ConfigError
-from coglossa.llm.agent import MEMORY_PROMPT
+from coglossa.llm.agent import GUIDE_MEMORY_PROMPT, MEMORY_PROMPT
 from coglossa.prompts.library import (
     BUILTIN_DIR,
     RENDER_VERSION,
@@ -115,8 +115,9 @@ def output_hash(cfg: CoglossaConfig, spec: SystemConfig) -> str:
         if spec.route is not None:
             shaping["route"] = spec.route
         if spec.memory is None:
-            # CGL-92: likewise for a system without a memory and the memory prompt
-            shaping["prompts"].pop(MEMORY_PROMPT, None)
+            # CGL-92, CGL-287: likewise for a system without a memory and the prompts about one
+            for prompt_id in (MEMORY_PROMPT, GUIDE_MEMORY_PROMPT):
+                shaping["prompts"].pop(prompt_id, None)
         else:  # its file and settings shape the examples
             shaping["memory"] = {
                 "file": _file_hash(spec.memory),

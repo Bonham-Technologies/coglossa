@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from coglossa.concordance import GuideMemory
 from coglossa.config import (
     CoglossaConfig,
     ConfigError,
@@ -433,7 +434,10 @@ async def _guide(
     built_from = prior_row.version if prior_row is not None else None
     readable, readable_chunks = translatable(segments, chunks, blocks)
     ctx = svc.context(calls, run.target_lang, profile.source_lang)
-    guide, errors = await run_guide(ctx, profile, readable, readable_chunks, prior=prior)
+    past = await _guide_memory(svc, run, doc, profile.source_lang, [x.text for x in readable])
+    guide, errors = await run_guide(
+        ctx, profile, readable, readable_chunks, prior=prior, memory=past
+    )
     excerpts = len(readable_chunks) if by_excerpts(ctx, profile, readable) else 0
     checkpoint = guide_was_built(errors) and (
         run.checkpoint
@@ -475,6 +479,23 @@ async def _guide(
         "checkpoint": checkpoint,
         "excerpts": excerpt_counts(errors, excerpts),  # CGL-253: how many failed, of how many
     }, save
+
+
+async def _guide_memory(
+    svc: WorkerServices,
+    run: Any,
+    doc: Any,
+    source_lang: str,
+    texts: list[str],
+) -> GuideMemory | None:
+    """CGL-287: the set's past translations that share words with the text, for its guide. The
+    whole memory is let go of before the guide's first model call."""
+    async with svc.db.session() as s:
+        pair = await _memory_pair(svc, s, doc, source_lang, run.target_lang)
+        if pair is None:
+            return None
+        rows = await memory_store.load_texts(s, doc.project_id, pair)
+    return await asyncio.to_thread(GuideMemory.build, rows, texts)
 
 
 async def _memory_pair(

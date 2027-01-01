@@ -99,5 +99,6 @@ async def test_bench_runs_one_config_with_and_without_a_memory(tmp_path):
         for r in backend.requests
         if "INPUT_JSON:" in r.messages[-1].content
         and "memory" in (payload := json.loads(r.messages[1].content.split("INPUT_JSON:", 1)[1]))
+        and payload["task"] != "guide"  # CGL-287: given them for its terms, not for a passage
     ]
     assert given and all(m[0]["previously_approved"] for m in given)

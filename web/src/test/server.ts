@@ -10,4 +10,8 @@ export const server = setupServer(
   http.get("*/api/projects/:projectId/scorecard", ({ params }) =>
     HttpResponse.json({ project_id: params.projectId, languages: [] }),
   ),
+  // CGL-287: a set has no past translations unless a test serves some
+  http.get("*/api/projects/:projectId/memory/found", () =>
+    HttpResponse.json({ units: 0, count: 0, pairs: [] }),
+  ),
 );

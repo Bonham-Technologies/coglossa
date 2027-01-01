@@ -39,7 +39,7 @@ from coglossa.bench.run import load_pair, pick_indexes, write_atomic
 from coglossa.bench.units import write_source_document
 from coglossa.config import CoglossaConfig, ConfigError, SignalWeights, load_config
 from coglossa.ingest.registry import ingest_file
-from coglossa.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
+from coglossa.llm.agent import AGENT_FAILURES, GUIDE_MEMORY_PROMPT, AgentRunner, CallLog
 from coglossa.llm.registry import build_backends
 from coglossa.llm.types import Backend
 from coglossa.prompts.library import RENDER_VERSION, PromptLibrary
@@ -560,11 +560,13 @@ async def run_flag_test(
 
 def _shaping(cfg: CoglossaConfig) -> dict:
     tiers = cfg.scoring.language_tiers_file
+    # CGL-243: hy-mt2 counts only with a seat that uses it, so results made before it was
+    # built in still match (translategemma was in these hashes from the start, so it stays)
+    prompts = drop_unseated(cfg, prompt_hashes(cfg), (HY_MT2_PROMPT,))
+    prompts.pop(GUIDE_MEMORY_PROMPT, None)  # CGL-287: likewise; a flag test has no memory
     return {
         "config": json.loads(cfg.model_dump_json(exclude=_NOT_SHAPING)),
-        # CGL-243: hy-mt2 counts only with a seat that uses it, so results made before it was
-        # built in still match (translategemma was in these hashes from the start, so it stays)
-        "prompts": drop_unseated(cfg, prompt_hashes(cfg), (HY_MT2_PROMPT,)),
+        "prompts": prompts,
         "tiers": hashlib.sha256(tiers.read_bytes()).hexdigest() if tiers else None,
     }
 

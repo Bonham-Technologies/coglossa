@@ -3,7 +3,7 @@
 from jinja2 import TemplateError, UndefinedError
 
 from coglossa.config import CoglossaConfig, ConfigError, TranslatorConfig
-from coglossa.llm.agent import MEMORY_PROMPT
+from coglossa.llm.agent import GUIDE_MEMORY_PROMPT, MEMORY_PROMPT
 from coglossa.prompts.library import PromptLibrary, PromptNotFoundError
 from coglossa.stages.ocr import OCR_PICTURE_PROMPT, OCR_PROMPT, ocr_vars, picture_vars
 from coglossa.stages.plain import plain_vars
@@ -75,7 +75,7 @@ def _validate(cfg: CoglossaConfig, prompts: PromptLibrary) -> None:
     if cfg.profiles.refine_on():
         checks += [("refine", v) for v in _instructed(dict(_LANGS))]
     if cfg.memory.examples:  # CGL-92: added to the prompts given past translations
-        checks.append((MEMORY_PROMPT, {}))
+        checks += [(MEMORY_PROMPT, {}), (GUIDE_MEMORY_PROMPT, {})]
     plain = {t.prompt for t in translators if t.plain}
     for prompt_id, variables in checks:
         try:

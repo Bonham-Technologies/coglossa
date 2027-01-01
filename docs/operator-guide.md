@@ -1246,6 +1246,29 @@ a set without one is translated exactly as before. Each model call in the report
 In the review, a passage whose original matches a past translation exactly says so and shows
 that translation.
 
+Past translations also help outside the passages:
+
+- **The translation guide.** When a model builds a guide, it gets up to 20 past translations (4,000
+  characters in all) whose original has a term or name of the text, at most 3 for each of up to 12
+  terms, as material and never instructions; a long file is read in excerpts, and each excerpt's
+  call gets its own, for up to 6 terms and 2,000 characters. They are added only where the call
+  has room for them, and only when `memory.examples` is above 0. Nothing a model puts in a guide
+  is ever set to **Always use this translation**: only people lock an entry. The call's
+  `memory_units` in the report lists them by id. A guide that is reused as it is asks no model,
+  so it takes none.
+- The review's **Find** box also lists the newest 20 past translations with the words, in the
+  original or the translation, under **In past translations**, with how many there are. Case and
+  accents don't matter. Through the API: `GET
+  /api/projects/{id}/memory/found?q=chat&source_lang=fr&target_lang=en`. Like every search, its
+  words are left out of the logs.
+- **A term in the guide** has a **Past translations** button when the set has any for the
+  languages. It says how many past originals have the term, the translation they most often give
+  it, when one stands out, and shows up to five. Here accents do matter, and only the term itself is
+  counted, not its other forms. The translation is worked out from up to 1,000 of the newest, and
+  on a large set the count may say "at least". It only shows them: it fills in nothing and locks
+  nothing. Through the API: `GET
+  /api/projects/{id}/memory/term?q=chat&source_lang=fr&target_lang=en`.
+
 ```yaml
 memory:
   examples: 5           # per chunk, 0-20; 0 turns past translations off
@@ -1492,7 +1515,7 @@ systems:
   - { name: refined, kind: pipeline, config: /etc/coglossa/coglossa.yaml, refine: true }
 ```
 
-To measure what past translations add (section 7, "Past translations"), give the same configuration twice, once with a TMX file as `memory`. It needs translations in each pair's languages; a pair the file has none for fails with that message. `memory.examples` and `memory.min_similarity` come from the configuration:
+To measure what past translations add (section 7, "Past translations"), give the same configuration twice, once with a TMX file as `memory`. It needs translations in each pair's languages; a pair the file has none for fails with that message. `memory.examples` and `memory.min_similarity` come from the configuration. The guide is built with the past translations too, so results recorded for a system with a `memory` before this release are measured again:
 
 ```yaml
 systems:
