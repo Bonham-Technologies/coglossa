@@ -3509,7 +3509,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The file's first version, or a version that has a later one. */
+            /** @description The file's first version, a version that has a later one, or one whose translation was just started (try again). */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -221,6 +221,9 @@ async def _stage(
         raise _Stop from e
     try:
         async with svc.db.session() as s, s.begin():
+            # the run first: `save` may lock its document, which a removal of that version
+            # deletes once it has the runs (CGL-293)
+            await runs.get_run(s, run_id, lock=True)
             await save(s)
             row = await s.get(StageResult, row_id)
             assert row is not None

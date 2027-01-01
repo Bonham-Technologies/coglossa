@@ -1127,6 +1127,30 @@ async def test_a_version_removed_in_the_middle_of_a_job_fails_nothing(
         assert list(await s.scalars(select(SpanRow.run_id).distinct())) == [first]
 
 
+async def test_a_version_removed_while_its_file_is_saved_cannot_deadlock(
+    services, db, tmp_path, monkeypatch
+):
+    """CGL-293: saving what was read locks the document, then its run; the removal has the runs
+    first. The worker takes its run first too, so one of them waits for the other."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    (second,) = await add_version(services, first, SECOND)
+    real = runs.save_chunks
+    removing = []
+
+    async def once_the_removal_waits(s, run_id, chunks):
+        removing.append(asyncio.create_task(remove(services, second)))
+        await wait_for_a_lock_wait(db)
+        await real(s, run_id, chunks)
+
+    monkeypatch.setattr(runs, "save_chunks", once_the_removal_waits)
+    await asyncio.wait_for(drain(services), timeout=20)
+    (removal,) = removing
+    await asyncio.wait_for(removal, timeout=20)
+    with pytest.raises(runs.NotFoundError):
+        await document_of(db, second)
+
+
 async def test_repeats_are_compared_with_the_earlier_version_again(services, db, tmp_path):
     """CGL-293: in each language, in the other files and in the earlier version itself."""
     text = "Oui.\n\nLe chat dort."

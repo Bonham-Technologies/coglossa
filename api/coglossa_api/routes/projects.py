@@ -317,7 +317,8 @@ async def add_version(document_id: uuid.UUID, file: UploadFile, ctx: Ctx) -> lis
         404: {"model": ErrorBody, "description": "No such document."},
         409: {
             "model": ErrorBody,
-            "description": "The file's first version, or a version that has a later one.",
+            "description": "The file's first version, a version that has a later one, or one "
+            "whose translation was just started (try again).",
         },
     },
 )
