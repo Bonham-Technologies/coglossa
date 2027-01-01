@@ -1,12 +1,12 @@
 """A set's past approved translations in the database (CGL-92): importing them, removing a
-pair (CGL-208), choosing the pair a run uses, loading them for a run, keeping their vectors and
-finding an exact match."""
+pair (CGL-208), choosing the pair a run uses, loading them for a run, keeping their vectors,
+finding an exact match, and searching them (CGL-287)."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, bindparam, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, bindparam, delete, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from coglossa.memory import MAX_MEMORY_UNITS as MAX_UNITS
 from coglossa.memory import IndexedUnit, MemoryUnit, memory_key, too_many
 from coglossa.store.db import Database
 from coglossa.store.models import MemoryUnitRow
+from coglossa.store.search import fold, folded_needle, kept_private, without_jit
 
 _BATCH = 1_000  # rows per insert
 
@@ -104,16 +105,25 @@ async def memory_pairs(s: AsyncSession, project_id: uuid.UUID) -> list[PairCount
 async def pick_pair(
     s: AsyncSession, project_id: uuid.UUID, source_lang: str | None, target_lang: str
 ) -> tuple[str, str] | None:
-    """The set's memory pair that serves a run in these languages best, as the glossary import
-    matches languages (the same, else a bare language for a regional one or the other way
-    round, never a sibling region). `source_lang` None: any pair into the target language."""
+    """The set's memory pair that serves a run in these languages best (`held_for`)."""
+    held = await held_for(s, project_id, source_lang, target_lang)
+    return (held.source_lang, held.target_lang) if held is not None else None
+
+
+async def held_for(
+    s: AsyncSession, project_id: uuid.UUID, source_lang: str | None, target_lang: str
+) -> PairCount | None:
+    """The set's memory pair for these languages, and how many units it has. Languages are
+    matched as the glossary import does (the same, else a bare language for a regional one or
+    the other way round, never a sibling region). `source_lang` None: any pair into the target
+    language."""
     ranked = []
     for pair in await memory_pairs(s, project_id):
         target = language_rank(pair.target_lang, target_lang)
         source = 0 if source_lang is None else language_rank(pair.source_lang, source_lang)
         if target is not None and source is not None:
-            ranked.append((source + target, pair.source_lang, pair.target_lang))
-    return min(ranked)[1:] if ranked else None
+            ranked.append((source + target, pair.source_lang, pair.target_lang, pair.units))
+    return PairCount(*min(ranked)[1:]) if ranked else None
 
 
 def _in_pair(project_id: uuid.UUID, pair: tuple[str, str]) -> tuple[ColumnElement[bool], ...]:
@@ -200,3 +210,74 @@ async def approved_before(
         .order_by(MemoryUnitRow.id.desc())
         .limit(1)
     )
+
+
+# CGL-287: looking into past translations -------------------------------------------------------
+
+Texts = tuple[str, str, str]  # a unit's id, original and translation
+_LOOK_BATCH = 1_000  # rows read at a time
+_TEXTS = (MemoryUnitRow.id, MemoryUnitRow.source, MemoryUnitRow.target)
+
+
+async def load_texts(s: AsyncSession, project_id: uuid.UUID, pair: tuple[str, str]) -> list[Texts]:
+    """The pair's units, newest first, without their vectors."""
+    rows = await s.execute(
+        select(*_TEXTS).where(*_in_pair(project_id, pair)).order_by(MemoryUnitRow.id.desc())
+    )
+    return [(str(i), source, target) for i, source, target in rows.all()]
+
+
+async def found_units(
+    s: AsyncSession, project_id: uuid.UUID, pair: tuple[str, str], needle: str, *, limit: int
+) -> tuple[int, list[Texts]]:
+    """How many of the pair's units have `needle` (`search.search_needle`'s) in their original
+    or translation, ignoring case and accents, and the newest `limit` of them."""
+    wanted = folded_needle(needle)
+    with kept_private(needle):
+        await without_jit(s, needle)
+        rows = await s.execute(
+            select(*_TEXTS, func.count().over())
+            .where(
+                *_in_pair(project_id, pair),
+                or_(
+                    func.strpos(fold(MemoryUnitRow.source), wanted) > 0,
+                    func.strpos(fold(MemoryUnitRow.target), wanted) > 0,
+                ),
+            )
+            .order_by(MemoryUnitRow.id.desc())
+            .limit(limit)
+        )
+        found = rows.all()
+    return (found[0][3] if found else 0), [(str(i), src, tgt) for i, src, tgt, _ in found]
+
+
+def _loosely(text: ColumnElement[str]) -> ColumnElement[str]:
+    """`fold`ed text with runs of space as one and "ss" for "ß", so that no original
+    `scoring.rules.term_in` would find a term in is missed."""
+    return func.replace(func.regexp_replace(text, r"\s+", " ", "g"), "ß", "ss")
+
+
+async def units_with_term(
+    s: AsyncSession,
+    project_id: uuid.UUID,
+    pair: tuple[str, str],
+    term: str,
+    *,
+    limit: int,
+    without: bool = False,
+) -> AsyncIterator[list[Texts]]:
+    """The newest `limit` units whose original may have `term` (whatever its case, accents and
+    place in a word: the caller looks closer), or with `without` those that don't, newest first,
+    a batch at a time. Read it to its end inside one transaction."""
+    has = func.strpos(_loosely(fold(MemoryUnitRow.source)), _loosely(folded_needle(term))) > 0
+    with kept_private(term):
+        await without_jit(s, term)
+        result = await s.stream(
+            select(*_TEXTS)
+            .where(*_in_pair(project_id, pair), not_(has) if without else has)
+            .order_by(MemoryUnitRow.id.desc())
+            .limit(limit)
+            .execution_options(yield_per=_LOOK_BATCH)
+        )
+        async for batch in result.partitions():
+            yield [(str(i), source, target) for i, source, target in batch]

@@ -300,6 +300,23 @@ def test_a_pipeline_without_a_memory_keeps_its_hash_and_one_with_it_counts_its_f
         output_hash(base(), PIPELINE.model_copy(update={"memory": tmp_path / "gone.tmx"}))
 
 
+def test_the_guides_memory_prompt_counts_only_with_a_memory(tmp_path):
+    # CGL-287: without one the hash above stays; a flag test never has one
+    from coglossa.bench.flagtest import _shaping
+
+    tmx = tmp_path / "memory.tmx"
+    tmx.write_text("<tmx/>", encoding="utf-8")
+    with_memory = PIPELINE.model_copy(update={"memory": tmx})
+    prompts = write_prompts(tmp_path / "a", guide_memory="one")
+    edited = variant(["prompts_dir"], str(prompts))
+    before = [output_hash(edited, s) for s in (PIPELINE, with_memory)]
+    (prompts / "guide_memory" / "v1.j2").write_text("two", encoding="utf-8")
+    after = [output_hash(edited, s) for s in (PIPELINE, with_memory)]
+    assert before[0] == after[0] == output_hash(base(), PIPELINE)
+    assert before[1] != after[1]
+    assert "guide_memory" not in _shaping(edited)["prompts"]
+
+
 def _without_hy_mt2(tmp_path, monkeypatch):
     """The built-in prompts as they were before CGL-243 added hy-mt2."""
     import shutil

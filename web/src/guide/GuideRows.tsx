@@ -1,6 +1,7 @@
 import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Entity, GlossaryEntry, Guide } from "../api/types";
 import { emptyEntity, emptyTerm, ENTITY_KINDS, KIND_WORDS } from "./entries";
+import { PastTerm, type PastTranslations } from "./PastTerm";
 
 /** CGL-109: the other forms of a word, one per line (people list them; nothing guesses them). */
 function FormsField({
@@ -415,12 +416,14 @@ export function NameRows({
 function TermForm({
   term,
   n,
+  past,
   onChange,
   onRemove,
   onDone,
 }: {
   term: GlossaryEntry;
   n: number;
+  past: PastTranslations | undefined;
   onChange: (patch: Partial<GlossaryEntry>) => void;
   onRemove: () => void;
   onDone: () => void;
@@ -447,6 +450,7 @@ function TermForm({
           onChange={(e) => onChange({ rendering: e.target.value })}
         />
       </div>
+      {past ? <PastTerm {...past} term={term.term} /> : null}
       <label>
         <input
           type="checkbox"
@@ -499,9 +503,11 @@ function TermForm({
 
 export function TermRows({
   terms,
+  past,
   onChange,
 }: {
   terms: GlossaryEntry[];
+  past?: PastTranslations; // CGL-287: where a term's past translations are looked up
   onChange: (terms: GlossaryEntry[]) => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
@@ -540,6 +546,7 @@ export function TermRows({
                 <TermForm
                   term={term}
                   n={i + 1}
+                  past={past}
                   onChange={(patch) => update(i, patch)}
                   onRemove={() => remove(i)}
                   onDone={() => setOpen(null)}

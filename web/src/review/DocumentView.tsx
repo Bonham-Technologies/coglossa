@@ -10,6 +10,7 @@ import { languageName } from "../lib/languages";
 import { SummaryBanner } from "../set/SummaryBanner";
 import { SCORE_KEYS, scoreFilterFrom, type PassageFilter } from "./filters";
 import { FollowCorrection } from "./CorrectOriginal";
+import { FoundInMemory } from "./FoundInMemory";
 import { FoundInSet } from "./FoundInSet";
 import { RunLanguages, runLanguages, type RunLanguagesValue } from "./languages";
 import { Marked } from "./Marked";
@@ -411,6 +412,11 @@ export function DocumentView({ detail }: { detail: RunDetail }) {
         </p>
       </div>
       <FoundInSet detail={detail} filter={filter} flaggedOnly={show === "check"} params={params} />
+      <FoundInMemory
+        projectId={detail.run.project_id}
+        languages={languages}
+        query={filter.q ?? ""}
+      />
       <div className={panelOpen ? "review with-panel" : "review"}>
         <div className="document-wrap">
           {pages.isPending ? <Loading /> : null}

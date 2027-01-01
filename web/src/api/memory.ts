@@ -21,6 +21,63 @@ export function useMemoryPairs(projectId: string, enabled = true) {
   });
 }
 
+/** The languages past translations are looked up for: those of a file, as far as they are known. */
+export type MemoryLanguages = { source: string | undefined; target: string };
+
+const LOOKED_UP_MS = 5 * 60_000; // they change only by an import or a removal, which ask again
+
+const languagesQuery = ({ source, target }: MemoryLanguages) => ({
+  target_lang: target,
+  ...(source ? { source_lang: source } : {}),
+});
+
+/** CGL-287: the set's past translations with these words, or without any only how many it has for
+ * the languages (`units`). */
+export function useFoundInMemory(
+  projectId: string,
+  languages: MemoryLanguages,
+  words: string,
+  enabled = true,
+) {
+  const q = words.trim();
+  return useQuery({
+    queryKey: [...memoryKeys.pairs(projectId), "found", languages, q],
+    queryFn: () =>
+      unwrap(
+        client.GET("/api/projects/{project_id}/memory/found", {
+          params: {
+            path: { project_id: projectId },
+            query: { ...languagesQuery(languages), ...(q ? { q } : {}) },
+          },
+        }),
+      ),
+    enabled,
+    staleTime: LOOKED_UP_MS,
+  });
+}
+
+/** CGL-287: how the set's past translations translate a term; null: not asked for yet. */
+export function useTermInMemory(
+  projectId: string,
+  languages: MemoryLanguages,
+  term: string | null,
+) {
+  return useQuery({
+    queryKey: [...memoryKeys.pairs(projectId), "term", languages, term],
+    queryFn: () =>
+      unwrap(
+        client.GET("/api/projects/{project_id}/memory/term", {
+          params: {
+            path: { project_id: projectId },
+            query: { ...languagesQuery(languages), q: term ?? "" },
+          },
+        }),
+      ),
+    enabled: term !== null,
+    staleTime: LOOKED_UP_MS,
+  });
+}
+
 export type MemoryImport = {
   file: File;
   source_lang: string | null; // null: the set's

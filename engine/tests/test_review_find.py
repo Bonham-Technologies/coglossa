@@ -13,6 +13,7 @@ from coglossa import review, service
 from coglossa.schema import FlagCode, RunState
 from coglossa.segment.segmenter import segment_id
 from coglossa.store import review as review_store
+from coglossa.store import search as text_search
 from coglossa.store.models import RevisionRow, SegmentRow, SpanRow, SpanScoreRow
 from coglossa.store.review import (
     MAX_SEARCH,
@@ -132,7 +133,7 @@ async def test_a_failed_search_keeps_the_search_out_of_its_error(db, monkeypatch
     again as the same kind of error, without the statement, its parameters, the driver's message
     or the original error chained to it (CGL-151)."""
     seeded = await seed_run(db)
-    monkeypatch.setattr(review_store, "_MARKS_SQL", "[")
+    monkeypatch.setattr(text_search, "_MARKS_SQL", "[")
     for search in (
         lambda: _found(db, seeded.run_id, "zzsecret"),
         lambda: review.find_in_set(db, seeded.run_id, SpanFilter(text="zzsecret")),

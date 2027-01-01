@@ -141,6 +141,9 @@ function GuideForm({
   imported: GlossaryImportResult | null; // CGL-88: the import this form was reloaded after
   onImported: (result: GlossaryImportResult) => void;
 }) {
+  // CGL-287: past translations are looked up from the open file's language; with no file, any
+  const file = useLoadedRun(runId).data;
+  const source = file?.profile?.source_lang ?? file?.run.source_lang ?? undefined;
   const [base, setBase] = useState(initialBase);
   const [reloadError, setReloadError] = useState<unknown>(null);
   const [draft, setDraft] = useState(initial);
@@ -231,7 +234,11 @@ function GuideForm({
                 <GlossaryDownload projectId={projectId} targetLang={targetLang} blocked={dirty} />
               </>
             ) : null}
-            <TermRows terms={draft.glossary} onChange={(glossary) => set({ glossary })} />
+            <TermRows
+              terms={draft.glossary}
+              past={{ projectId, languages: { source, target: targetLang } }}
+              onChange={(glossary) => set({ glossary })}
+            />
           </>
         ) : null}
       </div>

@@ -232,6 +232,41 @@ class MemoryPair(BaseModel):
     units: int
 
 
+class MemoryUnitView(BaseModel):
+    """CGL-287: one past approved translation."""
+
+    id: str
+    source: str
+    target: str
+
+
+class MemoryFound(BaseModel):
+    """CGL-287: a word or phrase looked up in a set's past translations for two languages."""
+
+    units: int  # past translations the set has for the languages; 0: none
+    count: int = 0  # those with the words in their original or translation
+    pairs: list[MemoryUnitView] = Field(default_factory=list)  # the newest of them
+
+
+class TermRendering(BaseModel):
+    """CGL-287: how past translations most often render a term."""
+
+    text: str
+    count: int  # past translations that have it
+    of: int  # past translations looked at: the newest with the term
+    exact: bool  # those looked at are the term and nothing else, and it is all they say
+
+
+class MemoryTerm(BaseModel):
+    """CGL-287: a term in a set's past translations for two languages."""
+
+    units: int  # past translations the set has for the languages; 0: none
+    count: int = 0  # those whose original has the term, as a word and with its accents
+    at_least: bool = False  # there may be more: only the newest were looked through
+    rendering: TermRendering | None = None  # None: no one translation stands out
+    pairs: list[MemoryUnitView] = Field(default_factory=list)
+
+
 class MemoryRemoveResult(BaseModel):
     """CGL-208: what removing a language pair from a set's past translations did."""
 

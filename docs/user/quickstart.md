@@ -44,6 +44,10 @@ can:
 The **Translation guide** holds the names, terms and style the translation follows. After you edit
 it, choose **Update the translations** to bring the finished translations in line with it.
 
+If the set has past translations (**Add past translations…** in the set's ⋯ menu), the **Find**
+box of a document lists those with the words too, and **Past translations** beside a term of the
+guide shows how it was translated before. Looking them up changes nothing in the guide.
+
 ## Download the result
 
 **Download** gives the translation as a web page, a Word file, or a side-by-side Word file with

@@ -183,3 +183,14 @@ def test_the_literal_prompt_has_no_instructions_to_use(make_config, tmp_path):
     (tmp_path / "literal" / "v1.j2").write_text("{{ instructions }}", encoding="utf-8")
     with pytest.raises(ConfigError, match="prompt 'literal' is unusable"):
         validate_prompts(make_config(), PromptLibrary(tmp_path))
+
+
+@pytest.mark.parametrize("prompt", ["memory", "guide_memory"])
+def test_the_prompts_about_past_translations_are_tried_when_a_run_may_use_them(tmp_path, prompt):
+    (tmp_path / prompt).mkdir()
+    (tmp_path / prompt / "v1.j2").write_text("{{ x }}", encoding="utf-8")
+    cfg = build_config(prompts_dir=str(tmp_path))
+    with pytest.raises(ConfigError, match=f"prompt '{prompt}' is unusable"):
+        validate_prompts(cfg, PromptLibrary(cfg.prompts_dir))
+    off = build_config(prompts_dir=str(tmp_path), memory={"examples": 0})
+    validate_prompts(off, PromptLibrary(off.prompts_dir))

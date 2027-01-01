@@ -363,6 +363,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Found In Memory
+         * @description The set's past translations for the languages that have `q` in their original or their
+         *     translation, ignoring case and accents: how many, and the newest 20. The pair is the one a
+         *     run in these languages takes its examples from, so past translations for `pt` serve `pt-BR`.
+         *     `units` 0: the set has none for these languages.
+         */
+        get: operations["found_in_memory_api_projects__project_id__memory_found_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/term": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Term In Memory
+         * @description How the set's past translations for the languages translate a term: how many have it in
+         *     their original, as the guide's checks find a term (case ignored, accents kept, nothing that
+         *     only starts inside another word), its most common translation if one stands out, and up to
+         *     five of them, newest first. `at_least`: only the newest 10,000 that may have it were looked
+         *     through. It changes nothing in the guide.
+         */
+        get: operations["term_in_memory_api_projects__project_id__memory_term_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/review-summary": {
         parameters: {
             query?: never;
@@ -2300,6 +2347,21 @@ export interface components {
             user: string | null;
         };
         /**
+         * MemoryFound
+         * @description CGL-287: a word or phrase looked up in a set's past translations for two languages.
+         */
+        MemoryFound: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /** Pairs */
+            pairs?: components["schemas"]["MemoryUnitView"][];
+            /** Units */
+            units: number;
+        };
+        /**
          * MemoryImportResult
          * @description CGL-92: what importing a TMX file into a set's past translations did.
          */
@@ -2342,6 +2404,39 @@ export interface components {
             source_lang: string;
             /** Target Lang */
             target_lang: string;
+        };
+        /**
+         * MemoryTerm
+         * @description CGL-287: a term in a set's past translations for two languages.
+         */
+        MemoryTerm: {
+            /**
+             * At Least
+             * @default false
+             */
+            at_least: boolean;
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /** Pairs */
+            pairs?: components["schemas"]["MemoryUnitView"][];
+            rendering?: components["schemas"]["TermRendering"] | null;
+            /** Units */
+            units: number;
+        };
+        /**
+         * MemoryUnitView
+         * @description CGL-287: one past approved translation.
+         */
+        MemoryUnitView: {
+            /** Id */
+            id: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
         };
         /**
          * OriginalCorrection
@@ -3296,6 +3391,20 @@ export interface components {
             rows: number;
             /** Table */
             table: number;
+        };
+        /**
+         * TermRendering
+         * @description CGL-287: how past translations most often render a term.
+         */
+        TermRendering: {
+            /** Count */
+            count: number;
+            /** Exact */
+            exact: boolean;
+            /** Of */
+            of: number;
+            /** Text */
+            text: string;
         };
         /**
          * TierTable
@@ -4295,6 +4404,98 @@ export interface operations {
                 };
             };
             /** @description A language is missing or not a language code. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    found_in_memory_api_projects__project_id__memory_found_get: {
+        parameters: {
+            query: {
+                target_lang: string;
+                /** @description The originals' language; without it, any language the set has past translations from into `target_lang`. */
+                source_lang?: string | null;
+                /** @description Words to look for. Without any, only `units` is counted. */
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryFound"];
+                };
+            };
+            /** @description No such set. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The words are too long or hold a character no text can, or a language is missing or not a language code. The answer never repeats the words. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    term_in_memory_api_projects__project_id__memory_term_get: {
+        parameters: {
+            query: {
+                /** @description The term, as a guide has it. */
+                q: string;
+                target_lang: string;
+                /** @description The originals' language; without it, any language the set has past translations from into `target_lang`. */
+                source_lang?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryTerm"];
+                };
+            };
+            /** @description No such set. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The words are too long or hold a character no text can, or a language is missing or not a language code. The answer never repeats the words. */
             422: {
                 headers: {
                     [name: string]: unknown;
