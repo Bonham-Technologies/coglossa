@@ -678,6 +678,7 @@ async def submit_existing(
     async with db.session() as s, s.begin():
         doc = await runs.get_document(s, document_id)
         project = await runs.lock_project(s, doc.project_id)
+        doc = await runs.get_document(s, document_id, fresh=True)  # removed meanwhile (CGL-293)
         opts = await _in_set_spelling(s, project, opts)
         if made_elsewhere(doc.format):
             opts = await _check_again(s, doc, opts)
@@ -1117,13 +1118,17 @@ async def _delete(
     async with db.session() as s, s.begin():
         project = await find(s)
         await runs.delete_project(s, project.id)
-    # The set is gone once the rows are, so a failed file clean-up does not fail the delete
-    # (CGL-84): it is logged, and `coglossa doctor` lists the folder under "leftover files".
-    prefix = f"projects/{project.id}/"
+    await _delete_files(storage, f"set {project.id}", f"projects/{project.id}/")
+
+
+async def _delete_files(storage: Storage, what: str, prefix: str) -> None:
+    """The stored files of something whose rows are deleted. It is gone once they are, so a failed
+    file clean-up does not fail the delete (CGL-84): it is logged, and `coglossa doctor` lists the
+    folder under "leftover files", or under "leftover documents" for a version of a file."""
     try:
         await asyncio.to_thread(storage.delete_prefix, prefix)
     except StorageError as e:
-        log.error("set %s was deleted but its files under %s were not: %s", project.id, prefix, e)
+        log.error("%s was deleted but its files under %s were not: %s", what, prefix, e)
 
 
 async def delete_project(db: Database, storage: Storage, name: str) -> None:
@@ -1132,6 +1137,47 @@ async def delete_project(db: Database, storage: Storage, name: str) -> None:
 
 async def delete_project_id(db: Database, storage: Storage, project_id: uuid.UUID) -> None:
     await _delete(db, storage, lambda s: runs.get_project(s, project_id))
+
+
+async def _removable(s: AsyncSession, document_id: uuid.UUID) -> Document:
+    doc = await runs.get_document(s, document_id, fresh=True)
+    if doc.replaces_id is None:
+        raise ConflictError(
+            f"this is the first version of {doc.filename}; only a later version can be removed"
+        )
+    if await s.scalar(select(Document.id).where(Document.replaces_id == doc.id)) is not None:
+        raise ConflictError(
+            f"version {versions.number(doc)} of {doc.filename} has a later version; "
+            "remove that one first"
+        )
+    return doc
+
+
+async def removable_version(db: Database, document_id: uuid.UUID) -> Document:
+    """CGL-293: the file `remove_version` would remove, to name it and its version before a person
+    confirms; refused as `remove_version` refuses it."""
+    async with db.session() as s:
+        return await _removable(s, document_id)
+
+
+async def remove_version(db: Database, storage: Storage, document_id: uuid.UUID) -> None:
+    """CGL-293: remove the newest version of a file, its stored file, its translation in every
+    language and every review decision made in it. The version before it is the newest again, with
+    its checks, and takes a new version. Refused (409): a file's first version, and a version that
+    has a later one. One still being translated can go: the worker skips jobs of a run that is
+    gone."""
+    async with db.session() as s, s.begin():
+        doc = await runs.get_document(s, document_id)
+        unchanged = await versions.lock(s, doc)
+        doc = await _removable(s, document_id)
+        if not unchanged:
+            raise ConflictError(
+                f"a translation of {doc.filename} was just started; try again in a moment"
+            )
+        prefix = f"projects/{doc.project_id}/documents/{document_id}/"
+        await versions.remove(s, doc)
+    log.info("removed document %s, the newest version of its file", document_id)
+    await _delete_files(storage, f"document {document_id}", prefix)
 
 
 async def rerun_sweep(db: Database, queue: JobQueue, run_id: uuid.UUID) -> str:

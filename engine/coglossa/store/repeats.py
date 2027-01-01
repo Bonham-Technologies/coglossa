@@ -37,6 +37,11 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
     comparison nor changes other files' flags (CGL-153). Nor does a file with a newer version
     (CGL-244): its passages are the new version's too. In file-name order."""
     doc = await runs.get_document(s, run.document_id)
+    found = await _finished(s, doc.project_id, run.target_lang)
+    return found if any(m.run_id == run.id for m in found) else []
+
+
+async def _finished(s: AsyncSession, project_id: uuid.UUID, target_lang: str) -> list[Member]:
     newest = (
         select(
             Run.id,
@@ -48,8 +53,8 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
         )
         .join(Document, Document.id == Run.document_id)
         .where(
-            Document.project_id == doc.project_id,
-            Run.target_lang == run.target_lang,
+            Document.project_id == project_id,
+            Run.target_lang == target_lang,
             Document.id.not_in(runs.replaced_documents()),
         )
         .subquery()
@@ -60,8 +65,6 @@ async def members(s: AsyncSession, run: Run) -> list[Member]:
         .where(newest.c.rank == 1, newest.c.state.in_(runs.FINISHED_STATES))
     )
     found = [Member(*row) for row in rows]
-    if all(m.run_id != run.id for m in found):
-        return []
     # by file name, so the versions a flag lists keep their order whichever file finished last
     return sorted(found, key=lambda m: (m.filename, str(m.run_id)))
 
@@ -150,7 +153,17 @@ async def refresh(s: AsyncSession, run: Run) -> SetPassages:
     order: runs, then the project, as in runs.delete_project)."""
     doc = await runs.get_document(s, run.document_id)
     await runs.lock_project(s, doc.project_id)
-    found = await load(s, await members(s, run))  # nothing for a superseded run
+    return await _sync(s, await members(s, run))  # nothing for a superseded run
+
+
+async def refresh_set(s: AsyncSession, project_id: uuid.UUID, target_lang: str) -> None:
+    """`refresh` in one language with no run to start from: a file, or a version of one
+    (CGL-293), left the set, whose row the caller has locked."""
+    await _sync(s, await _finished(s, project_id, target_lang))
+
+
+async def _sync(s: AsyncSession, compared: list[Member]) -> SetPassages:
+    found = await load(s, compared)
     wanted = repeat_flags(found.passages)
     for span_id in found.span_ids:
         await sync_flag(s, span_id, wanted.get(span_id), found.flags.get(span_id, []))

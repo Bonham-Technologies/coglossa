@@ -842,6 +842,17 @@ translations; an earlier version keeps its own review summary and scorecard. Rec
 after a change to its guide leaves earlier versions as they are; to recheck one, use
 `POST /api/runs/{id}/sweep`.
 
+A wrong version can be removed (CGL-293): **Remove this version…** in the file's ⋯ menu,
+`coglossa remove-version RUN_ID --yes` with a run of that version, or
+`DELETE /api/documents/{id}?confirm=<file name>`. That deletes its stored file, its translation in
+every language and every review decision made in it, and can't be undone. The version before it is
+the newest again: it keeps its checks, counts in the set's figures, and takes a new version. Only
+the newest version can be removed (409 otherwise), and never the first one. It can go while it is
+still being translated. What only that version had goes with it: a language added while it was the
+newest (add it again), and a guide draft that no other file was translated with. Approved guide
+versions stay. If the stored file can't be deleted, the api log says why, and `coglossa doctor`
+lists the folder under `leftover documents`.
+
 ### Finding words in a translation
 
 The review screen's **Find** box (CGL-151) narrows a file's passages to those whose original or

@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+    "/api/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Version
+         * @description Remove the newest version of a file (CGL-293): its stored file, its translation in every
+         *     language and every review decision made in it. The version before it is the newest again, with
+         *     its checked passages, and takes a new version. `confirm` must repeat the file's name. Refused
+         *     (409): the first version of a file, and a version that has a later one.
+         */
+        delete: operations["remove_version_api_documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{document_id}/runs": {
         parameters: {
             query?: never;
@@ -3457,6 +3480,55 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    remove_version_api_documents__document_id__delete: {
+        parameters: {
+            query?: {
+                confirm?: string;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such document. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The file's first version, or a version that has a later one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     new_run_api_documents__document_id__runs_post: {
         parameters: {
             query?: never;

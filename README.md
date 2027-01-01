@@ -251,6 +251,7 @@ never printed.
 ```bash
 coglossa submit book.docx --target-lang en --project novel   # prints the run id; --checkpoint / --no-checkpoint, --use-project-guide
 coglossa new-version RUN_ID book-v2.docx   # adds the next version of that run's file: passages a person checked whose original is unchanged are kept, the rest is translated
+coglossa remove-version RUN_ID --yes    # removes the newest version of that run's file; the version before it is the newest again
 coglossa status RUN_ID                  # state and per-stage chunk counts; for a new version, what was kept, translated and removed
 coglossa guide RUN_ID --out guide.json  # checkpointed runs: review the guide ...
 coglossa approve-guide RUN_ID --guide guide.json   # ... then approve it (omit --guide to keep it as generated)

@@ -15,6 +15,7 @@ import { teamKey } from "../lib/teams";
 import { runsIn } from "./languages";
 import { MemoryImportDialog } from "./MemoryImport";
 import { NewVersionDialog } from "./NewVersionDialog";
+import { RemoveVersionDialog } from "./RemoveVersionDialog";
 import type { Picked } from "./SetPage";
 import { XliffImportDialog } from "./XliffImport";
 
@@ -242,6 +243,9 @@ function MoreMenu({
     picked.doc.runs.length > 0 &&
     !picked.doc.runs.some((r) => r.translated_elsewhere) &&
     !/\.(xlf|xliff)$/i.test(picked.doc.filename);
+  // CGL-293: a file's first version goes with its set only
+  const [removing, setRemoving] = useState(false);
+  const removable = picked !== null && Boolean(picked.doc.replaces);
   const earlier = picked ? runsIn(picked.doc, lang).slice(1) : [];
   return (
     <>
@@ -290,6 +294,21 @@ function MoreMenu({
                 }}
               >
                 Add a new version…
+              </button>
+            ) : null}
+            {picked && removable ? (
+              <button
+                role="menuitem"
+                type="button"
+                aria-disabled={replaced || undefined}
+                aria-describedby={replaced ? versionId : undefined}
+                onClick={() => {
+                  if (replaced) return; // stays focusable so its reason is read
+                  close();
+                  setRemoving(true);
+                }}
+              >
+                Remove this version…
               </button>
             ) : null}
             {versionable && replaced ? (
@@ -376,6 +395,15 @@ function MoreMenu({
           lang={lang}
           open={versioning}
           onClose={() => setVersioning(false)}
+        />
+      ) : null}
+      {picked && removable ? (
+        <RemoveVersionDialog
+          projectId={project.id}
+          doc={picked.doc}
+          lang={lang}
+          open={removing}
+          onClose={() => setRemoving(false)}
         />
       ) : null}
     </>

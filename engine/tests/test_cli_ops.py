@@ -167,6 +167,37 @@ def test_new_version_keeps_checked_passages_and_status_counts_them(setup, capsys
     assert code == 1 and "cannot read" in err and "Traceback" not in err
 
 
+def test_remove_version_needs_yes_and_removes_the_newest_version_only(
+    setup, capsys, tmp_path, pg_url
+):
+    """CGL-293"""
+    config, doc = setup
+    argv = ("--config", str(config))
+    _, out, _ = _cli(capsys, "submit", str(doc), "--target-lang", "en", *argv)
+    first = _run_id(out)
+    code, _, err = _cli(capsys, "remove-version", first, "--yes", *argv)
+    assert code == 1 and "this is the first version of story.txt" in err
+    wrong = tmp_path / "other.txt"
+    wrong.write_text("Une autre histoire.", encoding="utf-8")
+    _, out, _ = _cli(capsys, "new-version", first, str(wrong), *argv)
+    second = _run_id(out)
+
+    code, _, err = _cli(capsys, "remove-version", second, *argv)
+    assert code == 1 and "version 2 of other.txt" in err and "pass --yes" in err
+    assert "every language" in err and "Traceback" not in err
+    assert _count(pg_url, "document") == 2
+
+    code, out, _ = _cli(capsys, "remove-version", second, "--yes", *argv)
+    assert code == 0 and "version 2 of other.txt removed" in out
+    assert _count(pg_url, "document") == 1 and _count(pg_url, "run") == 1
+    stored = [f.name for f in (tmp_path / "files").rglob("*") if f.is_file()]
+    assert stored == ["story.txt"]
+    code, _, err = _cli(capsys, "remove-version", second, "--yes", *argv)
+    assert code == 1 and f"run {second} not found" in err
+    code, _, _ = _cli(capsys, "new-version", first, str(wrong), *argv)
+    assert code == 0
+
+
 def test_status_says_how_many_passages_the_guide_sent_back():
     """CGL-244"""
     from coglossa.cli_ops import _version_line

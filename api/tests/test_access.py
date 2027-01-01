@@ -205,6 +205,29 @@ async def test_another_team_cannot_add_a_version_to_a_set_s_file(people, make_ap
     assert member.status_code == 202, member.text
 
 
+async def test_another_team_cannot_remove_a_version_of_a_set_s_file(people, make_api, db):
+    """CGL-293: the file reads as unknown to them, and stays."""
+    seeded = await _desk_set(db)
+    upload = {"file": ("story-2.txt", b"Il neige.", "text/plain")}
+    confirm = {"confirm": "story-2.txt"}
+    async with make_api(auth=AUTH) as api:
+        (new,) = (
+            await api.client.post(
+                f"/api/documents/{seeded.document_id}/versions",
+                files=upload,
+                headers=as_("tevita"),
+            )
+        ).json()
+        url = f"/api/documents/{new['document_id']}"
+        hidden = await api.client.delete(url, params=confirm, headers=as_("maria", "spanish-desk"))
+        assert hidden.status_code == 404
+        assert hidden.json()["detail"] == f"document {new['document_id']} not found"
+        kept = await api.client.get(f"/api/runs/{new['id']}", headers=as_("tevita"))
+        assert kept.status_code == 200
+        member = await api.client.delete(url, params=confirm, headers=as_("tevita"))
+    assert member.status_code == 204, member.text
+
+
 async def test_a_kept_passage_names_its_checker_to_nobody_in_the_set(people, make_api, db):
     """CGL-244: that a person checked a passage kept from an earlier version, and in which
     version, is for everyone who sees the set; who and when stays in the stored event."""

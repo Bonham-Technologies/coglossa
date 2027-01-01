@@ -5327,6 +5327,73 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/documents/{document_id}": {
+      "delete": {
+        "description": "Remove the newest version of a file (CGL-293): its stored file, its translation in every\nlanguage and every review decision made in it. The version before it is the newest again, with\nits checked passages, and takes a new version. `confirm` must repeat the file's name. Refused\n(409): the first version of a file, and a version that has a later one.",
+        "operationId": "remove_version_api_documents__document_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Confirm",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such document."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The file's first version, or a version that has a later one."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Version",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/documents/{document_id}/runs": {
       "post": {
         "description": "A new run of an uploaded document. Fields left out take the project's defaults.",

@@ -21,16 +21,25 @@ from coglossa.schema import (
     FlagCode,
     FlagStatus,
     GlossaryEntry,
+    Guide,
     PipelineProfile,
     RevisionSource,
     RunState,
 )
+from coglossa.storage import StorageError
 from coglossa.store import outputs, runs, versions
-from coglossa.store.models import Document, ReviewEvent, SpanRow, SpanScoreRow
+from coglossa.store.models import (
+    Document,
+    ReviewEvent,
+    Run,
+    SpanRow,
+    SpanScoreRow,
+)
 from coglossa.testing.fake_scorer import FakeScorer
 from coglossa.testing.synthetic import MISTRANSLATED
 from coglossa.worker import execute
 from tests.ingest.docx_parts import add_inline
+from tests.locks import wait_for_a_lock_wait
 from tests.worker.conftest import drain, make_services, submit, tasks_sent, uid
 
 FIRST = "Le chat dort.\n\nIl pleut.\n\nLe jour se lève."
@@ -977,3 +986,304 @@ async def test_a_failure_to_store_a_kept_passage_names_nobody(
     assert errors and "internal error: IntegrityError" in errors[0]
     for told in (progress, str(errors), caplog.text):
         assert "zoe" not in told and "checked_" not in told and "'after'" not in told
+
+
+async def remove(svc, run_id):
+    """Removes the version of a file this run translated."""
+    async with svc.db.session() as s:
+        document_id = (await runs.get_run(s, run_id)).document_id
+    await service.remove_version(svc.db, svc.storage, document_id)
+
+
+async def document_of(db, run_id) -> Document:
+    async with db.session() as s:
+        return await runs.get_document(s, (await runs.get_run(s, run_id)).document_id)
+
+
+async def repeat_flags(db, run_id):
+    """Each passage's repeated-original flags: their state, and the files and texts they name."""
+    return [
+        [
+            (f.status, [(o["places"][0].get("file"), o["text"]) for o in f.evidence["others"]])
+            for f in p.flags
+            if f.code is FlagCode.INCONSISTENT_REPEAT
+        ]
+        for p in await passages(db, run_id)
+    ]
+
+
+async def test_a_wrong_version_is_removed_and_the_right_one_keeps_the_checks(
+    services, db, tmp_path
+):
+    """CGL-293: version 1 checked, a wrong file added as version 2 and removed, the right one
+    added. Without the removal, nothing of the wrong file matches and every check is lost."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    wrong = await new_version(services, first, "Une autre histoire.", name="other.txt")
+    document = await document_of(db, wrong)
+    folder = services.storage.root / document.storage_key
+    assert folder.is_file()
+
+    await remove(services, wrong)
+
+    with pytest.raises(runs.NotFoundError):
+        await catalog.run_detail(db, wrong)
+    assert not folder.parent.exists()
+    earlier = await document_of(db, first)
+    assert (services.storage.root / earlier.storage_key).is_file()
+    (listed,) = await catalog.list_documents(db, earlier.project_id)
+    assert (listed.id, listed.version, listed.replaces) == (str(earlier.id), 1, None)
+    with pytest.raises(runs.NotFoundError):
+        await service.remove_version(db, services.storage, document.id)
+
+    right = await new_version(services, first, SECOND)
+    assert (await document_of(db, right)).version == 2
+    assert [o and o.checked_version for o in await origins(db, right)] == [1, None, 1]
+
+
+async def test_a_removed_version_leaves_the_sets_figures(judged, db, tmp_path):
+    """CGL-293: the version before it counts again, as it did before the removed one came."""
+    first = await submit(judged, tmp_path, text=f"Il pleut.\n\nLe chat dort {MISTRANSLATED}.")
+    await drain(judged)
+    async with db.session() as s, s.begin():
+        row = await s.scalar(select(SpanRow).where(SpanRow.run_id == first))
+        s.add(_open_flag(row.id))
+    project_id = (await document_of(db, first)).project_id
+
+    async def figures():
+        info = await catalog.get_project(db, project_id)
+        summary = await review_summary.set_summary(db, project_id)
+        card = await scorecard.set_scorecard(db, project_id)
+        _, rows = await review_summary.set_csv(db, project_id)
+        counts = (info.documents, info.files_ready, info.files_translating, info.open_flags)
+        return counts, summary, card, rows
+
+    before = await figures()
+    second = await new_version(judged, first, "Le jour se lève.")
+    assert (await figures())[1] != before[1]
+    await remove(judged, second)
+    assert await figures() == before
+
+
+async def test_a_versions_removal_is_refused_unless_it_is_the_newest_and_has_an_earlier_one(
+    services, db, tmp_path
+):
+    """CGL-293"""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    with pytest.raises(service.ConflictError, match="first version of story.txt"):
+        await remove(services, first)
+    second = await new_version(services, first, SECOND)
+    third = await new_version(services, second, FIRST)
+    with pytest.raises(service.ConflictError, match="first version of story.txt"):
+        await remove(services, first)
+    with pytest.raises(service.ConflictError, match="version 2 of story.txt has a later version"):
+        await remove(services, second)
+    assert len(await passages(db, second)) == 3
+    for run_id in (third, second):  # one at a time, from the newest
+        await remove(services, run_id)
+    assert len(await passages(db, first)) == 3
+    with pytest.raises(runs.NotFoundError):
+        await service.remove_version(db, services.storage, uuid.uuid4())
+
+
+@pytest.mark.parametrize("jobs_done", [0, 1, 2])
+async def test_a_version_can_be_removed_while_it_is_being_translated(
+    services, db, tmp_path, jobs_done
+):
+    """CGL-293: the jobs left in the queue find no run, and do nothing."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    await accept(db, first)
+    (second,) = await add_version(services, first, SECOND)
+    for _ in range(jobs_done):
+        job = services.queue.pop()
+        await execute.run_job(services, job.task, job.kwargs)
+    await remove(services, second)
+    await drain(services)
+    assert (await catalog.run_detail(db, first)).run.state is RunState.COMPLETE
+    third = await new_version(services, first, SECOND)
+    assert (await catalog.run_detail(db, third)).versions.carried == 2
+
+
+async def test_a_version_removed_in_the_middle_of_a_job_fails_nothing(
+    services, db, tmp_path, monkeypatch
+):
+    """CGL-293: the chunk was translated, and its run is gone when it is saved."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    (second,) = await add_version(services, first, SECOND)
+    real = execute.process_chunk
+
+    async def then_removed(*args, **kwargs):
+        done = await real(*args, **kwargs)
+        await remove(services, second)
+        return done
+
+    monkeypatch.setattr(execute, "process_chunk", then_removed)
+    await drain(services)
+    async with db.session() as s:
+        assert list(await s.scalars(select(SpanRow.run_id).distinct())) == [first]
+
+
+async def test_repeats_are_compared_with_the_earlier_version_again(services, db, tmp_path):
+    """CGL-293: in each language, in the other files and in the earlier version itself."""
+    text = "Oui.\n\nLe chat dort."
+    first = await submit(services, tmp_path, text=text)
+    other = await submit(services, tmp_path, text=text, name="other.txt")
+    await drain(services)
+    project_id = (await document_of(db, first)).project_id
+    await service.add_language(
+        db,
+        services.queue,
+        services.cfg,
+        services.prompts,
+        project_id,
+        service.RunOptions(target_lang="es"),
+    )
+    await drain(services)
+    files = await catalog.list_documents(db, project_id)
+    spanish = {d.filename: uid(r.id) for d in files for r in d.runs if r.target_lang == "es"}
+    pairs = [(first, other), (spanish["story.txt"], spanish["other.txt"])]
+    for earlier, _ in pairs:
+        await edit(db, earlier, 1, "Yes.")
+    before = [[await repeat_flags(db, r) for r in pair] for pair in pairs]
+    for (_, theirs), (_, other_run) in zip(before, pairs, strict=True):
+        assert theirs[0] == [(FlagStatus.OPEN, [("story.txt", "Yes.")])], other_run
+    open_before = (await catalog.get_project(db, project_id)).open_flags
+
+    second = await new_version(services, first, "Il neige.")  # no repeat of the other file
+    for _, other_run in pairs:
+        assert await repeat_flags(db, other_run) == [[], []]
+
+    await remove(services, second)
+    assert [[await repeat_flags(db, r) for r in pair] for pair in pairs] == before
+    assert (await catalog.get_project(db, project_id)).open_flags == open_before
+
+
+@pytest.mark.parametrize("user_state", ["complete", "failed"])
+async def test_a_guide_drafted_in_a_removed_version_stays_with_a_file_that_uses_it(
+    services, db, tmp_path, user_state
+):
+    """CGL-293: a file translated with that draft keeps it as the set's guide. A failed file's run
+    is no reason to, so the draft before it is the set's again."""
+    other = await submit(services, tmp_path, text=FIRST, name="other.txt")
+    await drain(services)
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    second = await new_version(services, first, SECOND)
+    project_id = (await document_of(db, first)).project_id
+    async with db.session() as s, s.begin():
+        before = await runs.prior_guide(s, project_id, "en")
+        assert before.source_run_id == first
+        assert (await runs.get_run(s, second)).guide_version_id == before.id
+        drafted = await runs.add_guide_version(
+            s,
+            project_id,
+            Guide(summary="Drafted in version 2.", style_guide="g"),
+            target_lang="en",
+            status=runs.DRAFT,
+            author=runs.ENGINE,
+            source_run_id=second,
+        )
+        for run_id in (second, other):
+            (await runs.get_run(s, run_id)).guide_version_id = drafted.id
+        (await runs.get_run(s, other)).state = user_state
+    await remove(services, second)
+    async with db.session() as s:
+        guide = await runs.prior_guide(s, project_id, "en")
+        assert guide.id == (drafted.id if user_state == "complete" else before.id)
+        assert guide.source_run_id == (other if user_state == "complete" else first)
+
+
+async def test_an_upload_and_a_removal_at_once_leave_one_or_the_other(services, db, tmp_path):
+    """CGL-293: a new version added to the one being removed keeps it, or finds it gone."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    second = await new_version(services, first, SECOND)
+    added, removed = await asyncio.gather(
+        add_version(services, second, FIRST), remove(services, second), return_exceptions=True
+    )
+    project_id = (await document_of(db, first)).project_id
+    files = len(await catalog.list_documents(db, project_id))
+    if removed is None:
+        assert isinstance(added, runs.NotFoundError) and files == 1
+    else:
+        assert isinstance(removed, service.ConflictError) and len(added) == 1 and files == 3
+
+
+async def test_a_translation_started_just_before_a_removal_is_not_deleted_under_it(
+    services, db, tmp_path
+):
+    """CGL-293: its worker may hold its run while it waits for the set, which the removal holds;
+    the removal asks for another try instead of waiting for that run."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    second = await new_version(services, first, SECOND)
+    document = await document_of(db, second)
+    async with db.session() as s, s.begin():
+        await runs.lock_project(s, document.project_id)
+        removing = asyncio.create_task(remove(services, second))
+        await wait_for_a_lock_wait(db)  # it has the runs, and waits for the set
+        again = await runs.get_run(s, second)
+        s.add(
+            Run(
+                document_id=document.id,
+                target_lang="en",
+                config_hash=again.config_hash,
+                config_snapshot=again.config_snapshot,
+                prompt_versions=again.prompt_versions,
+            )
+        )
+    with pytest.raises(service.ConflictError, match="was just started; try again"):
+        await asyncio.wait_for(removing, timeout=10)
+    assert len(await passages(db, second)) == 3
+
+
+async def test_translating_a_version_again_while_it_is_removed_finds_no_file(
+    services, db, tmp_path
+):
+    """CGL-293: it read the file before the removal took the set."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    second = await new_version(services, first, SECOND)
+    document = await document_of(db, second)
+    async with db.session() as s, s.begin():
+        assert await versions.lock(s, await runs.get_document(s, document.id))
+        again = asyncio.create_task(
+            service.submit_existing(
+                db,
+                services.queue,
+                services.cfg,
+                services.prompts,
+                document.id,
+                service.RunOptions(target_lang="en"),
+            )
+        )
+        await wait_for_a_lock_wait(db)
+        await versions.remove(s, await runs.get_document(s, document.id))
+    with pytest.raises(runs.NotFoundError, match="document"):
+        await asyncio.wait_for(again, timeout=10)
+    assert services.queue.pop() is None
+
+
+async def test_a_version_is_gone_when_its_files_cannot_be_deleted(
+    services, db, tmp_path, monkeypatch, caplog
+):
+    """CGL-293: as for a deleted set (CGL-84), logged and left for doctor to list."""
+    first = await submit(services, tmp_path, text=FIRST)
+    await drain(services)
+    second = await new_version(services, first, SECOND)
+    document = await document_of(db, second)
+
+    def cannot_delete(prefix):
+        raise StorageError(f"cannot delete {prefix}: Permission denied")
+
+    monkeypatch.setattr(services.storage, "delete_prefix", cannot_delete)
+    await remove(services, second)
+    (error,) = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert f"projects/{document.project_id}/documents/{document.id}/" in error
+    assert "Permission denied" in error
+    with pytest.raises(runs.NotFoundError):
+        await document_of(db, second)

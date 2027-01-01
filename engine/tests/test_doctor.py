@@ -228,6 +228,7 @@ async def test_leftover_document_folders_are_listed_and_kept(
     assert check.status is CheckStatus.WARN and report.ok
     assert f"projects/{project.id}/documents/{orphan}/" in check.message
     assert str(real) not in check.message
+    assert "removing a version" in check.message  # CGL-293
     assert "never deletes" in check.fix
     assert (docs / str(orphan) / "story.txt").exists()
 

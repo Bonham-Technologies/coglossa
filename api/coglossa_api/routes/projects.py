@@ -308,3 +308,30 @@ async def add_version(document_id: uuid.UUID, file: UploadFile, ctx: Ctx) -> lis
         data,
     )
     return await catalog.run_summaries(ctx.db, run_ids)
+
+
+@router.delete(
+    "/documents/{document_id}",
+    status_code=204,
+    responses={
+        404: {"model": ErrorBody, "description": "No such document."},
+        409: {
+            "model": ErrorBody,
+            "description": "The file's first version, or a version that has a later one.",
+        },
+    },
+)
+async def remove_version(
+    document_id: uuid.UUID, ctx: Ctx, confirm: Annotated[str, Query()] = ""
+) -> Response:
+    """Remove the newest version of a file (CGL-293): its stored file, its translation in every
+    language and every review decision made in it. The version before it is the newest again, with
+    its checked passages, and takes a new version. `confirm` must repeat the file's name. Refused
+    (409): the first version of a file, and a version that has a later one."""
+    doc = await service.removable_version(ctx.db, document_id)
+    if confirm != doc.filename:
+        raise service.InvalidRequestError(
+            f"to remove version {doc.version} of '{doc.filename}', pass confirm={doc.filename}"
+        )
+    await service.remove_version(ctx.db, ctx.storage, document_id)
+    return Response(status_code=204)

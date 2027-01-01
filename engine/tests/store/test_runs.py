@@ -2,7 +2,6 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy import text
 
 from coglossa import catalog
 from coglossa.schema import (
@@ -16,6 +15,7 @@ from coglossa.schema import (
 )
 from coglossa.store import runs
 from coglossa.store.models import Document, Run
+from tests.locks import wait_for_a_lock_wait
 
 
 async def _run(db, name="p", target_lang="en"):
@@ -255,20 +255,6 @@ async def test_delete_project_cascades(db):
         assert await s.get(Run, run.id) is None
 
 
-async def _wait_for_a_lock_wait(db):
-    """Until a session of this test database is waiting for a lock (deadlines a hung test)."""
-    query = text(
-        "SELECT count(*) FROM pg_stat_activity"
-        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-    )
-    for _ in range(500):
-        async with db.session() as s:
-            if await s.scalar(query):
-                return
-        await asyncio.sleep(0.01)
-    raise AssertionError("no session waited for a lock")
-
-
 async def test_deleting_a_project_during_a_guide_save_cannot_deadlock(db):
     """A guide save locks the run, then the project (approve_guide, add_guide_entry and the
     guide stage's save all do). Deleting the project takes its runs first, then the project, so
@@ -277,7 +263,7 @@ async def test_deleting_a_project_during_a_guide_save_cannot_deadlock(db):
     async with db.session() as save, save.begin():
         await runs.get_run(save, run.id, lock=True)
         deleting = asyncio.create_task(_delete_project(db, project.id))
-        await _wait_for_a_lock_wait(db)  # the delete waits for this save's run lock
+        await wait_for_a_lock_wait(db)  # the delete waits for this save's run lock
         # in the other order the delete would hold the project here, and Postgres would fail
         # one side with a deadlock
         await asyncio.wait_for(runs.lock_project(save, project.id), timeout=10)
