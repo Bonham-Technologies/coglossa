@@ -334,6 +334,54 @@ async def test_new_version_documents_its_404_and_409_in_the_openapi():
     assert {"202", "404", "409", "422"} <= set(path["post"]["responses"])
 
 
+async def test_the_newest_version_is_removed_when_its_name_confirms_it(api, db):
+    """CGL-293"""
+    seeded = await seed_run(db)
+    versions_url = f"/api/documents/{seeded.document_id}/versions"
+    (new,) = (await api.client.post(versions_url, files={"file": REVISED})).json()
+    url = f"/api/documents/{new['document_id']}"
+    for params in ({}, {"confirm": "story.txt"}):
+        refused = await api.client.delete(url, params=params)
+        assert refused.status_code == 422
+        assert "version 2 of 'story-2.txt'" in refused.json()["detail"]
+        assert "pass confirm=story-2.txt" in refused.json()["detail"]
+    assert (await api.client.get(f"/api/runs/{new['id']}")).status_code == 200
+
+    removed = await api.client.delete(url, params={"confirm": "story-2.txt"})
+    assert removed.status_code == 204 and removed.content == b""
+    assert (await api.client.get(f"/api/runs/{new['id']}")).status_code == 404
+    assert not any(p.name == "story-2.txt" for p in api.storage_root.rglob("*"))
+    files = (await api.client.get(f"/api/projects/{seeded.project_id}/documents")).json()
+    assert [(d["filename"], d["version"]) for d in files] == [("story.txt", 1)]
+    again = await api.client.delete(url, params={"confirm": "story-2.txt"})
+    assert again.status_code == 404
+    added = await api.client.post(versions_url, files={"file": REVISED})
+    assert added.status_code == 202, added.text
+
+
+async def test_a_first_version_and_a_replaced_one_are_not_removed(api, db):
+    """CGL-293: whatever `confirm` says."""
+    seeded = await seed_run(db)
+    first = f"/api/documents/{seeded.document_id}"
+    for params in ({}, {"confirm": "story.txt"}):
+        refused = await api.client.delete(first, params=params)
+        assert refused.status_code == 409 and "first version" in refused.json()["detail"]
+    (second,) = (await api.client.post(f"{first}/versions", files={"file": REVISED})).json()
+    url = f"/api/documents/{second['document_id']}"
+    assert (await api.client.post(f"{url}/versions", files={"file": REVISED})).status_code == 202
+    refused = await api.client.delete(url, params={"confirm": "story-2.txt"})
+    assert refused.status_code == 409 and "has a later version" in refused.json()["detail"]
+    files = (await api.client.get(f"/api/projects/{seeded.project_id}/documents")).json()
+    assert len(files) == 3
+
+
+async def test_removing_a_version_documents_its_answers_in_the_openapi():
+    from coglossa_api.openapi import openapi_document
+
+    path = openapi_document()["paths"]["/api/documents/{document_id}"]
+    assert {"204", "404", "409", "422"} <= set(path["delete"]["responses"])
+
+
 @contextlib.contextmanager
 def _reads():
     """The SELECT statements every database engine runs inside the block."""

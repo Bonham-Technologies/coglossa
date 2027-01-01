@@ -62,7 +62,8 @@ translation's notices name them. See [Word](formats-and-languages.md#word).
 
 Choose **Add a new version…** in the file's **⋯** menu. Passages a person checked are kept when
 their original hasn't changed and they still follow the translation guide, and the rest is
-translated. See [When the original changes](quickstart.md#when-the-original-changes).
+translated. If you add the wrong file, **Remove this version…** in the same menu takes it out again.
+See [When the original changes](quickstart.md#when-the-original-changes).
 
 ## Can several people use it?
 

@@ -7,7 +7,7 @@ import { guideChanged } from "./guide";
 import { projectKeys } from "./projects";
 import { markSweeping, POLL_MS, runKeys } from "./runs";
 import { newestIn, newestRuns, newestVersions } from "../set/languages";
-import type { CreateProject, ProjectInfo, RunState } from "./types";
+import type { CreateProject, DocumentSummary, ProjectInfo, RunState } from "./types";
 
 export const MAX_NAME_TRIES = 50;
 export const SET_LIST_POLL_MS = 5000;
@@ -122,6 +122,33 @@ export function useAddVersion(projectId: string) {
       void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
       void queryClient.invalidateQueries({ queryKey: projectKeys.one(projectId), exact: true });
       return queryClient.invalidateQueries({ queryKey: projectKeys.documents(projectId) });
+    },
+  });
+}
+
+/** CGL-293: remove the newest version of a file. `onRemoved` opens the earlier one, before the
+ * removed version leaves the list of files and the screen that shows it goes with it. */
+export function useRemoveVersion(projectId: string, onRemoved: () => unknown) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (doc: DocumentSummary) =>
+      unwrap(
+        client.DELETE("/api/documents/{document_id}", {
+          params: { path: { document_id: doc.id }, query: { confirm: doc.filename } },
+        }),
+      ),
+    onSuccess: async (_result, doc) => {
+      await onRemoved();
+      // nothing may ask the server for the removed version again
+      for (const run of doc.runs) queryClient.removeQueries({ queryKey: runKeys.one(run.id) });
+      queryClient.setQueryData<DocumentSummary[]>(projectKeys.documents(projectId), (docs) =>
+        docs?.filter((d) => d.id !== doc.id),
+      );
+      // the set's files, guide, review figures and scorecard
+      void queryClient.invalidateQueries({ queryKey: projectKeys.one(projectId) });
+      void queryClient.invalidateQueries({ queryKey: projectKeys.all, exact: true });
+      // the passages of the other files: what they say of repeated originals
+      void queryClient.invalidateQueries({ queryKey: ["runs"] });
     },
   });
 }

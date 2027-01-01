@@ -1177,6 +1177,101 @@ describe("a new version of a file (CGL-244)", () => {
     expect(item).toHaveAccessibleDescription("Available when this translation finishes");
   });
 
+  it("removes the newest version after asking, and opens the one before it (CGL-293)", async () => {
+    let docs = [documentSummary, next];
+    const asked: string[] = [];
+    const reads: string[] = [];
+    serve(docs);
+    server.use(
+      http.get("*/api/projects/p-1/documents", () => HttpResponse.json(docs)),
+      http.delete("*/api/documents/:id", ({ params, request }) => {
+        asked.push(`${String(params["id"])} ${new URL(request.url).searchParams.get("confirm")}`);
+        docs = [documentSummary];
+        reads.length = 0;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const watch = ({ request }: { request: Request }) =>
+      void reads.push(new URL(request.url).pathname);
+    server.events.on("request:start", watch);
+    onTestFinished(() => server.events.removeListener("request:start", watch));
+    const { user, router } = open("/t/p-1/r-9");
+    const menu = await openMenu(user);
+    expectAllowedMenuChildren(menu);
+    await user.click(within(menu).getByRole("menuitem", { name: "Remove this version…" }));
+    let dialog = screen.getByRole("dialog", { name: "Remove this version" });
+    expect(dialog).toHaveTextContent("Remove version 2 of “histoire-2.txt”?");
+    expect(dialog).toHaveTextContent("its translation in every language");
+    expect(dialog).toHaveTextContent("Version 1 becomes the newest again");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(asked).toEqual([]);
+
+    await user.click(
+      within(await openMenu(user)).getByRole("menuitem", { name: "Remove this version…" }),
+    );
+    dialog = screen.getByRole("dialog", { name: "Remove this version" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/t/p-1/r-1"));
+    expect(asked).toEqual(["d-9 histoire-2.txt"]);
+    expect(screen.queryByRole("dialog", { name: "Remove this version" })).toBeNull();
+    const first = await openMenu(user);
+    expect(within(first).getByRole("menuitem", { name: "Add a new version…" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    expect(within(first).queryByRole("menuitem", { name: "Remove this version…" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "See the newer version" })).toBeNull();
+    await waitFor(() => expect(reads).toContain("/api/projects/p-1/documents"));
+    expect(reads.filter((path) => path.startsWith("/api/runs/r-9"))).toEqual([]);
+  });
+
+  it("opens the earlier file when it has no translation in the language shown", async () => {
+    const spanish = { ...next, runs: [{ ...next.runs[0]!, target_lang: "es" }] };
+    serve([documentSummary, spanish]);
+    server.use(http.delete("*/api/documents/d-9", () => new HttpResponse(null, { status: 204 })));
+    const { user, router } = open("/t/p-1/r-9");
+    await user.click(
+      within(await openMenu(user)).getByRole("menuitem", { name: "Remove this version…" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(router.state.location.search).toBe("?file=d-1&lang=es"));
+    expect(router.state.location.pathname).toBe("/t/p-1");
+  });
+
+  it("says why a version was not removed, and stays on it", async () => {
+    serve([documentSummary, next]);
+    server.use(
+      http.delete("*/api/documents/d-9", () =>
+        HttpResponse.json({ detail: "a translation was just started" }, { status: 409 }),
+      ),
+    );
+    const { user, router } = open("/t/p-1/r-9");
+    await user.click(
+      within(await openMenu(user)).getByRole("menuitem", { name: "Remove this version…" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Remove this version" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("was just started");
+    expect(router.state.location.pathname).toBe("/t/p-1/r-9");
+  });
+
+  it("removes neither the first version nor one with a later version", async () => {
+    const third = {
+      ...next,
+      id: "d-10",
+      version: 3,
+      replaces: "d-9",
+      runs: [{ ...documentRun, id: "r-10", document_id: "d-10" }],
+    };
+    serve([documentSummary, next, third]);
+    const { user } = open("/t/p-1/r-9");
+    const menu = await openMenu(user);
+    const item = within(menu).getByRole("menuitem", { name: "Remove this version…" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveAccessibleDescription("This file already has a newer version");
+    await user.click(item);
+    expect(screen.queryByRole("dialog", { name: "Remove this version" })).toBeNull();
+  });
+
   it("offers no new version of a file that brings its own translations", async () => {
     serve([checkedFile]);
     const { user } = open("/t/p-1/r-2");

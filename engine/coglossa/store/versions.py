@@ -5,14 +5,21 @@ Functions take an AsyncSession and never commit."""
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coglossa.schema import CarriedPassage, RevisionSource, RunState, Segment
 from coglossa.schema.views import ReviewAction, VersionComparison
 from coglossa.segment.sentences import split_sentences
-from coglossa.store import outputs, runs
-from coglossa.store.models import Document, RevisionRow, Run, SpanRow, StageResult
+from coglossa.store import outputs, repeats, runs
+from coglossa.store.models import (
+    Document,
+    GuideVersion,
+    RevisionRow,
+    Run,
+    SpanRow,
+    StageResult,
+)
 from coglossa.store.review import Approval, approvals, run_span_ids
 from coglossa.versions import CarryPlan, Check, EarlierPassage, EarlierVersion
 
@@ -21,6 +28,59 @@ STAGE = "carry"  # its output has the counts and the removed list; runs.CARRIED 
 
 def number(doc: Document) -> int:
     return doc.version or 1
+
+
+async def lock(s: AsyncSession, doc: Document) -> bool:
+    """CGL-293: locks what removing `doc` changes: its runs and those of the version before it,
+    then the set (lock order: runs, then the project, as in runs.delete_project). False: a run of
+    `doc` was added before the set was locked. That run is not locked, and its worker may hold it
+    while it waits for the set, so deleting it now could deadlock."""
+    both = [d for d in (doc.id, doc.replaces_id) if d is not None]
+    locked = set(
+        await s.scalars(
+            select(Run.id).where(Run.document_id.in_(both)).order_by(Run.id).with_for_update()
+        )
+    )
+    await runs.lock_project(s, doc.project_id)
+    return locked.issuperset(await s.scalars(select(Run.id).where(Run.document_id == doc.id)))
+
+
+async def remove(s: AsyncSession, doc: Document) -> None:
+    """CGL-293: deletes a file's newest version, locked with `lock`, and by cascade its runs,
+    their passages and the reviews of them. The version before it is the file's newest again, in
+    every language of the two, so the set's repeated originals are compared with it instead."""
+    document_id, project_id = doc.id, doc.project_id
+    both = [document_id, doc.replaces_id]
+    languages = set(
+        await s.scalars(select(Run.target_lang).where(Run.document_id.in_(both)).distinct())
+    )
+    removed = list(await s.scalars(select(Run.id).where(Run.document_id == document_id)))
+    await _hand_over_drafts(s, removed)
+    await s.execute(delete(Document).where(Document.id == document_id))
+    for target_lang in sorted(languages):
+        await repeats.refresh_set(s, project_id, target_lang)
+
+
+async def _hand_over_drafts(s: AsyncSession, removed: Sequence[uuid.UUID]) -> None:
+    """A guide draft counts as the set's only while the run it came from is there
+    (runs.usable_guide_version). One that another file was translated with becomes that file's, so
+    the set keeps the guide it uses; any other goes out of use with the version it was drafted
+    from. Approved guide versions stay in use, and keep the id of a run that is gone."""
+    users = await s.execute(
+        select(Run.guide_version_id, Run.id)
+        .join(GuideVersion, GuideVersion.id == Run.guide_version_id)
+        .where(
+            GuideVersion.source_run_id.in_(removed),
+            GuideVersion.status == runs.DRAFT,
+            Run.id.not_in(removed),
+            Run.state.not_in(runs.UNUSABLE_DRAFT_STATES),
+        )
+        .order_by(Run.created_at.desc(), Run.id.desc())
+    )
+    for version_id, run_id in dict(users.all()).items():  # the oldest run comes last, and stays
+        await s.execute(
+            update(GuideVersion).where(GuideVersion.id == version_id).values(source_run_id=run_id)
+        )
 
 
 async def _finished_run(s: AsyncSession, document_id: uuid.UUID, target_lang: str) -> Run | None:

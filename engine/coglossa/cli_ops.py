@@ -82,6 +82,17 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     version.add_argument("run_id", help="a run of the file's current version")
     version.add_argument("input", type=Path, help="the new version of the file")
 
+    remove = sub.add_parser(
+        "remove-version",
+        help="remove the newest version of a run's file",
+        description="Removes the newest version of the run's file from the set: the file, its "
+        "translation in every language and every review decision made in it. The version before "
+        "it is the newest again, with its checked passages, and takes a new version.",
+    )
+    _config_arg(remove)
+    remove.add_argument("run_id", help="a run of the version to remove")
+    remove.add_argument("--yes", action="store_true", help="confirm the removal")
+
     for name, help_text in (
         ("status", "show a run's progress"),
         ("cancel", "cancel a run (finished passages are kept)"),
@@ -292,6 +303,29 @@ def _new_version(args: argparse.Namespace) -> int:
     for new_id in _with_queue(cfg, go):
         print(f"run {new_id} queued\n  progress: coglossa status {new_id}")
     print("  a worker must be running: coglossa worker")
+    return EXIT_OK
+
+
+def _remove_version(args: argparse.Namespace) -> int:
+    """CGL-293"""
+    cfg = _load(args)
+    run_id = _run_id(args.run_id)
+    storage = build_storage(cfg.storage)
+
+    async def go(db: Database) -> str:
+        async with db.session() as s:
+            document_id = (await get_run(s, run_id)).document_id
+        doc = await service.removable_version(db, document_id)
+        named = f"version {doc.version} of {doc.filename}"
+        if not args.yes:
+            raise ConfigError(
+                f"removing {named} deletes that file, its translation in every language and every "
+                "review decision made in it; pass --yes to confirm"
+            )
+        await service.remove_version(db, storage, document_id)
+        return named
+
+    print(f"{_with_db(cfg, go)} removed; the version before it is the newest again")
     return EXIT_OK
 
 
@@ -556,6 +590,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "worker": _worker,
     "submit": _submit,
     "new-version": _new_version,
+    "remove-version": _remove_version,
     "status": _status,
     "guide": _guide,
     "approve-guide": _approve,

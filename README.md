@@ -251,6 +251,7 @@ never printed.
 ```bash
 coglossa submit book.docx --target-lang en --project novel   # prints the run id; --checkpoint / --no-checkpoint, --use-project-guide
 coglossa new-version RUN_ID book-v2.docx   # adds the next version of that run's file: passages a person checked whose original is unchanged are kept, the rest is translated
+coglossa remove-version RUN_ID --yes    # removes the newest version of that run's file; the version before it is the newest again
 coglossa status RUN_ID                  # state and per-stage chunk counts; for a new version, what was kept, translated and removed
 coglossa guide RUN_ID --out guide.json  # checkpointed runs: review the guide ...
 coglossa approve-guide RUN_ID --guide guide.json   # ... then approve it (omit --guide to keep it as generated)
@@ -389,7 +390,7 @@ air-gapped network cannot reach.
 
 | Area | Routes (under `/api`) |
 |---|---|
-| Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents`, `POST /projects/{id}/languages` (translate every file of the set into another language) |
+| Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` (`PATCH` renames; `DELETE` takes `?confirm=<name>`), `GET /projects/{id}/documents`, `POST /projects/{id}/languages` (translate every file of the set into another language), `POST /documents/{id}/versions` (a new version of a file, multipart), `DELETE /documents/{id}?confirm=<file name>` (remove a file's newest version) |
 | Runs | `POST /projects/{id}/runs` (upload), `POST /projects/{id}/checks` (a translation made elsewhere, to check), `GET /runs/{id}/pairing` (how the two files of such a check were matched), `POST /documents/{id}/runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/progress`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `/retry`, `/sweep` |
 | Guide | `GET /runs/{id}/guide`, `POST /runs/{id}/guide/approve`, `GET/PUT /projects/{id}/guide`, `GET /projects/{id}/guide/versions`, `POST /projects/{id}/guide/import/preview` and `/import` (a CSV, TSV or TBX glossary, multipart), `GET /projects/{id}/guide/download/csv` or `/tbx` (the terms and names as a glossary file) |
 | Past translations | `GET /projects/{id}/memory` (the language pairs held, with counts), `POST /projects/{id}/memory` (a TMX file, multipart, with `source_lang` and `target_lang`), `GET /projects/{id}/memory/found` (`?q=` words in either language, `target_lang` and `source_lang`) and `/memory/term` (how a term was translated before) |

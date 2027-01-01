@@ -1041,7 +1041,8 @@ async def _leftover_documents(cfg: CoglossaConfig) -> DoctorCheck:
         name,
         CheckStatus.WARN,
         f"{len(left)} document folder(s) in {describe_storage(cfg.storage)} belong to no "
-        f"document, probably left when adding a file failed after it was stored: {shown}",
+        "document, probably left when adding a file failed after it was stored, or when removing "
+        f"a version of a file could not remove the file: {shown}",
         "check the coglossa-api logs for why, then remove these folders by hand; doctor never "
-        "deletes them (a file being added right now can show here for a moment)",
+        "deletes them (a file being added or removed right now can show here for a moment)",
     )

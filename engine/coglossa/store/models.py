@@ -105,7 +105,8 @@ class Project(Base):
 
 
 class GuideVersion(Base):
-    """Append-only (spec §5). source_run_id has no foreign key: runs point at versions."""
+    """Append-only (spec §5). source_run_id has no foreign key: runs point at versions. So it
+    can name a run that is gone with the version of a file it translated (CGL-293)."""
 
     __tablename__ = "guide_version"
     __table_args__ = (UniqueConstraint("project_id", "target_lang", "version"),)

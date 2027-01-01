@@ -117,8 +117,9 @@ def replaced_documents() -> Select[tuple[uuid.UUID | None]]:
     return select(Document.replaces_id).where(Document.replaces_id.is_not(None))
 
 
-async def get_document(s: AsyncSession, document_id: uuid.UUID) -> Document:
-    doc = await s.get(Document, document_id)
+async def get_document(s: AsyncSession, document_id: uuid.UUID, *, fresh: bool = False) -> Document:
+    """`fresh`: as the database has it now, also when this session has read it before."""
+    doc = await s.get(Document, document_id, populate_existing=fresh)
     if doc is None:
         raise NotFoundError(f"document {document_id} not found")
     return doc
